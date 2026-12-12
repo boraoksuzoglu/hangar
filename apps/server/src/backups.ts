@@ -23,6 +23,7 @@ import {
   trackJob,
   validateNew,
 } from './projects.ts';
+import { log } from '../../agent/src/log.ts';
 
 export type BackupRow = {
   id: number;
@@ -135,7 +136,7 @@ export type BackupSettings = {
 
 export function backupSettings(): BackupSettings {
   const saved = JSON.parse(kvGet('backup_settings') ?? '{}') as Partial<BackupSettings>;
-  const time = saved.time ?? process.env.HANGAR_BACKUP_TIME_UTC ?? '00:30';
+  const time = saved.time ?? config.backupTimeUtc;
   return {
     time: /^\d{2}:\d{2}$/.test(time) ? time : '00:30',
     frequency: saved.frequency && FREQS.includes(saved.frequency) ? saved.frequency : 'daily',
@@ -304,7 +305,7 @@ function registryChanged(): boolean {
   try {
     return kvGet(REGISTRY_FP) !== registryFingerprint();
   } catch (e) {
-    console.error(`registry fingerprint: ${(e as Error).message}`);
+    log.error('backups', `registry fingerprint: ${(e as Error).message}`);
     return false;
   }
 }
@@ -347,7 +348,7 @@ async function backupRegistry(): Promise<BackupRow> {
 }
 
 async function ping(ok: boolean, detail: string) {
-  const url = process.env.HANGAR_BACKUP_PING_URL;
+  const url = config.backupPingUrl;
   if (!url) return;
   try {
     await fetch(ok ? url : `${url.replace(/\/+$/, '')}/fail`, {
@@ -356,7 +357,7 @@ async function ping(ok: boolean, detail: string) {
       signal: AbortSignal.timeout(15_000),
     });
   } catch (e) {
-    console.error(`backup ping failed: ${(e as Error).message}`);
+    log.error('backups', `backup ping failed: ${(e as Error).message}`);
   }
 }
 
@@ -424,7 +425,7 @@ export async function runDue(all = false) {
       else if (r.message) warnings.push(...r.message.split('\n').map((w) => `Hangar registry incomplete: ${w}`));
     }
     if (ran || failures.length || warnings.length) {
-      console.log(`backups: ${ran} run, ${failures.length} failures, ${warnings.length} warnings`);
+      log.info('backups', `${ran} run, ${failures.length} failures, ${warnings.length} warnings`);
       const warnText = warnings.join('\n').slice(0, 1000);
       const link = `${config.panelUrl}/settings/backups`;
       // An incomplete backup goes out with the failures (that event is on by default).
@@ -561,10 +562,10 @@ export async function putBackServerEnv(serverId: number) {
       nodes.serverName(serverId) ?? String(serverId),
       `${written} app env files put back, ${created} services created again`,
     );
-    console.log(`server ${serverId}: ${written} app env file(s) put back, ${created} service(s) created again`);
-    if (created) await syncProxy().catch((e) => console.error(`proxy sync failed: ${(e as Error).message}`));
+    log.info('backups', `server ${serverId}: ${written} app env file(s) put back, ${created} service(s) created again`);
+    if (created) await syncProxy().catch((e) => log.error('backups', `proxy sync failed: ${(e as Error).message}`));
   } catch (e) {
-    console.error(`server ${serverId}: putting back env files failed: ${(e as Error).message}`);
+    log.error('backups', `server ${serverId}: putting back env files failed: ${(e as Error).message}`);
   } finally {
     puttingBack.delete(serverId);
   }
@@ -574,7 +575,7 @@ export function startBackupScheduler() {
   void import('./nodes.ts').then((n) => n.onNodeHello((id) => void putBackServerEnv(id)));
   const tick = async () => {
     if (!(await backupStatus()).configured) return;
-    await runDue(false).catch((e) => console.error(`scheduled backups: ${(e as Error).message}`));
+    await runDue(false).catch((e) => log.error('backups', `scheduled backups: ${(e as Error).message}`));
   };
   setInterval(() => void tick(), 5 * 60_000).unref();
   setTimeout(() => void tick(), 90_000).unref();
@@ -644,9 +645,9 @@ export async function restoreFromBackup(
         // The owner's CPU cap (the backup's .env may carry another one).
         if (cpus)
           await agent('PUT', `/projects/${v.slug}/limits`, { cpus: String(cpus) }, 15 * 60_000).catch((e) =>
-            console.error(`limits ${v.slug}: ${(e as Error).message}`),
+            log.error('backups', `limits ${v.slug}: ${(e as Error).message}`),
           );
-        await syncProxy().catch((e) => console.error(`proxy sync failed: ${e.message}`));
+        await syncProxy().catch((e) => log.error('backups', `proxy sync failed: ${e.message}`));
       } catch (e) {
         // Keep the row so the panel shows why; deleting it cleans up.
         setStatus(id, 'error', `Restore failed: ${(e as Error).message}`);

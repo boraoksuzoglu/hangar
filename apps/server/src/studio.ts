@@ -17,6 +17,7 @@ import { db, type Project, type User } from './db.ts';
 import { newToken, sha256 } from './auth.ts';
 import { canAccess, projectByDomain } from './projects.ts';
 import { DEFAULT_LOCALE, fixedT, normalizeLocale } from './i18n.ts';
+import { log } from '../../agent/src/log.ts';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
@@ -144,9 +145,9 @@ export async function startStudioReaper() {
       try {
         await agent('POST', `/projects/${p.slug}/actions/studio-stop`);
         studioState.set(id, 'stopped');
-        console.log(`studio stopped for ${p.slug} (idle)`);
+        log.info('studio', `studio stopped for ${p.slug} (idle)`);
       } catch (e) {
-        console.error(`studio stop failed for ${p.slug}: ${(e as Error).message}`);
+        log.error('studio', `studio stop failed for ${p.slug}: ${(e as Error).message}`);
       }
     }
   }, 60_000).unref();

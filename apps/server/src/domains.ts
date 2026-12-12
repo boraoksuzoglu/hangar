@@ -36,6 +36,7 @@ import * as quota from './quotas.ts';
 import { checkDns, dnsStatus } from './dns.ts';
 import * as X from './redirects.ts';
 import { HttpError } from './errors.ts';
+import { log } from '../../agent/src/log.ts';
 
 const DOMAIN_RE = /^(?=.{3,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
@@ -520,7 +521,7 @@ async function addResourceRedirect(user: User, host: string, t: { project?: Proj
     t.service?.id ?? null,
   );
   audit(user.id, 'domain.redirect', r.slug, `${domain} -> ${r.domain}`);
-  await P.syncProxy().catch((e) => console.error(`proxy sync failed: ${(e as Error).message}`));
+  await P.syncProxy().catch((e) => log.error('domains', `proxy sync failed: ${(e as Error).message}`));
 }
 
 /** Adds an address; see the decision rules at the top. */
@@ -622,7 +623,7 @@ export async function addAddress(user: User, input: AddInput): Promise<AddResult
     const old = s.domain;
     await S.updateService(user, s, { domain: a.host });
     db.prepare('INSERT OR IGNORE INTO resource_redirects (domain, service_id) VALUES (?, ?)').run(old, s.id);
-    await P.syncProxy().catch((e) => console.error(`proxy sync failed: ${(e as Error).message}`));
+    await P.syncProxy().catch((e) => log.error('domains', `proxy sync failed: ${(e as Error).message}`));
     return done(
       'main',
       `${a.host} is now the address of the service "${s.slug}"; ${old} redirects to it.`,
@@ -646,7 +647,7 @@ export async function removeAddress(user: User, raw: unknown): Promise<{ address
   const a = parseAddress(raw);
   const pl = placementOf(user, a);
   const text = addressText(a);
-  const sync = () => P.syncProxy().catch((e) => console.error(`proxy sync failed: ${(e as Error).message}`));
+  const sync = () => P.syncProxy().catch((e) => log.error('domains', `proxy sync failed: ${(e as Error).message}`));
   switch (pl.type) {
     case 'path':
       await R.removeRoute(user, pl.route);
@@ -781,7 +782,7 @@ export async function updateAddress(user: User, input: UpdateInput): Promise<{ a
           throw e;
         }
         db.prepare('INSERT OR IGNORE INTO resource_redirects (domain, service_id) VALUES (?, ?)').run(old, s.id);
-        await P.syncProxy().catch((e) => console.error(`proxy sync failed: ${(e as Error).message}`));
+        await P.syncProxy().catch((e) => log.error('domains', `proxy sync failed: ${(e as Error).message}`));
         return {
           address: text,
           message: `${a.host} is now the address of the service "${s.slug}"; ${old} redirects to it.`,
@@ -813,7 +814,7 @@ export async function updateAddress(user: User, input: UpdateInput): Promise<{ a
   } catch (e) {
     if (back)
       await addAddress(user, back).catch((e2) =>
-        console.error(`address ${text}: could not put it back: ${(e2 as Error).message}`),
+        log.error('domains', `address ${text}: could not put it back: ${(e2 as Error).message}`),
       );
     throw e;
   }

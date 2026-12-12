@@ -26,6 +26,7 @@ import {
   type CommitGroup,
   type Tag,
 } from './releases.ts';
+import { log } from '../../agent/src/log.ts';
 
 type Commit = { commit: string; date: string; author: string; subject: string };
 export type Version = {
@@ -76,8 +77,8 @@ type AgentCheck = Version & {
 };
 type CleanupResult = { freed: number; report: { step: string; freed: number; detail: string }[]; at: string };
 
-const GITHUB_API = process.env.HANGAR_GITHUB_API ?? 'https://api.github.com';
-const GITHUB_WEB = process.env.HANGAR_GITHUB_WEB ?? 'https://github.com';
+const GITHUB_API = config.githubApi;
+const GITHUB_WEB = config.githubWeb;
 
 async function token(repo: string | null | undefined): Promise<string | undefined> {
   if (!repo) return undefined;
@@ -169,7 +170,7 @@ async function releaseNotes(
 
 /** The update channel: the panel's setting, else HANGAR_UPDATE_CHANNEL, else main. */
 export function updateChannel(): Channel {
-  const v = kvGet('update_channel') ?? process.env.HANGAR_UPDATE_CHANNEL;
+  const v = kvGet('update_channel') ?? config.updateChannel;
   return v === 'stable' ? 'stable' : 'main';
 }
 
@@ -388,7 +389,7 @@ export async function runCleanup(
       total = prev ? { ...prev, freed: prev.freed + r.freed } : { ...r, server: id ?? 0 };
     } catch (e) {
       if (server !== undefined) throw e;
-      console.error(`cleanup on ${nodes.serverName(id) ?? 'main'}: ${(e as Error).message}`);
+      log.error('maintenance', `cleanup on ${nodes.serverName(id) ?? 'main'}: ${(e as Error).message}`);
     }
   }
   // Registry housekeeping: a year of audit log is plenty.
@@ -421,8 +422,8 @@ export function startMaintenance() {
     if (now.getUTCDay() === 0 && now.getUTCHours() >= 2 && kvGet('cleanup_day') !== day) {
       kvSet('cleanup_day', day);
       await runCleanup(null)
-        .then((r) => console.log(`weekly cleanup: freed ${Math.round(r.freed / 1024 ** 2)} MB`))
-        .catch((e) => console.error(`weekly cleanup: ${(e as Error).message}`));
+        .then((r) => log.info('maintenance', `weekly cleanup: freed ${Math.round(r.freed / 1024 ** 2)} MB`))
+        .catch((e) => log.error('maintenance', `weekly cleanup: ${(e as Error).message}`));
     }
     if (kvGet('update_check_day') !== day && now.getUTCHours() >= 6) {
       kvSet('update_check_day', day);
@@ -446,7 +447,7 @@ export function startMaintenance() {
           });
         }
       } catch (e) {
-        console.error(`update check: ${(e as Error).message}`);
+        log.error('maintenance', `update check: ${(e as Error).message}`);
       }
     }
   };

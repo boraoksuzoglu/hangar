@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.ts';
 import { migrate } from './db-migrate.ts';
+import { log } from '../../agent/src/log.ts';
 
 fs.mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
 const DB_FILE = path.join(config.dataDir, 'hangar.db');
@@ -529,8 +530,9 @@ if (migrations.length !== LATEST)
 
 const migrated = migrate(db, DB_FILE, migrations);
 if (migrated.to !== migrated.from)
-  console.log(
-    `database: migrated schema ${migrated.from} -> ${migrated.to}` +
+  log.info(
+    'database',
+    `migrated schema ${migrated.from} -> ${migrated.to}` +
       (migrated.snapshot ? ` (snapshot ${path.basename(migrated.snapshot)})` : ''),
   );
 

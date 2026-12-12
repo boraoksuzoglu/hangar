@@ -11,8 +11,9 @@ import * as nodes from './nodes.ts';
 import { standbyList } from './uptime.ts';
 import { agentChannels, notify, onNotifySettingsChange } from './notify.ts';
 import { notifyLocale, notifyT } from './locale.ts';
+import { log } from '../../agent/src/log.ts';
 
-const GRACE_MS = Number(process.env.HANGAR_SERVER_GRACE_MS) || 180_000;
+const GRACE_MS = config.serverGraceMs;
 const REMIND_MS = 6 * 3600_000;
 const boot = Date.now();
 
@@ -131,10 +132,10 @@ function tick() {
 
 export function startServerWatch() {
   nodes.onNodeHello((id) => {
-    pushAlertSettings(id).catch((e) => console.error(`server ${id} alert settings: ${e.message}`));
+    pushAlertSettings(id).catch((e) => log.error('watch', `server ${id} alert settings: ${e.message}`));
   });
   onNotifySettingsChange(() => {
-    pushAlertSettings().catch((e) => console.error(`alert settings to servers: ${e.message}`));
+    pushAlertSettings().catch((e) => log.error('watch', `alert settings to servers: ${e.message}`));
   });
   setInterval(tick, Math.min(15_000, Math.max(250, GRACE_MS / 4))).unref();
 }

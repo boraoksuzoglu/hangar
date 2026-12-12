@@ -15,9 +15,9 @@ import { config } from './config.ts';
 import { HttpError } from './errors.ts';
 import { componentsOf, getProject, type Components } from './projects.ts';
 
-export const GRACE_DAYS = Number(process.env.HANGAR_SAVINGS_GRACE_DAYS) || 14;
+export const GRACE_DAYS = config.savingsGraceDays;
 const WINDOW_DAYS = 30;
-const MIN_REQUESTS = Number(process.env.HANGAR_SAVINGS_MIN_REQUESTS) || 100;
+const MIN_REQUESTS = config.savingsMinRequests;
 
 // Measured on a running project (MB, idle); same numbers the panel shows.
 export const COMPONENT_MB: Record<keyof Components, number> = {
@@ -69,7 +69,7 @@ const daysSince = (sqliteOrIso: string) =>
 
 /** Suggestions for one project (empty while it is too new or has no traffic). */
 export function savingsFor(p: Project): Saving[] {
-  if (config.proxyMode !== 'nginx' && process.env.HANGAR_STATS_FORCE !== '1') return []; // no request stats to go by
+  if (config.proxyMode !== 'nginx' && !config.statsForce) return []; // no request stats to go by
   if (p.status !== 'running') return [];
   const firstStat = (db.prepare('SELECT min(ts) AS t FROM request_stats').get() as { t: number | null }).t;
   if (!firstStat) return [];

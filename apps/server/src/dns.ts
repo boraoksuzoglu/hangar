@@ -13,7 +13,7 @@ import { decrypt, encrypt } from './security.ts';
 import { HttpError } from './errors.ts';
 import { config } from './config.ts';
 
-const CF_API = process.env.HANGAR_CLOUDFLARE_API ?? 'https://api.cloudflare.com';
+const CF_API = config.cloudflareApi;
 const COMMENT = 'Hangar';
 
 // One click to a pre-filled token form (DNS edit + Zone read, all zones).
@@ -42,8 +42,8 @@ async function traceIp(url: string): Promise<string | null> {
 }
 
 export async function serverIps(): Promise<{ v4: string | null; v6: string | null }> {
-  const env4 = process.env.HANGAR_PUBLIC_IP ?? '';
-  const env6 = process.env.HANGAR_PUBLIC_IPV6 ?? '';
+  const env4 = config.publicIp;
+  const env6 = config.publicIpv6;
   if (env4 || env6) return { v4: env4 || null, v6: env6 || null };
   if (ipCache && Date.now() - ipCache.at < 3600_000) return ipCache;
   const [v4, v6] = await Promise.all([
@@ -100,7 +100,7 @@ export function isCloudflareIp(ip: string) {
 // ---- public DNS ----
 
 const resolver = new Resolver({ timeout: 3000, tries: 2 });
-resolver.setServers(process.env.HANGAR_DNS_SERVERS?.split(',') ?? ['1.1.1.1', '8.8.8.8']);
+resolver.setServers(config.dnsServers);
 
 async function lookup(domain: string) {
   const safe = <T>(p: Promise<T[]>) => p.catch(() => [] as T[]);

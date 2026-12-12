@@ -16,6 +16,7 @@ import { listMonitors } from './uptime.ts';
 import { openIncidents } from './alerts.ts';
 import { fixedT } from './i18n.ts';
 import { notifyLocale } from './locale.ts';
+import { log } from '../../agent/src/log.ts';
 
 function validTz(tz: string) {
   try {
@@ -26,10 +27,10 @@ function validTz(tz: string) {
   }
 }
 
-const envTz = process.env.HANGAR_REPORT_TZ ?? 'UTC';
-if (!validTz(envTz)) console.error(`HANGAR_REPORT_TZ: unknown time zone "${envTz}", using UTC`);
+const envTz = config.reportTz;
+if (!validTz(envTz)) log.error('report', `HANGAR_REPORT_TZ: unknown time zone "${envTz}", using UTC`);
 export const REPORT_TZ = validTz(envTz) ? envTz : 'UTC';
-const hourEnv = Number(process.env.HANGAR_REPORT_HOUR ?? 9);
+const hourEnv = config.reportHour;
 export const REPORT_HOUR = Number.isInteger(hourEnv) && hourEnv >= 0 && hourEnv <= 23 ? hourEnv : 9;
 
 /** Weekday, date and hour of `d` in the report's time zone. */
@@ -310,11 +311,11 @@ export function startWeeklyReport() {
       kvSet('weekly_report_day', t.day);
       notify('weekly_report', html, { key: t.day, everyMs: 0 });
     } catch (e) {
-      console.error(`weekly report: ${(e as Error).message}`);
+      log.error('report', `weekly report: ${(e as Error).message}`);
     } finally {
       busy = false;
     }
   };
-  setInterval(() => void tick(), Number(process.env.HANGAR_REPORT_CHECK_MS ?? 15 * 60_000)).unref();
+  setInterval(() => void tick(), config.reportCheckMs).unref();
   setTimeout(() => void tick(), 120_000).unref();
 }

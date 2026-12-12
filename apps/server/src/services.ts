@@ -9,6 +9,7 @@ import { notifyT } from './locale.ts';
 import { allocatePort, checkDomain, slugTaken, syncProxy, SLUG_RE } from './projects.ts';
 import { HttpError, QuotaError } from './errors.ts';
 import * as quota from './quotas.ts';
+import { log } from '../../agent/src/log.ts';
 
 export type Service = {
   id: number;
@@ -131,7 +132,7 @@ export function setStatus(id: number, status: string, message = '') {
 
 const jobs = new Map<string, Promise<void>>();
 function track(slug: string, job: Promise<void>) {
-  const safe = job.catch((e) => console.error(`service job ${slug}: ${(e as Error).message}`));
+  const safe = job.catch((e) => log.error('services', `service job ${slug}: ${(e as Error).message}`));
   jobs.set(slug, safe);
   safe.finally(() => {
     if (jobs.get(slug) === safe) jobs.delete(slug);
@@ -238,7 +239,7 @@ export async function createService(
           30 * 60_000,
         );
         setStatus(id, 'running', r.warnings?.length ? `Warning: ${r.warnings.join('; ')}` : '');
-        if (domain) await syncProxy().catch((e) => console.error(`proxy sync failed: ${e.message}`));
+        if (domain) await syncProxy().catch((e) => log.error('services', `proxy sync failed: ${e.message}`));
         if (domain) import('./uptime.ts').then((u) => u.autoWatch(`service:${slug}`)).catch(() => {});
       } catch (e) {
         setStatus(id, 'error', (e as Error).message);
@@ -292,7 +293,7 @@ export async function updateService(user: User, s: Service, input: { name?: unkn
       audit(user.id, 'service.update', s.slug, `domain ${domain}`);
       // Plausible builds links from its own address.
       await agent('PUT', `/services/${s.slug}/url`, { url: `https://${domain}` }, 20 * 60_000);
-      await syncProxy().catch((e) => console.error(`proxy sync failed: ${e.message}`));
+      await syncProxy().catch((e) => log.error('services', `proxy sync failed: ${e.message}`));
     }
   }
   return getService(s.slug)!;
@@ -384,7 +385,7 @@ export async function deleteService(user: User, s: Service, confirm: unknown, op
         db.prepare('DELETE FROM services WHERE id = ?').run(s.id);
         // Its uptime monitors go with it (they would only report it down).
         db.prepare('DELETE FROM monitors WHERE target = ?').run(`service:${s.slug}`);
-        if (s.domain) await syncProxy().catch((e) => console.error(`proxy sync failed: ${e.message}`));
+        if (s.domain) await syncProxy().catch((e) => log.error('services', `proxy sync failed: ${e.message}`));
       } catch (e) {
         setStatus(s.id, 'error', (e as Error).message);
       }

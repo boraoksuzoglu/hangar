@@ -10,6 +10,7 @@ import { HttpError } from './errors.ts';
 import { esc, notify } from './notify.ts';
 import { notifyT } from './locale.ts';
 import { drillRunning } from './drill.ts';
+import { log } from '../../agent/src/log.ts';
 
 type Check = { name: string; ok: boolean; detail: string };
 export type VerifyResult = {
@@ -163,7 +164,7 @@ export function startVerifyScheduler() {
     try {
       startVerification(null);
     } catch (e) {
-      console.error(`backup verify: ${(e as Error).message}`);
+      log.error('verify', `backup verify: ${(e as Error).message}`);
     }
   };
   setInterval(tick, 15 * 60_000).unref();

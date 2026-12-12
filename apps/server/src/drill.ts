@@ -31,6 +31,7 @@ import { isKey, storedIdentity, verifyRunning } from './verify.ts';
 import { backupSettings, backupStatus, freqOf } from './backups.ts';
 import * as nodes from './nodes.ts';
 import * as P from '../../agent/src/drill-plan.ts';
+import { log } from '../../agent/src/log.ts';
 
 type Trigger = 'manual' | 'monthly' | 'mcp';
 export type DrillItem = {
@@ -71,7 +72,7 @@ type Stored = {
 
 // Reports kept (newest first).
 export const KEEP_REPORTS = 10;
-export const RUNBOOK_URL = process.env.HANGAR_RUNBOOK_URL ?? 'https://hangar.borao.dev/docs/disaster-recovery';
+export const RUNBOOK_URL = config.runbookUrl;
 
 const load = (): Stored => JSON.parse(kvGet('restore_drill') ?? '{"monthly":false,"reports":[]}') as Stored;
 const save = (s: Stored) => kvSet('restore_drill', JSON.stringify(s));
@@ -367,7 +368,7 @@ async function execute(identity: string) {
   try {
     live = P.registrySummary(db as unknown as P.Db);
   } catch (e) {
-    console.error(`drill: live registry summary: ${(e as Error).message}`);
+    log.error('drill', `live registry summary: ${(e as Error).message}`);
   }
   const liveApps = new Map((live?.apps ?? []).map((a) => [a.slug, a]));
   try {
@@ -478,9 +479,9 @@ async function execute(identity: string) {
       r.done++;
     }
   } catch (e) {
-    console.error(`drill ${r.report.id}: ${(e as Error).message}`);
+    log.error('drill', `drill ${r.report.id}: ${(e as Error).message}`);
   } finally {
-    await finish(r).catch((e) => console.error(`drill ${r.report.id}: finishing: ${(e as Error).message}`));
+    await finish(r).catch((e) => log.error('drill', `drill ${r.report.id}: finishing: ${(e as Error).message}`));
     if (running === r) running = null;
   }
 }
@@ -501,7 +502,7 @@ async function finish(r: NonNullable<typeof running>) {
   for (const s of r.servers)
     await nodes
       .agentOn(s, 'POST', '/drill/end', { id: report.id }, 120_000)
-      .catch((e) => console.error(`drill end on ${label(s)}: ${(e as Error).message}`));
+      .catch((e) => log.error('drill', `drill end on ${label(s)}: ${(e as Error).message}`));
   report.finishedAt = new Date().toISOString();
   report.durationMs = Date.parse(report.finishedAt) - Date.parse(report.startedAt);
   const levels = report.items.filter((i) => i.level !== 'skipped').map((i) => i.level as P.Level);
@@ -632,7 +633,7 @@ export function startDrillScheduler() {
     s.lastAttempt = new Date().toISOString();
     save(s);
     startDrill(null, {}, 'monthly').catch((e) => {
-      console.error(`monthly restore drill: ${(e as Error).message}`);
+      log.error('drill', `monthly restore drill: ${(e as Error).message}`);
       notify(
         'backup_failed',
         {

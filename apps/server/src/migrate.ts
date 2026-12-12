@@ -22,9 +22,10 @@ function gatewayUrl(p: Project) {
 import { decrypt, encrypt } from './security.ts';
 import { createProject, getProject, projectKeys, publicUrl, waitForJob, writeSettings } from './projects.ts';
 import { HttpError } from './errors.ts';
+import { config } from './config.ts';
 import * as fns from './functions.ts';
 
-const API = process.env.HANGAR_SUPABASE_API ?? 'https://api.supabase.com';
+const API = config.supabaseApi;
 const REF_RE = /^[a-z]{20}$/;
 
 // ---- access token ----

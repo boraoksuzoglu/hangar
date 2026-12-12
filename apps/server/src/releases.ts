@@ -7,6 +7,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { config } from './config.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '../../..');
 
@@ -20,13 +21,13 @@ function readRoot(name: string): string | null {
 
 /** The version this core runs (baked into the image; the VERSION file next to the code otherwise). */
 export function runningVersion(): string {
-  const v = (process.env.HANGAR_BUILD_VERSION || readRoot('VERSION') || '').trim();
+  const v = (config.buildVersion || readRoot('VERSION') || '').trim();
   return parseSemver(v) ? v.replace(/^v/, '') : '0.0.0';
 }
 
 /** The commit this core runs (baked into the image by ./hangar), if known. */
 export const runningCommit = (): string | null =>
-  /^[0-9a-f]{40}$/.test(process.env.HANGAR_BUILD_COMMIT ?? '') ? process.env.HANGAR_BUILD_COMMIT! : null;
+  /^[0-9a-f]{40}$/.test(config.buildCommit) ? config.buildCommit : null;
 
 /** CHANGELOG.md of the running version. */
 export const runningChangelog = (): string => readRoot('CHANGELOG.md') ?? '';

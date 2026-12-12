@@ -22,6 +22,7 @@ import * as A from './apps.ts';
 import * as S from './services.ts';
 import * as nodes from './nodes.ts';
 import * as quota from './quotas.ts';
+import { log } from '../../agent/src/log.ts';
 
 const label = (id: number | null) => nodes.serverName(id) ?? nodes.mainLabel();
 const moving = new Set<string>();
@@ -78,7 +79,7 @@ export async function moveApp(user: User, a: A.App, input: { server?: unknown })
         if (status === 'live') {
           await nodes
             .agentOn(from, 'DELETE', `/apps/${a.slug}`)
-            .catch((e) => console.error(`move ${a.slug}: old copy: ${e.message}`));
+            .catch((e) => log.error('move', `move ${a.slug}: old copy: ${e.message}`));
         } else {
           db.prepare('UPDATE apps SET server_id = ?, port_a = ?, port_b = ? WHERE id = ?').run(
             from,
@@ -202,11 +203,11 @@ export async function moveService(user: User, s: S.Service, input: { server?: un
       await syncProxy().catch(() => {});
       await nodes
         .agentOn(from, 'DELETE', `/services/${s.slug}`, { confirm: s.slug }, 10 * 60_000)
-        .catch((e) => console.error(`move ${s.slug}: old copy: ${e.message}`));
+        .catch((e) => log.error('move', `move ${s.slug}: old copy: ${e.message}`));
       // Its apps follow (they reach it over a Docker network on the same server).
       for (const a of apps)
         await moveApp(user, A.getApp(a.slug)!, { server: to ?? 'main' }).catch((e) =>
-          console.error(`move ${a.slug}: ${e.message}`),
+          log.error('move', `move ${a.slug}: ${e.message}`),
         );
     } catch (e) {
       // The old copy is still there: start it again.
@@ -257,7 +258,7 @@ export async function moveProject(user: User, p: Project, input: { server?: unkn
       await syncProxy().catch(() => {});
       await nodes
         .agentOn(from, 'DELETE', `/projects/${p.slug}`, { confirm: p.slug }, 10 * 60_000)
-        .catch((e) => console.error(`move ${p.slug}: old copy: ${e.message}`));
+        .catch((e) => log.error('move', `move ${p.slug}: old copy: ${e.message}`));
     } catch (e) {
       await nodes.agentOn(from, 'POST', `/projects/${p.slug}/actions/start`, undefined, 10 * 60_000).catch(() => {});
       await nodes.agentOn(to, 'DELETE', `/projects/${p.slug}`, { confirm: p.slug }, 10 * 60_000).catch(() => {});

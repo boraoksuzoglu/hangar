@@ -11,6 +11,7 @@ import { HttpError } from './errors.ts';
 import { extraDomains, getProject, publicUrl, setStatus, syncProxy } from './projects.ts';
 import { enqueueDeploy, getApp, type App } from './apps.ts';
 import { getService, type Service } from './services.ts';
+import { log as logger } from '../../agent/src/log.ts';
 
 type Log = (line: string) => void;
 type Listed = { backups: { prefix: string; complete: boolean; objects: Record<string, number> }[] };
@@ -204,7 +205,7 @@ export async function startRebuild(user: User, serverId: number, identity: unkno
   );
   const log: Log = (l) => {
     state.log.push(l);
-    console.log(`[rebuild ${name}] ${l}`);
+    logger.info('dr', `[rebuild ${name}] ${l}`);
   };
   void (async () => {
     const t = Date.now();

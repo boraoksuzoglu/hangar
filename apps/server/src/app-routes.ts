@@ -22,6 +22,7 @@ import { HttpError } from './errors.ts';
 import { checkDomain, domainTaken, type ProxySite } from './projects.ts';
 import { canAccessApp, getApp, liveSite, type App } from './apps.ts';
 import * as quota from './quotas.ts';
+import { log } from '../../agent/src/log.ts';
 
 export const MAX_ROUTES = 20;
 export const MIN_TIMEOUT = 10;
@@ -254,7 +255,7 @@ export function insertRoutes(a: AppLike, items: RouteItem[], replace = false, re
 
 async function sync() {
   const { syncProxy } = await import('./projects.ts');
-  await syncProxy().catch((e) => console.error(`proxy sync failed: ${(e as Error).message}`));
+  await syncProxy().catch((e) => log.error('app-routes', `proxy sync failed: ${(e as Error).message}`));
 }
 
 const staticRefused = () => new HttpError(400, 'ROUTE_STATIC_SITE');

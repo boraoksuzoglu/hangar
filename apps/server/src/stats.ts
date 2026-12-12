@@ -5,6 +5,7 @@
 import { agent } from './agent.ts';
 import { db, type Project } from './db.ts';
 import { config } from './config.ts';
+import { log } from '../../agent/src/log.ts';
 
 type Bucket = {
   key: string;
@@ -17,7 +18,7 @@ type Bucket = {
 };
 
 // HANGAR_STATS_FORCE: collect in other proxy modes too (development).
-const collecting = () => config.proxyMode === 'nginx' || process.env.HANGAR_STATS_FORCE === '1';
+const collecting = () => config.proxyMode === 'nginx' || config.statsForce;
 
 async function collect() {
   if (!collecting()) return;
@@ -55,19 +56,16 @@ async function sizes() {
 
 export function startStats() {
   let lastSizes = 0;
-  setInterval(
-    async () => {
-      await collect().catch((e) => console.error(`stats: ${(e as Error).message}`));
-      if (Date.now() - lastSizes > 3600_000) {
-        lastSizes = Date.now();
-        await sizes();
-      }
-      const old = Math.floor(Date.now() / 1000) - 30 * 86400;
-      db.prepare('DELETE FROM request_stats WHERE ts < ?').run(old);
-      db.prepare('DELETE FROM size_stats WHERE ts < ?').run(old);
-    },
-    Number(process.env.HANGAR_STATS_INTERVAL_MS ?? 60_000),
-  ).unref();
+  setInterval(async () => {
+    await collect().catch((e) => log.error('stats', `${(e as Error).message}`));
+    if (Date.now() - lastSizes > 3600_000) {
+      lastSizes = Date.now();
+      await sizes();
+    }
+    const old = Math.floor(Date.now() / 1000) - 30 * 86400;
+    db.prepare('DELETE FROM request_stats WHERE ts < ?').run(old);
+    db.prepare('DELETE FROM size_stats WHERE ts < ?').run(old);
+  }, config.statsIntervalMs).unref();
   // First sizes soon after start.
   setTimeout(() => {
     lastSizes = Date.now();

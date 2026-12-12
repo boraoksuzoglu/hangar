@@ -145,6 +145,7 @@ import {
   setBackupSettings,
   startBackupScheduler,
 } from './backups.ts';
+import { log } from '../../agent/src/log.ts';
 
 type Env = { Variables: { user: User } };
 const app = new Hono<Env>();
@@ -165,7 +166,7 @@ const ipOf = (c: Context) =>
 
 app.onError((err, c) => {
   const r = toErrorResponse(err);
-  if (r.internal) console.error(err);
+  if (r.internal) log.error('core', err);
   return c.json(r.body, r.status as 400);
 });
 
@@ -220,7 +221,7 @@ app.get('/__hangar/studio-login', async (c) => {
     return c.redirect(proj ? `${config.panelUrl}/projects/${proj.slug}` : `${config.panelUrl}/`, 302);
   }
   if (studioRunning(p) === 'running') return c.redirect('/project/default', 302);
-  ensureStudio(p).catch((e) => console.error(`studio start failed for ${p.slug}: ${e.message}`));
+  ensureStudio(p).catch((e) => log.error('core', `studio start failed for ${p.slug}: ${e.message}`));
   return c.html(startingPage(getCookie(c, 'hangar_locale')));
 });
 
@@ -2027,7 +2028,7 @@ api.get('/projects/:slug/backups', async (c) => {
 api.post('/projects/:slug/backups', async (c) => {
   const p = projectForUser(c.get('user'), c.req.param('slug'));
   if (!(await backupStatus()).configured) throw new HttpError(400, 'BACKUPS_NOT_CONFIGURED');
-  backupProject(p.slug, 'manual', c.get('user').id).catch((e) => console.error(`backup ${p.slug}: ${e.message}`));
+  backupProject(p.slug, 'manual', c.get('user').id).catch((e) => log.error('core', `backup ${p.slug}: ${e.message}`));
   return c.json({ ok: true }, 202);
 });
 
@@ -2097,7 +2098,7 @@ api.get('/dns', adminOnly, async (c) => c.json(await dns.dnsOverview()));
 api.put('/dns/cloudflare', adminOnly, async (c) => {
   fresh(c);
   const r = await dns.saveCloudflare(c.get('user'), await body(c));
-  syncProxy().catch((e) => console.error(`proxy sync failed: ${e.message}`));
+  syncProxy().catch((e) => log.error('core', `proxy sync failed: ${e.message}`));
   return c.json(r);
 });
 api.delete('/dns/cloudflare', adminOnly, (c) => {
@@ -2229,7 +2230,7 @@ api.put('/backup-target', adminOnly, async (c) => {
   fresh(c);
   const r = await agent('PUT', '/backup/target', await body(c), 120_000);
   audit(c.get('user').id, 'backup.target', '', String((r as { bucket?: string }).bucket ?? ''));
-  pushBackupTarget().catch((e) => console.error(`backup settings to servers: ${e.message}`));
+  pushBackupTarget().catch((e) => log.error('core', `backup settings to servers: ${e.message}`));
   return c.json(r);
 });
 // Every server sends its own backups, so each one must reach the storage: the
@@ -2250,7 +2251,7 @@ api.post('/backup-target/test', adminOnly, async (c) => {
 });
 
 api.post('/backups/run-nightly', adminOnly, async (c) => {
-  runNightly().catch((e) => console.error(`nightly: ${e.message}`));
+  runNightly().catch((e) => log.error('nightly', `${e.message}`));
   return c.json({ ok: true }, 202);
 });
 
@@ -2309,7 +2310,8 @@ if (fs.existsSync(config.staticDir)) {
 
 ensureSetupToken();
 const httpServer = serve({ fetch: app.fetch, hostname: config.listenHost, port: config.listenPort }, () => {
-  console.log(
+  log.info(
+    'core',
     `hangar core on http://${config.listenHost}:${config.listenPort} (panel ${config.panelUrl}, proxy ${config.proxyMode})`,
   );
 });
@@ -2327,9 +2329,9 @@ async function pushBackupTarget(id?: number) {
       await nodes.agentOn(s.id, 'PUT', '/backup/target/file', { content }, 30_000);
 }
 nodes.onNodeHello(async (id, info) => {
-  pushBackupTarget(id).catch((e) => console.error(`server ${id} backup settings: ${e.message}`));
+  pushBackupTarget(id).catch((e) => log.error('core', `server ${id} backup settings: ${e.message}`));
   // Its sites (it may have restarted with a newer template, or missed a change).
-  syncProxy().catch((e) => console.error(`proxy sync for server ${id}: ${e.message}`));
+  syncProxy().catch((e) => log.error('core', `proxy sync for server ${id}: ${e.message}`));
   const v = await maint.version().catch(() => null);
   if (!v?.commit || !info.commit || info.commit === v.commit) return;
   const key = `${id}:${v.commit}`;
@@ -2337,9 +2339,9 @@ nodes.onNodeHello(async (id, info) => {
   nodeUpdates.set(key, Date.now());
   nodes
     .agentOn(id, 'POST', '/hangar/node-update', {}, 120_000)
-    .catch((e) => console.error(`server ${id} update: ${e.message}`));
+    .catch((e) => log.error('core', `server ${id} update: ${e.message}`));
 });
-startStudioReaper().catch((e) => console.error(`studio reaper: ${e.message}`));
+startStudioReaper().catch((e) => log.error('core', `studio reaper: ${e.message}`));
 startBackupScheduler();
 verify.startVerifyScheduler();
 drill.startDrillScheduler();
@@ -2355,7 +2357,7 @@ maint.startMaintenance();
 startAlerts();
 report.startWeeklyReport();
 quota.startDiskWatch();
-syncProxy().catch((e) => console.error(`proxy sync failed: ${e.message}`));
+syncProxy().catch((e) => log.error('core', `proxy sync failed: ${e.message}`));
 // Retry domains that are not ready yet (DNS not set, certificate failed).
 setInterval(async () => {
   try {
@@ -2367,6 +2369,6 @@ setInterval(async () => {
     );
     if (due) await syncProxy();
   } catch (e) {
-    console.error(`proxy retry failed: ${(e as Error).message}`);
+    log.error('core', `proxy retry failed: ${(e as Error).message}`);
   }
 }, 3 * 60_000).unref();

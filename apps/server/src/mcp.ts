@@ -23,6 +23,7 @@ import { groupTools } from './mcp/groups.ts';
 import { domainTools } from './mcp/domains.ts';
 import { PROMPTS } from './mcp/prompts.ts';
 import { attachSkills, skillsReady } from './mcp/skills.ts';
+import { log } from '../../agent/src/log.ts';
 
 export type McpToken = {
   id: number;
@@ -160,7 +161,7 @@ function buildServer(ctx: Ctx) {
       // Same contract as the REST API: a stable code and an English message;
       // anything unexpected is logged and answered as INTERNAL_ERROR.
       const r = toErrorResponse(e);
-      if (r.internal) console.error(`mcp ${t.name}:`, e);
+      if (r.internal) log.error('mcp', `mcp ${t.name}:`, e);
       return { content: [{ type: 'text', text: `Error [${r.body.code}]: ${r.body.message}` }], isError: true };
     }
   });
@@ -223,7 +224,7 @@ export async function handleMcp(request: Request): Promise<Response> {
   // Both the 2025 protocol (stateless) and 2026-07-28.
   const handler = createMcpHandler(() => buildServer(ctx), {
     legacy: 'stateless',
-    onerror: (e) => console.error(`mcp: ${e.message}`),
+    onerror: (e) => log.error('mcp', `${e.message}`),
   });
   try {
     return await handler.fetch(request);

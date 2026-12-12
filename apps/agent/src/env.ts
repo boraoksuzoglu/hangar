@@ -107,6 +107,17 @@ export function envReader(specs: readonly VarSpec[], env: Record<string, string 
       }
       return v as T;
     },
+    /** An enum without default: undefined when unset. */
+    enumOpt<T extends string>(name: string): T | undefined {
+      const s = spec(name, 'enum');
+      const v = raw(s);
+      if (v === undefined) return undefined;
+      if (!s.values!.includes(v)) {
+        bad(s, v, `must be one of ${s.values!.join(', ')}`);
+        return undefined;
+      }
+      return v as T;
+    },
     /** A URL without its trailing slash; '' when unset. */
     url(name: string): string {
       const s = spec(name, 'url');

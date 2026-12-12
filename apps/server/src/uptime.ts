@@ -48,7 +48,7 @@ function validated(input: Record<string, unknown>) {
   if (!['http:', 'https:'].includes(u.protocol)) throw new HttpError(400, 'UPTIME_URL_SCHEME');
   // Local and private addresses are refused here already (the probe checks the resolved address too).
   try {
-    checkUrl(u.toString(), { allow: uptimeAllow() });
+    checkUrl(u.toString(), { allow: uptimeAllow(config.uptimeAllowPrivate) });
   } catch (e) {
     if (e instanceof BlockedUrlError) {
       if (e.reason === 'dns') throw new HttpError(400, 'UPTIME_URL_DNS');

@@ -36,15 +36,16 @@ import {
   type Target,
 } from '../../agent/src/notify-format.ts';
 import { BlockedUrlError, checkUrl as guardUrl, resolveChecked } from '../../agent/src/net-guard.ts';
+import { log } from '../../agent/src/log.ts';
 
 export { esc, type Message };
 
 const LEGACY_FILE = path.join(config.dataDir, 'notify.json');
-const TG = process.env.HANGAR_TELEGRAM_API ?? 'https://api.telegram.org';
+const TG = config.telegramApi;
 // Webhook-type channels may not point at this machine or a private network
 // (the core would become a way into it) unless the host is listed here.
-const ALLOW = parseAllow(process.env.HANGAR_NOTIFY_ALLOW_PRIVATE);
-const TIMEOUT_MS = Number(process.env.HANGAR_NOTIFY_TIMEOUT_MS) || 15_000;
+const ALLOW = parseAllow(config.notifyAllowPrivate);
+const TIMEOUT_MS = config.notifyTimeoutMs;
 
 // Group ids are stable (the panel translates them: notify:groups.<id>, and
 // notify:events.<key> for the labels); the labels here are the English ones.
@@ -262,7 +263,7 @@ function migrateLegacy() {
   } catch (e) {
     db.exec('ROLLBACK');
     migrated = false;
-    console.error(`notification settings migration: ${(e as Error).message}`);
+    log.error('notify', `notification settings migration: ${(e as Error).message}`);
   }
 }
 
@@ -344,7 +345,7 @@ async function fanOut(list: Channel[], m: Message) {
       } catch (e) {
         const msg = (e as Error).message;
         record(c.id, msg);
-        console.error(`notification to "${c.name}" (${c.type}) failed: ${msg}`);
+        log.error('notify', `notification to "${c.name}" (${c.type}) failed: ${msg}`);
         throw new Error(msg);
       }
     }),
@@ -368,7 +369,7 @@ export function notify(event: EventName, msg: string | Message, opts: { key?: st
   try {
     list = channels().filter((c) => subscribed(c, event));
   } catch (e) {
-    console.error(`notify: ${(e as Error).message}`);
+    log.error('notify', `${(e as Error).message}`);
     return;
   }
   if (!list.length) return;

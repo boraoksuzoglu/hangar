@@ -5,6 +5,7 @@ import { agent } from './agent.ts';
 import { audit, db, type Project, type User } from './db.ts';
 import { HttpError } from './errors.ts';
 import { allocatePort, getProject, publicUrl, setStatus, syncProxy, trackJob, validateNew } from './projects.ts';
+import { log } from '../../agent/src/log.ts';
 
 export const pitrStatus = (p: Project) => agent('GET', `/projects/${p.slug}/pitr`, undefined, 120_000);
 
@@ -75,9 +76,9 @@ export async function pitrRestore(
         setStatus(id, 'running', `${src.name} as it was at ${r.recoveredTo}: ${r.report.join('; ')}`);
         if (cpus)
           await agent('PUT', `/projects/${v.slug}/limits`, { cpus: String(cpus) }, 15 * 60_000).catch((e) =>
-            console.error(`limits ${v.slug}: ${(e as Error).message}`),
+            log.error('pitr', `limits ${v.slug}: ${(e as Error).message}`),
           );
-        await syncProxy().catch((e) => console.error(`proxy sync failed: ${e.message}`));
+        await syncProxy().catch((e) => log.error('pitr', `proxy sync failed: ${e.message}`));
       } catch (e) {
         setStatus(id, 'error', `Point-in-time restore failed: ${(e as Error).message}`);
       }

@@ -30,6 +30,7 @@ import {
   SLUG_RE,
 } from './projects.ts';
 import * as quota from './quotas.ts';
+import { log } from '../../agent/src/log.ts';
 
 export type App = {
   id: number;
@@ -517,7 +518,7 @@ export async function createApp(user: User, input: AppInput) {
   audit(user.id, 'app.create', slug, `${v.repo_url || 'upload'}${route ? ` ${route.host}${route.path}` : ''}`);
   const a = getApp(slug)!;
   // The path-only host (or the adopted one) gets its certificate now; the route answers 503 until the first deploy.
-  if (plan || adopt.host) await syncProxy().catch((e) => console.error(`proxy sync failed: ${e.message}`));
+  if (plan || adopt.host) await syncProxy().catch((e) => log.error('apps', `proxy sync failed: ${e.message}`));
   // Upload apps are deployed once their files are there.
   if (!upload) enqueueDeploy(a, 'create', user.id, undefined, { skipQuota: true });
   return getApp(slug)!;
@@ -595,7 +596,7 @@ export async function updateApp(user: User, a: App, input: AppInput) {
     ('catch_all' in v && v.catch_all !== a.catch_all) ||
     rd !== undefined ||
     (('clean_urls' in v || 'spa' in v) && liveSite(a).static);
-  if (proxyChange) await syncProxy().catch((e) => console.error(`proxy sync failed: ${e.message}`));
+  if (proxyChange) await syncProxy().catch((e) => log.error('apps', `proxy sync failed: ${e.message}`));
   return getApp(a.slug)!;
 }
 
@@ -606,7 +607,7 @@ export async function deleteApp(user: User, a: App, confirm: unknown) {
   await agent('DELETE', `/apps/${a.slug}`);
   db.prepare('DELETE FROM apps WHERE id = ?').run(a.id);
   db.prepare('DELETE FROM monitors WHERE target = ?').run(`app:${a.slug}`); // its uptime monitors go with it
-  await syncProxy().catch((e) => console.error(`proxy sync failed: ${e.message}`));
+  await syncProxy().catch((e) => log.error('apps', `proxy sync failed: ${e.message}`));
 }
 
 // ---------------- env ----------------
@@ -740,7 +741,7 @@ async function pump() {
     try {
       await runDeployment(d);
     } catch (e) {
-      console.error(`deploy ${id}: ${(e as Error).message}`);
+      log.error('apps', `deploy ${id}: ${(e as Error).message}`);
     } finally {
       current = null;
     }
@@ -894,7 +895,7 @@ async function runDeployment(d: Deployment) {
     // Background workers move to the new image too.
     import('./jobs.ts')
       .then((j) => j.syncWorkers(a))
-      .catch((e) => console.error(`workers ${a.slug}: ${(e as Error).message}`));
+      .catch((e) => log.error('apps', `workers ${a.slug}: ${(e as Error).message}`));
     const since = Date.now();
     await syncProxy();
     // Keep the old version until the proxy points at the new one.
@@ -995,10 +996,10 @@ export async function appAction(user: User, a: App, act: 'stop' | 'start' | 'res
   db.prepare('UPDATE apps SET status = ? WHERE id = ?').run(act === 'stop' ? 'stopped' : 'live', a.id);
   // Path routes of a stopped app answer 503.
   if (act !== 'restart' && (await import('./app-routes.ts')).hasRoutes(a))
-    await syncProxy().catch((e) => console.error(`proxy sync failed: ${e.message}`));
+    await syncProxy().catch((e) => log.error('apps', `proxy sync failed: ${e.message}`));
   audit(user.id, `app.${act}`, a.slug);
   const { syncWorkers } = await import('./jobs.ts');
-  await syncWorkers(a).catch((e) => console.error(`workers ${a.slug}: ${(e as Error).message}`));
+  await syncWorkers(a).catch((e) => log.error('apps', `workers ${a.slug}: ${(e as Error).message}`));
 }
 
 // For the panel's logo: nextjs, node, vite, react, html, docker (older

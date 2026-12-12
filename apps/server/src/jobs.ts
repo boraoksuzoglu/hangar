@@ -9,6 +9,7 @@ import { notify } from './notify.ts';
 import { notifyT } from './locale.ts';
 import { linkedServices, liveSite, supabaseEnv, type App } from './apps.ts';
 import { serviceEnvFor } from './services.ts';
+import { log } from '../../agent/src/log.ts';
 
 export type Job = {
   id: number;
@@ -314,7 +315,7 @@ export function startJobScheduler() {
     for (const j of due) {
       if (!cronMatches(j.schedule, j.tz, now) || runningJobs.has(j.id)) continue;
       const a = db.prepare('SELECT * FROM apps WHERE id = ?').get(j.app_id) as App;
-      runJobNow(null, a, j.id).catch((e) => console.error(`job ${j.app_slug}/${j.name}: ${(e as Error).message}`));
+      runJobNow(null, a, j.id).catch((e) => log.error('jobs', `job ${j.app_slug}/${j.name}: ${(e as Error).message}`));
     }
   }, 10_000).unref();
 }

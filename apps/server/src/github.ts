@@ -29,10 +29,11 @@ import {
   type App,
 } from './apps.ts';
 import { isOwnStatus, onCheckEvent, waitForChecks } from './app-checks.ts';
+import { log } from '../../agent/src/log.ts';
 
 const FILE = path.join(config.dataDir, 'github-app.json');
-const API = process.env.HANGAR_GITHUB_API ?? 'https://api.github.com';
-const WEB = process.env.HANGAR_GITHUB_WEB ?? 'https://github.com';
+const API = config.githubApi;
+const WEB = config.githubWeb;
 
 type AppCreds = {
   id: number;
@@ -336,7 +337,7 @@ export function handleWebhook(event: string | undefined, signature: string | und
     } catch (e) {
       // The owner is over their soft disk limit (quotas.ts): audited and reported there.
       refused.push(a.slug);
-      console.error(`push ${a.slug}: ${(e as Error).message}`);
+      log.error('github', `push ${a.slug}: ${(e as Error).message}`);
     }
   }
   return {

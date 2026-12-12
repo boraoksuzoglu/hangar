@@ -9,6 +9,7 @@ import { getProject, writeSettings } from './projects.ts';
 import { HttpError } from './errors.ts';
 import { t } from './i18n.ts';
 import { localeForEmail } from './locale.ts';
+import { log } from '../../agent/src/log.ts';
 
 type Stored = {
   host: string;
@@ -159,7 +160,7 @@ export async function applyToProjects(user: User, slugs: string[]) {
 export async function applyToNewProject(user: User, p: Project) {
   const s = load();
   if (!s?.autoApply) return;
-  await applyToProject(user, p).catch((e) => console.error(`smtp for ${p.slug}: ${(e as Error).message}`));
+  await applyToProject(user, p).catch((e) => log.error('smtp', `smtp for ${p.slug}: ${(e as Error).message}`));
 }
 
 // Hangar's notifications by e-mail (notify.ts: e-mail channels).

@@ -5,6 +5,7 @@ import { config } from './config.ts';
 import { HttpError } from './errors.ts';
 import { audit, db, type Project, type User } from './db.ts';
 import * as quota from './quotas.ts';
+import { log } from '../../agent/src/log.ts';
 
 export const SLUG_RE = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
 const DOMAIN_RE = /^(?=.{3,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
@@ -100,7 +101,7 @@ export async function syncProxy() {
   // Called after every address change: monitors tied to a resource follow it.
   await import('./uptime.ts')
     .then((u) => u.followAddresses())
-    .catch((e) => console.error(`uptime follow: ${(e as Error).message}`));
+    .catch((e) => log.error('projects', `uptime follow: ${(e as Error).message}`));
   // A host with path redirects stays served; a path-only host goes away with its last path.
   const urlRedirects = await import('./redirects.ts');
   urlRedirects.healHosts();
@@ -229,14 +230,14 @@ export async function syncProxy() {
   await syncDns(
     [...sites, ...[...remote.values()].flat()].map((x) => x.domain),
     elsewhere,
-  ).catch((e) => console.error(`dns sync failed: ${(e as Error).message}`));
+  ).catch((e) => log.error('projects', `dns sync failed: ${(e as Error).message}`));
   await agent('PUT', '/proxy/sites', { sites });
   // Every joined server gets its list (an empty one too: removed sites go away).
   for (const s of nodes.listServers()) {
     if (!s.online) continue;
     await nodes
       .agentOn(s.id, 'PUT', '/proxy/sites', { sites: remote.get(s.id) ?? [] }, 10 * 60_000)
-      .catch((e) => console.error(`proxy sync on ${s.name}: ${(e as Error).message}`));
+      .catch((e) => log.error('projects', `proxy sync on ${s.name}: ${(e as Error).message}`));
   }
 }
 
@@ -272,7 +273,7 @@ export function validateNew(input: { name?: unknown; slug?: unknown; domain?: un
 const jobs = new Map<string, Promise<void>>();
 
 export function trackJob(slug: string, job: Promise<void>) {
-  const safe = job.catch((e) => console.error(`job ${slug}: ${(e as Error).message}`));
+  const safe = job.catch((e) => log.error('projects', `job ${slug}: ${(e as Error).message}`));
   jobs.set(slug, safe);
   safe.finally(() => {
     if (jobs.get(slug) === safe) jobs.delete(slug);
@@ -386,7 +387,7 @@ export async function createProject(
       // Shared SMTP (Ayarlar → E-posta), when it is set to apply to new projects.
       const { applyToNewProject } = await import('./smtp.ts');
       await applyToNewProject(user, getProject(v.slug)!);
-      await syncProxy().catch((e) => console.error(`proxy sync failed: ${e.message}`));
+      await syncProxy().catch((e) => log.error('projects', `proxy sync failed: ${e.message}`));
     } catch (e) {
       setStatus(id, 'error', (e as Error).message);
     }
@@ -452,7 +453,7 @@ export async function cloneProject(
         );
         setStatus(id, 'running', `Copied from ${src.name}: ${r.report.join('; ')}`);
         import('./uptime.ts').then((u) => u.autoWatch(`project:${v.slug}`)).catch(() => {});
-        await syncProxy().catch((e) => console.error(`proxy sync failed: ${e.message}`));
+        await syncProxy().catch((e) => log.error('projects', `proxy sync failed: ${e.message}`));
       } catch (e) {
         setStatus(id, 'error', `Copy failed: ${(e as Error).message}`);
       }
@@ -525,7 +526,7 @@ export async function deleteProject(user: User, p: Project, confirm: unknown, op
       db.prepare('DELETE FROM projects WHERE id = ?').run(p.id);
       // Its uptime monitors go with it (they would only report it down).
       db.prepare('DELETE FROM monitors WHERE target = ?').run(`project:${p.slug}`);
-      await syncProxy().catch((e) => console.error(`proxy sync failed: ${e.message}`));
+      await syncProxy().catch((e) => log.error('projects', `proxy sync failed: ${e.message}`));
     } catch (e) {
       setStatus(p.id, 'error', (e as Error).message);
     }

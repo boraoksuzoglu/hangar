@@ -26,6 +26,7 @@ import { HttpError } from './errors.ts';
 import { canAccessApp, type App } from './apps.ts';
 import * as R from './app-routes.ts';
 import * as quota from './quotas.ts';
+import { log } from '../../agent/src/log.ts';
 
 export type RedirectRow = {
   id: number;
@@ -146,7 +147,7 @@ function pathHost(user: User, host: string): { server: number | null; newHost: b
 
 async function sync() {
   const { syncProxy } = await import('./projects.ts');
-  await syncProxy().catch((e) => console.error(`proxy sync failed: ${(e as Error).message}`));
+  await syncProxy().catch((e) => log.error('redirects', `proxy sync failed: ${(e as Error).message}`));
 }
 
 export type RedirectInput = { url?: unknown; permanent?: unknown; keepPath?: unknown; server?: unknown };

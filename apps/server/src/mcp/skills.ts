@@ -7,11 +7,10 @@ import path from 'node:path';
 import { SkillsExtension, memorySkillFiles } from '@modelcontextprotocol/server/ext/skills';
 import type { McpServer } from '@modelcontextprotocol/server';
 import type { Ctx } from './tool.ts';
+import { config } from '../config.ts';
+import { log } from '../../../agent/src/log.ts';
 
-const ROOT = path.join(
-  process.env.HANGAR_TEMPLATES ?? path.resolve(import.meta.dirname, '../../../../templates'),
-  'skills',
-);
+const ROOT = path.join(config.templates, 'skills');
 
 function readSkills(): Record<string, string> {
   const out: Record<string, string> = {};
@@ -32,7 +31,7 @@ const ready = SkillsExtension.load(memorySkillFiles(files))
   .then((c) => {
     catalog = c;
   })
-  .catch((e) => console.error(`mcp skills: ${(e as Error).message}`));
+  .catch((e) => log.error('skills', `mcp skills: ${(e as Error).message}`));
 
 export async function skillsReady() {
   await ready;

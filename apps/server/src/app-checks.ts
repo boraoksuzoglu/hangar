@@ -27,11 +27,12 @@ import { notifyT } from './locale.ts';
 import { HttpError } from './errors.ts';
 import { releaseWaiting, type App, type Deployment } from './apps.ts';
 import { githubApi, githubAppId } from './github.ts';
+import { log } from '../../agent/src/log.ts';
 
 export const MAX_REQUIRED_CHECKS = 20;
-const POLL_MS = Number(process.env.HANGAR_CHECKS_POLL_MS) || 30_000;
-const GRACE_MS = Number(process.env.HANGAR_CHECKS_GRACE_MS) || 2 * 60_000;
-const TIMEOUT_MS = Number(process.env.HANGAR_CHECKS_TIMEOUT_MS) || 60 * 60_000;
+const POLL_MS = config.checksPollMs;
+const GRACE_MS = config.checksGraceMs;
+const TIMEOUT_MS = config.checksTimeoutMs;
 
 export type CheckItem = {
   name: string;
@@ -274,7 +275,7 @@ export async function checkDeployment(id: number): Promise<void> {
   try {
     do {
       again.delete(id);
-      await checkOnce(id).catch((e) => console.error(`checks of deployment ${id}: ${(e as Error).message}`));
+      await checkOnce(id).catch((e) => log.error('app-checks', `checks of deployment ${id}: ${(e as Error).message}`));
     } while (again.has(id));
   } finally {
     busy.delete(id);

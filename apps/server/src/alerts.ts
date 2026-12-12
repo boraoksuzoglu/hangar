@@ -12,6 +12,7 @@ import { config } from './config.ts';
 import { db } from './db.ts';
 import { esc, notify, wants } from './notify.ts';
 import { notifyLocale, notifyT } from './locale.ts';
+import { log } from '../../agent/src/log.ts';
 
 // 5xx spike. A spike needs all three: enough errors (no alarm for 3 failed
 // requests on a quiet site), a real share of the traffic, and well above the
@@ -251,18 +252,15 @@ export function openIncidents() {
 
 export function startAlerts() {
   let spiking = false;
+  setInterval(async () => {
+    if (spiking) return;
+    spiking = true;
+    await checkSpikes()
+      .catch((e) => log.error('alerts', `5xx alerts: ${(e as Error).message}`))
+      .finally(() => (spiking = false));
+  }, config.errorAlertIntervalMs).unref();
   setInterval(
-    async () => {
-      if (spiking) return;
-      spiking = true;
-      await checkSpikes()
-        .catch((e) => console.error(`5xx alerts: ${(e as Error).message}`))
-        .finally(() => (spiking = false));
-    },
-    Number(process.env.HANGAR_ERROR_ALERT_INTERVAL_MS ?? 60_000),
-  ).unref();
-  setInterval(
-    () => void checkLogs().catch((e) => console.error(`log alerts: ${(e as Error).message}`)),
-    Number(process.env.HANGAR_LOG_ALERT_INTERVAL_MS ?? 3 * 60_000),
+    () => void checkLogs().catch((e) => log.error('alerts', `log alerts: ${(e as Error).message}`)),
+    config.logAlertIntervalMs,
   ).unref();
 }

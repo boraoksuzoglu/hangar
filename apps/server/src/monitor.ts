@@ -8,6 +8,7 @@ import { esc, notify } from './notify.ts';
 import { notifyLocale, notifyT } from './locale.ts';
 import { proxyStatus } from './projects.ts';
 import { templates } from './services.ts';
+import { log } from '../../agent/src/log.ts';
 
 export type Host = {
   cpuPercent: number;
@@ -225,8 +226,8 @@ export function currentProblems() {
 
 export function startMonitor() {
   const tick = async () => {
-    await sample().catch((e) => console.error(`metrics: ${(e as Error).message}`));
-    await watch().catch((e) => console.error(`watch: ${(e as Error).message}`));
+    await sample().catch((e) => log.error('metrics', `${(e as Error).message}`));
+    await watch().catch((e) => log.error('watch', `${(e as Error).message}`));
   };
   setTimeout(tick, 5_000).unref();
   setInterval(tick, 60_000).unref();

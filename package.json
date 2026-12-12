@@ -15,7 +15,8 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "i18n:check": "node scripts/i18n-check.mjs"
+    "i18n:check": "node scripts/i18n-check.mjs",
+    "gen:env-example": "node scripts/gen-env-example.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

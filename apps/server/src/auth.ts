@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import { config } from './config.ts';
 import { db, kvDelete, kvGet, kvSet, type User } from './db.ts';
 import type { ErrorCode, ErrorParams } from './errors.ts';
+import { log } from '../../agent/src/log.ts';
 
 const scrypt = promisify(crypto.scrypt) as (
   pw: string,
@@ -132,7 +133,7 @@ export function ensureSetupToken() {
   const token = newToken();
   kvSet('setup_token_hash', sha256(token));
   fs.writeFileSync(file, `${config.panelUrl}/setup#token=${token}\n`, { mode: 0o600 });
-  console.log(`No users yet. The one-time setup link was written to ${file}`);
+  log.info('auth', `No users yet. The one-time setup link was written to ${file}`);
 }
 
 export function checkSetupToken(token: unknown): boolean {

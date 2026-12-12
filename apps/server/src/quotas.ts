@@ -25,6 +25,7 @@ import { notify } from './notify.ts';
 import { t, type TParams } from './i18n.ts';
 import { notifyLocale } from './locale.ts';
 import * as nodes from './nodes.ts';
+import { log } from '../../agent/src/log.ts';
 
 export type Quota = {
   projects: number | null; // null = unlimited
@@ -448,7 +449,7 @@ export function refreshDisk(): Promise<void> {
           if (typeof v === 'number') bytes[k] = (bytes[k] ?? 0) + v;
       disk = { at: Date.now(), bytes };
     } catch (e) {
-      console.error(`disk usage: ${(e as Error).message}`);
+      log.error('quotas', `disk usage: ${(e as Error).message}`);
     } finally {
       diskRun = null;
     }

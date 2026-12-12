@@ -454,6 +454,14 @@ http
               oldestPendingAt: new Date(Date.now() - 40 * 60_000).toISOString(),
               range: { from: '2026-12-01T03:10:00Z', to: new Date().toISOString(), bases: 3 },
               windows: [
+                // From before Hangar recorded identity: used only when chosen.
+                {
+                  generation: 'legacy',
+                  from: '2026-11-20T03:10:00Z',
+                  to: '2026-11-30T23:00:00Z',
+                  bases: 2,
+                  legacy: true,
+                },
                 {
                   generation: '7451234567890123456-20261201T030000Z',
                   from: '2026-12-01T03:10:00Z',
@@ -465,6 +473,7 @@ http
                   from: '2026-12-08T10:05:00Z',
                   to: new Date().toISOString(),
                   bases: 2,
+                  current: true,
                 },
               ],
               listError: null,

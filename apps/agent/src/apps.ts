@@ -475,6 +475,7 @@ async function startContainer(slug: string, id: number, image: string, opts: Run
   // Secret files (secret-files.ts), read-only at their paths.
   const mounts = await secretMounts(slug);
   await run('docker', ['rm', '-f', name], { timeoutMs: 60_000 });
+  await freePort(slug, opts.hostPort);
   const r = await run('docker', containerArgs(slug, id, image, opts, mounts), { timeoutMs: 120_000 });
   if (r.code !== 0) throw new Error(`could not start the container: ${tail(r.stderr)}`);
   // Linked services: joined before the start so the app can reach them at once.
@@ -488,6 +489,25 @@ async function startContainer(slug: string, id: number, image: string, opts: Run
   const st = await run('docker', ['start', name], { timeoutMs: 120_000 });
   if (st.code !== 0) throw new Error(`could not start the container: ${tail(st.stderr)}`);
   return name;
+}
+
+/**
+ * The core gives a new version the app's port that is not live, so a
+ * container of this app still running on it is a leftover (a cutover cut off
+ * by a restart of the core): it is removed, or the new one could not start.
+ */
+export function holdsPort(ports: string, hostPort: number): boolean {
+  return ports.split(',').some((p) => new RegExp(`:${hostPort}->`).test(p.trim()));
+}
+
+async function freePort(slug: string, hostPort: number) {
+  const r = await run('docker', ['ps', '--filter', `label=hangar.app=${slug}`, '--format', '{{.Names}}\t{{.Ports}}'], {
+    timeoutMs: 30_000,
+  });
+  for (const line of r.stdout.split('\n').filter(Boolean)) {
+    const [c, ports = ''] = line.split('\t');
+    if (holdsPort(ports, hostPort)) await run('docker', ['rm', '-f', c], { timeoutMs: 60_000 });
+  }
 }
 
 // Single-instance deploys: stop the running version first, start it again on failure.

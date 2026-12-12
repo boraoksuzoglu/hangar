@@ -130,3 +130,12 @@ test('checkoutCommit: a shallow clone moves to an older commit of the branch', a
   assert.equal(fs.readFileSync(path.join(src, 'a.txt'), 'utf8'), 'one');
   await assert.rejects(checkoutCommit(src, 'f'.repeat(40)), /could not be fetched/);
 });
+
+test("a container still on the new version's port is recognised (docker ps Ports)", async () => {
+  const { holdsPort } = await import('./apps.ts');
+  assert.equal(holdsPort('127.0.0.1:55002->3000/tcp', 55002), true);
+  assert.equal(holdsPort('127.0.0.1:55001->3000/tcp, [::1]:55001->3000/tcp', 55001), true);
+  assert.equal(holdsPort('127.0.0.1:155002->3000/tcp', 55002), false);
+  assert.equal(holdsPort('127.0.0.1:55002->3000/tcp', 5500), false);
+  assert.equal(holdsPort('', 55002), false);
+});

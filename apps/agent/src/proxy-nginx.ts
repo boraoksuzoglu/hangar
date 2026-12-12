@@ -253,6 +253,18 @@ ${st.redirects.map(redirectLocation).join('\n')}
     location ~* \\.(${ASSET_EXTS})$ {
         try_files $uri =404;
     }
+
+    # Text files as UTF-8 text, also for AI tools (llms.txt, page.md):
+    # nginx's mime.types has no .md, and text/plain carries no charset.
+    location ~* \\.md$ {
+        types { }
+        default_type "text/markdown; charset=utf-8";
+        try_files $uri =404;
+    }
+    location ~* \\.txt$ {
+        charset utf-8;
+        try_files $uri =404;
+    }
 ${
   st.cleanUrls
     ? `

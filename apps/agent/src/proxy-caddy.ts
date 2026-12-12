@@ -79,6 +79,10 @@ function staticBlock(domain: string, st: StaticConfig): string {
     const to = abs(r.splat ? r.to.replaceAll(':splat', `{re.${m}.1}`) : r.to) + (q ? '' : `{re.${m}.2}`);
     route.push(`\t\tredir @${m} "${to}" ${r.status}`);
   });
+  // Markdown files as text (docs for AI tools, page.md): the image's MIME
+  // table may not know .md. Only existing files; a miss stays the 404 page.
+  matchers.push(`\t@hangar_md {\n\t\tpath *.md\n\t\tfile\n\t}`);
+  route.push('\t\theader @hangar_md Content-Type "text/markdown; charset=utf-8"');
   if (st.cleanUrls) {
     matchers.push(
       `\t@hangar_index vars_regexp hangar_index {http.request.orig_uri} \`^([^?]*/)index\\.html(\\?.*)?$\``,

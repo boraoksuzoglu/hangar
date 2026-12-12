@@ -100,6 +100,8 @@ const NGINX_DIRECTIVES = new Set([
   'error_page',
   'internal',
   'try_files',
+  'types',
+  'charset',
   'default',
   '#HANGAR_LISTEN_443#',
 ]);
@@ -326,6 +328,12 @@ test('nginx: static site reproduces the current nginx sites', () => {
     full,
     /location ~\* \\\.\(css\|js\|png\|jpg\|jpeg\|gif\|ico\|svg\|webp\|avif\|woff\|woff2\|ttf\|eot\|map\)\$ \{\n\s+try_files \$uri =404;/,
   );
+  // Text files: .md as Markdown (mime.types has no .md), .txt as UTF-8; a file or a 404.
+  assert.match(
+    full,
+    /location ~\* \\\.md\$ \{\n\s+types \{ \}\n\s+default_type "text\/markdown; charset=utf-8";\n\s+try_files \$uri =404;/,
+  );
+  assert.match(full, /location ~\* \\\.txt\$ \{\n\s+charset utf-8;\n\s+try_files \$uri =404;/);
   // Headers: security everywhere (always), cache by type, hero frames immutable.
   assert.match(full, /add_header X-Content-Type-Options "nosniff" always;/);
   assert.match(full, /add_header X-Frame-Options \$hangar_[0-9a-f]{12}_0 always;/);
@@ -490,6 +498,9 @@ test('Caddy: static site with rules, SPA and 404; redirect domain; stopped', () 
     f,
     /handle_errors 404 \{\n\t\troot \* \/opt\/hangar\/sites\/landing\/12\n\t\trewrite \* \/404\.html\n\t\tfile_server/,
   );
+  // Markdown files as text, only when the file exists (a miss is the 404 page).
+  assert.match(f, /@hangar_md \{\n\t\tpath \*\.md\n\t\tfile\n\t\}/);
+  assert.match(f, /header @hangar_md Content-Type "text\/markdown; charset=utf-8"/);
   // Rules come before the clean-URL redirects, which come before rewrites.
   const order = [
     'redir @hangar_r0',

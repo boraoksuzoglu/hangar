@@ -252,19 +252,31 @@ if [ "$mode" = nginx ]; then
   # The units and the include are templates: they point at this $HANGAR_HOME.
   render_host_file "$SRC/host/nginx/hangar-nginx-sync.service" /etc/systemd/system/hangar-nginx-sync.service
   render_host_file "$SRC/host/nginx/hangar-nginx-sync.path" /etc/systemd/system/hangar-nginx-sync.path
-  render_host_file "$SRC/host/nginx/hangar.conf" /etc/nginx/conf.d/hangar.conf.new
-  if ! cmp -s /etc/nginx/conf.d/hangar.conf.new /etc/nginx/conf.d/hangar.conf 2>/dev/null; then
-    mv /etc/nginx/conf.d/hangar.conf.new /etc/nginx/conf.d/hangar.conf
-    if nginx -t >/dev/null 2>&1; then
-      systemctl reload nginx
-      say "nginx: added /etc/nginx/conf.d/hangar.conf"
+  conf=/etc/nginx/conf.d/hangar.conf
+  render_host_file "$SRC/host/nginx/hangar.conf" "$conf.new"
+  if ! cmp -s "$conf.new" "$conf" 2>/dev/null; then
+    # Keep the include that is there now until the new one passes nginx -t
+    # and the reload: on failure it is put back as it was (or, on a first
+    # install, the new one is removed). conf.d loads only *.conf files.
+    had_conf=""
+    if [ -f "$conf" ]; then
+      cp -p "$conf" "$conf.prev" || die "could not copy $conf to $conf.prev; nothing changed"
+      had_conf=1
+    fi
+    mv "$conf.new" "$conf"
+    if nginx -t >/dev/null 2>&1 && systemctl reload nginx; then
+      rm -f "$conf.prev"
+      if [ -n "$had_conf" ]; then say "nginx: updated $conf"; else say "nginx: added $conf"; fi
     else
-      rm -f /etc/nginx/conf.d/hangar.conf
+      if [ -n "$had_conf" ]; then mv "$conf.prev" "$conf"; else rm -f "$conf"; fi
       nginx -t || true
-      die "nginx -t failed with Hangar's include; removed it again, nginx unchanged"
+      if [ -n "$had_conf" ]; then
+        die "nginx -t or the reload failed with Hangar's new include; the previous $conf is back, nginx unchanged"
+      fi
+      die "nginx -t or the reload failed with Hangar's include; removed it again, nginx unchanged"
     fi
   fi
-  rm -f /etc/nginx/conf.d/hangar.conf.new
+  rm -f "$conf.new"
   systemctl daemon-reload
   systemctl enable --now hangar-nginx-sync.path >/dev/null
 fi

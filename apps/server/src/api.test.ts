@@ -9802,15 +9802,18 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
     { code: 'MOVE_KEPT_APPS_BEHIND', params: { apps: 'mvapp', server: 'Main server' } },
   ]);
   assert.equal((await call('/api/moves/kept', { cookie: member })).status, 403);
-  const removeKept = (id: string, confirm: string, cookie = admin) =>
-    call(`/api/moves/${id}/kept`, { method: 'DELETE', cookie, body: { confirm } });
+  // The copy the removal was confirmed for: its role and server, as the list shows them.
+  type Target = { role?: string; server?: number | null };
+  const removeKept = (id: string, confirm: string, target: Target, cookie = admin) =>
+    call(`/api/moves/${id}/kept`, { method: 'DELETE', cookie, body: { confirm, ...target } });
+  const onMain = { role: 'original', server: null };
   const startOriginal = (id: string, confirm: string) =>
     call(`/api/moves/${id}/start-original`, { method: 'POST', cookie: admin, body: { confirm } });
-  assert.equal((await removeKept(half.id, 'mvdb', member)).status, 403);
-  r = await removeKept(half.id, 'wrong');
+  assert.equal((await removeKept(half.id, 'mvdb', onMain, member)).status, 403);
+  r = await removeKept(half.id, 'wrong', onMain);
   assert.equal(r.status, 400, r.text);
   assert.equal(r.json.code, 'MOVE_KEPT_CONFIRM_MISMATCH');
-  r = await removeKept(half.id, 'mvdb');
+  r = await removeKept(half.id, 'mvdb', onMain);
   assert.equal(r.status, 409, r.text);
   assert.equal(r.json.code, 'MOVE_KEPT_APPS_BEHIND');
   assert.ok(!agentCalls.includes('DELETE /services/mvdb'), 'nothing removed');
@@ -9861,21 +9864,33 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   // "Remove original": only the folder carrying the move's mark goes. A copy
   // that replaced it under the same name (no mark) is refused by the agent.
   mainMarks.set('apps:mvapp', 'app-mvapp-someone-else');
-  r = await removeKept(appKept.id, 'mvapp');
+  r = await removeKept(appKept.id, 'mvapp', onMain);
   assert.equal(r.status, 409, r.text);
   assert.equal(r.json.code, 'MOVE_ORIGIN_MISMATCH');
   assert.equal((await kept('?kind=app&slug=mvapp')).length, 1, 'still kept');
   mainMarks.set('apps:mvapp', appKept.id);
-  r = await removeKept(appKept.id, 'mvapp');
+  r = await removeKept(appKept.id, 'mvapp', onMain);
   assert.equal(r.status, 200, r.text);
   assert.deepEqual(mainOriginDeletes.at(-1), { path: '/apps/mvapp', body: { origin: appKept.id } });
-  r = await removeKept(half.id, 'mvdb');
+  // A confirmation names the copy: without it, or for another one, nothing is removed.
+  for (const target of [
+    {},
+    { role: 'original' },
+    { role: 'copy', server: null },
+    { role: 'original', server: nodeId },
+  ]) {
+    r = await removeKept(half.id, 'mvdb', target);
+    assert.equal(r.status, 409, r.text);
+    assert.equal(r.json.code, 'MOVE_KEPT_CHANGED');
+    assert.deepEqual(r.json.params, { server: 'Main server' });
+  }
+  r = await removeKept(half.id, 'mvdb', onMain);
   assert.equal(r.status, 200, r.text);
   assert.deepEqual(mainOriginDeletes.at(-1), { path: '/services/mvdb', body: { confirm: 'mvdb', origin: half.id } });
   assert.equal(moves().find((x: { id: string }) => x.id === half.id).sourceDeleted, true);
   assert.deepEqual(await kept('?slug=mvdb'), []);
   assert.ok(!reg.prepare('SELECT 1 FROM port_reservations WHERE port = ?').get(heldPort), 'its port is free again');
-  r = await removeKept(half.id, 'mvdb');
+  r = await removeKept(half.id, 'mvdb', onMain);
   assert.equal(r.status, 404);
   assert.equal(r.json.code, 'MOVE_KEPT_NOT_FOUND');
   const audits = (
@@ -9982,7 +9997,8 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   k = await kept('?slug=mvdb');
   assert.equal(k[0].role, 'copy');
   assert.deepEqual(k[0].removeBlockers, [{ code: 'MOVE_KEPT_ORIGINAL_NOT_RUNNING', params: { server: 'mvnode' } }]);
-  r = await removeKept(bm.id, 'mvdb');
+  const copyOnMain = { role: 'copy', server: null };
+  r = await removeKept(bm.id, 'mvdb', copyOnMain);
   assert.equal(r.status, 409, r.text);
   assert.equal(r.json.code, 'MOVE_KEPT_ORIGINAL_NOT_RUNNING');
   assert.ok(!agentCalls.slice(rev).some((c) => c.startsWith('DELETE')), 'the moved copy stays');
@@ -10031,14 +10047,26 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   assert.equal(k[0].role, 'original');
   assert.deepEqual(k[0].removeBlockers, [{ code: 'MOVE_KEPT_ACTIVE', params: { server: 'mvnode' } }]);
   seenN.length = 0;
-  r = await removeKept(bm.id, 'mvdb');
+  r = await removeKept(bm.id, 'mvdb', { role: k[0].role, server: k[0].serverId });
   assert.equal(r.status, 409, r.text);
   assert.equal(r.json.code, 'MOVE_KEPT_ACTIVE');
   assert.ok(!seenN.some((c) => c.startsWith('DELETE')), 'the copy in use is not touched');
   reg
     .prepare(`UPDATE kv SET value = ? WHERE key = 'moves'`)
     .run(JSON.stringify(moves().map((x: { id: string }) => (x.id === bm.id ? reverted : x))));
-  r = await removeKept(bm.id, 'mvdb');
+  // "Remove original" confirmed before the switch back (the original on
+  // mvnode then) never removes the moved copy the move keeps now, though
+  // that one could go: the confirmation was for the other copy.
+  seenN.length = 0;
+  const removedBefore = agentCalls.length;
+  r = await removeKept(bm.id, 'mvdb', { role: 'original', server: nodeId });
+  assert.equal(r.status, 409, r.text);
+  assert.equal(r.json.code, 'MOVE_KEPT_CHANGED');
+  assert.deepEqual(r.json.params, { server: 'Main server' });
+  assert.ok(!agentCalls.slice(removedBefore).some((c) => c.startsWith('DELETE')), 'the moved copy stays');
+  assert.ok(!seenN.some((c) => c.startsWith('DELETE')), 'the original in use is not touched');
+  assert.equal((await kept('?slug=mvdb')).length, 1);
+  r = await removeKept(bm.id, 'mvdb', copyOnMain);
   assert.equal(r.status, 200, r.text);
   assert.ok(agentCalls.slice(rev).includes('DELETE /services/mvdb'));
   assert.deepEqual(await kept('?slug=mvdb'), []);
@@ -10187,7 +10215,7 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   // kept, and removing it is refused until it does.
   await waitFor(() => moves().find((x: { id: string }) => x.id === pm.id).waitingProxy === false, 20_000);
   assert.ok(!agentCalls.slice(pOk).includes('DELETE /projects/mvproj'), 'still kept');
-  r = await removeKept(pm.id, 'mvproj');
+  r = await removeKept(pm.id, 'mvproj', onMain);
   assert.equal(r.status, 409, r.text);
   assert.equal(r.json.code, 'MOVE_KEPT_PITR');
   assert.deepEqual(r.json.params, { server: 'mvnode' });
@@ -10220,7 +10248,23 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   assert.deepEqual(mine.removeBlockers, []);
   const wrong = await mtool('hangar_moved_original_manage', { move_id: pm.id, action: 'remove', confirm: 'nope' });
   assert.equal(wrong.error, true);
-  const gone = await mtool('hangar_moved_original_manage', { move_id: pm.id, action: 'remove', confirm: 'mvproj' });
+  // The copy it names must be the one the move keeps.
+  const other = await mtool('hangar_moved_original_manage', {
+    move_id: pm.id,
+    action: 'remove',
+    confirm: 'mvproj',
+    role: 'copy',
+    server_id: nodeId,
+  });
+  assert.equal(other.error, true);
+  assert.match(other.text, /What this move keeps has changed/);
+  const gone = await mtool('hangar_moved_original_manage', {
+    move_id: pm.id,
+    action: 'remove',
+    confirm: 'mvproj',
+    role: mine.role,
+    server_id: mine.serverId,
+  });
   assert.equal(gone.error, false, gone.text);
   assert.deepEqual(mainOriginDeletes.at(-1), { path: '/projects/mvproj', body: { confirm: 'mvproj', origin: pm.id } });
   assert.deepEqual(await kept('?kind=project&slug=mvproj'), []);

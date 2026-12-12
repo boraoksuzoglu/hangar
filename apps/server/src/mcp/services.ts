@@ -664,12 +664,21 @@ export function hangarTools(): Tool[] {
       name: 'hangar_moved_original_manage',
       title: 'Remove or restart a kept original',
       description:
-        'For a copy hangar_moved_originals lists (move_id). action "remove" deletes it on its server (refused while anything still depends on it; this cannot be undone). action "start_again" (an original only), when a move turned out wrong: the moved copy stops and is kept, Hangar points at the original again and starts it; anything written to the moved copy since the move stays only in that copy. Ask the user first. Admin only.',
+        'For a copy hangar_moved_originals lists (move_id). action "remove" deletes it on its server (refused while anything still depends on it; this cannot be undone); give the role and server_id (serverId) the list shows for that copy: if the move keeps a different copy by then (after "start_again"), it is refused. action "start_again" (an original only), when a move turned out wrong: the moved copy stops and is kept, Hangar points at the original again and starts it; anything written to the moved copy since the move stays only in that copy. Ask the user first. Admin only.',
       input: {
         type: 'object',
         properties: {
           move_id: { type: 'string', description: 'The id from hangar_moved_originals.' },
           action: { type: 'string', enum: ['remove', 'start_again'] },
+          role: {
+            type: 'string',
+            enum: ['original', 'copy'],
+            description: 'For "remove": the role hangar_moved_originals lists for the copy to remove.',
+          },
+          server_id: {
+            type: ['integer', 'null'],
+            description: 'For "remove": the serverId hangar_moved_originals lists for it (null: the main server).',
+          },
           confirm: confirmArg('resource'),
         },
         required: ['move_id', 'action', 'confirm'],
@@ -679,7 +688,8 @@ export function hangarTools(): Tool[] {
       run: async (a, ctx) => {
         const m = await import('../move.ts');
         const id = need(a, 'move_id');
-        if (a.action === 'remove') return m.removeKept(ctx.user, id, str(a.confirm));
+        if (a.action === 'remove')
+          return m.removeKept(ctx.user, id, str(a.confirm), { role: a.role, server: a.server_id });
         if (a.action === 'start_again') return m.startOriginal(ctx.user, id, str(a.confirm));
         throw new HttpError(400, 'UNKNOWN_ACTION');
       },

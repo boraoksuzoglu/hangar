@@ -1197,11 +1197,20 @@ export function keptCopies(filter: { kind?: MoveKind; slug?: string } = {}): Kep
   });
 }
 
-function keptRecord(id: string, confirm: unknown) {
+/** Which kept copy a confirmation is for: its role and its server's id (null: the main server), as keptCopies lists them. */
+export type KeptTarget = { role?: unknown; server?: unknown };
+
+function keptRecord(id: string, confirm: unknown, target?: KeptTarget) {
   const r = readMoves(db).find((x) => x.id === id);
   const k = r && keptCopy(r);
   if (!r || !k) throw new HttpError(404, 'MOVE_KEPT_NOT_FOUND');
   if (confirm !== r.slug) throw new HttpError(400, 'MOVE_KEPT_CONFIRM_MISMATCH', { slug: r.slug });
+  // A removal names the copy it was confirmed for. The same move keeps the
+  // other copy after "start the original again": a confirmation given for
+  // the original never removes the moved copy, or the other way round.
+  const server = target?.server;
+  if (target && (target.role !== k.role || (server !== null && typeof server !== 'number') || !same(server, k.server)))
+    throw new HttpError(409, 'MOVE_KEPT_CHANGED', { server: serverLabel(k) });
   return { r, k };
 }
 
@@ -1238,8 +1247,8 @@ async function dropKept(r: MoveRecord, k: KeptCopy) {
  * that carries this move's mark (an original) or receipt (a copy). A
  * service's goes with the kept copies of the apps that moved with it.
  */
-export async function removeKept(user: User, id: string, confirm: unknown) {
-  const first = keptRecord(id, confirm).r;
+export async function removeKept(user: User, id: string, confirm: unknown, target: KeptTarget) {
+  const first = keptRecord(id, confirm, target).r;
   // Waiting for the proxy or for PITR on the target: ask once more now.
   if (first.waitingProxy || first.waitingPitr)
     await settleMoves().catch((e) => log.error('move', `settle: ${(e as Error).message}`));
@@ -1249,7 +1258,7 @@ export async function removeKept(user: User, id: string, confirm: unknown) {
   // (the copy was not the one in use) is never taken on trust.
   const release = once(`${first.kind}:${first.slug}`);
   try {
-    const { r, k } = keptRecord(id, confirm);
+    const { r, k } = keptRecord(id, confirm, target);
     const blocked = removeBlockers(r, k, true);
     if (blocked.length) throw new HttpError(409, blocked[0].code, blocked[0].params);
     await dropKept(r, k);

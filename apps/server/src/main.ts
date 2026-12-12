@@ -1189,7 +1189,12 @@ api.get('/moves/kept', adminOnly, async (c) => {
 api.delete('/moves/:id/kept', adminOnly, async (c) => {
   fresh(c);
   const b = await body(c);
-  return c.json(await (await import('./move.ts')).removeKept(c.get('user'), c.req.param('id') ?? '', b.confirm));
+  // role + server: the copy the admin confirmed (keptCopies' role and serverId).
+  return c.json(
+    await (
+      await import('./move.ts')
+    ).removeKept(c.get('user'), c.req.param('id') ?? '', b.confirm, { role: b.role, server: b.server }),
+  );
 });
 api.post('/moves/:id/start-original', adminOnly, async (c) => {
   fresh(c);

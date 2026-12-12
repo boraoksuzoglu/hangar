@@ -186,6 +186,7 @@
   "MOVE_KEPT_ACTIVE": "Hangar şu anda {{server}} sunucusundaki bu kopyayı kullanıyor; kullanımdaki kopya olduğu için kaldırılamaz.",
   "MOVE_KEPT_APPS_BEHIND": "Onu kullanan şu uygulamalar hâlâ {{server}} sunucusunda: {{apps}}. Önce onları taşı ya da sil.",
   "MOVE_KEPT_APPS_DEPLOYING": "Onu kullanan şu uygulamalar deploy ediliyor: {{apps}}. Deploy'lar bitince yeniden dene.",
+  "MOVE_KEPT_CHANGED": "Onayladığından bu yana bu taşımanın sakladığı kopya değişti: artık {{server}} sunucusundaki kopyayı saklıyor. Yeniden bak; kaldırılacak olan oysa onu onayla.",
   "MOVE_KEPT_CONFIRM_MISMATCH": "Onaylamak için adı ({{slug}}) yaz.",
   "MOVE_KEPT_MOVING": "Şu anda taşınıyor ya da üzerinde bir değişiklik sürüyor. Bitince yeniden dene.",
   "MOVE_KEPT_NOT_FOUND": "Bu taşımanın sakladığı bir kopya artık yok (kaldırıldı ya da taşıma henüz bitmedi).",

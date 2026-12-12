@@ -11,6 +11,7 @@ type Kept = {
   slug: string;
   role: 'original' | 'copy';
   server: string;
+  serverId: number | null;
   serverGone: boolean;
   stopped: boolean;
   from: string;
@@ -65,7 +66,11 @@ function KeptCopies({ kind, slug, onChange }: { kind: Kept['kind']; slug: string
     setErr(null);
     try {
       if (what === 'remove')
-        await api(`/moves/${encodeURIComponent(k.id)}/kept`, { method: 'DELETE', body: { confirm: k.slug } });
+        // The copy this dialog was for: refused if the move keeps the other one by now.
+        await api(`/moves/${encodeURIComponent(k.id)}/kept`, {
+          method: 'DELETE',
+          body: { confirm: k.slug, role: k.role, server: k.serverId },
+        });
       else
         await api(`/moves/${encodeURIComponent(k.id)}/start-original`, { method: 'POST', body: { confirm: k.slug } });
       reload();

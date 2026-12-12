@@ -114,12 +114,14 @@ A move to another server never deletes the original: it stays on the old server,
 
 **Remove or restart a kept original** · `destructive` `admin`
 
-For a copy hangar_moved_originals lists (move_id). action "remove" deletes it on its server (refused while anything still depends on it; this cannot be undone). action "start_again" (an original only), when a move turned out wrong: the moved copy stops and is kept, Hangar points at the original again and starts it; anything written to the moved copy since the move stays only in that copy. Ask the user first. Admin only.
+For a copy hangar_moved_originals lists (move_id). action "remove" deletes it on its server (refused while anything still depends on it; this cannot be undone); give the role and server_id (serverId) the list shows for that copy: if the move keeps a different copy by then (after "start_again"), it is refused. action "start_again" (an original only), when a move turned out wrong: the moved copy stops and is kept, Hangar points at the original again and starts it; anything written to the moved copy since the move stays only in that copy. Ask the user first. Admin only.
 
 | Name | Type | Required | Description |
 | --- | --- | --- | --- |
 | `move_id` | `string` | yes | The id from hangar_moved_originals. |
 | `action` | `"remove" \| "start_again"` | yes |  |
+| `role` | `"original" \| "copy"` |  | For "remove": the role hangar_moved_originals lists for the copy to remove. |
+| `server_id` | `integer \| null` |  | For "remove": the serverId hangar_moved_originals lists for it (null: the main server). |
 | `confirm` | `string` | yes | Type the resource's slug again to confirm. Ask the user first; this cannot be undone. |
 
 ### hangar_groups

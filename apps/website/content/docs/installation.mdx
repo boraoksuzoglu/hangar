@@ -189,7 +189,7 @@ If customer domains come from Cloudflare for SaaS (the fallback origin is a prox
 ## Security notes
 
 - **Docker bypasses ufw.** Hangar therefore binds every port to `127.0.0.1`; only the proxy (80/443) is reachable from outside. A service you make public on purpose is the exception.
-- Postgres and postgres-meta are never published. On project addresses, `/pg`, `/mcp` and `/api/mcp` answer 404.
+- Postgres and postgres-meta are never published. On project addresses, Hangar's proxy refuses `/pg`, `/mcp` and `/api/mcp` (404). A project's own gateway port refuses `/mcp` and `/api/mcp` as well (403), but answers `/pg` to anyone with the secret key: in proxy mode `none`, block these paths in your proxy, as in the example above.
 - Supabase Studio has no login of its own; Hangar's gate checks your panel session on every Studio request.
 - Only the `agent` container has the Docker socket. The panel and API (`core`) run as an unprivileged user without Docker access. The agent refuses to start without `HANGAR_AGENT_TOKEN`, which the installer generates.
 - Secrets are generated on the server; `hangar.env` and every project's `.env` are mode 600.

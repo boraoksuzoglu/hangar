@@ -189,7 +189,7 @@ Müşteri alan adları Cloudflare for SaaS'tan geliyorsa (fallback origin, bu su
 ## Güvenlik notları
 
 - **Docker ufw'yi atlar.** Bu yüzden Hangar her portu `127.0.0.1`'e bağlar; dışarıdan yalnızca proxy (80/443) erişilebilir. Bilerek herkese açtığın bir servis bunun istisnasıdır.
-- Postgres ve postgres-meta hiçbir zaman dışarı açılmaz. Proje adreslerinde `/pg`, `/mcp` ve `/api/mcp` 404 döner.
+- Postgres ve postgres-meta hiçbir zaman dışarı açılmaz. Hangar'ın proxy'si proje adreslerinde `/pg`, `/mcp` ve `/api/mcp`'yi reddeder (404). Projenin kendi gateway portu da `/mcp` ve `/api/mcp`'yi reddeder (403), ama `/pg`'ye secret anahtarı olan herkese cevap verir: proxy modu `none`'da bu yolları kendi proxy'nde engelle, yukarıdaki örnekteki gibi.
 - Supabase Studio'nun kendi girişi yok; Hangar'ın kapısı her Studio isteğinde panel oturumunu kontrol eder.
 - Docker soketi yalnızca `agent` container'ında. Panel ve API (`core`) Docker erişimi olmadan, yetkisiz bir kullanıcıyla çalışır. Agent, kurulumun ürettiği `HANGAR_AGENT_TOKEN` olmadan başlamaz.
 - Secret'lar sunucuda üretilir; `hangar.env` ve her projenin `.env` dosyası 600 iznindedir.

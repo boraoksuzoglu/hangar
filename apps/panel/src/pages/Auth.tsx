@@ -105,7 +105,7 @@ export function SetupPage() {
     return (
       <AuthCard title={t('setup.title')} subtitle={t('setup.subtitle')}>
         <p className="text-sm text-muted">{t('setup.showLink')}</p>
-        <CodeBlock lang="bash" className="mt-2" code="sudo cat /opt/hangar/data/setup-url.txt" />
+        <CodeBlock lang="bash" className="mt-2" code="sudo ./hangar setup-link" />
       </AuthCard>
     );
 

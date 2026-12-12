@@ -53,7 +53,7 @@
   },
   "setupMissing": {
     "title": "Kurulum tamamlanmadı",
-    "body": "Yönetici hesabını oluşturmak için kurulumdaki tek kullanımlık bağlantıyı aç. Bağlantıyı sunucuda şu komutla görebilirsin:"
+    "body": "Yönetici hesabını oluşturmak için kurulumdaki tek kullanımlık bağlantıyı aç. Bağlantıyı görmek için bunu sunucuda Hangar klasöründe (varsayılan /opt/hangar/src) çalıştır:"
   },
   "palette": {
     "placeholder": "Proje, uygulama, servis ya da sayfa…",

@@ -152,7 +152,7 @@ function SetupMissing() {
       </div>
       <h1 className="text-xl font-semibold">{t('setupMissing.title')}</h1>
       <p className="text-sm text-muted">{t('setupMissing.body')}</p>
-      <CodeBlock lang="bash" className="text-left" code="sudo cat /opt/hangar/data/setup-url.txt" />
+      <CodeBlock lang="bash" className="text-left" code="sudo ./hangar setup-link" />
     </div>
   );
 }

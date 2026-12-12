@@ -91,7 +91,7 @@ test('catalog: UPPER_SNAKE codes, English text, every locale has the same codes 
   }
 });
 
-test('every code in the catalog is used by the server', () => {
+test('every code in the catalog is used by the server (or sent by the agent)', () => {
   const src = (dir: string): string[] =>
     fs
       .readdirSync(dir, { withFileTypes: true })
@@ -102,7 +102,8 @@ test('every code in the catalog is used by the server', () => {
             ? [fs.readFileSync(path.join(dir, d.name), 'utf8')]
             : [],
       );
-  const all = src(import.meta.dirname).join('\n');
+  // The agent sends some codes itself (AgentError's code), the core passes them on.
+  const all = [...src(import.meta.dirname), ...src(path.join(import.meta.dirname, '../../agent/src'))].join('\n');
   const unused = Object.keys(ERROR_MESSAGES).filter((c) => !all.includes(`'${c}'`));
   assert.deepEqual(unused, []);
 });

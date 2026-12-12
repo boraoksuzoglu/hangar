@@ -536,11 +536,17 @@ const migrations: string[] = [
     SELECT 'update_channel_default', 'main' WHERE EXISTS (SELECT 1 FROM users)
     ON CONFLICT(key) DO NOTHING;
   `,
+  // 33: host ports handed out and not yet saved in a row (port-reservations.ts):
+  // the primary key lets one caller hold a port, across the core and CLI
+  // processes. until: epoch milliseconds.
+  `
+  CREATE TABLE port_reservations (port INTEGER PRIMARY KEY, until INTEGER NOT NULL);
+  `,
 ];
 
 // Bump with every new migration: a deleted or reordered entry then fails at
 // startup instead of silently skipping or repeating schema changes.
-const LATEST = 32;
+const LATEST = 33;
 if (migrations.length !== LATEST)
   throw new Error(`db.ts has ${migrations.length} migrations, expected ${LATEST}: migrations are append-only`);
 

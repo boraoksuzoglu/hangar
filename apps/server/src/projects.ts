@@ -2,6 +2,7 @@
 
 import { agent } from './agent.ts';
 import { config } from './config.ts';
+import { portsInRows, pruneReservations, releasePort, reservePort } from './port-reservations.ts';
 import { HttpError } from './errors.ts';
 import { audit, db, type Project, type User } from './db.ts';
 import * as quota from './quotas.ts';
@@ -60,43 +61,21 @@ export function setStatus(id: number, status: string, message = '') {
   db.prepare('UPDATE projects SET status = ?, status_message = ? WHERE id = ?').run(status, message.slice(0, 2000), id);
 }
 
-// Ports handed out and not yet in a registry row. Projects, apps and
-// services keep their ports in three tables, and the agent's "is it free?"
-// is asked between choosing a port and saving it: two creations at the same
-// time could both get the same port. A port is reserved before the agent is
-// asked, so a concurrent call skips it. The core is one process, so this
-// map is the single owner; a reservation lapses once the caller had time to
-// save it (its row then holds the port) or gave up.
-const RESERVE_MS = 6 * 3600_000;
-const reserved = new Map<number, number>();
-
-function isReserved(port: number) {
-  const until = reserved.get(port);
-  if (until === undefined) return false;
-  if (until > Date.now()) return true;
-  reserved.delete(port);
-  return false;
-}
-
+// A port is reserved in the registry before the agent is asked whether it
+// is free (port-reservations.ts): concurrent creations, also from a CLI
+// process, never get the same one.
 export async function allocatePort(alsoTaken: number[] = [], server: number | null = null): Promise<number> {
-  const used = new Set([
-    ...(db.prepare('SELECT gw_port AS p FROM projects').all() as { p: number }[]).map((r) => r.p),
-    ...(db.prepare('SELECT port_a AS p FROM apps UNION SELECT port_b FROM apps').all() as { p: number }[]).map(
-      (r) => r.p,
-    ),
-    ...(db.prepare('SELECT port AS p FROM services').all() as { p: number }[]).map((r) => r.p),
-    ...alsoTaken,
-  ]);
+  pruneReservations(db);
+  const used = new Set([...portsInRows(db), ...alsoTaken]);
   for (let port = config.portMin; port <= config.portMax; port++) {
-    if (used.has(port) || isReserved(port)) continue;
-    reserved.set(port, Date.now() + RESERVE_MS);
+    if (used.has(port) || !reservePort(db, port)) continue;
     let free = false;
     try {
       ({ free } = server
         ? await (await import('./nodes.ts')).agentOn<{ free: boolean }>(server, 'GET', `/ports/${port}`)
         : await agent<{ free: boolean }>('GET', `/ports/${port}`));
     } finally {
-      if (!free) reserved.delete(port);
+      if (!free) releasePort(db, port);
     }
     if (free) return port;
   }

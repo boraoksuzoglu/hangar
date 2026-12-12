@@ -1,1 +1,100 @@
-{}
+{
+  "version": {
+    "title": "Sürüm",
+    "desc": "Güncelleme sırasında projeler, uygulamalar ve servisler çalışmaya devam eder.",
+    "check": "Kontrol et",
+    "checking": "Kontrol ediliyor…",
+    "changelog": "Değişiklik notları",
+    "changelogOf": "Değişiklik notları · {{version}}",
+    "noChangelog": "Değişiklik notu bulunamadı.",
+    "running": "Çalışan sürüm",
+    "lastUpdate": "Son güncelleme",
+    "noLastUpdate": "Kayıt yok",
+    "updateLog": "Güncelleme günlüğü",
+    "noUpdateLog": "Henüz güncelleme günlüğü yok.",
+    "unknown": "Sürüm bilgisi alınamadı.",
+    "notGit": "<code>{{src}}</code> bir Git kopyası değil. Panelden güncellemek için Hangar ana sunucuya <code>git clone</code> ile kurulmalı.",
+    "upToDate": "Güncel.",
+    "latestStable": "En son kararlı sürüm: {{version}}.",
+    "noStableYet": "Henüz yayınlanmış bir kararlı sürüm yok.",
+    "lastChecked": "Son kontrol: {{time}}",
+    "daily": "Yeni sürümler her gün kontrol edilir ve bildirilir.",
+    "alreadyUpToDate": "Zaten güncel.",
+    "notStarted": "Başlatılamadı."
+  },
+  "channel": {
+    "title": "Güncelleme kanalı",
+    "stable": {
+      "label": "Kararlı sürümler",
+      "hint": "Yalnızca yayınlanan sürümler (vX.Y.Z)."
+    },
+    "main": {
+      "label": "En son (main)",
+      "hint": "main dalındaki her değişiklik."
+    }
+  },
+  "update": {
+    "availableVersion": "Güncelleme var: {{version}}",
+    "availableChanges_one": "Güncelleme var: {{count}} değişiklik",
+    "availableChanges_other": "Güncelleme var: {{count}} değişiklik",
+    "whatsNew": "Neler yeni?",
+    "blockedStable": "Ana sunucuda bu sürümde olmayan değişiklikler var: {{list}}. Panelden güncellenemez.",
+    "blockedMain": "Ana sunucuda GitHub'da olmayan değişiklikler var: {{list}}. Panelden güncellenemez.",
+    "commits_one": "{{count}} commit",
+    "commits_other": "{{count}} commit",
+    "running": "Güncelleniyor. Birkaç dakika sürebilir; panel kısa süre yanıt vermeyebilir.",
+    "finished": "Bitti.",
+    "done": "Güncellendi. Sayfa yenileniyor…"
+  },
+  "whatsNew": {
+    "changes": "Değişiklikler",
+    "other": "Diğer",
+    "noNotes": "Bu sürüm için not yazılmamış.",
+    "noReleaseNotes": "Sürüm notu bulunamadı.",
+    "showing_one": "{{count}} değişiklikten {{shown}} tanesi gösteriliyor",
+    "showing_other": "{{count}} değişiklikten {{shown}} tanesi gösteriliyor",
+    "total_one": "{{count}} değişiklik",
+    "total_other": "{{count}} değişiklik",
+    "compare": "GitHub'da karşılaştır"
+  },
+  "servers": {
+    "title": "Bağlı sunucuların sürümü",
+    "desc": "Bağlı sunucular ana sunucunun sürümüne kendiliğinden güncellenir.",
+    "offline": "bağlı değil",
+    "upToDate": "güncel",
+    "main": "ana sunucu {{version}}",
+    "log": "Günlük",
+    "updating": "güncelleniyor…"
+  },
+  "disk": {
+    "title": "Disk ve temizlik",
+    "titleOf": "Disk ve temizlik · {{name}}",
+    "desc": "Her pazar gece yedeğinden sonra çalışır. Yalnızca Hangar'a ait kullanılmayan imajları, önbelleği ve eski logları siler.",
+    "cleanNow": "Şimdi temizle",
+    "mainServer": "Ana sunucu",
+    "offline": "{{name}} bağlı değil. Disk bilgisi bağlantı kurulunca görünür.",
+    "ofTotal": "/ {{total}} kullanılıyor",
+    "free": "boş {{size}}",
+    "table": {
+      "docker": "Docker",
+      "count": "Adet",
+      "size": "Boyut",
+      "reclaimable": "Kullanılmayan"
+    },
+    "types": {
+      "images": "İmajlar",
+      "containers": "Container'lar",
+      "volumes": "Volume'lar",
+      "buildCache": "Build önbelleği"
+    },
+    "reclaimNote": "Kullanılmayan {{size}} başka sistemlerin imajlarını da içerir; bunlara dokunulmaz.",
+    "lastCleanup": "Son temizlik: <b>{{time}}</b> · <freed>{{size}}</freed> boşaldı",
+    "steps": {
+      "danglingImages": "Sahipsiz imaj katmanları",
+      "oldImages": "Eski Supabase ve servis imajları",
+      "appBuildCache": "Uygulama build önbelleği",
+      "buildCache": "Docker build önbelleği",
+      "buildLogs": "Eski build logları"
+    }
+  }
+}

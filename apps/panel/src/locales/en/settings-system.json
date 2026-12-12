@@ -1,1 +1,100 @@
-{}
+{
+  "version": {
+    "title": "Version",
+    "desc": "Projects, apps and services keep running during an update.",
+    "check": "Check now",
+    "checking": "Checking…",
+    "changelog": "Changelog",
+    "changelogOf": "Changelog · {{version}}",
+    "noChangelog": "No changelog found.",
+    "running": "Running version",
+    "lastUpdate": "Last update",
+    "noLastUpdate": "None yet",
+    "updateLog": "Update log",
+    "noUpdateLog": "No update log yet.",
+    "unknown": "Couldn't read the version.",
+    "notGit": "<code>{{src}}</code> isn't a Git checkout. To update from the panel, install Hangar on the main server with <code>git clone</code>.",
+    "upToDate": "Up to date.",
+    "latestStable": "Latest stable release: {{version}}.",
+    "noStableYet": "No stable release published yet.",
+    "lastChecked": "Last checked {{time}}.",
+    "daily": "Hangar checks for new versions every day and lets you know.",
+    "alreadyUpToDate": "Already up to date.",
+    "notStarted": "The update didn't start."
+  },
+  "channel": {
+    "title": "Update channel",
+    "stable": {
+      "label": "Stable releases",
+      "hint": "Published releases only (vX.Y.Z)."
+    },
+    "main": {
+      "label": "Latest (main)",
+      "hint": "Every change on the main branch."
+    }
+  },
+  "update": {
+    "availableVersion": "Update available: {{version}}",
+    "availableChanges_one": "Update available: {{count}} change",
+    "availableChanges_other": "Update available: {{count}} changes",
+    "whatsNew": "What’s new?",
+    "blockedStable": "The main server has changes that aren’t in this release: {{list}}. It can’t be updated from the panel.",
+    "blockedMain": "The main server has changes that aren’t on GitHub: {{list}}. It can’t be updated from the panel.",
+    "commits_one": "{{count}} commit",
+    "commits_other": "{{count}} commits",
+    "running": "Updating. This can take a few minutes; the panel may not respond for a moment.",
+    "finished": "Done.",
+    "done": "Updated. Reloading the page…"
+  },
+  "whatsNew": {
+    "changes": "Changes",
+    "other": "Other",
+    "noNotes": "No notes for this release.",
+    "noReleaseNotes": "No release notes found.",
+    "showing_one": "Showing {{shown}} of {{count}} change",
+    "showing_other": "Showing {{shown}} of {{count}} changes",
+    "total_one": "{{count}} change",
+    "total_other": "{{count}} changes",
+    "compare": "Compare on GitHub"
+  },
+  "servers": {
+    "title": "Joined server versions",
+    "desc": "Joined servers update themselves to the main server’s version.",
+    "offline": "not connected",
+    "upToDate": "up to date",
+    "main": "main server: {{version}}",
+    "log": "Log",
+    "updating": "updating…"
+  },
+  "disk": {
+    "title": "Disk and cleanup",
+    "titleOf": "Disk and cleanup · {{name}}",
+    "desc": "Runs every Sunday night after the backup. Deletes only unused images, cache and old logs that belong to Hangar.",
+    "cleanNow": "Clean up now",
+    "mainServer": "Main server",
+    "offline": "{{name}} isn’t connected. Disk usage shows up once it connects.",
+    "ofTotal": "/ {{total}} used",
+    "free": "{{size}} free",
+    "table": {
+      "docker": "Docker",
+      "count": "Count",
+      "size": "Size",
+      "reclaimable": "Unused"
+    },
+    "types": {
+      "images": "Images",
+      "containers": "Containers",
+      "volumes": "Volumes",
+      "buildCache": "Build cache"
+    },
+    "reclaimNote": "The {{size}} unused also includes other systems’ images; Hangar leaves those alone.",
+    "lastCleanup": "Last cleanup: <b>{{time}}</b> · <freed>{{size}}</freed> freed",
+    "steps": {
+      "danglingImages": "Dangling image layers",
+      "oldImages": "Old Supabase and service images",
+      "appBuildCache": "App build cache",
+      "buildCache": "Docker build cache",
+      "buildLogs": "Old build logs"
+    }
+  }
+}

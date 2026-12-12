@@ -17,19 +17,21 @@ import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { run, tail, withLock } from './exec.ts';
+import { run, runOk, tail, withLock } from './exec.ts';
 import { formatValue, parseEnv, patchEnv } from './project-env.ts';
 import { AgentError, HANGAR_HOME } from './projects.ts';
 import {
   REMOTE,
-  download,
+  feed,
   rcloneEnv,
   requireConfig,
   spawnLogged,
+  stageObject,
   stamp,
   upload,
   uploadPlain,
   withIdentity,
+  withStaging,
 } from './backup.ts';
 import { composeVolumes, type ComposeVolume } from './compose-volumes.ts';
 import { isSize, renderSize, sizeForMemory, sizingOf, type ServiceSizing, type SizeId } from './service-sizes.ts';
@@ -415,6 +417,12 @@ export async function deleteService(slug: string, confirm: string) {
   await readEnv(slug);
   return withLock(`svc:${slug}`, async () => {
     await composeOk(slug, ['down', '-v', '--remove-orphans']);
+    // Copies a failed restore could not put back (restoreService) go with it.
+    const left = await run('docker', ['volume', 'ls', '-q', '--filter', `label=${snapshotLabel(slug)}`], {
+      timeoutMs: 60_000,
+    });
+    for (const v of left.stdout.split('\n').filter((x) => /^[a-zA-Z0-9][a-zA-Z0-9_.-]+$/.test(x)))
+      await run('docker', ['volume', 'rm', '-f', v], { timeoutMs: 120_000 });
     await fs.rm(serviceDir(slug), { recursive: true, force: true });
     return { slug, deleted: true };
   });
@@ -630,7 +638,11 @@ export async function listServiceBackups(slug: string) {
 }
 
 // Replace this service's data with a backup (of this or another service
-// made from the same template).
+// made from the same template). The live data is only touched once every
+// object of the backup is downloaded, decrypted and checked, and a copy of
+// the service's volumes is taken first: if anything fails after that, the
+// copy is put back. The copy is removed once the service runs again on the
+// restored data.
 export async function restoreService(slug: string, input: { source: string; identity: string }) {
   const { s3 } = requireConfig();
   if (!/^_services\/[a-z][a-z0-9-]{1,30}[a-z0-9]\/\d{4}-\d{2}-\d{2}\/\d{6}Z$/.test(input.source))
@@ -644,106 +656,246 @@ export async function restoreService(slug: string, input: { source: string; iden
   const backup = JSON.parse(man.stdout) as { template: string; objects: Record<string, number> };
   if (backup.template !== m.id)
     throw new AgentError(400, `this backup is of a ${backup.template} service, not ${m.id}`);
+  for (const step of m.backup)
+    if (!(`${step.file}.age` in (backup.objects ?? {}))) throw new AgentError(400, `backup has no ${step.file}`);
   const dir = serviceDir(slug);
   return withLock(`svc:${slug}`, () =>
-    withIdentity(input.identity, async (idFile) => {
-      const report: string[] = [];
-      await composeOk(slug, ['up', '-d', '--wait', '--wait-timeout', '600'], 15 * 60_000);
-      for (const step of m.backup) {
-        const key = `${input.source}/${step.file}.age`;
-        if (!(`${step.file}.age` in backup.objects)) throw new AgentError(400, `backup has no ${step.file}`);
-        if (step.type === 'pg_dump') {
-          const sink = spawnLogged(
-            'docker',
-            [
-              'compose',
-              'exec',
-              '-T',
-              step.service,
-              'pg_restore',
-              '-U',
-              fill(step.user, env),
-              '-d',
-              fill(step.db, env),
-              '--clean',
-              '--if-exists',
-              '--no-owner',
-            ],
-            {
-              cwd: dir,
-            },
-          );
-          const clean = await download(s3, idFile, key, sink, true);
-          report.push(clean ? `${step.file}: restored` : `${step.file}: restored with warnings`);
-        } else if (step.type === 'mongodump') {
-          const sink = spawnLogged(
-            'docker',
-            [
-              'compose',
-              'exec',
-              '-T',
-              step.service,
-              'mongorestore',
-              '--quiet',
-              '--username',
-              fill(step.user, env),
-              '--password',
-              fill(step.password, env),
-              '--authenticationDatabase',
-              'admin',
-              '--archive',
-              '--gzip',
-              '--drop',
-            ],
-            { cwd: dir },
-          );
-          await download(s3, idFile, key, sink);
-          report.push(`${step.file}: restored`);
-        } else if (step.type === 'redis') {
-          const vol = volumeName(slug, 'data');
-          await composeOk(slug, ['stop', step.service]);
-          const sink = spawnLogged('docker', [
-            'run',
-            '--rm',
-            '-i',
-            '-v',
-            `${vol}:/data`,
-            HELPER_IMAGE,
-            'sh',
-            '-c',
-            'rm -rf /data/appendonlydir /data/*.aof && cat > /data/dump.rdb',
-          ]);
-          await download(s3, idFile, key, sink);
-          // With AOF on, Redis would start empty and ignore the RDB: load it
-          // with AOF off, then turn AOF on (Redis writes it from memory).
-          const noAof = { ...process.env, HANGAR_REDIS_AOF: 'no' };
-          await composeOk(slug, ['up', '-d', '--wait', '--wait-timeout', '300', step.service], 600_000, noAof);
-          // Cache mode runs without AOF: the RDB is all it needs.
-          if (env.get('HANGAR_REDIS_AOF') !== 'no') await redisAofOn(slug, step.service);
-          await composeOk(slug, ['up', '-d', '--wait', '--wait-timeout', '300', step.service], 600_000);
-          report.push(`${step.file}: restored`);
-        } else if (step.type === 'volume') {
-          const vol = volumeName(slug, step.volume);
-          await composeOk(slug, ['stop', ...(step.stop ?? [])], 300_000);
-          const sink = spawnLogged('docker', [
-            'run',
-            '--rm',
-            '-i',
-            '-v',
-            `${vol}:/v`,
-            HELPER_IMAGE,
-            'sh',
-            '-c',
-            'find /v -mindepth 1 -delete && tar -C /v -xf -',
-          ]);
-          await download(s3, idFile, key, sink);
-          await composeOk(slug, ['up', '-d', '--wait', '--wait-timeout', '600'], 15 * 60_000);
-          report.push(`${step.file}: restored`);
+    withIdentity(input.identity, (idFile) =>
+      withStaging(async (stage) => {
+        const report: string[] = [];
+        // 1. Everything downloaded and checked; nothing live is touched yet.
+        const files = new Map<Step, string>();
+        for (const step of m.backup) {
+          const file = path.join(stage, `${step.file}`);
+          await stageObject(s3, idFile, `${input.source}/${step.file}.age`, file);
+          await checkStaged(step, file);
+          files.set(step, file);
         }
-      }
-      return { ...(await serviceStatus(slug)), report };
-    }),
+        // 2. A copy of the live volumes, taken with the service stopped.
+        await composeOk(slug, ['stop'], 300_000);
+        let snaps: Snapshot[];
+        try {
+          snaps = await snapshotVolumes(slug);
+        } catch (e) {
+          await composeOk(slug, ['up', '-d', '--wait', '--wait-timeout', '600'], 15 * 60_000).catch(() => {});
+          throw new AgentError(
+            500,
+            `could not copy the current data before the restore; nothing was changed: ${(e as Error).message}`,
+          );
+        }
+        // 3. The restore; on any failure the copy goes back.
+        try {
+          await composeOk(slug, ['up', '-d', '--wait', '--wait-timeout', '600'], 15 * 60_000);
+          for (const step of m.backup) await restoreStep(slug, dir, env, step, files.get(step)!, report);
+          await composeOk(slug, ['up', '-d', '--wait', '--wait-timeout', '600'], 15 * 60_000);
+        } catch (e) {
+          const msg = (e as Error).message;
+          try {
+            await composeOk(slug, ['stop'], 300_000);
+            await rollbackVolumes(snaps);
+            await composeOk(slug, ['up', '-d', '--wait', '--wait-timeout', '600'], 15 * 60_000);
+          } catch (e2) {
+            throw new AgentError(
+              500,
+              `restore failed (${msg}) and putting the previous data back failed too (${(e2 as Error).message}); the previous data is kept in the Docker volume(s) ${snaps.map((x) => x.copy).join(', ')}`,
+            );
+          }
+          await dropSnapshots(snaps);
+          throw new AgentError(500, `restore failed; the previous data was put back: ${msg}`);
+        }
+        await dropSnapshots(snaps);
+        return { ...(await serviceStatus(slug)), report };
+      }),
+    ),
   );
+}
+
+// A staged object that cannot be what its step needs is refused before the
+// live data is touched (pg_dump archives are checked by pg_restore --list,
+// which needs the running service: restoreStep).
+async function checkStaged(step: Step, file: string) {
+  if (step.type === 'volume') {
+    const r = await run('tar', ['-tf', file], { timeoutMs: 3600_000 });
+    if (r.code !== 0) throw new AgentError(400, `${step.file}: the archive is damaged: ${tail(r.stderr, 2)}`);
+  } else if (step.type === 'redis') {
+    const fh = await fs.open(file, 'r');
+    try {
+      const head = Buffer.alloc(5);
+      await fh.read(head, 0, 5, 0);
+      if (head.toString('latin1') !== 'REDIS') throw new AgentError(400, `${step.file}: not a Redis snapshot`);
+    } finally {
+      await fh.close();
+    }
+  }
+}
+
+async function restoreStep(
+  slug: string,
+  dir: string,
+  env: Map<string, string>,
+  step: Step,
+  file: string,
+  report: string[],
+) {
+  if (step.type === 'pg_dump') {
+    const exec = ['compose', 'exec', '-T', step.service, 'pg_restore'];
+    await feed(file, spawnLogged('docker', [...exec, '--list'], { cwd: dir })).catch((e) => {
+      throw new Error(`${step.file}: not a readable pg_dump archive: ${(e as Error).message}`);
+    });
+    // One transaction: any error rolls the whole restore back (the old data
+    // stays as it was), instead of a half-restored database.
+    await feed(
+      file,
+      spawnLogged(
+        'docker',
+        [
+          ...exec,
+          '-U',
+          fill(step.user, env),
+          '-d',
+          fill(step.db, env),
+          '--clean',
+          '--if-exists',
+          '--no-owner',
+          '--single-transaction',
+          '--exit-on-error',
+        ],
+        { cwd: dir },
+      ),
+    );
+    report.push(`${step.file}: restored`);
+  } else if (step.type === 'mongodump') {
+    await feed(
+      file,
+      spawnLogged(
+        'docker',
+        [
+          'compose',
+          'exec',
+          '-T',
+          step.service,
+          'mongorestore',
+          '--quiet',
+          '--username',
+          fill(step.user, env),
+          '--password',
+          fill(step.password, env),
+          '--authenticationDatabase',
+          'admin',
+          '--archive',
+          '--gzip',
+          '--drop',
+        ],
+        { cwd: dir },
+      ),
+    );
+    report.push(`${step.file}: restored`);
+  } else if (step.type === 'redis') {
+    await composeOk(slug, ['stop', step.service]);
+    await feed(
+      file,
+      spawnLogged('docker', [
+        'run',
+        '--rm',
+        '-i',
+        '-v',
+        `${volumeName(slug, 'data')}:/hangar-data`,
+        HELPER_IMAGE,
+        'sh',
+        '-c',
+        'rm -rf /hangar-data/appendonlydir /hangar-data/*.aof && cat > /hangar-data/dump.rdb',
+      ]),
+    );
+    // With AOF on, Redis would start empty and ignore the RDB: load it
+    // with AOF off, then turn AOF on (Redis writes it from memory).
+    const noAof = { ...process.env, HANGAR_REDIS_AOF: 'no' };
+    await composeOk(slug, ['up', '-d', '--wait', '--wait-timeout', '300', step.service], 600_000, noAof);
+    // Cache mode runs without AOF: the RDB is all it needs.
+    if (env.get('HANGAR_REDIS_AOF') !== 'no') await redisAofOn(slug, step.service);
+    await composeOk(slug, ['up', '-d', '--wait', '--wait-timeout', '300', step.service], 600_000);
+    report.push(`${step.file}: restored`);
+  } else if (step.type === 'volume') {
+    await composeOk(slug, ['stop', ...(step.stop ?? [])], 300_000);
+    await feed(
+      file,
+      spawnLogged('docker', [
+        'run',
+        '--rm',
+        '-i',
+        '-v',
+        `${volumeName(slug, step.volume)}:/hangar-to`,
+        HELPER_IMAGE,
+        'sh',
+        '-c',
+        'find /hangar-to -mindepth 1 -delete && tar -C /hangar-to -xf -',
+      ]),
+    );
+    await composeOk(slug, ['up', '-d', '--wait', '--wait-timeout', '600'], 15 * 60_000);
+    report.push(`${step.file}: restored`);
+  }
+}
+
+// ---- copies of the live volumes, for putting them back after a failed restore ----
+
+type Snapshot = { volume: string; copy: string };
+const snapshotLabel = (slug: string) => `hangar.prerestore=${slug}`;
+
+/** The service's Docker volumes (its compose project's). */
+async function serviceVolumes(slug: string): Promise<string[]> {
+  const r = await run(
+    'docker',
+    ['volume', 'ls', '-q', '--filter', `label=com.docker.compose.project=hangar_svc_${slug}`],
+    { timeoutMs: 60_000 },
+  );
+  if (r.code !== 0) throw new Error(`docker volume ls: ${tail(r.stderr, 2)}`);
+  return r.stdout
+    .split('\n')
+    .map((v) => v.trim())
+    .filter((v) => /^[a-zA-Z0-9][a-zA-Z0-9_.-]+$/.test(v));
+}
+
+async function copyVolume(from: string, to: string, wipe: boolean) {
+  await runOk(
+    'docker',
+    [
+      'run',
+      '--rm',
+      '-v',
+      `${from}:/hangar-from:ro`,
+      '-v',
+      `${to}:/hangar-to`,
+      HELPER_IMAGE,
+      'sh',
+      '-c',
+      `${wipe ? 'find /hangar-to -mindepth 1 -delete && ' : ''}cp -a /hangar-from/. /hangar-to/`,
+    ],
+    { timeoutMs: 6 * 3600_000 },
+  );
+}
+
+async function snapshotVolumes(slug: string): Promise<Snapshot[]> {
+  const out: Snapshot[] = [];
+  try {
+    for (const volume of await serviceVolumes(slug)) {
+      const copy = `${volume}_prerestore`;
+      await run('docker', ['volume', 'rm', '-f', copy], { timeoutMs: 120_000 });
+      await runOk('docker', ['volume', 'create', '--label', snapshotLabel(slug), copy], { timeoutMs: 60_000 });
+      out.push({ volume, copy });
+      await copyVolume(volume, copy, false);
+    }
+    return out;
+  } catch (e) {
+    await dropSnapshots(out);
+    throw e;
+  }
+}
+
+async function rollbackVolumes(snaps: Snapshot[]) {
+  for (const s of snaps) await copyVolume(s.copy, s.volume, true);
+}
+
+async function dropSnapshots(snaps: Snapshot[]) {
+  for (const s of snaps) await run('docker', ['volume', 'rm', '-f', s.copy], { timeoutMs: 120_000 });
 }
 
 export async function listServices(): Promise<string[]> {

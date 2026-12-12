@@ -14,10 +14,11 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
-import { closeSync, constants as fsConstants, existsSync, openSync, readFileSync } from 'node:fs';
+import { closeSync, constants as fsConstants, createReadStream, existsSync, openSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Transform, type Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { run, runOk, tail, withLock } from './exec.ts';
 import { generateEnv, parseEnv, patchEnv, urlValues, SLUG_RE } from './project-env.ts';
 import { AgentError, HANGAR_HOME, projectDir, status, upgradeComponentEnv } from './projects.ts';
@@ -609,6 +610,43 @@ export async function download(
     return false;
   }
   return true;
+}
+
+// A restore that replaces live data downloads and decrypts each object into
+// here first: a wrong key, a missing object or a cut connection then fails
+// before anything live is touched (age authenticates every chunk and the end
+// of the stream, so a cut-off download never decrypts). On $HANGAR_HOME's
+// disk (the objects can be large), 0700, removed right after and swept when
+// the agent starts.
+export const STAGING = path.join(HANGAR_HOME, 'restore-staging');
+
+export async function withStaging<T>(fn: (dir: string) => Promise<T>): Promise<T> {
+  await fs.mkdir(STAGING, { recursive: true, mode: 0o700 });
+  const dir = await fs.mkdtemp(path.join(STAGING, 'r-'));
+  await fs.chmod(dir, 0o700);
+  try {
+    return await fn(dir);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** Leftovers of restores that were running when the agent stopped. */
+export async function sweepStaging() {
+  await fs.rm(STAGING, { recursive: true, force: true });
+}
+
+/** rclone cat <key> | age -d > file (a new file): the whole object, decrypted and authenticated. */
+export async function stageObject(s3: S3, idFile: string, key: string, file: string) {
+  await download(s3, idFile, key, spawnToFile('cat', [], file));
+  return file;
+}
+
+/** `sink < file`: done when the sink exits 0 after reading the whole file. */
+export async function feed(file: string, sink: Spawned) {
+  const [read, done] = await Promise.allSettled([pipeline(createReadStream(file), sink.child.stdin!), sink.done]);
+  if (done.status === 'rejected') throw done.reason;
+  if (read.status === 'rejected') throw read.reason;
 }
 
 export async function restoreProject(slug: string, input: RestoreInput) {

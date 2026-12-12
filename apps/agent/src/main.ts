@@ -39,6 +39,7 @@ import {
   listBackups,
   restoreProject,
   setBackupTarget,
+  sweepStaging,
   testBackupTarget,
 } from './backup.ts';
 import { forgetServerEnv, keptServerEnv, putBackEnvFiles, readEnvFiles } from './envfiles.ts';
@@ -393,6 +394,8 @@ if (SOCKET.startsWith('/')) {
   server.listen(Number(SOCKET), '127.0.0.1', () => log.info('agent', `hangar agent listening on 127.0.0.1:${SOCKET}`));
 }
 
+// Leftovers of a restore (its downloaded objects) that was running when the agent stopped.
+sweepStaging().catch((e) => log.error('backup', `staging sweep: ${e.message}`));
 // Leftovers of a restore drill that was running when the agent stopped.
 drillSweep().then(
   (r) =>

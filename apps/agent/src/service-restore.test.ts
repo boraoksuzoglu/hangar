@@ -1,0 +1,262 @@
+// Restoring a service over its live data: nothing live is touched before the
+// whole backup is downloaded, decrypted and checked, and a failure after that
+// puts the previous data back. age, rclone and docker are stand-ins (a marked
+// pass-through, a bucket in a local folder, and volumes as local folders with
+// the helper container's shell run on the host), so the real restore code,
+// pipes and checks run.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hangar-svcrestore-'));
+const bin = path.join(home, 'bin');
+const bucket = path.join(home, 'bucket');
+const vols = path.join(home, 'volumes');
+const calls = path.join(home, 'docker-calls');
+process.env.HANGAR_HOME = home;
+fs.mkdirSync(bin);
+fs.mkdirSync(vols);
+fs.mkdirSync(path.join(bucket, 'b'), { recursive: true });
+fs.writeFileSync(
+  path.join(bin, 'age'),
+  `#!/bin/sh
+if [ "$1" = "-r" ]; then printf 'FAKEAGE\\n'; exec cat; fi
+if [ "$1" = "-d" ]; then
+  grep -q AGE-SECRET-KEY-1GOOD "$3" || { echo 'no identity matched any of the recipients' >&2; exit 1; }
+  IFS= read -r h; [ "$h" = FAKEAGE ] || { echo 'header is invalid' >&2; exit 1; }
+  # A cut-off object ends with TRUNCATED: age fails on its last chunk.
+  cat > "$3.out"; if grep -q TRUNCATED "$3.out"; then head -c 3 "$3.out"; echo 'unexpected EOF' >&2; exit 1; fi
+  exec cat "$3.out"
+fi
+exit 2
+`,
+  { mode: 0o755 },
+);
+fs.writeFileSync(
+  path.join(bin, 'rclone'),
+  `#!/usr/bin/env node
+const fs = require('node:fs'), path = require('node:path');
+const root = ${JSON.stringify(bucket)};
+const args = process.argv.slice(2);
+const target = path.join(root, args[args.length - 1].replace(/^hb:/, ''));
+if (args[0] === 'cat') { if (!fs.existsSync(target)) { console.error('object not found'); process.exit(3); } fs.createReadStream(target).pipe(process.stdout); }
+else process.exit(2);
+`,
+  { mode: 0o755 },
+);
+// docker: named volumes are folders under volumes/; "docker run -v name:/mnt
+// … sh -c <script>" runs the script on the host with the mount points
+// replaced by those folders. compose: up/stop/ps, and pg_restore / redis-cli
+// inside the service. A file "fail-<what>" in the home makes that step fail.
+fs.writeFileSync(
+  path.join(bin, 'docker'),
+  `#!/usr/bin/env node
+const fs = require('node:fs'), path = require('node:path'), cp = require('node:child_process');
+const home = ${JSON.stringify(home)}, vols = ${JSON.stringify(vols)};
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(calls)}, args.join(' ') + '\\n');
+const fail = (w) => fs.existsSync(path.join(home, 'fail-' + w));
+const stdin = () => { try { return fs.readFileSync(0); } catch { return Buffer.alloc(0); } };
+if (args[0] === 'volume') {
+  if (args[1] === 'ls') {
+    const f = args[args.indexOf('--filter') + 1];
+    const all = fs.readdirSync(vols);
+    let out;
+    if (f.startsWith('label=com.docker.compose.project=')) { const p = f.split('=')[2] + '_'; out = all.filter((v) => v.startsWith(p) && !v.endsWith('_prerestore')); }
+    else { const slug = f.split('=')[2]; out = all.filter((v) => v.startsWith('hangar_svc_' + slug + '_') && v.endsWith('_prerestore')); }
+    console.log(out.join('\\n')); process.exit(0);
+  }
+  if (args[1] === 'create') { if (fail('snapshot')) { console.error('no space left on device'); process.exit(1); } fs.mkdirSync(path.join(vols, args[args.length - 1]), { recursive: true }); process.exit(0); }
+  if (args[1] === 'rm') { fs.rmSync(path.join(vols, args[args.length - 1]), { recursive: true, force: true }); process.exit(0); }
+}
+if (args[0] === 'run') {
+  let script = args[args.length - 1];
+  for (let i = 0; i < args.length; i++) if (args[i] === '-v') {
+    const [name, mnt] = args[i + 1].split(':');
+    const dir = path.join(vols, name); fs.mkdirSync(dir, { recursive: true });
+    script = script.split(mnt + '/').join(dir + '/').replace(new RegExp(mnt + '(?=\\\\s|$)', 'g'), dir);
+  }
+  const r = cp.spawnSync('sh', ['-c', script], { stdio: ['inherit', 'inherit', 'inherit'] });
+  if (/-xf -|dump.rdb/.test(script)) fs.writeFileSync(path.join(home, 'restored'), '');
+  process.exit(r.status ?? 1);
+}
+if (args[0] === 'compose') {
+  const sub = args[1];
+  if (sub === 'ps') { console.log(JSON.stringify({ Service: 'main', State: 'running', Health: 'healthy', Status: 'Up' })); process.exit(0); }
+  if (sub === 'stop') process.exit(0);
+  // fail-up: the first start after the restored data is in place fails.
+  if (sub === 'up') { if (fail('up') && fs.existsSync(path.join(home, 'restored'))) { fs.rmSync(path.join(home, 'fail-up')); console.error('container is unhealthy'); process.exit(1); } process.exit(0); }
+  if (sub === 'exec') {
+    const cmd = args[4];
+    const data = path.join(vols, 'hangar_svc_' + process.env.SLUG_HINT + '_data');
+    if (cmd === 'pg_restore') {
+      const input = stdin().toString();
+      if (args.includes('--list')) { if (!input.startsWith('PGDMP')) { console.error('pg_restore: error: input file does not appear to be a valid archive'); process.exit(1); } process.exit(0); }
+      if (!args.includes('--single-transaction')) { console.error('expected one transaction'); process.exit(9); }
+      fs.writeFileSync(path.join(data, 'db'), 'half restored');
+      fs.writeFileSync(path.join(home, 'restored'), '');
+      if (input.includes('FAILME')) { console.error('pg_restore: error: COPY failed for table "orders": ERROR: invalid input syntax'); process.exit(1); }
+      fs.writeFileSync(path.join(data, 'db'), input);
+      process.exit(0);
+    }
+    if (cmd === 'redis-cli') { console.log('aof_enabled:1\\r\\naof_rewrite_in_progress:0\\r\\n'); process.exit(0); }
+  }
+}
+console.error('fake docker: unexpected ' + args.join(' ')); process.exit(2);
+`,
+  { mode: 0o755 },
+);
+process.env.PATH = `${bin}:${process.env.PATH}`;
+fs.mkdirSync(path.join(home, 'config'));
+fs.writeFileSync(
+  path.join(home, 'config', 'backup.env'),
+  [
+    'BACKUP_S3_ENDPOINT=https://s3.example.com',
+    'BACKUP_S3_BUCKET=b',
+    'BACKUP_S3_ACCESS_KEY_ID=k',
+    'BACKUP_S3_SECRET_ACCESS_KEY=s',
+    `BACKUP_AGE_RECIPIENT=age1${'q'.repeat(58)}`,
+    '',
+  ].join('\n'),
+);
+
+const S = await import('./services.ts');
+const GOOD = 'AGE-SECRET-KEY-1GOOD';
+const WRONG = 'AGE-SECRET-KEY-1OTHERKEY';
+
+function service(slug: string, template: string, backup: unknown[]) {
+  const dir = path.join(home, 'services', slug);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, '.env'), `HANGAR_SLUG=${slug}\nPOSTGRES_USER=app\nPOSTGRES_DB=app\n`);
+  fs.writeFileSync(path.join(dir, '.hangar-service.json'), JSON.stringify({ id: template, backup }));
+  const data = path.join(vols, `hangar_svc_${slug}_data`);
+  fs.mkdirSync(data, { recursive: true });
+  fs.writeFileSync(path.join(data, 'live.txt'), 'LIVE DATA');
+  return data;
+}
+function putBackup(slug: string, template: string, objects: Record<string, Buffer | string>) {
+  const prefix = `_services/${slug}/2026-12-10/003000Z`;
+  const d = path.join(bucket, 'b', prefix);
+  fs.mkdirSync(d, { recursive: true });
+  const sizes: Record<string, number> = {};
+  for (const [name, body] of Object.entries(objects)) {
+    fs.writeFileSync(path.join(d, `${name}.age`), Buffer.concat([Buffer.from('FAKEAGE\n'), Buffer.from(body)]));
+    sizes[`${name}.age`] = 1;
+  }
+  fs.writeFileSync(path.join(d, 'manifest.json'), JSON.stringify({ template, objects: sizes }));
+  return prefix;
+}
+const tarOf = (files: Record<string, string>) => {
+  const d = fs.mkdtempSync(path.join(home, 'tar-'));
+  for (const [n, t] of Object.entries(files)) fs.writeFileSync(path.join(d, n), t);
+  return execFileSync('tar', ['-C', d, '-cf', '-', '.']);
+};
+const reset = () => {
+  for (const f of fs.readdirSync(home)) if (f.startsWith('fail-') || f === 'restored') fs.rmSync(path.join(home, f));
+  fs.writeFileSync(calls, '');
+};
+const dockerCalls = () => fs.readFileSync(calls, 'utf8').split('\n').filter(Boolean);
+const leftovers = () => fs.readdirSync(vols).filter((v) => v.endsWith('_prerestore'));
+
+test.after(() => fs.rmSync(home, { recursive: true, force: true }));
+
+const KUMA = [{ type: 'volume', volume: 'data', stop: ['kuma'], file: 'data.tar' }];
+
+test('volume: a wrong key fails before the service is stopped or its volume touched', async () => {
+  reset();
+  const data = service('kuma1', 'uptime-kuma', KUMA);
+  const source = putBackup('kuma1', 'uptime-kuma', { 'data.tar': tarOf({ 'kuma.db': 'FROM BACKUP' }) });
+  await assert.rejects(S.restoreService('kuma1', { source, identity: WRONG }), /decryption failed/);
+  assert.equal(fs.readFileSync(path.join(data, 'live.txt'), 'utf8'), 'LIVE DATA');
+  assert.deepEqual(dockerCalls(), [], 'no docker command ran');
+});
+
+test('volume: a cut-off download and a damaged archive fail before anything live is touched', async () => {
+  reset();
+  const data = service('kuma2', 'uptime-kuma', KUMA);
+  const source = putBackup('kuma2', 'uptime-kuma', { 'data.tar': 'TRUNCATED' });
+  await assert.rejects(S.restoreService('kuma2', { source, identity: GOOD }), /decryption failed/);
+  const bad = putBackup('kuma2', 'uptime-kuma', { 'data.tar': 'this is not a tar archive at all' });
+  await assert.rejects(S.restoreService('kuma2', { source: bad, identity: GOOD }), /archive is damaged/);
+  assert.equal(fs.readFileSync(path.join(data, 'live.txt'), 'utf8'), 'LIVE DATA');
+  assert.deepEqual(dockerCalls(), []);
+  assert.deepEqual(fs.readdirSync(path.join(home, 'restore-staging')), [], 'staged objects removed');
+});
+
+test('volume: a restore that fails after the volume was replaced puts the previous data back', async () => {
+  reset();
+  const data = service('kuma3', 'uptime-kuma', KUMA);
+  const source = putBackup('kuma3', 'uptime-kuma', { 'data.tar': tarOf({ 'kuma.db': 'FROM BACKUP' }) });
+  // The service does not come up on the restored data.
+  fs.writeFileSync(path.join(home, 'fail-up'), '');
+  await assert.rejects(S.restoreService('kuma3', { source, identity: GOOD }), /previous data was put back/);
+  assert.equal(fs.readFileSync(path.join(data, 'live.txt'), 'utf8'), 'LIVE DATA');
+  assert.ok(!fs.existsSync(path.join(data, 'kuma.db')), 'the backup contents are gone again');
+  assert.deepEqual(leftovers(), [], 'the copy is removed after it was put back');
+});
+
+test('volume: a good backup replaces the data and the copy is removed', async () => {
+  reset();
+  const data = service('kuma4', 'uptime-kuma', KUMA);
+  const source = putBackup('kuma4', 'uptime-kuma', { 'data.tar': tarOf({ 'kuma.db': 'FROM BACKUP' }) });
+  const r = await S.restoreService('kuma4', { source, identity: GOOD });
+  assert.deepEqual(r.report, ['data.tar: restored']);
+  assert.equal(fs.readFileSync(path.join(data, 'kuma.db'), 'utf8'), 'FROM BACKUP');
+  assert.ok(!fs.existsSync(path.join(data, 'live.txt')));
+  assert.deepEqual(leftovers(), []);
+  assert.ok(dockerCalls().some((c) => c.startsWith('volume create --label hangar.prerestore=kuma4')));
+});
+
+test('volume: no copy of the live data, no restore', async () => {
+  reset();
+  const data = service('kuma5', 'uptime-kuma', KUMA);
+  const source = putBackup('kuma5', 'uptime-kuma', { 'data.tar': tarOf({ 'kuma.db': 'FROM BACKUP' }) });
+  fs.writeFileSync(path.join(home, 'fail-snapshot'), '');
+  await assert.rejects(S.restoreService('kuma5', { source, identity: GOOD }), /nothing was changed/);
+  assert.equal(fs.readFileSync(path.join(data, 'live.txt'), 'utf8'), 'LIVE DATA');
+  assert.ok(!dockerCalls().some((c) => c.startsWith('run --rm -i')), 'nothing was extracted');
+});
+
+test('redis: a wrong key or a file that is not an RDB never reaches the volume', async () => {
+  reset();
+  const R = [{ type: 'redis', service: 'redis', file: 'dump.rdb' }];
+  const data = service('cache1', 'redis', R);
+  const source = putBackup('cache1', 'redis', { 'dump.rdb': 'REDIS0011 snapshot' });
+  await assert.rejects(S.restoreService('cache1', { source, identity: WRONG }), /decryption failed/);
+  const bad = putBackup('cache1', 'redis', { 'dump.rdb': 'garbage' });
+  await assert.rejects(S.restoreService('cache1', { source: bad, identity: GOOD }), /not a Redis snapshot/);
+  assert.equal(fs.readFileSync(path.join(data, 'live.txt'), 'utf8'), 'LIVE DATA');
+  assert.deepEqual(dockerCalls(), []);
+  reset();
+  const ok = putBackup('cache1', 'redis', { 'dump.rdb': 'REDIS0011 snapshot' });
+  await S.restoreService('cache1', { source: ok, identity: GOOD });
+  assert.equal(fs.readFileSync(path.join(data, 'dump.rdb'), 'utf8'), 'REDIS0011 snapshot');
+  assert.deepEqual(leftovers(), []);
+});
+
+test('postgres: one transaction; a failed pg_restore is an error and the previous data comes back', async () => {
+  reset();
+  const PG = [
+    { type: 'pg_dump', service: 'postgres', user: '${POSTGRES_USER}', db: '${POSTGRES_DB}', file: 'db.dump' },
+  ];
+  process.env.SLUG_HINT = 'pg1';
+  const data = service('pg1', 'postgres', PG);
+  const notDump = putBackup('pg1', 'postgres', { 'db.dump': 'hello' });
+  await assert.rejects(S.restoreService('pg1', { source: notDump, identity: GOOD }), /not a readable pg_dump archive/);
+  const failing = putBackup('pg1', 'postgres', { 'db.dump': 'PGDMP FAILME' });
+  await assert.rejects(
+    S.restoreService('pg1', { source: failing, identity: GOOD }),
+    /previous data was put back.*COPY failed/s,
+  );
+  assert.equal(fs.readFileSync(path.join(data, 'live.txt'), 'utf8'), 'LIVE DATA');
+  assert.ok(!fs.existsSync(path.join(data, 'db')), 'the half-restored state is gone');
+  assert.deepEqual(leftovers(), []);
+  const good = putBackup('pg1', 'postgres', { 'db.dump': 'PGDMP good' });
+  const r = await S.restoreService('pg1', { source: good, identity: GOOD });
+  assert.deepEqual(r.report, ['db.dump: restored']);
+  assert.equal(fs.readFileSync(path.join(data, 'db'), 'utf8'), 'PGDMP good');
+});

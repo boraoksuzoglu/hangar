@@ -9,7 +9,7 @@
     "test": "node --disable-warning=ExperimentalWarning --test src/*.test.ts"
   },
   "dependencies": {
-    "@hono/node-server": "~1.19.19",
+    "@hono/node-server": "~2.1.11",
     "@modelcontextprotocol/server": "^2.4.0",
     "@simplewebauthn/server": "14.1.0",
     "@supabase/mcp-server-supabase": "0.21.0",

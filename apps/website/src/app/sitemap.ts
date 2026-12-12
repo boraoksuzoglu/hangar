@@ -4,7 +4,7 @@ import { source } from '@/lib/source';
 
 export const dynamic = 'force-static';
 
-// The home page and every docs page.
+// The home page, every docs page and llms.txt (the docs' index for AI tools).
 export default function sitemap(): MetadataRoute.Sitemap {
   const entry = (rest: string, priority: number): MetadataRoute.Sitemap[number] => ({
     url: `${SITE_URL}/${rest}`,
@@ -12,5 +12,5 @@ export default function sitemap(): MetadataRoute.Sitemap {
     priority,
   });
   const docs = source.getPages().map((p) => entry(['docs', ...p.slugs].join('/') + '/', p.slugs.length ? 0.7 : 0.8));
-  return [entry('', 1), ...docs];
+  return [entry('', 1), ...docs, entry('llms.txt', 0.3)];
 }

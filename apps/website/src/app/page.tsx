@@ -2,7 +2,6 @@ import type { Metadata } from 'next';
 import { Footer, Header } from '@/components/landing/chrome';
 import { LightSection, SupabaseSection } from '@/components/landing/supabase';
 import { Backups, Craft, Hero, How, Mcp, More, OpenSource, Showcase } from '@/components/landing/sections';
-import { GroupsSection } from '@/components/landing/groups';
 import { ServersSection } from '@/components/landing/servers';
 import { pageMetadata } from '@/lib/metadata';
 import { t } from '@/messages';
@@ -26,7 +25,6 @@ export default function Home() {
         <LightSection />
         <Craft />
         <ServersSection />
-        <GroupsSection />
         <How />
         <Showcase />
         <Mcp />

@@ -1,18 +1,21 @@
 'use client';
-// The panel's group canvas (/groups/:slug), with two made-up groups: one card
-// per member (apps, services with their volumes, Supabase projects; a
-// ready-made web app such as Umami is a service shown as an app) and per
-// worker or cron job, dashed arrows for how they depend on each other (from
-// the consumer to what it uses), laid out in layers (canvas-layout.ts, a copy
-// of the panel's). Pan by dragging the background, zoom with the wheel or the
-// buttons, drag cards to arrange them; a card opens a side panel with details.
+// The panel's group canvas (/groups/:slug), opened from a group's node on the
+// server map (server-map.tsx), in the map's own frame, the way the dashboard
+// goes from the Overview to a group's page. One card per member (apps,
+// services with their volumes, Supabase projects; a ready-made web app such
+// as Umami is a service shown as an app) and per worker or cron job, dashed
+// arrows for how they depend on each other (from the consumer to what it
+// uses), laid out in layers (canvas-layout.ts, a copy of the panel's). Pan by
+// dragging the background, zoom with the wheel or the buttons, drag cards to
+// arrange them; a card opens a side panel with details.
 //
 // Cards, arrows, edge labels, the toolbar and the side panel are copied from
 // apps/panel/src/pages/GroupCanvas.tsx so the two look and behave alike; keep
 // them in step. The panel's texts come from its locales; here they come from
 // messages.ts (English only). Differences:
-// - the demo data, and a switch between the two groups (the server map's group
-//   cards open them too, through OPEN_GROUP_EVENT);
+// - the demo data (GROUPS, which the server map also draws);
+// - the toolbar's back control names the server it returns to, and Escape
+//   (with no card open) goes back too;
 // - the side panel has no actions (restart, redeploy, run now, remove from
 //   group, open page) and there is no "Add members";
 // - positions are kept in this page only (the panel saves them on the group);
@@ -41,9 +44,9 @@ import {
 import type { Messages } from '@/messages';
 import { BrandLogo, type BrandId } from '../brands';
 import { bounds, layered, place, route, type LEdge, type LNode, type Pos, type Rect } from './canvas-layout';
-import { OPEN_GROUP_EVENT, useReducedMotion } from './server-map';
+import { useReducedMotion } from './use-reduced-motion';
 
-type M = Messages['groups']['canvas'];
+type M = Messages['servers']['map']['canvas'];
 type NodeType = 'app' | 'service' | 'project' | 'worker' | 'cron';
 type Status = keyof M['status'];
 type GNode = {
@@ -90,23 +93,173 @@ const E = (kind: GEdge['kind'], from: string, to: string, label: string): GEdge 
   label,
 });
 
-// The server map's two groups, Atlas on main and Insights on edge.
+// The groups of the server map's servers (made up). Each one is drawn as one
+// node on the map (server-map.tsx) and opens as this canvas.
 export const GROUPS: Group[] = [
   {
-    slug: 'atlas',
-    name: 'Atlas',
+    slug: 'notes',
+    name: 'Notes',
     nodes: [
       {
-        id: 'app:atlas-web',
+        id: 'app:notes-web',
         type: 'app',
-        slug: 'atlas-web',
-        name: 'atlas-web',
+        slug: 'notes-web',
+        name: 'notes-web',
         status: 'running',
         server: 'main',
         mem: 164,
+        cpu: 1.6,
+        brand: 'nextjs',
+        domain: 'notes.example.com',
+        memoryLimit: '512m',
+        lastDeploy: {
+          id: 88,
+          status: 'live',
+          when: '3 hours ago',
+          commit: 'c3e91a0',
+          message: 'Share a note with a link',
+        },
+        containers: [{ name: 'web', mem: 164 }],
+      },
+      {
+        id: 'job:notes-web:digest',
+        type: 'cron',
+        slug: 'digest',
+        name: 'digest',
+        status: 'scheduled',
+        server: 'main',
+        command: 'node scripts/digest.js',
+        schedule: '0 7 * * 1',
+        tz: 'UTC',
+        lastRun: 'Monday, 07:00',
+        lastStatus: 'ok',
+        nextRun: 'next Monday, 07:00',
+      },
+      {
+        id: 'project:notes',
+        type: 'project',
+        slug: 'notes',
+        name: 'notes',
+        status: 'running',
+        server: 'main',
+        mem: 372,
+        cpu: 2.4,
+        brand: 'supabase',
+        domain: 'notes-db.example.com',
+        components: ['auth', 'rest', 'storage', 'realtime'],
+        volumes: [
+          { name: 'notes-db', path: 'volumes/db/data' },
+          { name: 'notes-storage', path: 'volumes/storage' },
+        ],
+        containers: [
+          { name: 'db', mem: 158 },
+          { name: 'realtime', mem: 66 },
+          { name: 'storage', mem: 42 },
+          { name: 'api-gw', mem: 40 },
+          { name: 'rest', mem: 28 },
+          { name: 'auth', mem: 22 },
+          { name: 'meta', mem: 16 },
+        ],
+      },
+      {
+        id: 'service:notes-cache',
+        type: 'service',
+        slug: 'notes-cache',
+        name: 'notes-cache',
+        status: 'running',
+        server: 'main',
+        mem: 26,
+        cpu: 0.4,
+        brand: 'redis',
+        templateName: 'Redis',
+        volumes: [{ name: 'notes-cache-data', path: '/data' }],
+        containers: [{ name: 'redis', mem: 26 }],
+      },
+    ],
+    edges: [
+      E('supabase', 'app:notes-web', 'project:notes', 'Supabase'),
+      E('service', 'app:notes-web', 'service:notes-cache', 'uses'),
+      E('job', 'job:notes-web:digest', 'app:notes-web', ''),
+    ],
+  },
+  {
+    slug: 'crm',
+    name: 'CRM',
+    nodes: [
+      {
+        id: 'app:portal',
+        type: 'app',
+        slug: 'portal',
+        name: 'portal',
+        status: 'starting',
+        server: 'main',
+        mem: 96,
+        cpu: 0.9,
+        brand: 'node',
+        domain: 'portal.example.com',
+        memoryLimit: '512m',
+        lastDeploy: {
+          id: 214,
+          status: 'live',
+          when: '1 min. ago',
+          commit: 'f12ab9d',
+          message: 'Merge duplicate contacts',
+        },
+        containers: [{ name: 'web', mem: 96 }],
+      },
+      {
+        id: 'job:portal:sync',
+        type: 'worker',
+        slug: 'sync',
+        name: 'sync',
+        status: 'running',
+        server: 'main',
+        command: 'node dist/sync.js',
+        workerStatus: 'Up 5 days',
+      },
+      {
+        id: 'project:crm',
+        type: 'project',
+        slug: 'crm',
+        name: 'crm',
+        status: 'running',
+        server: 'main',
+        mem: 418,
+        cpu: 3.1,
+        brand: 'supabase',
+        domain: 'crm-db.example.com',
+        components: ['auth', 'rest', 'storage'],
+        volumes: [
+          { name: 'crm-db', path: 'volumes/db/data' },
+          { name: 'crm-storage', path: 'volumes/storage' },
+        ],
+        containers: [
+          { name: 'db', mem: 196 },
+          { name: 'storage', mem: 58 },
+          { name: 'api-gw', mem: 52 },
+          { name: 'meta', mem: 44 },
+          { name: 'rest', mem: 38 },
+          { name: 'auth', mem: 30 },
+        ],
+      },
+    ],
+    edges: [E('supabase', 'app:portal', 'project:crm', 'Supabase'), E('job', 'job:portal:sync', 'app:portal', '')],
+  },
+  {
+    slug: 'shop',
+    name: 'Shop',
+    nodes: [
+      {
+        id: 'app:storefront',
+        type: 'app',
+        slug: 'storefront',
+        name: 'storefront',
+        status: 'running',
+        server: 'eu-2',
+        mem: 182,
         cpu: 1.8,
         brand: 'nextjs',
-        domain: 'atlas.example.com',
+        domain: 'shop.example.com',
         memoryLimit: '512m',
         lastDeploy: {
           id: 128,
@@ -115,15 +268,15 @@ export const GROUPS: Group[] = [
           commit: 'a41c9e2',
           message: 'Show delivery dates at checkout',
         },
-        containers: [{ name: 'web', mem: 164 }],
+        containers: [{ name: 'web', mem: 182 }],
       },
       {
-        id: 'app:atlas-api',
+        id: 'app:shop-api',
         type: 'app',
-        slug: 'atlas-api',
-        name: 'atlas-api',
+        slug: 'shop-api',
+        name: 'shop-api',
         status: 'running',
-        server: 'main',
+        server: 'eu-2',
         mem: 120,
         cpu: 2.6,
         brand: 'node',
@@ -139,22 +292,22 @@ export const GROUPS: Group[] = [
         containers: [{ name: 'web', mem: 120 }],
       },
       {
-        id: 'job:atlas-api:mailer',
+        id: 'job:shop-api:mailer',
         type: 'worker',
         slug: 'mailer',
         name: 'mailer',
         status: 'running',
-        server: 'main',
+        server: 'eu-2',
         command: 'node dist/mailer.js',
         workerStatus: 'Up 2 hours',
       },
       {
-        id: 'job:atlas-api:nightly-report',
+        id: 'job:shop-api:nightly-report',
         type: 'cron',
         slug: 'nightly-report',
         name: 'nightly-report',
         status: 'scheduled',
-        server: 'main',
+        server: 'eu-2',
         command: 'node dist/report.js',
         schedule: '0 3 * * *',
         tz: 'UTC',
@@ -163,59 +316,59 @@ export const GROUPS: Group[] = [
         nextRun: 'tomorrow, 03:00',
       },
       {
-        id: 'project:atlas',
+        id: 'project:shop',
         type: 'project',
-        slug: 'atlas',
-        name: 'atlas',
+        slug: 'shop',
+        name: 'shop',
         status: 'running',
-        server: 'main',
-        mem: 418,
+        server: 'eu-2',
+        mem: 395,
         cpu: 3.1,
         brand: 'supabase',
-        domain: 'atlas-db.example.com',
+        domain: 'shop-db.example.com',
         components: ['auth', 'rest', 'storage', 'realtime'],
         volumes: [
-          { name: 'atlas-db', path: 'volumes/db/data' },
-          { name: 'atlas-storage', path: 'volumes/storage' },
+          { name: 'shop-db', path: 'volumes/db/data' },
+          { name: 'shop-storage', path: 'volumes/storage' },
         ],
         containers: [
-          { name: 'db', mem: 176 },
-          { name: 'realtime', mem: 74 },
-          { name: 'storage', mem: 46 },
-          { name: 'api-gw', mem: 44 },
-          { name: 'rest', mem: 31 },
-          { name: 'auth', mem: 24 },
-          { name: 'meta', mem: 23 },
+          { name: 'db', mem: 170 },
+          { name: 'realtime', mem: 70 },
+          { name: 'storage', mem: 45 },
+          { name: 'api-gw', mem: 42 },
+          { name: 'rest', mem: 30 },
+          { name: 'auth', mem: 22 },
+          { name: 'meta', mem: 16 },
         ],
       },
       {
-        id: 'service:atlas-cache',
+        id: 'service:queue',
         type: 'service',
-        slug: 'atlas-cache',
-        name: 'atlas-cache',
+        slug: 'queue',
+        name: 'queue',
         status: 'running',
-        server: 'main',
-        mem: 26,
-        cpu: 0.4,
+        server: 'eu-2',
+        mem: 31,
+        cpu: 0.5,
         brand: 'redis',
         templateName: 'Redis',
-        volumes: [{ name: 'atlas-cache-data', path: '/data' }],
-        containers: [{ name: 'redis', mem: 26 }],
+        volumes: [{ name: 'queue-data', path: '/data' }],
+        containers: [{ name: 'redis', mem: 31 }],
       },
       {
-        id: 'service:atlas-stats',
+        id: 'service:stats',
         type: 'service',
-        slug: 'atlas-stats',
-        name: 'atlas-stats',
+        slug: 'stats',
+        name: 'stats',
         status: 'running',
-        server: 'main',
+        server: 'eu-2',
         mem: 150,
         cpu: 0.9,
         brand: 'umami',
-        domain: 'stats.atlas.example.com',
+        domain: 'stats.example.com',
         templateName: 'Umami',
         ready: true,
-        volumes: [{ name: 'atlas-stats-db', path: '/var/lib/postgresql/data' }],
+        volumes: [{ name: 'stats-db', path: '/var/lib/postgresql/data' }],
         containers: [
           { name: 'umami', mem: 112 },
           { name: 'db', mem: 38 },
@@ -223,12 +376,12 @@ export const GROUPS: Group[] = [
       },
     ],
     edges: [
-      E('route', 'app:atlas-web', 'app:atlas-api', '/api/'),
-      E('supabase', 'app:atlas-web', 'project:atlas', 'Supabase'),
-      E('supabase', 'app:atlas-api', 'project:atlas', 'Supabase'),
-      E('service', 'app:atlas-api', 'service:atlas-cache', 'uses'),
-      E('job', 'job:atlas-api:mailer', 'app:atlas-api', ''),
-      E('job', 'job:atlas-api:nightly-report', 'app:atlas-api', ''),
+      E('route', 'app:storefront', 'app:shop-api', '/api/'),
+      E('supabase', 'app:storefront', 'project:shop', 'Supabase'),
+      E('supabase', 'app:shop-api', 'project:shop', 'Supabase'),
+      E('service', 'app:shop-api', 'service:queue', 'uses'),
+      E('job', 'job:shop-api:mailer', 'app:shop-api', ''),
+      E('job', 'job:shop-api:nightly-report', 'app:shop-api', ''),
     ],
   },
   {
@@ -349,6 +502,7 @@ const typeKey = (n: GNode) => (isReady(n) ? 'ready' : n.type);
 
 const STATUS: Record<Status, { color: string; pulse?: boolean }> = {
   running: { color: 'var(--ok)' },
+  starting: { color: 'var(--warn)', pulse: true },
   scheduled: { color: 'var(--cyan)' },
   stopped: { color: 'var(--muted)' },
 };
@@ -667,16 +821,37 @@ const Card = memo(function Card({
 
 // ---------------------------------------------------------------- the canvas
 
-export function GroupCanvas({ m }: { m: M }) {
+/**
+ * One group's canvas, filling its parent (the server map's frame). `saved`
+ * holds the positions the visitor arranged, kept by the parent between
+ * openings; `onBack` returns to the map (the back control, or Escape).
+ */
+export function GroupCanvas({
+  m,
+  slug,
+  backLabel,
+  onBack,
+  saved: savedAll,
+  onSaved,
+  autoFocus,
+}: {
+  m: M;
+  slug: string;
+  backLabel: string;
+  onBack: () => void;
+  saved: Saved;
+  onSaved: (s: Saved) => void;
+  autoFocus?: boolean;
+}) {
   const reduced = useReducedMotion();
   const root = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const world = useRef<HTMLDivElement>(null);
   const pct = useRef<HTMLSpanElement>(null);
-  const [slug, setSlug] = useState(GROUPS[0].slug);
   const g = GROUPS.find((x) => x.slug === slug)!;
-  const [width, setWidth] = useState<number | null>(null);
-  const [layouts, setLayouts] = useState<Record<string, Saved>>({});
+  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  const width = size?.w ?? null;
+  const height = size?.h ?? 0;
   const [selected, setSelected] = useState<string | null>(null);
   const [hover, setHover] = useState<string | null>(null);
   const [drag, setDrag] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -686,21 +861,11 @@ export function GroupCanvas({ m }: { m: M }) {
   const [announce, setAnnounce] = useState('');
 
   const fixed = width != null && width < NARROW;
-  const saved = useMemo(() => (fixed ? {} : (layouts[slug] ?? {})), [fixed, layouts, slug]);
-  const setSaved = useCallback(
-    (fn: (s: Saved) => Saved) => setLayouts((all) => ({ ...all, [slug]: fn(all[slug] ?? {}) })),
-    [slug],
-  );
-
-  // Another section (the server map) opens a group here.
-  useEffect(() => {
-    const open = (e: Event) => {
-      const s = (e as CustomEvent<string>).detail;
-      if (GROUPS.some((x) => x.slug === s)) setSlug(s);
-    };
-    window.addEventListener(OPEN_GROUP_EVENT, open);
-    return () => window.removeEventListener(OPEN_GROUP_EVENT, open);
-  }, []);
+  // Narrow stages use the automatic layout only.
+  const saved = useMemo(() => (fixed ? {} : savedAll), [fixed, savedAll]);
+  const savedRef = useRef(savedAll);
+  savedRef.current = savedAll;
+  const setSaved = useCallback((fn: (s: Saved) => Saved) => onSaved(fn(savedRef.current)), [onSaved]);
 
   // ---- layout (as in the panel; wrapped on narrow stages)
   const nodes = g.nodes;
@@ -793,25 +958,17 @@ export function GroupCanvas({ m }: { m: M }) {
     [],
   );
 
-  // The stage: full height on wide screens; on narrow ones as tall as the fitted drawing.
   const box = useMemo(() => bounds(Object.values(rects)), [rects]);
-  const autoBox = useMemo(
-    () => bounds(lnodes.filter((n) => auto[n.id]).map((n) => ({ ...auto[n.id], w: n.w, h: n.h }))),
-    [lnodes, auto],
-  );
   const PAD = fixed ? 14 : 48;
-  const fixedK = fixed && width && autoBox ? Math.min(1, (width - PAD * 2) / autoBox.w) : 1;
-  const height = fixed && autoBox ? Math.round(TOP + PAD * 2 + autoBox.h * fixedK) : 640;
-
+  // Narrow stages are fixed: the whole drawing, as large as it fits (no lower limit).
   const fitView = useCallback(
     (b: Rect | null): View | null => {
-      if (!b || !width) return null;
-      const vw = width;
-      const vh = height;
-      const k = fixed ? fixedK : Math.max(MIN_K, Math.min(1, (vw - PAD * 2) / b.w, (vh - TOP - PAD * 2) / b.h));
-      return { x: vw / 2 - (b.x + b.w / 2) * k, y: TOP + (vh - TOP) / 2 - (b.y + b.h / 2) * k, k };
+      if (!b || !width || !height) return null;
+      const fitK = Math.min(1, (width - PAD * 2) / b.w, (height - TOP - PAD * 2) / b.h);
+      const k = fixed ? fitK : Math.max(MIN_K, fitK);
+      return { x: width / 2 - (b.x + b.w / 2) * k, y: TOP + (height - TOP) / 2 - (b.y + b.h / 2) * k, k };
     },
-    [width, height, fixed, fixedK, PAD],
+    [width, height, fixed, PAD],
   );
   const fit = useCallback(
     (b: Rect | null = box) => {
@@ -823,42 +980,33 @@ export function GroupCanvas({ m }: { m: M }) {
     [box, fitView, glideTo],
   );
 
-  // The stage's width; fit when it changes (unless the user moved the view), and on each group.
+  // The frame's size (measured before the first paint); fit when it changes, unless the user moved the view.
   useLayoutEffect(() => {
     const el = root.current;
     if (!el) return;
-    const ro = new ResizeObserver(([e]) => setWidth(Math.round(e.contentRect.width)));
+    const measure = () => setSize({ w: Math.round(el.clientWidth), h: Math.round(el.clientHeight) });
+    measure();
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
   const boxRef = useRef(box);
   boxRef.current = box;
-  const fittedSlug = useRef(slug);
   useLayoutEffect(() => {
     if (!width) return;
-    if (fittedSlug.current !== slug) {
-      fittedSlug.current = slug;
-      moved.current = false;
-    }
     if (moved.current && !fixed) return;
     const v = fitView(boxRef.current);
-    if (v) setView(v);
-    setFitted(true);
-  }, [width, height, fixed, slug, fitView, setView]);
-
-  // Switching groups: a fresh view, no selection.
-  const first = useRef(true);
-  useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
+    if (v) {
+      cancelAnimationFrame(glideFrame.current);
+      view.current = v;
+      paint();
     }
-    setSelected(null);
-    setHover(null);
-    setDrag(null);
-    setTween(null);
-    setAnnounce(`${g.name}: ${fill(m.resources, { n: g.nodes.filter((n) => !isJob(n)).length })}`);
-  }, [slug, g, m.resources]);
+    setFitted(true);
+  }, [width, height, fixed, fitView, paint]);
+  // Opened from the keyboard: focus on the canvas.
+  useEffect(() => {
+    if (autoFocus) stage.current?.focus({ preventScroll: true });
+  }, [autoFocus]);
 
   const zoomAt = useCallback(
     (factor: number, cx?: number, cy?: number, smooth = false) => {
@@ -1058,8 +1206,9 @@ export function GroupCanvas({ m }: { m: M }) {
     );
   const onRootKey = (e: ReactKeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
-    if (e.key === 'Escape' && selected) {
+    if (e.key === 'Escape') {
       e.preventDefault();
+      if (!selected) return onBack();
       const id = selected;
       setSelected(null);
       focusCard(id);
@@ -1132,10 +1281,10 @@ export function GroupCanvas({ m }: { m: M }) {
   const keysId = 'gc-keys';
 
   return (
-    <div ref={root} className="group-canvas relative" onKeyDown={onRootKey}>
+    <div ref={root} className="group-canvas absolute inset-0" onKeyDown={onRootKey}>
       <div
-        className="relative overflow-hidden rounded-[var(--radius-card)] border border-[var(--line)]"
-        style={{ height, background: 'color-mix(in srgb, var(--bg) 82%, transparent)' }}
+        className="absolute inset-0 overflow-hidden"
+        style={{ background: 'color-mix(in srgb, var(--bg) 82%, transparent)' }}
       >
         <div
           ref={stage}
@@ -1159,7 +1308,7 @@ export function GroupCanvas({ m }: { m: M }) {
             className="absolute top-0 left-0 origin-top-left transition-opacity duration-300"
             style={{ opacity: fitted ? 1 : 0, willChange: 'transform' }}
           >
-            <div key={slug} className="gc-in">
+            <div>
               <svg className="absolute top-0 left-0 overflow-visible" width="1" height="1" aria-hidden>
                 <defs>
                   {(['idle', 'on'] as const).map((k) => (
@@ -1245,31 +1394,27 @@ export function GroupCanvas({ m }: { m: M }) {
           </div>
         </div>
 
-        {/* Toolbar: the group (here a switch between the two) and the view's controls. */}
+        {/* Toolbar: back to the map, the group, and the view's controls. */}
         <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex flex-wrap items-start justify-between gap-2 sm:gap-3">
           <div className="glass pointer-events-auto flex max-w-full min-w-0 items-center gap-2 rounded-[var(--radius-control)] py-1 pr-4 pl-1">
-            <div role="group" aria-label={m.groups} className="flex items-center gap-0.5">
-              {GROUPS.map((x) => {
-                const on = x.slug === slug;
-                return (
-                  <button
-                    key={x.slug}
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => setSlug(x.slug)}
-                    className={`flex items-center gap-1.5 rounded-[var(--radius-control-sm)] px-3 py-1.5 text-[13.5px] whitespace-nowrap transition ${
-                      on
-                        ? 'bg-[var(--tab-active-bg)] font-semibold tracking-tight text-[var(--tab-active-text)] shadow-[var(--tab-active-shadow)]'
-                        : 'text-[var(--muted)] hover:text-[var(--text-strong)]'
-                    }`}
-                  >
-                    <GroupIcon size={14} />
-                    {x.name}
-                  </button>
-                );
-              })}
-            </div>
-            <span className="shrink-0 text-[12.5px] text-[var(--muted)]">
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label={fill(m.backTo, { name: backLabel })}
+              title={m.backTitle}
+              className="flex h-8 shrink-0 items-center gap-1.5 rounded-[var(--radius-control-sm)] px-2.5 text-[13px] text-[var(--muted)] transition hover:bg-[var(--panel-2)] hover:text-[var(--text)] focus-visible:ring-4 focus-visible:ring-[var(--focus-ring)] focus-visible:outline-none"
+            >
+              <span aria-hidden>←</span>
+              {backLabel}
+            </button>
+            <span className="h-4 w-px shrink-0 bg-[var(--line-strong)]" aria-hidden />
+            <span className="shrink-0 text-[var(--group)]">
+              <GroupIcon size={15} />
+            </span>
+            <span className="truncate text-[15px] font-semibold tracking-tight text-[var(--text-strong)]">
+              {g.name}
+            </span>
+            <span className="hidden shrink-0 text-[12.5px] text-[var(--muted)] min-[420px]:inline">
               {fill(m.resources, { n: members })}
               {servers.size > 1 ? ` · ${fill(m.servers, { n: servers.size })}` : ''}
             </span>

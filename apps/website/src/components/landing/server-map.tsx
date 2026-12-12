@@ -1,34 +1,30 @@
 'use client';
 // The dashboard's Overview map, with made-up resources: each server is a
 // glowing hub, and its Supabase projects, apps, services and groups orbit it.
-// Click a server (or its pill) to zoom in, a resource for its details; Escape,
-// a click on the background or "All servers" zooms out.
+// Click a server (or its pill) to zoom in, a resource for its details, a
+// group to open its canvas right here (group-canvas.tsx; the map grows past
+// the group's node into it, and "←" or Escape shrinks it back); Escape, a
+// click on the background or "All servers" zooms out.
 //
 // Drawing, layout and motion are copied from apps/panel/src/pages/Overview.tsx
 // (Core, place(), the all-servers layout, spokes, link curves, node drawing,
 // the glide) so the two look and move alike; keep them in step. The panel's
 // texts come from its locales; here they come from messages.ts (English only).
-// Differences: the demo data, the hub names under the cores, and on narrow
-// screens the all-servers view shows the cores only (tap one to zoom in).
+// Differences: the demo data, the hub names under the cores, on narrow
+// screens the all-servers view shows the cores only (tap one to zoom in), and
+// a group opens its canvas in place (the panel's group card has an "Open"
+// link to the group's page instead).
 
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type KeyboardEvent,
-  type ReactNode,
-} from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { Messages } from '@/messages';
 import { BrandGlyph, BrandLogo, type BrandId } from '../brands';
+import { GROUPS, GroupCanvas } from './group-canvas';
+import { useReducedMotion } from './use-reduced-motion';
 
 type M = Messages['servers']['map'];
 type Kind = 'group' | 'supabase' | 'app' | 'service' | 'other';
 type Status = 'running' | 'starting' | 'stopped';
 type Brand = BrandId | 'hangar' | null;
-type Member = { kind: 'supabase' | 'app' | 'service'; name: string; status: Status; brand: Brand; ready?: boolean };
 type Res = {
   id: string;
   hub: string;
@@ -42,7 +38,6 @@ type Res = {
   brand: Brand;
   links: string[];
   ready?: boolean;
-  members?: Member[];
 };
 type Hub = { id: string; name: string; spec: string; cpu: number; ram: number; disk: number; up: number };
 type Node = Res & { x: number; y: number; r: number };
@@ -67,57 +62,47 @@ const R = (
   extra: Partial<Res> = {},
 ): Res => ({ id: `${kind}:${slug}`, hub, kind, name, sub, status: 'running', mem, brand, links: [], ...extra });
 
-const REDIS = (hub: string, slug: string, name: string, mem: number) =>
-  R(hub, 'service', slug, name, 'Private network · REDIS_URL', mem, 'redis');
+// A group is one node on its server (Overview.tsx: grouped resources become
+// one node per group per server): its members' memory, their worst status,
+// and the links of its members to resources outside it. Its members and
+// their arrows are on its canvas (group-canvas.tsx's GROUPS).
+const RANK: Record<Status, number> = { stopped: 3, starting: 2, running: 0 };
+const GROUP = (slug: string, links: string[] = []): Res => {
+  const g = GROUPS.find((x) => x.slug === slug)!;
+  const members = g.nodes.filter((n) => n.type !== 'worker' && n.type !== 'cron');
+  const status = members
+    .map((n): Status => (n.status === 'stopped' || n.status === 'starting' ? n.status : 'running'))
+    .reduce((w, x) => (RANK[x] > RANK[w] ? x : w), 'running');
+  return R(
+    members[0].server,
+    'group',
+    slug,
+    g.name,
+    `${members.length} resources`,
+    members.reduce((a, n) => a + (n.mem ?? 0), 0),
+    null,
+    { status, links },
+  );
+};
 
+// Most resources that work together are in a group; a few stand alone.
 const RESOURCES: Res[] = [
   // main
-  R('main', 'supabase', 'notes', 'notes', 'notes-db.example.com', 372, 'supabase'),
-  R('main', 'supabase', 'crm', 'crm', 'crm-db.example.com', 418, 'supabase'),
-  R('main', 'app', 'notes-web', 'notes-web', 'notes.example.com', 164, 'nextjs', {
-    links: ['supabase:notes', 'service:cache'],
-  }),
-  R('main', 'app', 'portal', 'portal', 'portal.example.com', 96, 'node', {
-    status: 'starting',
-    links: ['supabase:crm'],
-  }),
-  REDIS('main', 'cache', 'cache', 26),
-  // The groups are the ones on the group canvas (group-canvas.tsx's GROUPS).
-  R('main', 'group', 'atlas', 'Atlas', '5 resources', 878, null, {
-    members: [
-      { kind: 'app', name: 'atlas-web', status: 'running', brand: 'nextjs' },
-      { kind: 'app', name: 'atlas-api', status: 'running', brand: 'node' },
-      { kind: 'app', name: 'atlas-stats', status: 'running', brand: 'umami', ready: true },
-      { kind: 'supabase', name: 'atlas', status: 'running', brand: 'supabase' },
-      { kind: 'service', name: 'atlas-cache', status: 'running', brand: 'redis' },
-    ],
-  }),
+  GROUP('notes'),
+  GROUP('crm'),
+  R('main', 'app', 'landing', 'landing', 'example.com', 0, 'vite'),
+  R('main', 'supabase', 'playground', 'playground', 'playground-db.example.com', 286, 'supabase'),
   R('main', 'other', 'main-hangar', 'Hangar', 'Hangar', 310, 'hangar'),
   R('main', 'other', 'main-mail', 'mailserver', '3 containers', 140, 'docker'),
-  // eu-2
-  R('eu-2', 'supabase', 'shop', 'shop', 'shop-db.example.com', 395, 'supabase'),
-  R('eu-2', 'app', 'storefront', 'storefront', 'shop.example.com', 182, 'nextjs', {
-    links: ['supabase:shop', 'service:events'],
-  }),
-  R('eu-2', 'app', 'checkout', 'checkout', 'pay.example.com', 88, 'node', {
-    links: ['supabase:shop', 'service:queue'],
-  }),
-  REDIS('eu-2', 'queue', 'queue', 31),
+  // eu-2: the shop's API also writes to an events database outside the group
+  GROUP('shop', ['service:events']),
   R('eu-2', 'service', 'events', 'events', 'Private network · MONGODB_URI', 210, 'mongodb'),
-  R('eu-2', 'app', 'stats', 'Umami', 'stats.example.com', 150, 'umami', { ready: true }),
   R('eu-2', 'other', 'eu-2-hangar', 'Hangar', 'Hangar', 190, 'hangar'),
   // edge
+  GROUP('insights'),
   R('edge', 'app', 'docs', 'docs', 'docs.example.com', 0, 'vite'),
   R('edge', 'app', 'status', 'Uptime Kuma', 'status.example.com', 118, 'uptime-kuma', { ready: true }),
   R('edge', 'supabase', 'labs', 'labs', 'labs-db.example.com', 0, 'supabase', { status: 'stopped' }),
-  REDIS('edge', 'edge-cache', 'edge-cache', 22),
-  R('edge', 'group', 'insights', 'Insights', '3 resources', 542, null, {
-    members: [
-      { kind: 'app', name: 'analytics', status: 'running', brand: 'plausible', ready: true },
-      { kind: 'app', name: 'collector', status: 'running', brand: 'node' },
-      { kind: 'service', name: 'metrics', status: 'running', brand: 'postgres' },
-    ],
-  }),
   R('edge', 'other', 'edge-hangar', 'Hangar', 'Hangar', 170, 'hangar'),
 ];
 
@@ -135,6 +120,8 @@ const STATUS: Record<Status, string> = { running: 'var(--ok)', starting: 'var(--
 // theme.tsx: coloured glows soften in the light theme.
 const glowColor = (c: string) => `color-mix(in srgb, ${c} var(--glow-strength), transparent)`;
 const GLIDE = '.85s cubic-bezier(.2,.8,.2,1)';
+// A group's canvas opening out of its node, or closing into it.
+const OPEN = '.5s cubic-bezier(.2,.8,.2,1)';
 const HANGAR_PATH = 'M6.5 24V17a9.5 9.5 0 0 1 19 0v7M12 24v-5h8v5';
 const fmtMem = (mb: number) => (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : mb ? `${Math.round(mb)} MB` : '—');
 const fill = (s: string, n: string | number) => s.replace('{n}', String(n));
@@ -459,22 +446,6 @@ function place(nodes: Node[], cx: number, cy: number, rx: number, ry: number) {
 
 // ---------------------------------------------------------------- hooks
 
-/** A group card's link: the group canvas section (group-canvas.tsx) opens that group. */
-export const OPEN_GROUP_EVENT = 'hangar:open-group';
-
-const REDUCED = '(prefers-reduced-motion: reduce)';
-const subscribeReduced = (cb: () => void) => {
-  const q = window.matchMedia(REDUCED);
-  q.addEventListener('change', cb);
-  return () => q.removeEventListener('change', cb);
-};
-export const useReducedMotion = () =>
-  useSyncExternalStore(
-    subscribeReduced,
-    () => window.matchMedia(REDUCED).matches,
-    () => false,
-  );
-
 /** The stage's size once mounted, and whether it is on screen. */
 function useStage() {
   const [el, setEl] = useState<HTMLDivElement | null>(null);
@@ -503,6 +474,15 @@ export function ServerMap({ m }: { m: M }) {
   const [hidden, setHidden] = useState<Set<Kind>>(new Set());
   const [cpu, setCpu] = useState<Record<string, number>>(() => Object.fromEntries(HUBS.map((h) => [h.id, h.cpu])));
   const nodeRefs = useRef(new Map<string, SVGGElement>());
+  // A group opened as its canvas, inside this frame: where its node was (the
+  // zoom grows from there), whether it has finished coming in, and the card
+  // positions arranged on each group's canvas.
+  const [opened, setOpened] = useState<{ id: string; slug: string; x: number; y: number; keyboard: boolean } | null>(
+    null,
+  );
+  const [entered, setEntered] = useState(false);
+  const [layouts, setLayouts] = useState<Record<string, Record<string, [number, number]>>>({});
+  const closing = useRef(0);
 
   // Gentle idle motion: the CPU drifts the way it does on a live server.
   useEffect(() => {
@@ -532,15 +512,38 @@ export function ServerMap({ m }: { m: M }) {
     setHoverHub(null);
     setView(hub);
   }, []);
-  // One level back: the card, then the zoom.
+  // Back from a group's canvas: the canvas shrinks into its node, and focus returns to it.
+  const closeGroup = useCallback(() => {
+    if (!opened) return;
+    const id = opened.id;
+    setEntered(false);
+    window.clearTimeout(closing.current);
+    closing.current = window.setTimeout(
+      () => {
+        setOpened(null);
+        nodeRefs.current.get(id)?.focus({ preventScroll: true });
+      },
+      reduced ? 0 : 480,
+    );
+  }, [opened, reduced]);
+  useEffect(() => () => window.clearTimeout(closing.current), []);
+  // In the next frame, so the canvas starts small at the node and grows.
+  useEffect(() => {
+    if (!opened) return;
+    const id = requestAnimationFrame(() => requestAnimationFrame(() => setEntered(true)));
+    return () => cancelAnimationFrame(id);
+  }, [opened]);
+
+  // One level back: the canvas, the card, then the zoom.
   const back = useCallback(() => {
-    if (selected) setSelected(null);
+    if (opened) closeGroup();
+    else if (selected) setSelected(null);
     else if (view !== 'all') zoom('all');
-  }, [selected, view, zoom]);
+  }, [opened, closeGroup, selected, view, zoom]);
 
   // Escape goes back while the map is on screen.
   useEffect(() => {
-    if (!onScreen || (!selected && view === 'all')) return;
+    if (!onScreen || (!selected && view === 'all' && !opened)) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       e.preventDefault();
@@ -548,7 +551,7 @@ export function ServerMap({ m }: { m: M }) {
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [onScreen, selected, view, back]);
+  }, [onScreen, selected, view, opened, back]);
 
   // Where each hub sits: Overview.tsx's layout, for this stage.
   const layout = useMemo(() => {
@@ -672,8 +675,20 @@ export function ServerMap({ m }: { m: M }) {
   const inView = (n: Res) => !zoomed || n.hub === view;
   const kindLabel = (n: { kind: Kind; ready?: boolean }) => (n.ready ? m.kind.ready : m.kind[n.kind]);
   const nodeLabel = (n: Res) =>
-    `${n.name}, ${kindLabel(n)}${n.kind === 'other' ? '' : `, ${m.status[n.status]}`}${zoomed ? '' : `, ${n.hub}`}`;
-  const select = (n: Res) => {
+    `${n.name}, ${kindLabel(n)}${n.kind === 'other' ? '' : `, ${m.status[n.status]}`}${zoomed ? '' : `, ${n.hub}`}${
+      n.kind === 'group' ? `, ${n.sub}: ${m.openGroup}` : ''
+    }`;
+  // A group opens as its canvas, grown from its node; anything else shows its card.
+  const openGroup = (n: Res, keyboard = false) => {
+    const at = byId.get(n.id);
+    window.clearTimeout(closing.current);
+    setSelected(null);
+    setHover(null);
+    setEntered(false);
+    setOpened({ id: n.id, slug: n.id.slice('group:'.length), x: at?.x ?? W / 2, y: at?.y ?? H / 2, keyboard });
+  };
+  const select = (n: Res, keyboard = false) => {
+    if (n.kind === 'group') return openGroup(n, keyboard);
     if (view !== n.hub) setView(n.hub);
     setSelected(n.id === selected ? null : n.id);
   };
@@ -708,368 +723,415 @@ export function ServerMap({ m }: { m: M }) {
         aria-roledescription={m.label}
         aria-label={m.description}
       >
-        {/* the dotted floor of the panel's ambient background */}
+        {/* The map; it grows past the group's node and fades while that group's canvas is open. */}
         <div
-          aria-hidden
-          className="pointer-events-none absolute inset-0 opacity-70 [background-image:radial-gradient(var(--bg-dots)_1px,transparent_1.2px)] [background-size:22px_22px] [mask-image:radial-gradient(ellipse_at_center,black_35%,transparent_80%)]"
-        />
-        <svg
-          className="absolute inset-0 h-full w-full overflow-visible transition-opacity duration-500"
-          style={{ opacity: size ? 1 : 0 }}
-          aria-hidden={!size}
+          className="absolute inset-0"
+          aria-hidden={!!opened}
+          inert={!!opened && entered}
+          style={{
+            transformOrigin: `${opened?.x ?? 0}px ${opened?.y ?? 0}px`,
+            transform: opened && entered ? 'scale(2.2)' : 'none',
+            opacity: opened && entered ? 0 : 1,
+            transition: opened || entered ? `transform ${OPEN}, opacity .45s` : 'none',
+          }}
         >
-          <CoreDefs />
+          {/* the dotted floor of the panel's ambient background */}
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-0 opacity-70 [background-image:radial-gradient(var(--bg-dots)_1px,transparent_1.2px)] [background-size:22px_22px] [mask-image:radial-gradient(ellipse_at_center,black_35%,transparent_80%)]"
+          />
+          <svg
+            className="absolute inset-0 h-full w-full overflow-visible transition-opacity duration-500"
+            style={{ opacity: size ? 1 : 0 }}
+            aria-hidden={!size}
+          >
+            <CoreDefs />
 
-          {HUBS.map((hb) => {
-            const l = L(hb.id);
-            return (
-              <g
-                key={`o-${hb.id}`}
-                style={{
-                  transform: `translate(${l.x}px, ${l.y}px)`,
-                  transition: `transform ${glide}, opacity .5s`,
-                  opacity: l.on ? 1 : 0,
-                }}
-              >
-                <ellipse
-                  rx={l.rx}
-                  ry={l.ry}
-                  fill="none"
-                  stroke="var(--map-ring)"
-                  strokeDasharray="2 7"
-                  style={{ transition: `rx ${glide}, ry ${glide}` }}
-                />
-                <ellipse
-                  rx={l.rx * 0.62}
-                  ry={l.ry * 0.62}
-                  fill="none"
-                  stroke="var(--map-ring-2)"
-                  style={{ transition: `rx ${glide}, ry ${glide}` }}
-                />
-                <circle r={Math.min(l.rx, l.ry) * 1.2} fill="url(#sm-glow)" style={{ transition: `r ${glide}` }} />
-              </g>
-            );
-          })}
+            {HUBS.map((hb) => {
+              const l = L(hb.id);
+              return (
+                <g
+                  key={`o-${hb.id}`}
+                  style={{
+                    transform: `translate(${l.x}px, ${l.y}px)`,
+                    transition: `transform ${glide}, opacity .5s`,
+                    opacity: l.on ? 1 : 0,
+                  }}
+                >
+                  <ellipse
+                    rx={l.rx}
+                    ry={l.ry}
+                    fill="none"
+                    stroke="var(--map-ring)"
+                    strokeDasharray="2 7"
+                    style={{ transition: `rx ${glide}, ry ${glide}` }}
+                  />
+                  <ellipse
+                    rx={l.rx * 0.62}
+                    ry={l.ry * 0.62}
+                    fill="none"
+                    stroke="var(--map-ring-2)"
+                    style={{ transition: `rx ${glide}, ry ${glide}` }}
+                  />
+                  <circle r={Math.min(l.rx, l.ry) * 1.2} fill="url(#sm-glow)" style={{ transition: `r ${glide}` }} />
+                </g>
+              );
+            })}
 
-          {visible.map((n) => {
-            const dim = related && !related.has(n.id);
-            const live = n.status === 'running' && n.kind !== 'other' && n.mem > 0;
-            const d = spoke(n);
-            return (
-              <g key={`s-${n.id}`} opacity={!shows(n.hub) ? 0 : dim ? 0.15 : 1} style={{ transition: 'opacity .35s' }}>
-                <path d={d} fill="none" stroke="var(--map-line)" strokeWidth={1} style={{ transition: `d ${glide}` }} />
-                {live && (
+            {visible.map((n) => {
+              const dim = related && !related.has(n.id);
+              const live = n.status === 'running' && n.kind !== 'other' && n.mem > 0;
+              const d = spoke(n);
+              return (
+                <g
+                  key={`s-${n.id}`}
+                  opacity={!shows(n.hub) ? 0 : dim ? 0.15 : 1}
+                  style={{ transition: 'opacity .35s' }}
+                >
                   <path
                     d={d}
                     fill="none"
-                    stroke="var(--accent-line)"
-                    strokeOpacity={0.5}
-                    strokeWidth={1.3}
-                    strokeDasharray="1.5 12"
-                    strokeLinecap="round"
-                    style={{ animation: 'hangar-flow 2.6s linear infinite', transition: `d ${glide}` }}
+                    stroke="var(--map-line)"
+                    strokeWidth={1}
+                    style={{ transition: `d ${glide}` }}
                   />
-                )}
-              </g>
-            );
-          })}
-
-          {visible.flatMap((n) =>
-            n.links
-              .map((l) => byId.get(l))
-              .filter((t): t is Node => !!t)
-              .map((t) => {
-                const on = !!focus && (focus === n.id || focus === t.id);
-                const d = linkCurve(n, t);
-                return (
-                  <g
-                    key={`l-${n.id}-${t.id}`}
-                    opacity={!shows(n.hub) ? 0 : related && !on ? 0.12 : 1}
-                    style={{ transition: 'opacity .35s' }}
-                  >
+                  {live && (
                     <path
                       d={d}
-                      fill="none"
-                      stroke="var(--cyan)"
-                      strokeOpacity={on ? 0.85 : 0.32}
-                      strokeWidth={on ? 2 : 1.3}
-                      style={{ transition: `d ${glide}` }}
-                    />
-                    <path
-                      d={d}
-                      fill="none"
-                      stroke="var(--cyan)"
-                      strokeWidth={2.2}
-                      strokeDasharray="2 14"
-                      strokeLinecap="round"
-                      style={{ animation: 'hangar-flow 1.4s linear infinite', transition: `d ${glide}` }}
-                    />
-                  </g>
-                );
-              }),
-          )}
-
-          {/* the servers; in the all-servers view, click one to zoom in */}
-          {HUBS.map((hb) => {
-            const l = L(hb.id);
-            const zoomable = !zoomed;
-            const hot = zoomable && hoverHub === hb.id;
-            const n = RESOURCES.filter((x) => x.hub === hb.id && x.kind !== 'other').length;
-            return (
-              <g
-                key={`c-${hb.id}`}
-                style={{
-                  transform: `translate(${l.x}px, ${l.y}px)`,
-                  transition: `transform ${glide}, opacity .5s`,
-                  opacity: l.on ? 1 : 0,
-                  pointerEvents: l.on ? 'auto' : 'none',
-                }}
-              >
-                <g
-                  className={`sm-hub outline-none ${zoomable ? 'cursor-zoom-in' : ''}`}
-                  role="button"
-                  tabIndex={zoomable ? 0 : -1}
-                  aria-hidden={!zoomable}
-                  aria-label={`${hb.name}, ${hb.spec}, ${fill(m.resources, n)}: ${m.zoomIn}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (zoomable) zoom(hb.id);
-                  }}
-                  onKeyDown={onKeyActivate(() => zoomable && zoomFromKeyboard(hb.id))}
-                  onMouseEnter={() => setHoverHub(hb.id)}
-                  onMouseLeave={() => setHoverHub(null)}
-                >
-                  <g
-                    style={{
-                      transform: `scale(${l.k * (hot ? 1.05 : 1)})`,
-                      transition: `transform ${hot || hoverHub ? '.35s cubic-bezier(.2,.8,.2,1)' : glide}`,
-                    }}
-                  >
-                    <circle r={168} fill="transparent" />
-                    <circle
-                      className="sm-ring"
-                      r={168}
                       fill="none"
                       stroke="var(--accent-line)"
-                      strokeWidth={2 / l.k}
-                      strokeDasharray={`${4 / l.k} ${8 / l.k}`}
-                      opacity={hot ? 0.7 : 0}
-                      style={{ transition: 'opacity .3s' }}
-                    />
-                    <Core hub={hb} cpu={cpu[hb.id]} m={m} />
-                  </g>
-                  {/* the server's name: a pill below the orbit, or beside the core on narrow screens */}
-                  <g
-                    style={{ opacity: zoomed ? 0 : 1, transition: 'opacity .4s' }}
-                    transform={narrow ? `translate(${160 * l.k + 22}, -6)` : `translate(0, ${H - 98 - l.y})`}
-                  >
-                    {!narrow && (
-                      <rect
-                        x={-(hb.name.length * 8.4 + hb.spec.length * 6.7 + 40) / 2}
-                        y={-17}
-                        width={hb.name.length * 8.4 + hb.spec.length * 6.7 + 40}
-                        height={26}
-                        rx={13}
-                        fill="var(--map-node)"
-                        fillOpacity={0.88}
-                        stroke={hot ? 'var(--accent-line)' : 'var(--line-strong)'}
-                        style={{ transition: 'stroke .3s' }}
-                      />
-                    )}
-                    <text
-                      textAnchor={narrow ? 'start' : 'middle'}
-                      fontSize={narrow ? 17 : 13}
-                      fontWeight={600}
-                      fill="var(--text-strong)"
-                    >
-                      {hb.name}
-                      {!narrow && (
-                        <tspan fill="var(--muted)" fontWeight={400}>
-                          {'  ·  '}
-                          {hb.spec}
-                        </tspan>
-                      )}
-                    </text>
-                    {narrow && (
-                      <>
-                        <text y={20} fontSize={12.5} fill="var(--muted)">
-                          {hb.spec}
-                        </text>
-                        <text y={38} fontSize={12.5} fill="var(--accent-text)">
-                          {fill(m.resources, n)} →
-                        </text>
-                      </>
-                    )}
-                  </g>
-                </g>
-              </g>
-            );
-          })}
-
-          {visible.map((n) => {
-            // The selected resource stays lit while another one is hovered.
-            const dim = related && !related.has(n.id) && n.id !== selected;
-            const ring = KIND[n.kind];
-            const sc = STATUS[n.status];
-            const isSel = selected === n.id;
-            const isHover = hover === n.id;
-            const below = n.y >= L(n.hub).y - 10;
-            const show = shows(n.hub);
-            return (
-              <g
-                key={n.id}
-                ref={(el) => {
-                  if (el) nodeRefs.current.set(n.id, el);
-                  else nodeRefs.current.delete(n.id);
-                }}
-                className="sm-node cursor-pointer outline-none"
-                role="button"
-                tabIndex={show ? 0 : -1}
-                aria-hidden={!show}
-                aria-label={nodeLabel(n)}
-                aria-pressed={isSel}
-                opacity={!show ? 0 : dim ? 0.22 : n.kind === 'other' ? 0.72 : 1}
-                style={{
-                  transform: `translate(${n.x}px, ${n.y}px)`,
-                  transition: `transform ${glide}, opacity .35s`,
-                  pointerEvents: show ? 'auto' : 'none',
-                }}
-                onMouseEnter={() => setHover(n.id)}
-                onMouseLeave={() => setHover(null)}
-                onFocus={() => setHover(n.id)}
-                onBlur={() => setHover(null)}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  select(n);
-                }}
-                onKeyDown={onKeyActivate(() => select(n))}
-              >
-                {n.status === 'starting' && (
-                  <circle
-                    r={n.r + 4}
-                    fill={sc}
-                    opacity={0.5}
-                    style={{
-                      transformBox: 'fill-box',
-                      transformOrigin: 'center',
-                      animation: 'hangar-pulse 1.8s ease-out infinite',
-                    }}
-                  />
-                )}
-                <circle
-                  r={n.r + 10}
-                  fill={ring}
-                  opacity={isSel ? 0.25 : isHover ? 0.18 : 0.09}
-                  filter="url(#sm-soft)"
-                />
-                <circle
-                  className="sm-focus"
-                  r={n.r + 5}
-                  fill="none"
-                  stroke="var(--focus-border)"
-                  strokeWidth={2}
-                  opacity={0}
-                />
-                <circle
-                  r={n.r}
-                  fill="var(--map-node)"
-                  stroke={ring}
-                  strokeOpacity={isSel || isHover ? 1 : 0.6}
-                  strokeWidth={isSel ? 2.4 : 1.4}
-                />
-                <circle r={Math.max(4, n.r - 5)} fill={ring} opacity={0.1} />
-                <NodeGlyph n={n} size={n.kind === 'other' ? 12 : Math.max(15, Math.min(22, n.r * 0.95))} />
-                {n.kind !== 'other' && (
-                  <circle
-                    cx={n.r * 0.72}
-                    cy={-n.r * 0.72}
-                    r={4}
-                    fill={sc}
-                    stroke="var(--map-node)"
-                    strokeWidth={2}
-                    style={{ filter: `drop-shadow(0 0 4px ${glowColor(sc)})` }}
-                  />
-                )}
-                <text
-                  y={below ? n.r + 17 : -n.r - 21}
-                  textAnchor="middle"
-                  fill="var(--text)"
-                  fontSize={n.kind === 'other' ? 11 : 12}
-                  fontWeight={600}
-                >
-                  {n.name.length > 18 ? `${n.name.slice(0, 17)}…` : n.name}
-                </text>
-                <text y={below ? n.r + 31 : -n.r - 8} textAnchor="middle" fill="var(--muted)" fontSize={10.5}>
-                  {n.mem ? fmtMem(n.mem) : n.status === 'stopped' ? m.stopped : '—'}
-                </text>
-              </g>
-            );
-          })}
-        </svg>
-
-        {/* server switcher, as on the panel */}
-        <div className="pointer-events-none absolute inset-x-0 top-3 flex justify-center px-2">
-          <div
-            className="glass pointer-events-auto flex items-center gap-0.5 rounded-full p-1 text-[12.5px]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {[{ id: 'all', name: m.all }, ...HUBS].map((x) => {
-              const on = view === x.id;
-              return (
-                <button
-                  key={x.id}
-                  type="button"
-                  onClick={() => zoom(x.id)}
-                  aria-pressed={on}
-                  className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 whitespace-nowrap transition ${on ? 'bg-[var(--tab-active-bg)] font-semibold text-[var(--tab-active-text)] shadow-[var(--tab-active-shadow)]' : 'text-[var(--muted)] hover:text-[var(--text-strong)]'}`}
-                >
-                  {x.id !== 'all' && (
-                    <span
-                      className="h-1.5 w-1.5 rounded-full"
-                      style={{ background: 'var(--ok)', boxShadow: `0 0 6px ${glowColor('var(--ok)')}` }}
+                      strokeOpacity={0.5}
+                      strokeWidth={1.3}
+                      strokeDasharray="1.5 12"
+                      strokeLinecap="round"
+                      style={{ animation: 'hangar-flow 2.6s linear infinite', transition: `d ${glide}` }}
                     />
                   )}
-                  {x.name}
-                </button>
+                </g>
               );
             })}
+
+            {visible.flatMap((n) =>
+              n.links
+                .map((l) => byId.get(l))
+                .filter((t): t is Node => !!t)
+                .map((t) => {
+                  const on = !!focus && (focus === n.id || focus === t.id);
+                  const d = linkCurve(n, t);
+                  return (
+                    <g
+                      key={`l-${n.id}-${t.id}`}
+                      opacity={!shows(n.hub) ? 0 : related && !on ? 0.12 : 1}
+                      style={{ transition: 'opacity .35s' }}
+                    >
+                      <path
+                        d={d}
+                        fill="none"
+                        stroke="var(--cyan)"
+                        strokeOpacity={on ? 0.85 : 0.32}
+                        strokeWidth={on ? 2 : 1.3}
+                        style={{ transition: `d ${glide}` }}
+                      />
+                      <path
+                        d={d}
+                        fill="none"
+                        stroke="var(--cyan)"
+                        strokeWidth={2.2}
+                        strokeDasharray="2 14"
+                        strokeLinecap="round"
+                        style={{ animation: 'hangar-flow 1.4s linear infinite', transition: `d ${glide}` }}
+                      />
+                    </g>
+                  );
+                }),
+            )}
+
+            {/* the servers; in the all-servers view, click one to zoom in */}
+            {HUBS.map((hb) => {
+              const l = L(hb.id);
+              const zoomable = !zoomed;
+              const hot = zoomable && hoverHub === hb.id;
+              const n = RESOURCES.filter((x) => x.hub === hb.id && x.kind !== 'other').length;
+              return (
+                <g
+                  key={`c-${hb.id}`}
+                  style={{
+                    transform: `translate(${l.x}px, ${l.y}px)`,
+                    transition: `transform ${glide}, opacity .5s`,
+                    opacity: l.on ? 1 : 0,
+                    pointerEvents: l.on ? 'auto' : 'none',
+                  }}
+                >
+                  <g
+                    className={`sm-hub outline-none ${zoomable ? 'cursor-zoom-in' : ''}`}
+                    role="button"
+                    tabIndex={zoomable ? 0 : -1}
+                    aria-hidden={!zoomable}
+                    aria-label={`${hb.name}, ${hb.spec}, ${fill(m.resources, n)}: ${m.zoomIn}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (zoomable) zoom(hb.id);
+                    }}
+                    onKeyDown={onKeyActivate(() => zoomable && zoomFromKeyboard(hb.id))}
+                    onMouseEnter={() => setHoverHub(hb.id)}
+                    onMouseLeave={() => setHoverHub(null)}
+                  >
+                    <g
+                      style={{
+                        transform: `scale(${l.k * (hot ? 1.05 : 1)})`,
+                        transition: `transform ${hot || hoverHub ? '.35s cubic-bezier(.2,.8,.2,1)' : glide}`,
+                      }}
+                    >
+                      <circle r={168} fill="transparent" />
+                      <circle
+                        className="sm-ring"
+                        r={168}
+                        fill="none"
+                        stroke="var(--accent-line)"
+                        strokeWidth={2 / l.k}
+                        strokeDasharray={`${4 / l.k} ${8 / l.k}`}
+                        opacity={hot ? 0.7 : 0}
+                        style={{ transition: 'opacity .3s' }}
+                      />
+                      <Core hub={hb} cpu={cpu[hb.id]} m={m} />
+                    </g>
+                    {/* the server's name: a pill below the orbit, or beside the core on narrow screens */}
+                    <g
+                      style={{ opacity: zoomed ? 0 : 1, transition: 'opacity .4s' }}
+                      transform={narrow ? `translate(${160 * l.k + 22}, -6)` : `translate(0, ${H - 98 - l.y})`}
+                    >
+                      {!narrow && (
+                        <rect
+                          x={-(hb.name.length * 8.4 + hb.spec.length * 6.7 + 40) / 2}
+                          y={-17}
+                          width={hb.name.length * 8.4 + hb.spec.length * 6.7 + 40}
+                          height={26}
+                          rx={13}
+                          fill="var(--map-node)"
+                          fillOpacity={0.88}
+                          stroke={hot ? 'var(--accent-line)' : 'var(--line-strong)'}
+                          style={{ transition: 'stroke .3s' }}
+                        />
+                      )}
+                      <text
+                        textAnchor={narrow ? 'start' : 'middle'}
+                        fontSize={narrow ? 17 : 13}
+                        fontWeight={600}
+                        fill="var(--text-strong)"
+                      >
+                        {hb.name}
+                        {!narrow && (
+                          <tspan fill="var(--muted)" fontWeight={400}>
+                            {'  ·  '}
+                            {hb.spec}
+                          </tspan>
+                        )}
+                      </text>
+                      {narrow && (
+                        <>
+                          <text y={20} fontSize={12.5} fill="var(--muted)">
+                            {hb.spec}
+                          </text>
+                          <text y={38} fontSize={12.5} fill="var(--accent-text)">
+                            {fill(m.resources, n)} →
+                          </text>
+                        </>
+                      )}
+                    </g>
+                  </g>
+                </g>
+              );
+            })}
+
+            {visible.map((n) => {
+              // The selected resource stays lit while another one is hovered.
+              const dim = related && !related.has(n.id) && n.id !== selected;
+              const ring = KIND[n.kind];
+              const sc = STATUS[n.status];
+              const isSel = selected === n.id;
+              const isHover = hover === n.id;
+              const below = n.y >= L(n.hub).y - 10;
+              const show = shows(n.hub);
+              return (
+                <g
+                  key={n.id}
+                  ref={(el) => {
+                    if (el) nodeRefs.current.set(n.id, el);
+                    else nodeRefs.current.delete(n.id);
+                  }}
+                  className="sm-node cursor-pointer outline-none"
+                  role="button"
+                  tabIndex={show ? 0 : -1}
+                  aria-hidden={!show}
+                  aria-label={nodeLabel(n)}
+                  aria-pressed={isSel}
+                  opacity={!show ? 0 : dim ? 0.22 : n.kind === 'other' ? 0.72 : 1}
+                  style={{
+                    transform: `translate(${n.x}px, ${n.y}px)`,
+                    transition: `transform ${glide}, opacity .35s`,
+                    pointerEvents: show ? 'auto' : 'none',
+                  }}
+                  onMouseEnter={() => setHover(n.id)}
+                  onMouseLeave={() => setHover(null)}
+                  onFocus={() => setHover(n.id)}
+                  onBlur={() => setHover(null)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    select(n);
+                  }}
+                  onKeyDown={onKeyActivate(() => select(n, true))}
+                >
+                  {n.status === 'starting' && (
+                    <circle
+                      r={n.r + 4}
+                      fill={sc}
+                      opacity={0.5}
+                      style={{
+                        transformBox: 'fill-box',
+                        transformOrigin: 'center',
+                        animation: 'hangar-pulse 1.8s ease-out infinite',
+                      }}
+                    />
+                  )}
+                  <circle
+                    r={n.r + 10}
+                    fill={ring}
+                    opacity={isSel ? 0.25 : isHover ? 0.18 : 0.09}
+                    filter="url(#sm-soft)"
+                  />
+                  <circle
+                    className="sm-focus"
+                    r={n.r + 5}
+                    fill="none"
+                    stroke="var(--focus-border)"
+                    strokeWidth={2}
+                    opacity={0}
+                  />
+                  <circle
+                    r={n.r}
+                    fill="var(--map-node)"
+                    stroke={ring}
+                    strokeOpacity={isSel || isHover ? 1 : 0.6}
+                    strokeWidth={isSel ? 2.4 : 1.4}
+                  />
+                  <circle r={Math.max(4, n.r - 5)} fill={ring} opacity={0.1} />
+                  <NodeGlyph n={n} size={n.kind === 'other' ? 12 : Math.max(15, Math.min(22, n.r * 0.95))} />
+                  {n.kind !== 'other' && (
+                    <circle
+                      cx={n.r * 0.72}
+                      cy={-n.r * 0.72}
+                      r={4}
+                      fill={sc}
+                      stroke="var(--map-node)"
+                      strokeWidth={2}
+                      style={{ filter: `drop-shadow(0 0 4px ${glowColor(sc)})` }}
+                    />
+                  )}
+                  <text
+                    y={below ? n.r + 17 : -n.r - 21}
+                    textAnchor="middle"
+                    fill="var(--text)"
+                    fontSize={n.kind === 'other' ? 11 : 12}
+                    fontWeight={600}
+                  >
+                    {n.name.length > 18 ? `${n.name.slice(0, 17)}…` : n.name}
+                  </text>
+                  <text y={below ? n.r + 31 : -n.r - 8} textAnchor="middle" fill="var(--muted)" fontSize={10.5}>
+                    {n.mem ? fmtMem(n.mem) : n.status === 'stopped' ? m.stopped : '—'}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+
+          {/* server switcher, as on the panel */}
+          <div className="pointer-events-none absolute inset-x-0 top-3 flex justify-center px-2">
+            <div
+              className="glass pointer-events-auto flex items-center gap-0.5 rounded-full p-1 text-[12.5px]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {[{ id: 'all', name: m.all }, ...HUBS].map((x) => {
+                const on = view === x.id;
+                return (
+                  <button
+                    key={x.id}
+                    type="button"
+                    onClick={() => zoom(x.id)}
+                    aria-pressed={on}
+                    className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 whitespace-nowrap transition ${on ? 'bg-[var(--tab-active-bg)] font-semibold text-[var(--tab-active-text)] shadow-[var(--tab-active-shadow)]' : 'text-[var(--muted)] hover:text-[var(--text-strong)]'}`}
+                  >
+                    {x.id !== 'all' && (
+                      <span
+                        className="h-1.5 w-1.5 rounded-full"
+                        style={{ background: 'var(--ok)', boxShadow: `0 0 6px ${glowColor('var(--ok)')}` }}
+                      />
+                    )}
+                    {x.name}
+                  </button>
+                );
+              })}
+            </div>
           </div>
+
+          {/* the zoomed server's vitals, on the left (wide stages) */}
+          {shownHub && wide && (
+            <ServerCard key={shownHub.id} hub={shownHub} cpu={cpu[shownHub.id]} m={m} onBack={() => zoom('all')} />
+          )}
+
+          {/* the selected resource, on the right (wide) or at the bottom */}
+          {sel && (
+            <div
+              className={`absolute z-10 ${wide ? 'top-16 right-4 w-[296px]' : 'inset-x-3 bottom-3 sm:left-auto sm:w-[320px]'}`}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <Detail
+                key={sel.id}
+                n={sel}
+                m={m}
+                kindLabel={kindLabel}
+                onClose={() => setSelected(null)}
+                onSelect={select}
+              />
+            </div>
+          )}
+
+          {/* layers, as on the panel (wide stages; below the stage on narrow ones) */}
+          {!narrow && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center px-2">
+              <Legend m={m} hidden={hidden} setHidden={setHidden} inView={inView} />
+            </div>
+          )}
         </div>
 
-        {/* the zoomed server's vitals, on the left (wide stages) */}
-        {shownHub && wide && (
-          <ServerCard key={shownHub.id} hub={shownHub} cpu={cpu[shownHub.id]} m={m} onBack={() => zoom('all')} />
-        )}
-
-        {/* the selected resource, on the right (wide) or at the bottom */}
-        {sel && (
+        {/* A group's canvas, in this frame: grows out of the group's node, shrinks back into it. */}
+        {opened && (
           <div
-            className={`absolute z-10 ${wide ? 'top-16 right-4 w-[296px]' : 'inset-x-3 bottom-3 sm:left-auto sm:w-[320px]'}`}
+            className="absolute inset-0 z-20"
             onClick={(e) => e.stopPropagation()}
+            style={{
+              transformOrigin: `${opened.x}px ${opened.y}px`,
+              transform: entered ? 'none' : 'scale(0.08)',
+              opacity: entered ? 1 : 0,
+              transition: `transform ${OPEN}, opacity .4s`,
+            }}
           >
-            <Detail
-              key={sel.id}
-              n={sel}
-              m={m}
-              kindLabel={kindLabel}
-              onClose={() => setSelected(null)}
-              onSelect={select}
+            <GroupCanvas
+              m={m.canvas}
+              slug={opened.slug}
+              backLabel={zoomed ? view : m.all}
+              onBack={closeGroup}
+              saved={layouts[opened.slug] ?? {}}
+              onSaved={(p) => setLayouts((all) => ({ ...all, [opened.slug]: p }))}
+              autoFocus={opened.keyboard}
             />
           </div>
         )}
-
-        {/* layers, as on the panel (wide stages; below the stage on narrow ones) */}
-        {!narrow && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center px-2">
-            <Legend m={m} hidden={hidden} setHidden={setHidden} inView={inView} />
-          </div>
-        )}
         <p className="sr-only" aria-live="polite">
-          {announce}
+          {opened ? `${GROUPS.find((g) => g.slug === opened.slug)?.name}: ${m.canvas.label}` : announce}
         </p>
       </div>
       {narrow && (
-        <div className="mt-3 flex justify-center">
+        <div className="mt-3 flex justify-center" style={{ visibility: opened ? 'hidden' : undefined }}>
           <Legend m={m} hidden={hidden} setHidden={setHidden} inView={inView} />
         </div>
       )}
@@ -1293,34 +1355,6 @@ function Detail({
             {n.mem ? fmtMem(n.mem) : n.status === 'stopped' ? m.stopped : m.noContainer}
           </Row>
         </div>
-        {n.members && (
-          <div className="space-y-1.5">
-            <div className="eyebrow">{m.fields.members}</div>
-            {n.members.map((x) => (
-              <div
-                key={x.name}
-                className="flex items-center gap-2.5 rounded-[var(--radius-row)] bg-[var(--surface-1)] px-3 py-2 text-[13px]"
-              >
-                <ResIcon kind={x.kind} brand={x.brand} size={15} />
-                <span className="truncate">{x.name}</span>
-                <span className="ml-auto text-[11px] text-[var(--muted)]">{kindLabel(x)}</span>
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: STATUS[x.status] }} />
-              </div>
-            ))}
-            <a
-              href="#groups"
-              onClick={() =>
-                window.dispatchEvent(new CustomEvent(OPEN_GROUP_EVENT, { detail: n.id.slice('group:'.length) }))
-              }
-              className="group inline-flex items-center gap-1.5 pt-1.5 text-[13px] font-semibold text-[var(--accent-text)] transition hover:text-[var(--text-strong)]"
-            >
-              {m.openCanvas}
-              <span aria-hidden className="transition group-hover:translate-y-0.5">
-                ↓
-              </span>
-            </a>
-          </div>
-        )}
         {list.length > 0 && (
           <div className="space-y-1.5">
             <div className="eyebrow">{linkedTo.length ? m.fields.links : m.fields.usedBy}</div>

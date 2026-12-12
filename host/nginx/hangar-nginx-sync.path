@@ -1,8 +1,9 @@
+# Template: install.sh replaces @HANGAR_HOME@ with the installation directory.
 [Unit]
 Description=Watch Hangar proxy changes
 
 [Path]
-PathChanged=/opt/hangar/proxy/nginx/trigger
+PathChanged=@HANGAR_HOME@/proxy/nginx/trigger
 Unit=hangar-nginx-sync.service
 
 [Install]

@@ -1,8 +1,9 @@
+# Template: install.sh replaces @HANGAR_HOME@ with the installation directory.
 [Unit]
 Description=Apply Hangar nginx sites and certificates
 After=nginx.service
 
 [Service]
 Type=oneshot
-Environment=HANGAR_HOME=/opt/hangar
-ExecStart=/opt/hangar/bin/hangar-nginx-sync
+Environment=HANGAR_HOME=@HANGAR_HOME@
+ExecStart=@HANGAR_HOME@/bin/hangar-nginx-sync

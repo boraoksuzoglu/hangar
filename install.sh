@@ -27,6 +27,10 @@ ENV_FILE="$HANGAR_HOME/hangar.env"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+# A host file from host/nginx with @HANGAR_HOME@ replaced (mode 644).
+render_host_file() {
+  sed "s|@HANGAR_HOME@|$HANGAR_HOME|g" "$1" > "$2.tmp" && chmod 644 "$2.tmp" && mv "$2.tmp" "$2"
+}
 # The panel address must be https: logins, session cookies and the join
 # command (curl … | sudo sh) would otherwise travel unencrypted. Plain http
 # only for this machine, or with HANGAR_ALLOW_INSECURE_PANEL=1.
@@ -156,10 +160,11 @@ if [ "$mode" = nginx ]; then
   mkdir -p "$webroot" "$HANGAR_HOME/proxy/nginx/sites" "$HANGAR_HOME/proxy/nginx/rendered" "$HANGAR_HOME/proxy/nginx/status"
   touch "$HANGAR_HOME/proxy/nginx/trigger" "$HANGAR_HOME/proxy/nginx/domains.list"
   install -m 755 "$SRC/host/nginx/hangar-nginx-sync" "$HANGAR_HOME/bin/hangar-nginx-sync"
-  install -m 644 "$SRC/host/nginx/hangar-nginx-sync.service" /etc/systemd/system/hangar-nginx-sync.service
-  install -m 644 "$SRC/host/nginx/hangar-nginx-sync.path" /etc/systemd/system/hangar-nginx-sync.path
-  if ! cmp -s "$SRC/host/nginx/hangar.conf" /etc/nginx/conf.d/hangar.conf 2>/dev/null; then
-    cp "$SRC/host/nginx/hangar.conf" /etc/nginx/conf.d/hangar.conf.new
+  # The units and the include are templates: they point at this $HANGAR_HOME.
+  render_host_file "$SRC/host/nginx/hangar-nginx-sync.service" /etc/systemd/system/hangar-nginx-sync.service
+  render_host_file "$SRC/host/nginx/hangar-nginx-sync.path" /etc/systemd/system/hangar-nginx-sync.path
+  render_host_file "$SRC/host/nginx/hangar.conf" /etc/nginx/conf.d/hangar.conf.new
+  if ! cmp -s /etc/nginx/conf.d/hangar.conf.new /etc/nginx/conf.d/hangar.conf 2>/dev/null; then
     mv /etc/nginx/conf.d/hangar.conf.new /etc/nginx/conf.d/hangar.conf
     if nginx -t >/dev/null 2>&1; then
       systemctl reload nginx
@@ -170,6 +175,7 @@ if [ "$mode" = nginx ]; then
       die "nginx -t failed with Hangar's include; removed it again, nginx unchanged"
     fi
   fi
+  rm -f /etc/nginx/conf.d/hangar.conf.new
   systemctl daemon-reload
   systemctl enable --now hangar-nginx-sync.path >/dev/null
 fi

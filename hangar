@@ -81,6 +81,14 @@ case "${1:-}" in
     # The host helper for BYO nginx comes from this checkout too.
     if [ "$MODE" = nginx ] && [ -d "$HANGAR_HOME/bin" ]; then
       install -m 755 "$SRC/host/nginx/hangar-nginx-sync" "$HANGAR_HOME/bin/hangar-nginx-sync"
+      # Its systemd units are templates of this checkout (@HANGAR_HOME@); on
+      # the host (not inside the updater container) they are rendered again.
+      if command -v systemctl >/dev/null 2>&1 && [ -f /etc/systemd/system/hangar-nginx-sync.path ] && [ -w /etc/systemd/system ]; then
+        for u in hangar-nginx-sync.service hangar-nginx-sync.path; do
+          sed "s|@HANGAR_HOME@|$HANGAR_HOME|g" "$SRC/host/nginx/$u" > "/etc/systemd/system/$u"
+        done
+        systemctl daemon-reload || true
+      fi
     fi
     if [ "$ROLE" = node ]; then echo "Hangar agent updated."; exit 0; fi
     wait_core && echo "Hangar updated."

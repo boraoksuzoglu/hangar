@@ -1,6 +1,8 @@
-// i18n-pending: settings-servers — strings here are not translated yet; translate them, then delete this line.
 import { useState, type FormEvent } from 'react';
-import { api, fmtBytes } from '../api.ts';
+import { useTranslation } from 'react-i18next';
+import i18n from 'i18next';
+import { api, errorText, fmtBytes } from '../api.ts';
+import { formatDate, formatDuration, formatNumber } from '../i18n/format.ts';
 import {
   ask,
   Button,
@@ -53,26 +55,16 @@ type Data = {
 };
 
 const ARCH: Record<string, string> = { arm64: 'ARM', x64: 'x86' };
-const when = (iso: string | null) =>
-  iso
-    ? new Date(iso.replace(' ', 'T') + (iso.includes('Z') ? '' : 'Z')).toLocaleString('tr-TR', {
-        day: 'numeric',
-        month: 'short',
-        hour: '2-digit',
-        minute: '2-digit',
-      })
-    : 'hiç';
-const uptime = (sec: number) => {
-  const d = Math.floor(sec / 86400);
-  const h = Math.floor((sec % 86400) / 3600);
-  return d ? `${d} gün${h ? ` ${h} saat` : ''}` : h ? `${h} saat` : `${Math.max(1, Math.floor(sec / 60))} dk`;
-};
+const when = (iso: string | null) => formatDate(iso, 'dayTime', i18n.t('common:values.never'));
+// Days and hours, or hours and minutes; at least a minute.
+const uptime = (sec: number) => formatDuration(Math.max(60, Math.floor(sec / 60) * 60) * 1000);
 // A server card's identity colour while online (the service teal); state colours come from the tokens.
 const ONLINE = KIND_COLOR.service;
 const OFFLINE = 'var(--idle)';
 const levelColor = (p: number) => (p > 85 ? 'var(--bad)' : p > 65 ? 'var(--warn)' : 'var(--accent-line)');
 
 export function ServersPage() {
+  const { t } = useTranslation(['settings-servers', 'common']);
   const { data, error, reload } = usePoll(() => api<Data>('/servers'), 10_000);
   const [adding, setAdding] = useState(false);
   const [renaming, setRenaming] = useState<{ id: number; current: string } | null>(null);
@@ -81,11 +73,11 @@ export function ServersPage() {
     <SettingsSection
       wide
       plain
-      title="Sunucular"
-      desc="Başka sunucuları bu panele bağla: kapasite ekler ya da iş yükünü ayırır. Port, VPN ya da firewall ayarı gerekmez."
+      title={t('list.title')}
+      desc={t('list.desc')}
       aside={
         <Button variant="primary" onClick={() => setAdding(true)}>
-          + Sunucu ekle
+          + {t('add.title')}
         </Button>
       }
     >
@@ -96,8 +88,7 @@ export function ServersPage() {
             main={data.main.named}
             state="online"
             subtitle={
-              [data.main.proxyMode !== 'none' && data.main.proxyMode].filter(Boolean).join(' · ') ||
-              'Hangar paneli burada'
+              [data.main.proxyMode !== 'none' && data.main.proxyMode].filter(Boolean).join(' · ') || t('card.mainHere')
             }
             host={data.main.host}
             onRename={() => setRenaming({ id: 0, current: data.main.named ? data.main.name : '' })}
@@ -114,18 +105,12 @@ export function ServersPage() {
               <div className="mx-auto grid h-10 w-10 place-items-center rounded-tile border border-line text-xl text-muted">
                 +
               </div>
-              <div className="mt-3 text-sm font-medium">Sunucu ekle</div>
-              <div className="mt-0.5 text-xs text-muted">
-                Tek komutla bağlanır; kapasite ekler ya da iş yükünü ayırır.
-              </div>
+              <div className="mt-3 text-sm font-medium">{t('add.title')}</div>
+              <div className="mt-0.5 text-xs text-muted">{t('add.cardHint')}</div>
             </div>
           </button>
         </div>
-        {data.servers.length > 0 && (
-          <Notice>
-            Sunucular birbirini izler. Biri 3 dakikadan uzun ulaşılamazsa Bildirimler'deki kanallardan haber verilir.
-          </Notice>
-        )}
+        {data.servers.length > 0 && <Notice>{t('list.monitoring')}</Notice>}
         <AddModal open={adding} onClose={() => (setAdding(false), reload())} />
         <RenameModal value={renaming} onClose={() => setRenaming(null)} onDone={() => (setRenaming(null), reload())} />
       </div>
@@ -188,12 +173,13 @@ function Ring({ label, pct, detail }: { label: string; pct: number; detail: stri
 }
 
 function StatePill({ state, lastSeen }: { state: 'online' | 'offline' | 'pending'; lastSeen?: string | null }) {
+  const { t } = useTranslation(['settings-servers', 'common']);
   const text =
     state === 'online'
-      ? 'Çevrimiçi'
+      ? t('state.online')
       : state === 'offline'
-        ? `Çevrimdışı · ${when(lastSeen ?? null)}`
-        : 'Bağlanmayı bekliyor';
+        ? t('state.offline', { time: when(lastSeen ?? null) })
+        : t('state.pending');
   const color = state === 'online' ? 'var(--ok)' : state === 'offline' ? 'var(--bad)' : 'var(--warn)';
   return (
     <StatusPill color={color} pulse={state === 'pending'}>
@@ -254,6 +240,7 @@ function ServerCard({
   removing?: boolean;
   error?: string | null;
 }) {
+  const { t } = useTranslation(['settings-servers', 'common']);
   const color = state === 'online' ? ONLINE : OFFLINE;
   return (
     <div className="glass group relative flex flex-col overflow-hidden rounded-card p-5">
@@ -273,7 +260,9 @@ function ServerCard({
             <div className="flex items-center gap-2">
               <span className="truncate text-[17px] font-semibold tracking-tight">{name}</span>
               {main && (
-                <span className="rounded-pill border border-line px-2 py-0.5 text-[10.5px] text-muted">Ana sunucu</span>
+                <span className="rounded-pill border border-line px-2 py-0.5 text-[10.5px] text-muted">
+                  {t('card.main')}
+                </span>
               )}
             </div>
             <div className="truncate text-[13px] text-muted">{subtitle}</div>
@@ -283,32 +272,35 @@ function ServerCard({
       </div>
       {host ? (
         <div className="relative mt-5 mb-5 grid grid-cols-3 gap-3">
-          <Ring label="CPU" pct={host.cpuPercent} detail={`${host.cpus} çekirdek`} />
+          <Ring label={t('card.cpu')} pct={host.cpuPercent} detail={t('card.cores', { count: host.cpus })} />
           <Ring
-            label="Bellek"
+            label={t('common:fields.memory')}
             pct={(host.memUsed / host.memTotal) * 100}
             detail={`${fmtBytes(host.memUsed)} / ${fmtBytes(host.memTotal)}`}
           />
           <Ring
-            label="Disk"
+            label={t('card.disk')}
             pct={(host.diskUsed / host.diskTotal) * 100}
             detail={`${fmtBytes(host.diskUsed)} / ${fmtBytes(host.diskTotal)}`}
           />
         </div>
       ) : (
         <div className="relative mt-5 mb-5 flex flex-1 items-center rounded-inner border border-dashed border-line p-4 text-sm text-muted">
-          {state === 'pending'
-            ? 'Ekleme komutunu bu sunucuda root olarak çalıştır; bağlanınca burada görünür.'
-            : 'Sunucuya ulaşılamıyor; ölçümler bağlanınca görünür.'}
+          {state === 'pending' ? t('card.pendingHint') : t('card.offlineHint')}
         </div>
       )}
       <div className="relative mt-auto flex items-center justify-between gap-3 border-t border-line pt-3">
         <div className="min-w-0 truncate text-xs text-muted">
-          {host ? `Açık ${uptime(host.uptimeSeconds)} · yük ${host.load[0]?.toFixed(2) ?? '—'}` : ' '}
+          {host
+            ? t('card.uptime', {
+                uptime: uptime(host.uptimeSeconds),
+                load: formatNumber(host.load[0], { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+              })
+            : ' '}
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {version}
-          <IconButton title="Adını değiştir" onClick={onRename}>
+          <IconButton title={t('card.rename')} onClick={onRename}>
             <svg
               width="15"
               height="15"
@@ -323,7 +315,7 @@ function ServerCard({
             </svg>
           </IconButton>
           {onRemove && (
-            <IconButton title="Panelden çıkar" onClick={onRemove} danger loading={removing}>
+            <IconButton title={t('card.remove')} onClick={onRemove} danger loading={removing}>
               <svg
                 width="15"
                 height="15"
@@ -350,15 +342,16 @@ function ServerCard({
 }
 
 function JoinedCard({ s, reload, onRename }: { s: Server; reload: () => void; onRename: () => void }) {
+  const { t } = useTranslation(['settings-servers', 'common']);
   const [busy, setBusy] = useState<'update' | 'remove' | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const act = async (k: 'update' | 'remove') => {
     if (
       k === 'remove' &&
       !(await ask({
-        title: `“${s.name}” panelden çıkarılsın mı?`,
-        body: 'Sunucu artık bağlanamaz; üzerinde çalışanlar silinmez.',
-        confirm: 'Çıkar',
+        title: t('remove.confirmTitle', { name: s.name }),
+        body: t('remove.confirmBody'),
+        confirm: t('remove.confirm'),
       }))
     )
       return;
@@ -369,7 +362,7 @@ function JoinedCard({ s, reload, onRename }: { s: Server; reload: () => void; on
       else await api(`/servers/${s.id}`, { method: 'DELETE' });
       reload();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setBusy(null);
     }
@@ -378,14 +371,14 @@ function JoinedCard({ s, reload, onRename }: { s: Server; reload: () => void; on
   const state = !s.lastSeen ? 'pending' : s.online ? 'online' : 'offline';
   const subtitle = s.lastSeen
     ? [i.hostname, i.arch && (ARCH[i.arch] ?? i.arch), i.proxyMode, s.lastIp].filter(Boolean).join(' · ')
-    : 'Henüz bağlanmadı';
+    : t('card.neverConnected');
   const version =
     s.online && !s.upToDate ? (
       <Button className="!px-2.5 !py-1 text-xs" loading={busy === 'update'} onClick={() => act('update')}>
-        Güncelle
+        {t('common:actions.update')}
       </Button>
     ) : s.online ? (
-      <span className="mr-1 text-xs text-muted">Güncel</span>
+      <span className="mr-1 text-xs text-muted">{t('card.upToDate')}</span>
     ) : null;
   return (
     <ServerCard
@@ -413,6 +406,7 @@ function RenameModal({
   onClose: () => void;
   onDone: () => void;
 }) {
+  const { t } = useTranslation(['settings-servers', 'common']);
   const [name, setName] = useState('');
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -434,24 +428,29 @@ function RenameModal({
       setFor(null);
       onDone();
     } catch (e2) {
-      setErr((e2 as Error).message);
+      setErr(errorText(e2));
     } finally {
       setBusy(false);
     }
   };
   return (
-    <Modal open={!!value} onClose={() => (setFor(null), onClose())} title="Sunucunun adı">
+    <Modal open={!!value} onClose={() => (setFor(null), onClose())} title={t('rename.title')}>
       <form onSubmit={submit} className="space-y-4">
-        <Field label="Ad" hint="Küçük harf, rakam ve tire. Yapay zekâ araçları sunucuyu bu adla seçer.">
-          <input value={name} onChange={(e) => setName(e.target.value)} autoFocus placeholder="ör. ana, edge-1" />
+        <Field label={t('common:fields.name')} hint={t('rename.hint')}>
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            autoFocus
+            placeholder={t('rename.placeholder')}
+          />
         </Field>
         <ErrorBox error={err} />
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={() => (setFor(null), onClose())}>
-            Vazgeç
+            {t('common:actions.cancel')}
           </Button>
           <Button type="submit" variant="primary" loading={busy} disabled={!name.trim()}>
-            Kaydet
+            {t('common:actions.save')}
           </Button>
         </div>
       </form>
@@ -460,6 +459,7 @@ function RenameModal({
 }
 
 function AddModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { t } = useTranslation(['settings-servers', 'common']);
   const [name, setName] = useState('');
   const [out, setOut] = useState<{ name: string; command: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -477,46 +477,38 @@ function AddModal({ open, onClose }: { open: boolean; onClose: () => void }) {
     try {
       setOut(await api<{ name: string; command: string }>('/servers', { method: 'POST', body: { name } }));
     } catch (err) {
-      setError((err as Error).message);
+      setError(errorText(err));
     } finally {
       setBusy(false);
     }
   };
   return (
-    <Modal open={open} onClose={close} title="Sunucu ekle">
+    <Modal open={open} onClose={close} title={t('add.title')}>
       {out ? (
         <div className="space-y-4">
-          <Notice tone="warn">
-            Komut bu sunucuya özel bir anahtar içerir ve yalnızca şimdi gösterilir. Kimseyle paylaşma.
-          </Notice>
-          <Field
-            label={`"${out.name}" sunucusunda root olarak çalıştır`}
-            hint="Kurulum birkaç dakika sürer. Sunucu bağlanınca listede yeşil görünür."
-          >
+          <Notice tone="warn">{t('add.secret')}</Notice>
+          <Field label={t('add.runAsRoot', { name: out.name })} hint={t('add.runHint')}>
             <CodeBlock lang="bash" wrap code={out.command} />
           </Field>
           <div className="flex justify-end">
             <Button variant="primary" onClick={close}>
-              Tamam
+              {t('add.done')}
             </Button>
           </div>
         </div>
       ) : (
         <form onSubmit={submit} className="space-y-4">
-          <Field label="Ad" hint="Küçük harf, rakam ve tire.">
+          <Field label={t('common:fields.name')} hint={t('add.nameHint')}>
             <input value={name} onChange={(e) => setName(e.target.value)} autoFocus placeholder="node-2" />
           </Field>
-          <div className="text-sm text-muted">
-            Gerekenler: Linux, Docker Compose 2.24+ ve bu panele HTTPS erişimi. Sunucuda nginx varsa onunla çalışır,
-            yoksa Caddy kurulur.
-          </div>
+          <div className="text-sm text-muted">{t('add.requirements')}</div>
           <ErrorBox error={error} />
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" onClick={close}>
-              Vazgeç
+              {t('common:actions.cancel')}
             </Button>
             <Button type="submit" variant="primary" loading={busy} disabled={!name.trim()}>
-              Ekle
+              {t('common:actions.add')}
             </Button>
           </div>
         </form>

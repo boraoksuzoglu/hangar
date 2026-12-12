@@ -1,1 +1,72 @@
-{}
+{
+  "list": {
+    "title": "Servers",
+    "desc": "Connect other servers to this panel to add capacity or keep workloads apart. No ports, VPN or firewall rules needed.",
+    "monitoring": "The servers watch each other. If one can’t be reached for more than 3 minutes, you’re notified through the channels in Notifications."
+  },
+  "state": {
+    "online": "Online",
+    "offline": "Offline · {{time}}",
+    "pending": "Waiting to connect"
+  },
+  "card": {
+    "main": "Main server",
+    "mainHere": "Runs the Hangar panel",
+    "neverConnected": "Not connected yet",
+    "cpu": "CPU",
+    "disk": "Disk",
+    "cores_one": "{{count}} core",
+    "cores_other": "{{count}} cores",
+    "pendingHint": "Run the join command as root on this server; it shows up here once it connects.",
+    "offlineHint": "Can’t reach the server; its metrics show up once it connects.",
+    "uptime": "Up {{uptime}} · load {{load}}",
+    "upToDate": "Up to date",
+    "rename": "Rename",
+    "remove": "Remove from panel"
+  },
+  "remove": {
+    "confirmTitle": "Remove “{{name}}” from the panel?",
+    "confirmBody": "The server can no longer connect; what runs on it isn’t deleted.",
+    "confirm": "Remove"
+  },
+  "rename": {
+    "title": "Server name",
+    "hint": "Lowercase letters, digits and dashes. AI tools pick the server by this name.",
+    "placeholder": "e.g. main, edge-1"
+  },
+  "add": {
+    "title": "Add server",
+    "cardHint": "Connects with one command; adds capacity or keeps workloads apart.",
+    "nameHint": "Lowercase letters, digits and dashes.",
+    "requirements": "Needs Linux, Docker Compose 2.24+ and HTTPS access to this panel. If the server has nginx, Hangar works with it; otherwise it installs Caddy.",
+    "secret": "The command holds a key for this server only and is shown only now. Don’t share it.",
+    "runAsRoot": "Run as root on “{{name}}”",
+    "runHint": "Setup takes a few minutes. Once the server connects, it turns green in the list.",
+    "done": "Done"
+  },
+  "lost": {
+    "title": "Restore a lost server",
+    "desc": "If a joined server’s machine is gone: get a new join command for the same name, run it on a new machine, and the projects, services and apps that lived on that server come back from the backups. For the main server, follow the restore-all steps in the guide.",
+    "online": "connected",
+    "offline": "not connected",
+    "rejoin": "New join command",
+    "rebuild": "Restore from backup"
+  },
+  "rejoin": {
+    "title": "{{name}}: new join command",
+    "run": "Run it on a new (empty) machine. Once it connects, it takes this server’s place; then use “Restore from backup”.",
+    "once": "The command isn’t shown again.",
+    "warning": "The old machine’s key stops working at once: if it’s still running, it’s disconnected and can’t connect again.",
+    "generate": "Generate command"
+  },
+  "rebuild": {
+    "title": "{{name}}: restore from backup",
+    "running": "Restoring…",
+    "failed": "Done, with errors",
+    "done": "Done",
+    "body": "Every Supabase project and service on this server comes back from its latest backup (with the old keys and passwords), and its apps are rebuilt. The server must be empty: if its projects or services are still running, the restore doesn’t start.",
+    "keyPlaceholder": "AGE-SECRET-KEY-1… or the contents of {{file}}",
+    "keyNote": "The key is used for this run only; it isn’t saved.",
+    "submit": "Restore"
+  }
+}

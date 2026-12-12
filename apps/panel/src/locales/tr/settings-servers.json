@@ -1,1 +1,72 @@
-{}
+{
+  "list": {
+    "title": "Sunucular",
+    "desc": "Başka sunucuları bu panele bağla: kapasite ekler ya da iş yükünü ayırır. Port, VPN ya da firewall ayarı gerekmez.",
+    "monitoring": "Sunucular birbirini izler. Biri 3 dakikadan uzun ulaşılamazsa Bildirimler'deki kanallardan haber verilir."
+  },
+  "state": {
+    "online": "Çevrimiçi",
+    "offline": "Çevrimdışı · {{time}}",
+    "pending": "Bağlanmayı bekliyor"
+  },
+  "card": {
+    "main": "Ana sunucu",
+    "mainHere": "Hangar paneli burada",
+    "neverConnected": "Henüz bağlanmadı",
+    "cpu": "CPU",
+    "disk": "Disk",
+    "cores_one": "{{count}} çekirdek",
+    "cores_other": "{{count}} çekirdek",
+    "pendingHint": "Ekleme komutunu bu sunucuda root olarak çalıştır; bağlanınca burada görünür.",
+    "offlineHint": "Sunucuya ulaşılamıyor; ölçümler bağlanınca görünür.",
+    "uptime": "Açık {{uptime}} · yük {{load}}",
+    "upToDate": "Güncel",
+    "rename": "Adını değiştir",
+    "remove": "Panelden çıkar"
+  },
+  "remove": {
+    "confirmTitle": "“{{name}}” panelden çıkarılsın mı?",
+    "confirmBody": "Sunucu artık bağlanamaz; üzerinde çalışanlar silinmez.",
+    "confirm": "Çıkar"
+  },
+  "rename": {
+    "title": "Sunucunun adı",
+    "hint": "Küçük harf, rakam ve tire. Yapay zekâ araçları sunucuyu bu adla seçer.",
+    "placeholder": "ör. ana, edge-1"
+  },
+  "add": {
+    "title": "Sunucu ekle",
+    "cardHint": "Tek komutla bağlanır; kapasite ekler ya da iş yükünü ayırır.",
+    "nameHint": "Küçük harf, rakam ve tire.",
+    "requirements": "Gerekenler: Linux, Docker Compose 2.24+ ve bu panele HTTPS erişimi. Sunucuda nginx varsa onunla çalışır, yoksa Caddy kurulur.",
+    "secret": "Komut bu sunucuya özel bir anahtar içerir ve yalnızca şimdi gösterilir. Kimseyle paylaşma.",
+    "runAsRoot": "“{{name}}” sunucusunda root olarak çalıştır",
+    "runHint": "Kurulum birkaç dakika sürer. Sunucu bağlanınca listede yeşil görünür.",
+    "done": "Tamam"
+  },
+  "lost": {
+    "title": "Kaybolan sunucuyu geri kur",
+    "desc": "Katılmış bir sunucunun makinesi kaybolduysa: aynı ad için yeni bir katılma komutu al, yeni makinede çalıştır, sonra o sunucudaki projeler, servisler ve uygulamalar yedeklerden geri kurulur. Ana sunucu için rehberdeki restore-all adımları geçerli.",
+    "online": "bağlı",
+    "offline": "bağlı değil",
+    "rejoin": "Yeni katılma komutu",
+    "rebuild": "Yedekten geri kur"
+  },
+  "rejoin": {
+    "title": "{{name}}: yeni katılma komutu",
+    "run": "Yeni (boş) makinede çalıştır. Bağlanınca bu sunucunun yerini alır; sonra “Yedekten geri kur”.",
+    "once": "Komut bir daha gösterilmez.",
+    "warning": "Eski makinenin anahtarı hemen geçersiz olur: hâlâ çalışıyorsa bağlantısı kesilir ve bir daha bağlanamaz.",
+    "generate": "Komut üret"
+  },
+  "rebuild": {
+    "title": "{{name}}: yedekten geri kur",
+    "running": "Geri kuruluyor…",
+    "failed": "Bitti, hatalar var",
+    "done": "Bitti",
+    "body": "Bu sunucudaki her Supabase projesi ve servis son yedeğinden (eski anahtar ve şifrelerle) geri gelir, uygulamalar yeniden derlenir. Sunucu boş olmalı: projeleri ya da servisleri hâlâ çalışıyorsa başlamaz.",
+    "keyPlaceholder": "AGE-SECRET-KEY-1… ya da {{file}} içeriği",
+    "keyNote": "Anahtar yalnızca bu işlem için kullanılır; kaydedilmez.",
+    "submit": "Geri kur"
+  }
+}

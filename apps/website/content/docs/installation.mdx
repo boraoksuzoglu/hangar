@@ -3,7 +3,7 @@ title: Installation
 description: Requirements, the installer, proxy modes, Cloudflare, security notes and uninstalling.
 ---
 
-The goal of this page: someone who has never seen the repository can install Hangar on a clean server by following it. Continuous integration does exactly that on every change (`tests/ci/e2e.sh`).
+The goal of this page: someone who has never seen the repository can install Hangar on a clean server by following it. An automated test does exactly that on a fresh machine (`tests/ci/e2e.sh`): weekly, on demand, and for every release, which is published only if it passes.
 
 ## Requirements
 
@@ -23,7 +23,7 @@ cd /opt/hangar/src && sudo ./install.sh
 
 `/opt/hangar/src` is the **Hangar folder**: the `./hangar` commands below run there, and updates from the panel pull into this checkout. You can clone somewhere else; updates then pull into that folder, so keep it where it is. With another `HANGAR_HOME`, clone into `$HANGAR_HOME/src`.
 
-The installer checks the requirements, asks a few questions, writes `/opt/hangar/hangar.env` (mode 600) with freshly generated secrets, builds the image and starts Hangar. It only asks when `hangar.env` does not exist yet; every answer can also be given as an environment variable, which skips its question.
+The installer checks the requirements, asks a few questions, writes `/opt/hangar/hangar.env` (mode 600) with freshly generated secrets, builds the image and starts Hangar. It only asks when `hangar.env` does not exist yet; every answer can also be given as an environment variable, which skips its question. The panel address has no default: without a terminal or with `HANGAR_YES=1`, `HANGAR_PANEL_URL` must be set. It must be the bare address (`https://hangar.your-domain`, no path), and documentation names such as `example.com` are refused.
 
 | Question                                                     | Variable                       | Default                                                                               |
 | ------------------------------------------------------------ | ------------------------------ | ------------------------------------------------------------------------------------- |
@@ -40,7 +40,7 @@ The installer checks the requirements, asks a few questions, writes `/opt/hangar
 
 With a suffix such as `example.com`, a new project or app named `shop` is offered `shop.example.com`. A wildcard DNS record (`*.example.com`) pointing at the server then makes new addresses work without touching DNS.
 
-At the end the installer prints a **one-time setup link** (`https://<panel>/setup#token=…`). Open it and create the first admin; you choose the password. The link stops working once an account exists. To print it again:
+At the end the installer reports two things separately: whether the core runs on this machine, and whether the panel answers at its public address (DNS, firewall and certificate) as seen from this server. Then it prints a **one-time setup link** (`https://<panel>/setup#token=…`). Open it and create the first admin; you choose the password. The link stops working once an account exists. To print it again:
 
 ```bash
 sudo ./hangar setup-link
@@ -48,7 +48,7 @@ sudo ./hangar setup-link
 
 ### Without questions
 
-Give the answers as variables and `HANGAR_YES=1`:
+Give the answers as variables and `HANGAR_YES=1` (use your own domain; `hangar.example.com` is only a placeholder and is refused):
 
 ```bash
 sudo HANGAR_PANEL_URL=https://hangar.example.com HANGAR_PROXY_MODE=caddy HANGAR_YES=1 ./install.sh

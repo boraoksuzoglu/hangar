@@ -6,11 +6,11 @@ Hangar is an infrastructure control plane: it creates and deletes containers, ho
 
 Hangar is in its 0.x series. Security fixes go to `main` and to the latest release; older releases do not get backports.
 
-| Version                               | Supported |
-| ------------------------------------- | --------- |
-| `main` (the default update channel)   | Yes       |
-| Latest `0.x` release (stable channel) | Yes       |
-| Older releases                        | No        |
+| Version                                                             | Supported |
+| ------------------------------------------------------------------- | --------- |
+| Latest `0.x` release (stable channel, the default for new installs) | Yes       |
+| `main` (the main channel)                                           | Yes       |
+| Older releases                                                      | No        |
 
 Installations update themselves from the repository (Settings → System in the panel, or `git pull && sudo ./hangar update`), so staying on a supported version is one click.
 
@@ -71,7 +71,7 @@ Read this before you install Hangar or give someone access to it.
 ### Updates and supply chain
 
 - **Self-update trusts this repository.** Updates fast-forward the checkout to `main` or to a release tag and rebuild, without verifying signatures. Joined servers download their code from the panel. Signed releases are on the [roadmap](README.md#roadmap).
-- Supabase images are pinned by version. Some one-click service templates follow a moving tag (for example `umami:latest`), so they change when the image is pulled again.
+- Supabase images and the ready-made apps (Umami, Plausible, Uptime Kuma) are pinned to exact versions. The database services follow a major-version tag (for example `postgres:17-alpine`, `redis:8-alpine`, `mongo:8.0`), so they get that line's minor and patch updates when the image is pulled again.
 
 ## Hardening recommendations
 

@@ -51,6 +51,8 @@ sudo HANGAR_PANEL_URL=https://hangar.example.com HANGAR_PROXY_MODE=caddy ./insta
 
 Panel adresi eskisiyle aynı olmalı: katılmış sunucular, GitHub App webhook'ları ve oturumlar ona bağlı. Kurulumun verdiği kurulum bağlantısını **kullanma**; kullanıcılar yedekten gelir.
 
+**Hangi sürüm.** Eski sunucuyla aynı Hangar sürümünü ya da daha yenisini kullan: yukarıdaki clone en yeni `main`'i verir; bir sürüm için `./install.sh`'ten önce `git checkout vX.Y.Z`. Daha yeni bir Hangar, başlarken eski bir kaydı ileriye taşır (migration). Daha eski bir Hangar, daha yeni birinin yazdığı kaydı reddeder (core `has schema version …, but this Hangar build only knows versions up to …` ile durur): o zaman daha yeni bir sürüme geç ve `./hangar up` çalıştır. Eski sunucunun sürümü panelinde (Ayarlar → Sistem) görünüyordu.
+
 ### 3. Her şeyi geri getir
 
 ```bash

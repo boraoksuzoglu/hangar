@@ -51,6 +51,8 @@ sudo HANGAR_PANEL_URL=https://hangar.example.com HANGAR_PROXY_MODE=caddy ./insta
 
 The panel address must be the old one: joined servers, GitHub App webhooks and sessions are tied to it. **Do not use** the setup link the installer prints; users come back from the backup.
 
+**Which version.** Use the same Hangar version as the old server, or a newer one: the clone above gives the newest `main`; for a release, `git checkout vX.Y.Z` before `./install.sh`. A newer Hangar migrates an older registry forward when it starts. An older Hangar refuses a registry written by a newer one (the core stops with `has schema version …, but this Hangar build only knows versions up to …`): then check out a newer release and run `./hangar up`. The old server's version was shown in its panel (Settings → System).
+
 ### 3. Bring everything back
 
 ```bash

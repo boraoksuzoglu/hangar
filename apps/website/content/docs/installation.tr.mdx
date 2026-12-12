@@ -3,7 +3,7 @@ title: Kurulum
 description: Gereksinimler, kurulum betiği, proxy modları, Cloudflare, güvenlik notları ve kaldırma.
 ---
 
-Bu sayfanın amacı: repoyu hiç görmemiş biri, sayfayı izleyerek Hangar'ı temiz bir sunucuya kurabilsin. Sürekli entegrasyon her değişiklikte tam olarak bunu yapar (`tests/ci/e2e.sh`).
+Bu sayfanın amacı: repoyu hiç görmemiş biri, sayfayı izleyerek Hangar'ı temiz bir sunucuya kurabilsin. Otomatik bir test temiz bir makinede tam olarak bunu yapar (`tests/ci/e2e.sh`): haftada bir, istendiğinde ve her sürümde; sürüm yalnızca test geçerse yayınlanır.
 
 ## Gereksinimler
 
@@ -23,7 +23,7 @@ cd /opt/hangar/src && sudo ./install.sh
 
 `/opt/hangar/src` **Hangar klasörüdür**: aşağıdaki `./hangar` komutları orada çalışır ve panelden yapılan güncellemeler bu kopyaya çekilir. Başka bir yere de klonlayabilirsin; güncellemeler o zaman o klasöre çekilir, o yüzden onu yerinde tut. Başka bir `HANGAR_HOME` ile `$HANGAR_HOME/src` içine klonla.
 
-Kurulum gereksinimleri kontrol eder, birkaç soru sorar, yeni üretilmiş secret'larla `/opt/hangar/hangar.env` dosyasını (izin 600) yazar, imajı derler ve Hangar'ı başlatır. Soruları yalnızca `hangar.env` henüz yoksa sorar; her cevap bir ortam değişkeni olarak da verilebilir, o zaman o soru atlanır.
+Kurulum gereksinimleri kontrol eder, birkaç soru sorar, yeni üretilmiş secret'larla `/opt/hangar/hangar.env` dosyasını (izin 600) yazar, imajı derler ve Hangar'ı başlatır. Soruları yalnızca `hangar.env` henüz yoksa sorar; her cevap bir ortam değişkeni olarak da verilebilir, o zaman o soru atlanır. Panel adresinin varsayılanı yoktur: terminal yoksa ya da `HANGAR_YES=1` ile `HANGAR_PANEL_URL` verilmelidir. Yalın adres olmalıdır (`https://hangar.alan-adin`, yol yok); `example.com` gibi dokümantasyon adları reddedilir.
 
 | Soru                                                                     | Değişken                       | Varsayılan                                                                      |
 | ------------------------------------------------------------------------ | ------------------------------ | ------------------------------------------------------------------------------- |
@@ -40,7 +40,7 @@ Kurulum gereksinimleri kontrol eder, birkaç soru sorar, yeni üretilmiş secret
 
 `example.com` gibi bir sonekle `shop` adlı yeni bir projeye ya da uygulamaya `shop.example.com` önerilir. Sunucuyu gösteren bir wildcard DNS kaydı (`*.example.com`) varsa yeni adresler DNS'e hiç dokunmadan çalışır.
 
-Kurulum sonunda **tek kullanımlık bir kurulum bağlantısı** (`https://<panel>/setup#token=…`) verir. Bağlantıyı açıp ilk yöneticiyi oluştur; şifreyi sen belirlersin. Bir hesap oluşunca bağlantı çalışmaz. Yeniden görmek için:
+Kurulum sonunda iki şeyi ayrı ayrı bildirir: core'un bu makinede çalışıp çalışmadığını ve panelin genel adresinde (DNS, güvenlik duvarı ve sertifika) bu sunucudan bakınca cevap verip vermediğini. Sonra **tek kullanımlık bir kurulum bağlantısı** (`https://<panel>/setup#token=…`) verir. Bağlantıyı açıp ilk yöneticiyi oluştur; şifreyi sen belirlersin. Bir hesap oluşunca bağlantı çalışmaz. Yeniden görmek için:
 
 ```bash
 sudo ./hangar setup-link
@@ -48,7 +48,7 @@ sudo ./hangar setup-link
 
 ### Sorusuz kurulum
 
-Cevapları değişken olarak ve `HANGAR_YES=1` ile ver:
+Cevapları değişken olarak ve `HANGAR_YES=1` ile ver (kendi alan adını kullan; `hangar.example.com` yalnızca bir yer tutucudur ve reddedilir):
 
 ```bash
 sudo HANGAR_PANEL_URL=https://hangar.example.com HANGAR_PROXY_MODE=caddy HANGAR_YES=1 ./install.sh

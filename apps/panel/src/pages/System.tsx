@@ -98,8 +98,10 @@ const TYPES: Record<string, DockerType> = {
   'Local Volumes': 'volumes',
   'Build Cache': 'buildCache',
 };
-// The server names the group of commits without an area prefix in Turkish.
+// Labels the server sends in Turkish: the group of commits without an area
+// prefix, and the main server's name while it has none of its own.
 const OTHER_GROUP = 'Diğer'; // i18n-ignore
+const UNNAMED_MAIN = 'Ana sunucu'; // i18n-ignore
 
 function Section({
   title,
@@ -235,7 +237,13 @@ export function SystemPage() {
         <ServersVersions servers={data.servers} main={data.version} info={data.hangar ?? null} reload={reload} />
       )}
       <DiskSection
-        name={data.servers?.length ? (data.mainName ?? t('disk.mainServer')) : null}
+        name={
+          data.servers?.length
+            ? !data.mainName || data.mainName === UNNAMED_MAIN
+              ? t('disk.mainServer')
+              : data.mainName
+            : null
+        }
         server={0}
         disk={data.disk}
         cleanup={data.cleanup}

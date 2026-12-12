@@ -84,7 +84,7 @@ export function ServersPage() {
       <div className="space-y-5">
         <div className="grid gap-4 lg:grid-cols-2">
           <ServerCard
-            name={data.main.name}
+            name={data.main.named ? data.main.name : t('card.main')}
             main={data.main.named}
             state="online"
             subtitle={

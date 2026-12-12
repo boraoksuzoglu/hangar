@@ -50,17 +50,17 @@
     "online": "connected",
     "offline": "not connected",
     "rejoin": "New join command",
-    "rebuild": "Restore from backup"
+    "rebuild": "Restore backups"
   },
   "rejoin": {
     "title": "{{name}}: new join command",
-    "run": "Run it on a new (empty) machine. Once it connects, it takes this server’s place; then use “Restore from backup”.",
+    "run": "Run it on a new (empty) machine. Once it connects, it takes this server’s place; then use “Restore backups”.",
     "once": "The command isn’t shown again.",
     "warning": "The old machine’s key stops working at once: if it’s still running, it’s disconnected and can’t connect again.",
     "generate": "Generate command"
   },
   "rebuild": {
-    "title": "{{name}}: restore from backup",
+    "title": "{{name}}: restore backups",
     "running": "Restoring…",
     "failed": "Done, with errors",
     "done": "Done",

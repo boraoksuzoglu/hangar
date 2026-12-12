@@ -1122,7 +1122,7 @@ export async function restoreProject(slug: string, input: RestoreInput) {
           const missing = missingRows(now, atBackup, { exact: input.strict === true });
           if (missing.length)
             throw new Error(
-              `the restored database is missing rows the backup has: ${missing.slice(0, 6).join('; ')}${missing.length > 6 ? ` (+${missing.length - 6} more)` : ''}`,
+              `${input.strict ? "the restored database's row counts do not match the backup" : 'the restored database is missing rows the backup has'}: ${missing.slice(0, 6).join('; ')}${missing.length > 6 ? ` (+${missing.length - 6} more)` : ''}`,
             );
           report.push(`row counts match the backup (${Object.keys(atBackup).length} tables)`);
         } else report.push('row counts not checked (this backup has none)');

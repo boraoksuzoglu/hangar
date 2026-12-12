@@ -151,6 +151,28 @@ test('row counts of a move are exact: a frozen snapshot loses no row at all', ()
   assert.deepEqual(missingRows({ 'public.orders': 999, 'auth.mfa_factors': 3 }, atBackup, { exact: true }), [
     'public.orders: 1000 in the backup, 999 restored',
   ]);
-  // More rows than counted is no loss.
-  assert.deepEqual(missingRows({ 'public.orders': 1001, 'auth.mfa_factors': 3 }, atBackup, { exact: true }), []);
+  // Exact: a row more than the frozen snapshot had is not that snapshot either.
+  assert.deepEqual(missingRows({ 'public.orders': 1001, 'auth.mfa_factors': 3 }, atBackup, { exact: true }), [
+    'public.orders: 1000 in the backup, 1001 restored',
+  ]);
+  // Best effort (an ordinary restore): more rows is no loss.
+  assert.deepEqual(missingRows({ 'public.orders': 1001, 'auth.mfa_factors': 3 }, atBackup), []);
+  // A newer image's own migrations recorded on start are not data; fewer still fail.
+  const withMigrations = { ...atBackup, 'auth.schema_migrations': 60, 'storage.migrations': 30 };
+  assert.deepEqual(
+    missingRows(
+      { 'public.orders': 1000, 'auth.mfa_factors': 3, 'auth.schema_migrations': 64, 'storage.migrations': 33 },
+      withMigrations,
+      { exact: true },
+    ),
+    [],
+  );
+  assert.deepEqual(
+    missingRows(
+      { 'public.orders': 1000, 'auth.mfa_factors': 3, 'auth.schema_migrations': 59, 'storage.migrations': 30 },
+      withMigrations,
+      { exact: true },
+    ),
+    ['auth.schema_migrations: 60 in the backup, 59 restored'],
+  );
 });

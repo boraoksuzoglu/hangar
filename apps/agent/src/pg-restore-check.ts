@@ -216,16 +216,21 @@ export function checkPgRestore(stderr: string, opts: CheckOptions & { exitCode: 
   return out;
 }
 
+// A Supabase service on a newer image records its own schema migrations
+// when it starts on the restored database: more rows there are not data.
+const BOOKKEEPING = /(^|\.)(schema_)?migrations$/;
+
 /**
  * Rows that did not come back: the row counts of the restored database
  * against the counts written into the backup's manifest when it was taken
  * (counts.ts; taken just before the dump, so writes in between move a count
  * a little: up to 5 rows or 1 %). Only missing rows count; a table the
  * backup counted that the restore does not have is missing entirely.
- * `exact`: a move, whose backup was taken with every writer stopped: not a
- * single row may be missing.
- * "<table>: <n> in the backup, <m> restored" lines; empty when nothing is
- * missing. Pure: no I/O.
+ * `exact`: a move, whose backup was taken with every writer stopped: every
+ * counted table must have exactly its count (no row missing, none added),
+ * except the services' migration bookkeeping, where only missing rows count.
+ * "<table>: <n> in the backup, <m> restored" lines; empty when they match.
+ * Pure: no I/O.
  */
 export function missingRows(
   restored: Record<string, number>,
@@ -237,8 +242,9 @@ export function missingRows(
     const n = Number(raw);
     if (!Number.isFinite(n)) continue;
     const got = t in restored ? Number(restored[t]) : null;
-    if (got === null || n - got > (opts.exact ? 0 : Math.max(5, n * 0.01)))
-      out.push(`${t}: ${n} in the backup, ${got ?? 'none'} restored`);
+    const off =
+      got === null || (opts.exact ? got < n || (got > n && !BOOKKEEPING.test(t)) : n - got > Math.max(5, n * 0.01));
+    if (off) out.push(`${t}: ${n} in the backup, ${got ?? 'none'} restored`);
   }
   return out;
 }

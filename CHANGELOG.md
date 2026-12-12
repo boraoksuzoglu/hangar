@@ -23,3 +23,4 @@ First public release.
 - **Monitoring and notifications:** Telegram, e-mail, Discord, Slack, ntfy and webhooks, each with its own events; alerts for 5xx responses and error logs, uptime checks from every server, a public status page and a weekly health report.
 - **One MCP server** for AI agents with `supabase_*`, `app_*`, `service_*` and `hangar_*` tools, and a skill for building an app end to end.
 - **Updates:** Hangar updates itself from its Git repository (latest `main` or stable release tags), shows what an update brings, and cleans up disk space every week.
+- **Install with AI:** a guide in the docs that an AI agent follows to install Hangar over SSH, asking you before each decision; the installer's last line sums up the result for scripts and agents (`hangar-install: done …`). The docs are also available as Markdown (`/docs/<page>.md`, `llms.txt`), and static sites serve `.md` files as Markdown and `.txt` files as UTF-8 text.

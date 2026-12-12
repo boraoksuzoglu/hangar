@@ -3,6 +3,18 @@ title: Installation
 description: Requirements, the installer, proxy modes, Cloudflare, security notes and uninstalling.
 ---
 
+<Callout title="Install with AI">
+
+Let your AI agent do it: paste this into Claude Code, Codex, Cursor or another agent that can reach the server over SSH, with your own values in the angle brackets. It asks you before every decision, and you create the admin account yourself.
+
+```txt
+Install Hangar on my server <user@host> with the panel at <hangar.your-domain>. Follow https://hangar.borao.dev/docs/install-with-ai.md exactly.
+```
+
+[Install with AI](/docs/install-with-ai) shows what the agent does, and a prompt for chat assistants.
+
+</Callout>
+
 The goal of this page: someone who has never seen the repository can install Hangar on a clean server by following it. An automated test does exactly that on a fresh machine (`tests/ci/e2e.sh`): weekly, on demand, and for every release, which is published only if it passes.
 
 ## Requirements
@@ -40,7 +52,7 @@ The installer checks the requirements, asks a few questions, writes `/opt/hangar
 
 With a suffix such as `example.com`, a new project or app named `shop` is offered `shop.example.com`. A wildcard DNS record (`*.example.com`) pointing at the server then makes new addresses work without touching DNS.
 
-At the end the installer reports two things separately: whether the core runs on this machine, and whether the panel answers at its public address (DNS, firewall and certificate) as seen from this server. Then it prints a **one-time setup link** (`https://<panel>/setup#token=…`). Open it and create the first admin; you choose the password. The link stops working once an account exists. To print it again:
+At the end the installer reports two things separately: whether the core runs on this machine, and whether the panel answers at its public address (DNS, firewall and certificate) as seen from this server. Then it prints a **one-time setup link** (`https://<panel>/setup#token=…`), when its output is a terminal. Open it and create the first admin; you choose the password. The link stops working once an account exists. To print it again:
 
 ```bash
 sudo ./hangar setup-link
@@ -53,6 +65,14 @@ Give the answers as variables and `HANGAR_YES=1` (use your own domain; `hangar.e
 ```bash
 sudo HANGAR_PANEL_URL=https://hangar.example.com HANGAR_PROXY_MODE=caddy HANGAR_YES=1 ./install.sh
 ```
+
+The last line of the output sums up the result for scripts and AI agents, without secrets:
+
+```txt
+hangar-install: done panel=https://hangar.example.com public=ok proxy=caddy admin=pending
+```
+
+`public` is `ok`, `untrusted` (the certificate is not trusted yet) or `unreachable` (the address does not answer from the server yet); `admin` is `pending` (the setup link is waiting) or `exists`. Without a terminal the setup link itself is not printed: show it with `sudo ./hangar setup-link`.
 
 `HANGAR_HOME` (default `/opt/hangar`) changes where Hangar keeps its files.
 

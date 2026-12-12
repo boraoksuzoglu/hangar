@@ -1,0 +1,216 @@
+---
+title: Install with AI
+description: Steps for an AI agent (Claude Code, Codex, Cursor and others) that installs Hangar on a fresh Ubuntu or Debian server over SSH, while you make the decisions.
+---
+
+Paste one of these prompts into your AI agent. Replace the parts in angle brackets with your own values.
+
+**An agent that can run commands** (Claude Code, Codex, Cursor, Gemini CLI…), on a computer that can reach the server over SSH:
+
+```txt
+Install Hangar on my server <user@host> with the panel at <hangar.your-domain>. Follow https://hangar.borao.dev/docs/install-with-ai.md exactly.
+```
+
+**A chat assistant** (Claude, ChatGPT…): it gives you the commands one at a time, and you run them and paste the output back:
+
+```txt
+Help me install Hangar on my Linux server with the panel at <hangar.your-domain>. Follow https://hangar.borao.dev/docs/install-with-ai.md exactly: give me one step at a time and wait for my output.
+```
+
+The agent checks the server, asks you a few questions, runs the installer and checks the result. At the end it gives you a one-time setup link. **You** open it and create the admin account: the agent never chooses or sees your password. The rest of this page is written for the agent; [Installation](/docs/installation) is the same process for people.
+
+## Rules for the agent
+
+Follow these rules for the whole session. They come before anything else on this page.
+
+1. **Stop and ask on anything unexpected.** A failed check, an `error:` line, a command waiting for input, a file or service this page does not mention: say what you saw, quote the output, and wait for the user. Don't improvise a workaround.
+2. **Never handle the admin password.** Don't choose it, ask for it, or type it. Don't open the setup link, and don't create an account. The user creates the first admin.
+3. **Don't print secrets.** Don't show the contents of `/opt/hangar/hangar.env`, `/opt/hangar/config/`, a project's `.env` or any key or token. The setup link is the only exception: it goes to the user.
+4. **Don't change firewall rules without asking.** That includes `ufw`, `iptables`, `nftables` and the cloud provider's firewall. Never touch the SSH rule.
+5. **Don't touch other services.** On a server that already runs something, don't stop, restart, remove, upgrade or reconfigure it: not its containers, nginx sites, packages or Docker. Hangar adds itself next to what is there.
+6. **Never ask for or type a password.** If `sudo -n true` fails, tell the user and let them choose: they run the commands that need `sudo` themselves, or connect you as a user that can use `sudo` without a password prompt.
+7. **Run only the commands on this page**, plus read-only checks such as `cat /etc/os-release` or `docker ps`. Don't reboot the server.
+8. **If you cannot run commands yourself**, give the user one step at a time, explain what it does, and wait for the output before the next step.
+
+Run the commands on the server: in one SSH session, or one at a time with `ssh -o BatchMode=yes <user@host> '<command>'`. They are written for a user with sudo; as root, leave out `sudo`.
+
+## 1. Check the server
+
+These checks change nothing.
+
+```bash
+. /etc/os-release && echo "$ID $VERSION_ID"
+uname -m
+sudo -n true && echo "sudo ok"
+free -m
+df -h /
+ls -A /opt/hangar 2>/dev/null
+```
+
+Go on only if all of these hold:
+
+- **System:** `ubuntu` 22.04 or newer, or `debian` 12 or newer. Anything else: stop and ask.
+- **Architecture:** `x86_64` or `aarch64`.
+- **sudo:** `sudo ok` is printed, or you are root.
+- **No earlier install:** `/opt/hangar` does not exist. If it does, stop. Hangar may already be installed; [Upgrading](/docs/upgrading) covers updates.
+
+Also look at memory and disk. Hangar itself needs about 0.2 GB of memory; a Supabase project needs 0.7 to 1 GB, and its images take about 6 GB of disk once. With less than 2 GB of memory or 15 GB of free disk, tell the user that Hangar fits but a Supabase project may not, and ask whether to go on.
+
+## 2. Check the tools
+
+```bash
+command -v git curl openssl ss
+docker --version
+sudo docker compose version --short
+```
+
+- **git, curl, openssl or ss missing:** tell the user, then install them: `sudo DEBIAN_FRONTEND=noninteractive apt-get install -y git curl openssl iproute2`.
+- **Docker installed, Compose 2.24 or newer:** go on.
+- **Docker installed, but Compose is missing or older than 2.24:** stop and ask. Other containers on the server may depend on this Docker; don't replace or upgrade it.
+- **Docker not installed:** ask the user whether to install Docker Engine from Docker's official repository. The installer does not install Docker. If the user agrees, run this block in **one** shell (it reads `/etc/os-release`):
+
+```bash
+. /etc/os-release
+sudo DEBIAN_FRONTEND=noninteractive apt-get update
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL "https://download.docker.com/linux/$ID/gpg" -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+printf 'Types: deb\nURIs: https://download.docker.com/linux/%s\nSuites: %s\nComponents: stable\nArchitectures: %s\nSigned-By: /etc/apt/keyrings/docker.asc\n' \
+  "$ID" "${UBUNTU_CODENAME:-$VERSION_CODENAME}" "$(dpkg --print-architecture)" |
+  sudo tee /etc/apt/sources.list.d/docker.sources >/dev/null
+sudo DEBIAN_FRONTEND=noninteractive apt-get update
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo docker compose version --short
+```
+
+This follows Docker's own guide ([Ubuntu](https://docs.docker.com/engine/install/ubuntu/), [Debian](https://docs.docker.com/engine/install/debian/)). If `apt-get` reports a conflict with `docker.io` or `podman-docker`, stop and ask.
+
+## 3. Choose the proxy
+
+Hangar needs ports 80 and 443. See what uses them now:
+
+```bash
+sudo ss -Hltnp '( sport = :80 or sport = :443 )'
+command -v nginx certbot
+```
+
+| What you see                                          | Proxy mode | Notes                                                                                                                                                                                        |
+| ----------------------------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Nothing listens on 80 or 443                          | `caddy`    | The usual choice for a new server. Hangar runs Caddy on 80 and 443 and gets certificates itself.                                                                                             |
+| nginx listens on 80 or 443                            | `nginx`    | Hangar adds one file, `/etc/nginx/conf.d/hangar.conf`, and leaves the existing sites alone. Needs `certbot`; if it is missing, ask before installing it (`sudo apt-get install -y certbot`). |
+| Something else (Apache, Caddy, Traefik, a container…) | none yet   | Stop and explain what you found. Don't stop that service. The options ([proxy modes](/docs/installation#proxy-modes)) are the user's decision.                                               |
+
+Always pass the mode explicitly: without it the installer picks `nginx` whenever an `nginx` binary exists.
+
+## 4. Check the firewall and DNS
+
+```bash
+sudo ufw status 2>/dev/null | head -n 1
+getent ahostsv4 <panel-domain> | head -n 1
+```
+
+- **ufw active** (`Status: active`) and ports 80 and 443 not allowed: ask the user before running `sudo ufw allow 80/tcp && sudo ufw allow 443/tcp`. Change nothing else.
+- **Cloud firewall:** you can't see it from the server. Remind the user that ports 80 and 443 must be open there too.
+- **DNS:** the panel domain must resolve to this server: the address you connect to over SSH, or one of `hostname -I`. If it resolves to Cloudflare (the record is proxied), that works too; see [Behind Cloudflare](/docs/installation#behind-cloudflare). If it does not resolve, or resolves elsewhere, ask the user to create an `A` record for the panel domain pointing at the server's public IPv4 address (and `AAAA` for IPv6, if the server has one), then check again. Certificates are only issued once DNS points at the server.
+
+## 5. Confirm the plan
+
+Before installing, show the user the plan in one message and wait for a yes:
+
+- **Panel address:** `https://<panel-domain>`. It must be a real domain; `example.com` and other documentation names are refused.
+- **Proxy mode:** `caddy` or `nginx`, and why.
+- **Let's Encrypt e-mail** (optional): for expiry notices. Leave it empty if the user doesn't give one.
+- **What will change:** Docker installed (if it was), the firewall (if the user agreed), `/opt/hangar` created, Hangar's containers started; in nginx mode, `/etc/nginx/conf.d/hangar.conf` and a systemd unit, `hangar-nginx-sync`.
+- **Backups:** not part of the install. The user sets an S3 or R2 bucket later in **Settings → Backups** ([Backups](/docs/backups)).
+
+## 6. Install
+
+```bash
+sudo git clone https://github.com/boraoksuzoglu/hangar.git /opt/hangar/src
+cd /opt/hangar/src
+sudo HANGAR_PANEL_URL=https://<panel-domain> HANGAR_PROXY_MODE=caddy HANGAR_YES=1 ./install.sh
+```
+
+- Use `HANGAR_PROXY_MODE=nginx` in nginx mode.
+- With an e-mail address, add `HANGAR_CADDY_EMAIL=<email>` (caddy) or `HANGAR_CERTBOT_EMAIL=<email>` (nginx) after `sudo`.
+- `HANGAR_YES=1` takes the defaults for every other question. Don't add other variables unless the user asks; [Installation](/docs/installation#install) lists them all.
+
+The installer builds Hangar's image, which takes a few minutes. Give the command at least 20 minutes. If your tool stops commands sooner, run the installer in the background and read its log instead:
+
+```bash
+cd /opt/hangar/src
+sudo sh -c 'HANGAR_PANEL_URL=https://<panel-domain> HANGAR_PROXY_MODE=caddy HANGAR_YES=1 nohup ./install.sh > /root/hangar-install.log 2>&1 &'
+sudo tail -n 5 /root/hangar-install.log
+```
+
+Read the log every 30 seconds or so; don't open a new connection more often than that. The log never contains secrets.
+
+The installer's **last line** sums up the result:
+
+```txt
+hangar-install: done panel=https://<panel-domain> public=ok proxy=caddy admin=pending
+```
+
+| Field    | Value         | Meaning                                                                                                               |
+| -------- | ------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `public` | `ok`          | The panel answers at its address over HTTPS, checked from the server.                                                 |
+| `public` | `untrusted`   | The panel answers, but its certificate is not trusted yet. It is usually still being issued: check again in a minute. |
+| `public` | `unreachable` | Hangar runs, but the address does not answer yet: DNS, a firewall or the certificate. Check step 4 again.             |
+| `admin`  | `pending`     | No account yet: the setup link is waiting (step 8).                                                                   |
+| `admin`  | `exists`      | An admin account already exists. Don't go on: ask the user.                                                           |
+
+If the installer exits with an error (a line starting with `error:`), or ends without the `hangar-install: done` line, stop. Show the user the last lines of the output. Don't run it again with other settings unless the user asks. These commands show recent logs and return (`./hangar logs` keeps following them, so don't use it here):
+
+```bash
+sudo docker logs --tail 80 hangar-core-1
+sudo docker logs --tail 80 hangar-agent-1
+sudo docker logs --tail 80 hangar-caddy-1   # caddy mode
+```
+
+## 7. Verify
+
+```bash
+cd /opt/hangar/src
+sudo ./hangar status
+sudo ./hangar version
+curl -fsS https://<panel-domain>/api/state
+```
+
+- `./hangar status` lists Hangar's containers (`core`, `agent`, and `caddy` in caddy mode) as running.
+- `curl` returns JSON with `"needsSetup":true`: the panel is reachable and waiting for its first admin.
+
+If the `curl` check fails, run `curl -fsS -H 'X-Forwarded-Host: <panel-domain>' http://127.0.0.1:54000/api/state` on the server (the panel's local port; this is what the installer checks). If that one works, Hangar runs and the problem is DNS, the firewall or the certificate.
+
+## 8. Hand over the setup link
+
+```bash
+sudo /opt/hangar/src/hangar setup-link
+```
+
+It prints a single-use link: `https://<panel-domain>/setup#token=…`. Give it to the user and tell them to:
+
+1. Open it in their browser.
+2. Create the admin account, with a password they choose.
+3. Set up two-step login when the panel asks.
+
+Don't open the link yourself. If the user would rather keep it out of the chat, tell them to run the command above themselves. Once an account exists, the link stops working.
+
+Finish with a short summary: the panel address, the proxy mode, what you installed or changed, and anything left to do (a DNS record, the cloud firewall).
+
+## Next steps
+
+Offer these; do them only if the user asks.
+
+- **Backups:** **Settings → Backups** in the panel, with an S3-compatible bucket such as Cloudflare R2. See [Backups and restore](/docs/backups).
+- **Connect this AI to Hangar:** the user creates a token in **Settings → AI → Create token**, and adds Hangar's MCP server to their AI client. For Claude Code:
+
+  ```bash
+  claude mcp add --transport http --scope user hangar https://<panel-domain>/mcp --header "Authorization: Bearer <token>"
+  ```
+
+  The user runs this command themselves; don't ask them to paste the token into the chat. Then the same agent can create Supabase projects, deploy apps and add domains. [MCP](/docs/mcp) covers every client and the token options.
+
+- **More servers:** **Settings → Servers → Add server** gives a one-line command for the next machine. See [Servers](/docs/servers).
+
+If something goes wrong later, start with [Troubleshooting](/docs/troubleshooting).

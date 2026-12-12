@@ -16,6 +16,9 @@ const config = {
   // public/screenshots/<key>.png and <key>-light.png, see Shot in
   // src/components/landing/sections.tsx; README.md shows the same files).
   images: { unoptimized: true },
+  // next dev would write an AGENTS.md here; the repository's AGENTS.md is the one to read.
+  agentRules: false,
+  experimental: { agentUpgrade: false },
 };
 
 export default withMDX(config);

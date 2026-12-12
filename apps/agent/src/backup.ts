@@ -32,7 +32,7 @@ import { AgentError, HANGAR_HOME, projectDir, status, upgradeComponentEnv } from
 import { projectVersion, stampNewProject } from './upgrade.ts';
 import { COUNT_SQL, parseCounts } from './counts.ts';
 import { checkPgRestore, missingRows } from './pg-restore-check.ts';
-import { VAULT_KEY_OBJECT, readVaultKey, writeVaultKey } from './vault-key.ts';
+import { VAULT_KEY_OBJECT, readVaultKey, vaultUnreadable, writeVaultKey } from './vault-key.ts';
 import { validateServers, withPrivateDir, writeServerEnvTree } from './envfiles.ts';
 import { agentConfig } from './config.ts';
 
@@ -902,7 +902,7 @@ async function restoreCounts(s3: S3, idFile: string, source: string): Promise<Re
 }
 
 /** A small encrypted object of a backup (at most 64 KB), decrypted into memory. */
-async function readSmall(s3: S3, idFile: string, key: string): Promise<string> {
+export async function readSmall(s3: S3, idFile: string, key: string): Promise<string> {
   const sink = spawnLogged('cat', []);
   let text = '';
   sink.child.stdout!.setEncoding('utf8');
@@ -911,30 +911,6 @@ async function readSmall(s3: S3, idFile: string, key: string): Promise<string> {
   });
   await download(s3, idFile, key, sink);
   return text;
-}
-
-/**
- * Vault's secrets on a restored project must decrypt: they are encrypted
- * with a key that lives outside the database (vault-key.ts), so rows can
- * come back that no one can read. `carried`: the backup brought the key.
- * Null when they do (or there are none), else why not.
- */
-async function vaultUnreadable(dir: string, carried: boolean): Promise<string | null> {
-  const q = (sql: string) =>
-    run('docker', ['compose', 'exec', '-T', 'db', 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-tAc', sql], {
-      cwd: dir,
-      timeoutMs: 300_000,
-    });
-  const has = await q(`select to_regclass('vault.secrets') is not null`);
-  if (has.code !== 0) return `could not check Vault: ${tail(has.stderr, 3)}`;
-  if (has.stdout.trim() !== 't') return null;
-  const n = await q('select count(*) from vault.secrets');
-  if (n.code !== 0) return `could not count Vault's secrets: ${tail(n.stderr, 3)}`;
-  if (n.stdout.trim() === '0') return null;
-  const bad = await q('select count(*) from vault.decrypted_secrets where decrypted_secret is null');
-  if (bad.code !== 0 || bad.stdout.trim() !== '0')
-    return `Vault's ${n.stdout.trim()} secret(s) cannot be decrypted on the restored copy (${carried ? "even with the backup's Vault key" : "the backup does not carry Vault's key: it was made by an older Hangar"})${bad.code !== 0 ? `: ${tail(bad.stderr, 2)}` : ''}`;
-  return null;
 }
 
 export async function restoreProject(slug: string, input: RestoreInput) {
@@ -1150,10 +1126,18 @@ export async function restoreProject(slug: string, input: RestoreInput) {
             );
           report.push(`row counts match the backup (${Object.keys(atBackup).length} tables)`);
         } else report.push('row counts not checked (this backup has none)');
-        if (input.strict) {
-          const vault = await vaultUnreadable(dir, vaultKey);
-          if (vault) throw new Error(vault);
-          report.push('Vault secrets decrypt');
+        // Strict: unreadable secrets refuse the restore. Otherwise the
+        // restore goes on, and its report says so.
+        {
+          const vault = await vaultUnreadable(
+            dir,
+            vaultKey
+              ? "even with the backup's Vault key"
+              : "the backup does not carry Vault's key: it was made by an older Hangar",
+          );
+          if (vault && input.strict) throw new Error(vault);
+          if (vault) report.push(`warning: ${vault}`);
+          else if (input.strict) report.push('Vault secrets decrypt');
         }
 
         await fs.rm(path.join(dir, 'volumes', 'storage'), { recursive: true, force: true });

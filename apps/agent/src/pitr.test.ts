@@ -76,7 +76,8 @@ if (cmd === 'rcat') {
 );
 // docker compose: psql -tAc answers like Postgres (identity from the "sysid"
 // file); the backup session answers pg_backup_start, and pg_backup_stop
-// "archives" segments 3 and 4 into the project's hangar_wal. Anything else
+// "archives" segments 3 and 4 into the project's hangar_wal. `cat` of
+// Vault's key prints the "vault-key" file when there is one. Anything else
 // succeeds.
 fs.writeFileSync(
   path.join(bin, 'docker'),
@@ -84,6 +85,11 @@ fs.writeFileSync(
 const fs = require('fs'), path = require('path');
 const home = ${JSON.stringify(home)};
 const args = process.argv.slice(2);
+if (args.includes('cat') && args.at(-1) === '/etc/postgresql-custom/pgsodium_root.key') {
+  if (!fs.existsSync(path.join(home, 'vault-key'))) process.exit(1);
+  process.stdout.write(fs.readFileSync(path.join(home, 'vault-key')));
+  process.exit(0);
+}
 if (!args.includes('psql')) process.exit(0);
 const sysid = fs.readFileSync(path.join(home, 'sysid'), 'utf8').trim();
 const i = args.indexOf('-tAc');
@@ -498,6 +504,28 @@ test('a base backup is published only once the WAL it needs is in the bucket', a
     st.windows.map((w) => [w.generation, w.current, w.legacy]),
     [[GEN, true, false]],
   );
+});
+
+test("a base backup carries Vault's key (it is not in the data directory)", async () => {
+  reset();
+  setMarker({ lastBase: undefined });
+  fs.rmSync(genDir(), { recursive: true, force: true });
+  const key = Array.from({ length: 64 }, (_, i) => ((i * 5) % 16).toString(16)).join('');
+  const objectOf = (m: { prefix?: string }) => path.join(bucket, 'b', m.prefix ?? '', 'vault-key.age');
+  fs.writeFileSync(flag('vault-key'), `${key}\n`);
+  try {
+    const m = await P.pitrBaseBackup('demo');
+    assert.equal(m.vaultKey, true);
+    // age (stand-in) marks what it encrypted.
+    assert.equal(fs.readFileSync(objectOf(m), 'utf8'), `FAKEAGE\n${key}`);
+  } finally {
+    fs.rmSync(flag('vault-key'));
+  }
+  // An image without a key: the base is made all the same, and says it has none.
+  fs.rmSync(genDir(), { recursive: true, force: true }); // (a base in the same second has the same folder)
+  const m = await P.pitrBaseBackup('demo');
+  assert.equal(m.vaultKey, undefined);
+  assert.equal(fs.existsSync(objectOf(m)), false);
 });
 
 test("a database that is not the archive's gets no base backup", async () => {

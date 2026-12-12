@@ -1,6 +1,8 @@
 // Vault's root key travels with a project backup (vault-key.ts). docker is a
 // stand-in: it records its arguments, prints key.txt for `cat`, keeps what
-// `dd` reads, and fails `test -f` when no-file exists.
+// `dd` reads, fails `test -f` when no-file exists, answers `select 1` unless
+// not-ready exists, and answers the Vault queries from vault.txt
+// ("<has vault> <secrets> <undecryptable>"; fail-vault: they fail).
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,18 +22,24 @@ case "$*" in
   *" cat "*) cat ${at('key.txt')} || exit 1 ;;
   *" test -f "*) [ ! -e ${at('no-file')} ] || exit 1 ;;
   *" dd "*) cat > ${at('written.txt')} ;;
+  *"select 1") [ -e ${at('not-ready')} ] && exit 2; echo 1 ;;
+  *"to_regclass"*) [ -e ${at('fail-vault')} ] && { echo 'connection refused' >&2; exit 2; }; cut -d' ' -f1 ${at('vault.txt')} ;;
+  *"from vault.secrets") cut -d' ' -f2 ${at('vault.txt')} ;;
+  *"decrypted_secret is null") cut -d' ' -f3 ${at('vault.txt')} ;;
 esac
 `,
   { mode: 0o755 },
 );
 process.env.PATH = `${bin}:${process.env.PATH}`;
 
-const { parseVaultKey, readVaultKey, writeVaultKey, VAULT_KEY_FILE } = await import('./vault-key.ts');
+const { dbReady, parseVaultKey, readVaultKey, vaultUnreadable, writeVaultKey, VAULT_KEY_FILE } =
+  await import('./vault-key.ts');
 
 // 64 hex digits, built (not a literal that looks like a real key).
 const KEY = Array.from({ length: 64 }, (_, i) => (i % 16).toString(16)).join('');
 const reset = () => {
-  for (const f of ['args.txt', 'key.txt', 'written.txt', 'no-file']) fs.rmSync(path.join(home, f), { force: true });
+  for (const f of ['args.txt', 'key.txt', 'written.txt', 'no-file', 'not-ready', 'vault.txt', 'fail-vault'])
+    fs.rmSync(path.join(home, f), { force: true });
 };
 const args = () => fs.readFileSync(path.join(home, 'args.txt'), 'utf8').trim().split('\n');
 
@@ -64,6 +72,7 @@ test('writeVaultKey: replaces the new key in place, then restarts the database',
     `compose exec -T db test -f ${VAULT_KEY_FILE}`,
     `compose exec -T db dd of=${VAULT_KEY_FILE} status=none`,
     'compose restart db',
+    'compose exec -T db psql -U supabase_admin -d template1 -tAc select 1',
   ]);
 });
 
@@ -74,4 +83,32 @@ test('writeVaultKey: refuses a key that is not one, and a container without a ke
   fs.writeFileSync(path.join(home, 'no-file'), '');
   await assert.rejects(writeVaultKey(home, KEY), /no Vault key file to replace/);
   assert.equal(fs.existsSync(path.join(home, 'written.txt')), false);
+});
+
+test('dbReady: waits for Postgres to answer, and gives up', async () => {
+  reset();
+  await dbReady(home, 3, 1);
+  assert.equal(args().length, 1);
+  reset();
+  fs.writeFileSync(path.join(home, 'not-ready'), '');
+  await assert.rejects(dbReady(home, 3, 1), /did not accept connections/);
+  assert.equal(args().length, 3);
+});
+
+test('vaultUnreadable: null when the secrets decrypt or there are none, else why not', async () => {
+  reset();
+  const vault = (v: string) => fs.writeFileSync(path.join(home, 'vault.txt'), `${v}\n`);
+  vault('f 0 0');
+  assert.equal(await vaultUnreadable(home, 'x'), null, 'no Vault at all');
+  vault('t 0 0');
+  assert.equal(await vaultUnreadable(home, 'x'), null, 'no secrets');
+  vault('t 3 0');
+  assert.equal(await vaultUnreadable(home, 'x'), null, 'all three decrypt');
+  vault('t 3 3');
+  assert.equal(
+    await vaultUnreadable(home, "the source's key could not be read"),
+    "Vault's 3 secret(s) cannot be decrypted on the copy (the source's key could not be read)",
+  );
+  fs.writeFileSync(path.join(home, 'fail-vault'), '');
+  assert.match((await vaultUnreadable(home, 'x')) ?? '', /^could not check Vault: connection refused/);
 });

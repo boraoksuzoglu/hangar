@@ -1,7 +1,8 @@
 // Copy a project into a new one on this server: database (with Auth users),
 // Storage files, Edge Functions and their secrets, Auth settings. The copy
-// gets its own keys. The source keeps running; pg_dump reads a consistent
-// snapshot.
+// gets its own keys, except Vault's root key: Vault's secrets are copied
+// encrypted, so the copy needs the source's key to read them (vault-key.ts).
+// The source keeps running; pg_dump reads a consistent snapshot.
 
 import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -14,6 +15,7 @@ import { spawnLogged } from './backup.ts';
 import { stampNewProject } from './upgrade.ts';
 import { WRITABLE_KEYS } from './settings.ts';
 import { agentConfig } from './config.ts';
+import { readVaultKey, vaultUnreadable, writeVaultKey } from './vault-key.ts';
 
 const TEMPLATES = agentConfig().templates;
 
@@ -85,6 +87,13 @@ export async function cloneProject(
       if (!(await status(source)).services.some((s) => s.service === 'db' && s.state === 'running')) {
         await runOk('docker', ['compose', 'up', '-d', '--wait', 'db'], { cwd: src, timeoutMs: 300_000 });
         startedSrcDb = true;
+      }
+      // Vault's key, before any data comes in (a source without one: the
+      // copy keeps its new key, and the check below says what that means).
+      const vaultKey = await readVaultKey(src);
+      if (vaultKey) {
+        await writeVaultKey(dst, vaultKey);
+        report.push("Vault's key copied");
       }
       await pipe(
         spawnLogged(
@@ -159,6 +168,13 @@ export async function cloneProject(
       report.push(
         `database copied (${check.stdout.trim()} auth users${warnings ? `, ${warnings} pg_restore warnings` : ''})`,
       );
+      const vault = await vaultUnreadable(
+        dst,
+        vaultKey
+          ? "even with the source's Vault key"
+          : "the source's Vault key could not be read, so the copy has a new one",
+      );
+      if (vault) report.push(`warning: ${vault}`);
 
       await fs.rm(path.join(dst, 'volumes/storage'), { recursive: true, force: true });
       await runOk('cp', ['-a', path.join(src, 'volumes/storage'), path.join(dst, 'volumes/storage')], {

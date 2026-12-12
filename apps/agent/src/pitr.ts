@@ -8,7 +8,7 @@
 // archive generation (see pitr-plan.ts: a new one each time PITR is switched
 // on, named after the database's system identifier):
 //
-//   <slug>/pitr/<generation>/base/<YYYY-MM-DD>/<HHMMSS>Z/{base.tar.gz.age, label.age, manifest.json}
+//   <slug>/pitr/<generation>/base/<YYYY-MM-DD>/<HHMMSS>Z/{base.tar.gz.age, label.age, vault-key.age, manifest.json}
 //   <slug>/pitr/<generation>/wal/<segment>.gz.age
 //
 // A base is published (its manifest written) only after the WAL it needs is
@@ -16,8 +16,10 @@
 // project from the newest base backup before the chosen moment and replays
 // that generation's WAL up to it; a moment the archive cannot reach is
 // refused (the newest archived state is a separate, explicit choice). The
-// copy keeps the source's keys (it is the same project, earlier); Storage
-// files and Edge Functions come from the source as it is now.
+// copy keeps the source's keys (it is the same project, earlier), Vault's
+// root key included: it is not in the data directory (vault-key.ts), so a
+// base carries it as vault-key.age. Storage files and Edge Functions come
+// from the source as it is now.
 
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -34,6 +36,7 @@ import {
   rcloneEnv,
   REMOTE,
   pipeTo,
+  readSmall,
   requireConfig,
   spawnLogged,
   spawnToFile,
@@ -61,6 +64,7 @@ import {
 import { stampNewProject } from './upgrade.ts';
 import { agentConfig } from './config.ts';
 import { log } from './log.ts';
+import { VAULT_KEY_OBJECT, readVaultKey, vaultUnreadable, writeVaultKey } from './vault-key.ts';
 
 const TEMPLATES = agentConfig().templates;
 const ARCHIVE = 'hangar_wal';
@@ -107,6 +111,8 @@ type Manifest = {
   stopFile?: string;
   bytes?: number;
   walVerified?: boolean;
+  // vault-key.age is next to it (bases from before it was carried have none).
+  vaultKey?: boolean;
 };
 
 const archivePrefix = (slug: string, m: Marker) => (m.generation ? `${slug}/pitr/${m.generation}` : `${slug}/pitr`);
@@ -503,6 +509,13 @@ async function baseBackupLocked(slug: string) {
     const lab = spawnLogged('cat', []);
     lab.child.stdin!.end(label);
     await upload(s3, recipient, `${prefix}/label.age`, { stdout: lab.child.stdout!, done: lab.done });
+    // Vault's root key is not in the data directory (vault-key.ts).
+    const vaultKey = await readVaultKey(dir);
+    if (vaultKey) {
+      const k = spawnLogged('cat', []);
+      k.child.stdin!.end(vaultKey);
+      await upload(s3, recipient, `${prefix}/${VAULT_KEY_OBJECT}`, { stdout: k.child.stdout!, done: k.done });
+    }
     // The WAL from the start to the end of the backup must be in the bucket
     // before the base counts: archived locally is not enough.
     await shipOne(slug, true);
@@ -528,6 +541,7 @@ async function baseBackupLocked(slug: string) {
       stopFile,
       bytes,
       walVerified: true,
+      ...(vaultKey ? { vaultKey: true } : {}),
     };
     await uploadPlain(s3, `${prefix}/manifest.json`, JSON.stringify(manifest, null, 2));
     await patchMarker(slug, { lastBase: started.toISOString(), lastError: undefined });
@@ -1014,6 +1028,28 @@ export async function pitrRestore(
           await psql(target, `alter system reset ${k}`);
         await fs.rm(walDir, { recursive: true, force: true });
 
+        // Vault's key: the replay does not use it, but the copy's database
+        // made a new one on its first start, and with that one Vault's
+        // secrets cannot be read. It goes in before the copy serves anyone.
+        // A base from before bases carried it: the source's key as it is now
+        // (the same project), when its database runs.
+        let vaultKey: string | null = null;
+        let vaultWhy: string;
+        if (man.vaultKey) {
+          vaultKey = await readSmall(s3, idFile, `${base.prefix}/${VAULT_KEY_OBJECT}`);
+          vaultWhy = "even with the base backup's Vault key";
+        } else {
+          vaultKey = await readVaultKey(src);
+          vaultWhy = vaultKey
+            ? "the base backup does not carry Vault's key (made by an older Hangar), and the source's key as it is now does not fit"
+            : "the base backup does not carry Vault's key (made by an older Hangar), and the source's key could not be read (is its database running?)";
+        }
+        if (vaultKey) {
+          // Restarts the database: the settings reset above take effect too.
+          await writeVaultKey(dst, vaultKey);
+          report.push(man.vaultKey ? "Vault's key restored" : "Vault's key taken from the source as it is now");
+        }
+
         // Files and functions as they are now in the source.
         await fs.rm(path.join(dst, 'volumes/storage'), { recursive: true, force: true });
         await runOk('cp', ['-a', path.join(src, 'volumes/storage'), path.join(dst, 'volumes/storage')], {
@@ -1031,11 +1067,13 @@ export async function pitrRestore(
           await runOk('cp', ['-a', path.join(src, 'functions.env'), path.join(dst, 'functions.env')]);
         report.push('Storage files and Edge Functions copied from the source as they are now');
 
-        await runOk('docker', ['compose', 'restart', 'db'], { cwd: dst, timeoutMs: 300_000 });
+        if (!vaultKey) await runOk('docker', ['compose', 'restart', 'db'], { cwd: dst, timeoutMs: 300_000 });
         await runOk('docker', ['compose', 'up', '-d', '--wait', '--wait-timeout', '300'], {
           cwd: dst,
           timeoutMs: 600_000,
         });
+        const vault = await vaultUnreadable(dst, vaultWhy);
+        if (vault) report.push(`warning: ${vault}`);
         return { slug: target, report, recoveredTo: latest ? at : when.toISOString() };
       } catch (e) {
         await run('docker', ['compose', '--profile', '*', 'down', '-v', '--remove-orphans'], {

@@ -1,1 +1,79 @@
-{}
+{
+  "templates": {
+    "hello": {
+      "label": "Merhaba dünya",
+      "hint": "JSON alır, JSON döner."
+    },
+    "supabase": {
+      "label": "Supabase istemcisiyle",
+      "hint": "Giriş yapan kullanıcıyı okur. Tarayıcıdan çağrılabilir."
+    },
+    "webhook": {
+      "label": "Webhook",
+      "hint": "Gelen isteği imzayla doğrular. JWT doğrulaması kapalı olmalı."
+    }
+  },
+  "list": {
+    "title": "Edge Functions",
+    "desc": "TypeScript fonksiyonları. Kod ve çağrı şekli supabase.com ile aynı.",
+    "new": "+ Yeni fonksiyon",
+    "empty": "Henüz fonksiyon yok",
+    "emptyHint": "Hazır bir şablonla başla.",
+    "version": "v{{version}}",
+    "files_one": "{{count}} dosya",
+    "files_other": "{{count}} dosya"
+  },
+  "runtime": {
+    "title": "Çalışma ortamı",
+    "desc": "Fonksiyonların ortak adresi ve istek doğrulaması.",
+    "label": "Çalışma ortamı",
+    "running": "Çalışıyor",
+    "startsOnDeploy": "İlk deploy ile başlar",
+    "address": "Adres",
+    "urlPlaceholder": "<fonksiyon-adı>"
+  },
+  "jwt": {
+    "label": "JWT doğrulaması",
+    "labelBusy": "JWT doğrulaması…",
+    "hint": "Her çağrıda geçerli bir anahtar ya da oturum gerekir. Webhook gibi dış çağrılar için kapat. Tüm fonksiyonlar için geçerlidir.",
+    "hintNotDeployed": "İlk deploy ile açılır. Tüm fonksiyonlar için geçerlidir."
+  },
+  "create": {
+    "title": "Yeni Edge Function",
+    "name": "Ad",
+    "nameHint": "Harf, rakam, - ve _. Adres: {{path}}",
+    "taken": "Bu adla bir fonksiyon var.",
+    "template": "Şablon",
+    "submit": "Düzenleyicide aç"
+  },
+  "editor": {
+    "back": "← Fonksiyonlar",
+    "notDeployed": "deploy edilmedi",
+    "deploy": "Deploy",
+    "deployed": "v{{version}} yayında. Adres: <url>{{url}}</url>",
+    "newFile": "+ dosya (ör. lib/util.ts)",
+    "loading": "Editör yükleniyor…",
+    "builtinVars": "Hazır değişkenler",
+    "secretsNote": "Kendi secret'ların da <code>Deno.env.get('AD')</code> ile okunur. npm: ve jsr: paketleri doğrudan import edilebilir.",
+    "deleteBody": "Kod silinir, adres 404 döner. Eski sürümler yedeklerde kalır."
+  },
+  "invoke": {
+    "title": "Test et",
+    "run": "Çalıştır",
+    "deployFirst": "Önce deploy et",
+    "emptyBody": "(boş)",
+    "note": "Anon anahtarla, tarayıcıdan gelen bir istek gibi çağrılır."
+  },
+  "secrets": {
+    "title": "Secret'lar",
+    "desc": "Fonksiyonlara ortam değişkeni olarak verilir; Deno.env.get('AD') ile okunur.",
+    "noun": "secret",
+    "emptyHint": "API anahtarları ve webhook imzaları gibi değerler için.",
+    "saved": "Kaydedildi. Fonksiyonlar yeni değerleri kullanıyor.",
+    "invalid": "Kaydetmeden önce işaretli satırları düzelt."
+  },
+  "logs": {
+    "desc": "Fonksiyon çıktıları ve istekler.",
+    "empty": "Log yok."
+  }
+}

@@ -1,6 +1,7 @@
-// i18n-pending: functions — strings here are not translated yet; translate them, then delete this line.
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
-import { api, fmtBytes, type Project } from '../api.ts';
+import { Trans, useTranslation } from 'react-i18next';
+import { api, errorText, fmtBytes, type Project } from '../api.ts';
+import { formatDate, formatNumber, formatRelativeTime } from '../i18n/format.ts';
 import {
   Button,
   Card,
@@ -45,22 +46,21 @@ type Status = {
 };
 type File = { name: string; content: string };
 
-const TEMPLATES: { id: string; label: string; hint: string; code: string }[] = [
+type TemplateId = 'hello' | 'supabase' | 'webhook';
+
+// Starter code for a new function; the label and hint come from functions:templates.<id>.
+const TEMPLATES: { id: TemplateId; code: string }[] = [
   {
     id: 'hello',
-    label: 'Merhaba dünya',
-    hint: 'JSON alır, JSON döner.',
-    code: `// POST { "name": "Ada" }  ->  { "message": "Merhaba Ada!" }
+    code: `// POST { "name": "Ada" }  ->  { "message": "Hello Ada!" }
 Deno.serve(async (req) => {
-  const { name } = await req.json().catch(() => ({ name: 'dünya' }));
-  return Response.json({ message: \`Merhaba \${name}!\` });
+  const { name } = await req.json().catch(() => ({ name: 'world' }));
+  return Response.json({ message: \`Hello \${name}!\` });
 });
 `,
   },
   {
     id: 'supabase',
-    label: 'Supabase istemcisiyle',
-    hint: 'Giriş yapan kullanıcıyı okur. Tarayıcıdan çağrılabilir.',
     code: `import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const cors = {
@@ -71,7 +71,7 @@ const cors = {
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
 
-  // SUPABASE_URL ve SUPABASE_ANON_KEY Hangar tarafından otomatik verilir.
+  // Hangar provides SUPABASE_URL and SUPABASE_ANON_KEY automatically.
   const supabase = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, {
     global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } },
   });
@@ -82,9 +82,7 @@ Deno.serve(async (req) => {
   },
   {
     id: 'webhook',
-    label: 'Webhook',
-    hint: 'Gelen isteği imzayla doğrular. JWT doğrulaması kapalı olmalı.',
-    code: `// Secret'lardan WEBHOOK_SECRET'ı ekle; gönderen x-signature başlığına koysun.
+    code: `// Add WEBHOOK_SECRET to the secrets; the sender puts it in the x-signature header.
 Deno.serve(async (req) => {
   if (req.headers.get('x-signature') !== Deno.env.get('WEBHOOK_SECRET')) {
     return new Response('unauthorized', { status: 401 });
@@ -97,13 +95,18 @@ Deno.serve(async (req) => {
   },
 ];
 
-const ago = (ms: number) => {
-  const s = Math.max(1, Math.round((Date.now() - ms) / 1000));
-  if (s < 60) return `${s} sn önce`;
-  if (s < 3600) return `${Math.round(s / 60)} dk önce`;
-  if (s < 86400) return `${Math.round(s / 3600)} saat önce`;
-  return new Date(ms).toLocaleDateString('tr-TR');
-};
+// Environment variables every function gets from Hangar.
+const BUILTIN_VARS = [
+  'SUPABASE_URL',
+  'SUPABASE_ANON_KEY',
+  'SUPABASE_SERVICE_ROLE_KEY',
+  'SUPABASE_DB_URL',
+  'SUPABASE_PUBLISHABLE_KEYS',
+  'SUPABASE_SECRET_KEYS',
+];
+
+// "3 minutes ago" within a day, the date after that.
+const ago = (ms: number) => (Date.now() - ms < 86_400_000 ? formatRelativeTime(ms) : formatDate(ms, 'date'));
 
 // Title and text on the left, the content in a card on the right; `wide`
 // (lists, logs): the title on top, the content at full width.
@@ -128,6 +131,7 @@ function Section({
 }
 
 export function FunctionsTab({ p }: { p: Project }) {
+  const { t } = useTranslation(['functions', 'common']);
   const { data, error, reload } = usePoll(() => api<Status>(`/projects/${p.slug}/functions`), 10_000, [p.slug]);
   const [open, setOpen] = useState<{ name: string; files: File[]; isNew: boolean } | null>(null);
   const [newOpen, setNewOpen] = useState(false);
@@ -141,20 +145,20 @@ export function FunctionsTab({ p }: { p: Project }) {
       <SettingsSection
         wide
         plain
-        title="Edge Functions"
-        desc="TypeScript fonksiyonları. Kod ve çağrı şekli supabase.com ile aynı."
+        title={t('list.title')}
+        desc={t('list.desc')}
         aside={
           <Button variant="primary" onClick={() => setNewOpen(true)} disabled={p.status !== 'running'}>
-            + Yeni fonksiyon
+            {t('list.new')}
           </Button>
         }
       >
         {data.functions.length === 0 ? (
           <EmptyState
             icon="bolt"
-            title="Henüz fonksiyon yok"
-            description="Hazır bir şablonla başla."
-            action={p.status === 'running' ? { label: '+ Yeni fonksiyon', onClick: () => setNewOpen(true) } : undefined}
+            title={t('list.empty')}
+            description={t('list.emptyHint')}
+            action={p.status === 'running' ? { label: t('list.new'), onClick: () => setNewOpen(true) } : undefined}
           />
         ) : (
           <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-3">
@@ -169,11 +173,13 @@ export function FunctionsTab({ p }: { p: Project }) {
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-[15px] font-semibold">{f.slug}</span>
-                  <span className="rounded-pill bg-surface-2 px-2 py-0.5 text-[11px] text-muted">v{f.version}</span>
+                  <span className="rounded-pill bg-surface-2 px-2 py-0.5 text-[11px] text-muted">
+                    {t('list.version', { version: f.version })}
+                  </span>
                 </div>
                 <div className="mt-3 flex items-center justify-between text-xs text-muted">
                   <span>
-                    {f.files} dosya · {fmtBytes(f.bytes)}
+                    {t('list.files', { count: f.files })} · {fmtBytes(f.bytes)}
                   </span>
                   <span>{ago(f.updated_at)}</span>
                 </div>
@@ -183,18 +189,18 @@ export function FunctionsTab({ p }: { p: Project }) {
         )}
       </SettingsSection>
 
-      <Section title="Çalışma ortamı" desc="Fonksiyonların ortak adresi ve istek doğrulaması.">
+      <Section title={t('runtime.title')} desc={t('runtime.desc')}>
         <div className="grid gap-4 sm:grid-cols-3">
           <div>
-            <div className="eyebrow">Çalışma ortamı</div>
+            <div className="eyebrow">{t('runtime.label')}</div>
             <div className="mt-1 flex items-center gap-2 text-sm">
               <Dot color={running ? 'var(--ok)' : 'var(--idle)'} />
-              {running ? 'Çalışıyor' : data.enabled ? data.runtime.state : 'İlk deploy ile başlar'}
+              {running ? t('runtime.running') : data.enabled ? data.runtime.state : t('runtime.startsOnDeploy')}
             </div>
           </div>
           <div className="sm:col-span-2">
-            <div className="eyebrow mb-1">Adres</div>
-            <CopyField value={`${data.baseUrl}/<fonksiyon-adı>`} />
+            <div className="eyebrow mb-1">{t('runtime.address')}</div>
+            <CopyField value={`${data.baseUrl}/${t('runtime.urlPlaceholder')}`} />
           </div>
         </div>
         <JwtToggle p={p} on={data.verifyJwt} enabled={data.enabled} onChange={reload} />
@@ -217,6 +223,7 @@ export function FunctionsTab({ p }: { p: Project }) {
 }
 
 function JwtToggle({ p, on, enabled, onChange }: { p: Project; on: boolean; enabled: boolean; onChange: () => void }) {
+  const { t } = useTranslation('functions');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   return (
@@ -230,17 +237,13 @@ function JwtToggle({ p, on, enabled, onChange }: { p: Project; on: boolean; enab
             await api(`/projects/${p.slug}/functions-verify-jwt`, { method: 'PUT', body: { verifyJwt: v } });
             onChange();
           } catch (e) {
-            setErr((e as Error).message);
+            setErr(errorText(e));
           } finally {
             setBusy(false);
           }
         }}
-        label={`JWT doğrulaması${busy ? '…' : ''}`}
-        hint={
-          enabled
-            ? 'Her çağrıda geçerli bir anahtar ya da oturum gerekir. Webhook gibi dış çağrılar için kapat. Tüm fonksiyonlar için geçerlidir.'
-            : 'İlk deploy ile açılır. Tüm fonksiyonlar için geçerlidir.'
-        }
+        label={busy ? t('jwt.labelBusy') : t('jwt.label')}
+        hint={enabled ? t('jwt.hint') : t('jwt.hintNotDeployed')}
       />
       <ErrorBox error={err} />
     </div>
@@ -258,21 +261,26 @@ function NewFunction({
   taken: string[];
   onCreate: (name: string, code: string) => void;
 }) {
+  const { t } = useTranslation(['functions', 'common']);
   const [name, setName] = useState('');
-  const [tpl, setTpl] = useState('hello');
+  const [tpl, setTpl] = useState<TemplateId>('hello');
   const valid = /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/.test(name) && name !== 'main' && !taken.includes(name);
   return (
-    <Modal open={open} onClose={onClose} title="Yeni Edge Function">
+    <Modal open={open} onClose={onClose} title={t('create.title')}>
       <form
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (valid) onCreate(name, TEMPLATES.find((t) => t.id === tpl)!.code);
+          if (valid) onCreate(name, TEMPLATES.find((x) => x.id === tpl)!.code);
         }}
       >
         <Field
-          label="Ad"
-          hint={taken.includes(name) ? 'Bu adla bir fonksiyon var.' : 'Harf, rakam, - ve _. Adres: /functions/v1/<ad>'}
+          label={t('create.name')}
+          hint={
+            taken.includes(name)
+              ? t('create.taken')
+              : t('create.nameHint', { path: `/functions/v1/${t('runtime.urlPlaceholder')}` })
+          }
         >
           <input
             value={name}
@@ -282,20 +290,24 @@ function NewFunction({
             className="font-mono"
           />
         </Field>
-        <Field label="Şablon" group>
+        <Field label={t('create.template')} group>
           <OptionCards
-            label="Şablon"
+            label={t('create.template')}
             value={tpl}
             onChange={setTpl}
-            options={TEMPLATES.map((t) => ({ id: t.id, label: t.label, hint: t.hint }))}
+            options={TEMPLATES.map((x) => ({
+              id: x.id,
+              label: t(`templates.${x.id}.label`),
+              hint: t(`templates.${x.id}.hint`),
+            }))}
           />
         </Field>
         <div className="flex justify-end gap-2">
           <Button type="button" onClick={onClose}>
-            Vazgeç
+            {t('common:actions.cancel')}
           </Button>
           <Button variant="primary" type="submit" disabled={!valid}>
-            Düzenleyicide aç
+            {t('create.submit')}
           </Button>
         </div>
       </form>
@@ -314,6 +326,7 @@ function Editor({
   fn: { name: string; files: File[]; isNew: boolean };
   onClose: () => void;
 }) {
+  const { t } = useTranslation(['functions', 'common']);
   const [files, setFiles] = useState<File[]>(fn.files.length ? fn.files : [{ name: 'index.ts', content: '' }]);
   const [active, setActive] = useState(
     files.findIndex((f) => f.name === 'index.ts') >= 0 ? files.findIndex((f) => f.name === 'index.ts') : 0,
@@ -321,7 +334,8 @@ function Editor({
   const [saved, setSaved] = useState(!fn.isNew);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [msg, setMsg] = useState<string | null>(null);
+  // The version that went live with the last deploy, for the notice.
+  const [deployed, setDeployed] = useState<number | null>(null);
   const [del, setDel] = useState(false);
   const [newFile, setNewFile] = useState('');
   const cur = files[active];
@@ -329,16 +343,16 @@ function Editor({
   const deploy = async () => {
     setBusy('deploy');
     setErr(null);
-    setMsg(null);
+    setDeployed(null);
     try {
       const r = await api<{ version: number }>(`/projects/${p.slug}/functions/${fn.name}`, {
         method: 'PUT',
         body: { files, entrypoint: 'index.ts' },
       });
       setSaved(true);
-      setMsg(`v${r.version} yayında.`);
+      setDeployed(r.version);
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setBusy(null);
     }
@@ -364,33 +378,36 @@ function Editor({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <button className="text-sm text-muted hover:text-strong" onClick={onClose}>
-            ← Fonksiyonlar
+            {t('editor.back')}
           </button>
           <span className="font-mono text-xl font-semibold">{fn.name}</span>
           {!saved && (
             <span className="rounded-pill bg-[var(--warn)]/15 px-2 py-0.5 text-[11px] text-[var(--warn)]">
-              deploy edilmedi
+              {t('editor.notDeployed')}
             </span>
           )}
         </div>
         <div className="flex gap-2">
           {!fn.isNew && (
             <Button variant="ghost" onClick={() => setDel(true)}>
-              Sil
+              {t('common:actions.delete')}
             </Button>
           )}
           <Button variant="primary" onClick={deploy} loading={busy === 'deploy'}>
-            Deploy <kbd className="ml-1 rounded-code bg-[var(--accent-ink)]/15 px-1.5 text-[10px]">⌘S</kbd>
+            {t('editor.deploy')} {/* i18n-ignore-next-line */}
+            <kbd className="ml-1 rounded-code bg-[var(--accent-ink)]/15 px-1.5 text-[10px]">⌘S</kbd>
           </Button>
         </div>
       </div>
       <ErrorBox error={err} />
-      {msg && (
+      {deployed !== null && (
         <Notice tone="ok">
-          {msg} Adres:{' '}
-          <span className="font-mono text-xs">
-            {st.baseUrl}/{fn.name}
-          </span>
+          <Trans
+            t={t}
+            i18nKey="editor.deployed"
+            values={{ version: deployed, url: `${st.baseUrl}/${fn.name}` }}
+            components={{ url: <span className="font-mono text-xs" /> }}
+          />
         </Notice>
       )}
 
@@ -434,14 +451,14 @@ function Editor({
               <input
                 value={newFile}
                 onChange={(e) => setNewFile(e.target.value)}
-                placeholder="+ dosya (ör. lib/util.ts)"
+                placeholder={t('editor.newFile')}
                 className="!w-44 !rounded-control-sm !py-1 !text-xs font-mono"
               />
             </form>
           </div>
           <div className="flex h-[56vh] min-h-[360px] bg-code">
             {cur && (
-              <Suspense fallback={<div className="flex-1 p-4 font-mono text-xs text-muted">Editör yükleniyor…</div>}>
+              <Suspense fallback={<div className="flex-1 p-4 font-mono text-xs text-muted">{t('editor.loading')}</div>}>
                 <CodeEditor
                   key={cur.name}
                   file={cur.name}
@@ -456,25 +473,21 @@ function Editor({
         <div className="space-y-4">
           <Invoke p={p} name={fn.name} url={`${st.baseUrl}/${fn.name}`} disabled={fn.isNew && !saved} />
           <Card className="space-y-2 p-4 text-xs text-muted">
-            <div className="text-sm font-medium text-[var(--text)]">Hazır değişkenler</div>
-            <div className="font-mono leading-relaxed">
-              SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_DB_URL, SUPABASE_PUBLISHABLE_KEYS,
-              SUPABASE_SECRET_KEYS
-            </div>
+            <div className="text-sm font-medium text-[var(--text)]">{t('editor.builtinVars')}</div>
+            <div className="font-mono leading-relaxed">{BUILTIN_VARS.join(', ')}</div>
             <div>
-              Kendi secret'ların da <span className="font-mono">Deno.env.get('AD')</span> ile okunur. npm: ve jsr:
-              paketleri doğrudan import edilebilir.
+              <Trans t={t} i18nKey="editor.secretsNote" components={{ code: <span className="font-mono" /> }} />
             </div>
           </Card>
         </div>
       </div>
 
-      <Modal open={del} onClose={() => setDel(false)} title={`“${fn.name}” silinsin mi?`}>
+      <Modal open={del} onClose={() => setDel(false)} title={t('common:confirm.delete', { name: fn.name })}>
         <div className="space-y-4 text-sm">
-          <p className="text-muted">Kod silinir, adres 404 döner. Eski sürümler yedeklerde kalır.</p>
+          <p className="text-muted">{t('editor.deleteBody')}</p>
           <ErrorBox error={err} />
           <div className="flex justify-end gap-2">
-            <Button onClick={() => setDel(false)}>Vazgeç</Button>
+            <Button onClick={() => setDel(false)}>{t('common:actions.cancel')}</Button>
             <Button
               variant="danger"
               loading={busy === 'delete'}
@@ -484,13 +497,13 @@ function Editor({
                   await api(`/projects/${p.slug}/functions/${fn.name}`, { method: 'DELETE' });
                   onClose();
                 } catch (e) {
-                  setErr((e as Error).message);
+                  setErr(errorText(e));
                 } finally {
                   setBusy(null);
                 }
               }}
             >
-              Sil
+              {t('common:actions.delete')}
             </Button>
           </div>
         </div>
@@ -508,7 +521,7 @@ const isJson = (t: string) => {
   }
 };
 const pretty = (t: string) => (isJson(t) ? JSON.stringify(JSON.parse(t), null, 2) : t);
-// The same call from a terminal; the anon key is on the project's Genel page.
+// The same call from a terminal; the anon key is on the project's General page.
 const curl = (method: string, url: string, body: string) => {
   const data =
     method === 'GET'
@@ -518,6 +531,7 @@ const curl = (method: string, url: string, body: string) => {
 };
 
 function Invoke({ p, name, url, disabled }: { p: Project; name: string; url: string; disabled: boolean }) {
+  const { t } = useTranslation('functions');
   const [method, setMethod] = useState('POST');
   const [body, setBody] = useState('{\n  "name": "Hangar"\n}');
   const [busy, setBusy] = useState(false);
@@ -526,7 +540,7 @@ function Invoke({ p, name, url, disabled }: { p: Project; name: string; url: str
   return (
     <Card className="space-y-3 p-4">
       <div className="flex items-center justify-between">
-        <div className="text-sm font-medium">Test et</div>
+        <div className="text-sm font-medium">{t('invoke.title')}</div>
         <select
           value={method}
           onChange={(e) => setMethod(e.target.value)}
@@ -557,13 +571,13 @@ function Invoke({ p, name, url, disabled }: { p: Project; name: string; url: str
               await api(`/projects/${p.slug}/functions/${name}/invoke`, { method: 'POST', body: { method, body } }),
             );
           } catch (e) {
-            setErr((e as Error).message);
+            setErr(errorText(e));
           } finally {
             setBusy(false);
           }
         }}
       >
-        {disabled ? 'Önce deploy et' : 'Çalıştır'}
+        {disabled ? t('invoke.deployFirst') : t('invoke.run')}
       </Button>
       <ErrorBox error={err} />
       {res && (
@@ -571,24 +585,27 @@ function Invoke({ p, name, url, disabled }: { p: Project; name: string; url: str
           <div className="flex items-center gap-2 text-xs">
             <Dot color={res.status < 300 ? 'var(--ok)' : res.status < 500 ? 'var(--warn)' : 'var(--bad)'} size={6} />
             <span className="font-medium">{res.status}</span>
-            <span className="text-muted">{res.ms} ms</span>
+            <span className="text-muted">
+              {formatNumber(res.ms, { style: 'unit', unit: 'millisecond', unitDisplay: 'short' })}
+            </span>
           </div>
           <CodeBlock
             lang={isJson(res.body) ? 'json' : 'text'}
             wrap
             maxHeight="14rem"
-            code={pretty(res.body) || '(boş)'}
+            code={pretty(res.body) || t('invoke.emptyBody')}
             copy={!!res.body}
           />
         </div>
       )}
-      <p className="text-[11px] text-muted">Anon anahtarla, tarayıcıdan gelen bir istek gibi çağrılır.</p>
+      <p className="text-[11px] text-muted">{t('invoke.note')}</p>
       <CodeBlock lang="bash" title="curl" code={curl(method, url, body)} />
     </Card>
   );
 }
 
 function Secrets({ p, names, onChange }: { p: Project; names: string[]; onChange: () => void }) {
+  const { t } = useTranslation('functions');
   const [rows, setRows] = useState<KvRow[]>(() => kvSecretRows(names));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -609,16 +626,16 @@ function Secrets({ p, names, onChange }: { p: Project; names: string[]; onChange
         body: { set: st.set, unset: st.unset },
       });
       setRows(kvSecretRows(r.names ?? names));
-      setSaved('Kaydedildi. Fonksiyonlar yeni değerleri kullanıyor.');
+      setSaved(t('secrets.saved'));
       onChange();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setBusy(false);
     }
   };
   return (
-    <Section title="Secret'lar" desc="Fonksiyonlara ortam değişkeni olarak verilir; Deno.env.get('AD') ile okunur.">
+    <Section title={t('secrets.title')} desc={t('secrets.desc')}>
       <KeyValueEditor
         rows={rows}
         onChange={(r) => {
@@ -627,15 +644,15 @@ function Secrets({ p, names, onChange }: { p: Project; names: string[]; onChange
           setRows(r);
         }}
         rules={SECRET_RULES}
-        noun="secret"
+        noun={t('secrets.noun')}
         namePlaceholder="STRIPE_SECRET_KEY"
         disabled={busy}
-        emptyHint="API anahtarları ve webhook imzaları gibi değerler için."
+        emptyHint={t('secrets.emptyHint')}
       />
       <SaveBar
         dirty={st.dirty}
         busy={busy}
-        error={err ?? (st.valid ? null : 'Kaydetmeden önce işaretli satırları düzelt.')}
+        error={err ?? (st.valid ? null : t('secrets.invalid'))}
         saved={saved}
         changed={st.changed}
         onSave={save}
@@ -650,6 +667,7 @@ function Secrets({ p, names, onChange }: { p: Project; names: string[]; onChange
 }
 
 function Logs({ p }: { p: Project }) {
+  const { t } = useTranslation(['functions', 'common']);
   const [open, setOpen] = useState(false);
   const { data } = usePoll(
     () =>
@@ -660,12 +678,13 @@ function Logs({ p }: { p: Project }) {
   return (
     <Section
       wide
-      title="Loglar"
-      desc="Fonksiyon çıktıları ve istekler."
-
-      right={<Button onClick={() => setOpen(!open)}>{open ? 'Kapat' : 'Göster'}</Button>}
+      title={t('common:fields.logs')}
+      desc={t('logs.desc')}
+      right={
+        <Button onClick={() => setOpen(!open)}>{open ? t('common:actions.close') : t('common:actions.show')}</Button>
+      }
     >
-      {open && <LogBox className="max-h-[50vh]">{data?.text || 'Log yok.'}</LogBox>}
+      {open && <LogBox className="max-h-[50vh]">{data?.text || t('logs.empty')}</LogBox>}
     </Section>
   );
 }

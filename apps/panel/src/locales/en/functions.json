@@ -1,1 +1,79 @@
-{}
+{
+  "templates": {
+    "hello": {
+      "label": "Hello world",
+      "hint": "Takes JSON, returns JSON."
+    },
+    "supabase": {
+      "label": "With the Supabase client",
+      "hint": "Reads the signed-in user. Can be called from the browser."
+    },
+    "webhook": {
+      "label": "Webhook",
+      "hint": "Checks the signature of incoming requests. JWT verification must be off."
+    }
+  },
+  "list": {
+    "title": "Edge Functions",
+    "desc": "TypeScript functions. The code and the way you call them are the same as on supabase.com.",
+    "new": "+ New function",
+    "empty": "No functions yet",
+    "emptyHint": "Start from a template.",
+    "version": "v{{version}}",
+    "files_one": "{{count}} file",
+    "files_other": "{{count}} files"
+  },
+  "runtime": {
+    "title": "Runtime",
+    "desc": "The shared address of your functions and request verification.",
+    "label": "Runtime",
+    "running": "Running",
+    "startsOnDeploy": "Starts with the first deploy",
+    "address": "Address",
+    "urlPlaceholder": "<function-name>"
+  },
+  "jwt": {
+    "label": "JWT verification",
+    "labelBusy": "JWT verification…",
+    "hint": "Every call needs a valid key or session. Turn it off for outside calls such as webhooks. Applies to all functions.",
+    "hintNotDeployed": "Turns on with the first deploy. Applies to all functions."
+  },
+  "create": {
+    "title": "New Edge Function",
+    "name": "Name",
+    "nameHint": "Letters, digits, - and _. Address: {{path}}",
+    "taken": "A function with this name already exists.",
+    "template": "Template",
+    "submit": "Open in editor"
+  },
+  "editor": {
+    "back": "← Functions",
+    "notDeployed": "not deployed",
+    "deploy": "Deploy",
+    "deployed": "v{{version}} is live. Address: <url>{{url}}</url>",
+    "newFile": "+ file (lib/util.ts)",
+    "loading": "Loading editor…",
+    "builtinVars": "Built-in variables",
+    "secretsNote": "Your own secrets are read with <code>Deno.env.get('NAME')</code> too. You can import npm: and jsr: packages directly.",
+    "deleteBody": "The code is deleted and the address returns 404. Older versions stay in the backups."
+  },
+  "invoke": {
+    "title": "Test",
+    "run": "Run",
+    "deployFirst": "Deploy first",
+    "emptyBody": "(empty)",
+    "note": "Called with the anon key, like a request from a browser."
+  },
+  "secrets": {
+    "title": "Secrets",
+    "desc": "Given to functions as environment variables; read them with Deno.env.get('NAME').",
+    "noun": "secret",
+    "emptyHint": "For values such as API keys and webhook signatures.",
+    "saved": "Saved. Functions now use the new values.",
+    "invalid": "Fix the marked rows before saving."
+  },
+  "logs": {
+    "desc": "Function output and requests.",
+    "empty": "No logs."
+  }
+}

@@ -23,6 +23,7 @@ import { AgentError, HANGAR_HOME } from './projects.ts';
 import {
   REMOTE,
   feed,
+  listObjects,
   rcloneEnv,
   requireConfig,
   spawnLogged,
@@ -613,16 +614,10 @@ export async function backupService(slug: string) {
 export async function listServiceBackups(slug: string) {
   const { s3 } = requireConfig();
   if (!SERVICE_SLUG_RE.test(slug)) throw new AgentError(400, 'invalid slug');
-  const r = await run('rclone', ['lsjson', '--recursive', '--files-only', `${REMOTE}:${s3.bucket}/_services/${slug}`], {
-    timeoutMs: 60_000,
-    env: rcloneEnv(s3),
-  });
-  if (r.code !== 0) {
-    if (/directory not found|not found/i.test(r.stderr)) return { backups: [] };
-    throw new AgentError(502, `listing failed: ${tail(r.stderr)}`);
-  }
+  const listed = await listObjects(s3, `_services/${slug}`, ['--max-depth', '3']);
+  if (!listed) return { backups: [] };
   const groups = new Map<string, { prefix: string; objects: Record<string, number>; modTime: string }>();
-  for (const o of JSON.parse(r.stdout || '[]') as { Path: string; Size: number; ModTime: string }[]) {
+  for (const o of listed) {
     const mm = /^(\d{4}-\d{2}-\d{2}\/\d{6}Z)\/([^/]+)$/.exec(o.Path);
     if (!mm) continue;
     const prefix = `_services/${slug}/${mm[1]}`;

@@ -23,9 +23,8 @@ import { patchEnv, urlValues } from './project-env.ts';
 import { AgentError, HANGAR_HOME, projectDir, status } from './projects.ts';
 import {
   download,
+  listObjects,
   pipeTo,
-  rcloneEnv,
-  REMOTE,
   requireConfig,
   spawnLogged,
   spawnToFile,
@@ -34,6 +33,7 @@ import {
   uploadPlain,
   withIdentity,
   backupConfig,
+  type ListedObject,
 } from './backup.ts';
 import { inside, WAL_NAME_RE, walObjectName } from './safe-names.ts';
 import { stampNewProject } from './upgrade.ts';
@@ -256,22 +256,15 @@ export async function pitrTick() {
   }
 }
 
-type Obj = { Path: string; Size: number; ModTime: string };
+type Obj = ListedObject;
 // `wal`: only objects named like a WAL file (walObjectName); anything else
 // under wal/ is in `unexpected` (the bucket is not trusted, see safe-names.ts).
 async function listPitr(
   slug: string,
 ): Promise<{ bases: { prefix: string; startedAt: string }[]; wal: (Obj & { name: string })[]; unexpected: string[] }> {
   const { s3 } = requireConfig();
-  const r = await run('rclone', ['lsjson', '--recursive', '--files-only', `${REMOTE}:${s3.bucket}/${slug}/pitr`], {
-    timeoutMs: 120_000,
-    env: rcloneEnv(s3),
-  });
-  if (r.code !== 0) {
-    if (/not found/i.test(r.stderr)) return { bases: [], wal: [], unexpected: [] };
-    throw new AgentError(502, `listing failed: ${tail(r.stderr)}`);
-  }
-  const all = JSON.parse(r.stdout || '[]') as Obj[];
+  const all = await listObjects(s3, `${slug}/pitr`);
+  if (!all) return { bases: [], wal: [], unexpected: [] };
   const bases = new Map<string, { prefix: string; files: Set<string> }>();
   for (const o of all) {
     const m = /^base\/(\d{4}-\d{2}-\d{2})\/(\d{2})(\d{2})(\d{2})Z\/(.+)$/.exec(o.Path);
@@ -303,11 +296,16 @@ export async function pitrStatus(slug: string) {
     SEG_RE.test(f),
   ).length;
   let range: { from: string | null; to: string | null; bases: number } = { from: null, to: null, bases: 0 };
+  // A listing that fails is shown (listError), not taken for an empty archive.
+  let listError: string | null = null;
   if (m && backupConfig().s3) {
-    const l = await listPitr(slug).catch(() => null);
+    const l = await listPitr(slug).catch((e) => {
+      listError = (e as Error).message.slice(0, 300);
+      return null;
+    });
     if (l) range = { from: l.bases[0]?.startedAt ?? null, to: l.wal.at(-1)?.ModTime ?? null, bases: l.bases.length };
   }
-  return { enabled: !!m, ...(m ?? {}), pending, range };
+  return { enabled: !!m, ...(m ?? {}), pending, range, listError };
 }
 
 // A new project <target> = <source> at <time>.

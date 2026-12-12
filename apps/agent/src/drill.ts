@@ -25,7 +25,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { run, tail, type ExecResult } from './exec.ts';
 import { AgentError, HANGAR_HOME, projectDir } from './projects.ts';
-import { rcloneEnv, REMOTE, requireConfig, withIdentity } from './backup.ts';
+import { listObjects, rcloneEnv, REMOTE, requireConfig, withIdentity } from './backup.ts';
 import { COUNT_SQL } from './counts.ts';
 import { checkPgRestore } from './pg-restore-check.ts';
 import { pgImage } from './verify.ts';
@@ -909,14 +909,7 @@ export async function drillRegistry(input: { id?: unknown; source?: unknown; ide
     await fs.mkdir(work, { recursive: true, mode: 0o700 });
     const { s3 } = requireConfig();
     // Recursive: joined servers' uploaded code sits under servers/ next to the tarball.
-    const ls = await run('rclone', ['lsjson', '--recursive', '--files-only', `${REMOTE}:${s3.bucket}/${source}`], {
-      timeoutMs: 120_000,
-      env: rcloneEnv(s3),
-    });
-    if (ls.code !== 0) throw new Error(`listing failed: ${tail(ls.stderr, 2)}`);
-    const objects = Object.fromEntries(
-      (JSON.parse(ls.stdout || '[]') as { Path: string; Size: number }[]).map((o) => [o.Path, o.Size]),
-    );
+    const objects = Object.fromEntries(((await listObjects(s3, source)) ?? []).map((o) => [o.Path, o.Size]));
     const obj = 'hangar.tar.age' in objects ? 'hangar.tar.age' : 'hangar.db.age' in objects ? 'hangar.db.age' : null;
     if (!obj) throw new Error('the Hangar backup has neither hangar.tar.age nor hangar.db.age');
     if ('manifest.json' in objects) res.backupAt = (await manifestOf(source)).createdAt ?? null;

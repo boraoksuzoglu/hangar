@@ -18,13 +18,12 @@
 import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { run, tail, withLock } from './exec.ts';
+import { run, withLock } from './exec.ts';
 import { AgentError } from './projects.ts';
 import {
   backupConfig,
   download,
-  rcloneEnv,
-  REMOTE,
+  listObjects,
   requireConfig,
   serverEnvFromBackup,
   spawnLogged,
@@ -103,16 +102,10 @@ export async function backupAppSources(input: {
 export async function serverSourcesFromBackup(server: string): Promise<Record<string, string[]>> {
   const { s3 } = requireConfig();
   if (!SERVER_NAME_RE.test(server)) throw new AgentError(400, 'invalid server name');
-  const r = await run('rclone', ['lsjson', '--recursive', '--files-only', `${REMOTE}:${s3.bucket}/_hangar`], {
-    timeoutMs: 120_000,
-    env: rcloneEnv(s3),
-  });
-  if (r.code !== 0) {
-    if (/directory not found|not found/i.test(r.stderr)) return {};
-    throw new AgentError(502, `listing failed: ${tail(r.stderr)}`);
-  }
+  const listed = await listObjects(s3, '_hangar');
+  if (!listed) return {};
   return appSourceKeys(
-    (JSON.parse(r.stdout || '[]') as { Path: string }[]).map((o) => o.Path),
+    listed.map((o) => o.Path),
     server,
   );
 }

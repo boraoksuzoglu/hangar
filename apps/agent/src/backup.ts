@@ -19,6 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Transform, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { createInterface } from 'node:readline';
 import { run, runOk, tail, withLock } from './exec.ts';
 import { generateEnv, parseEnv, patchEnv, urlValues, SLUG_RE } from './project-env.ts';
 import { AgentError, HANGAR_HOME, projectDir, status, upgradeComponentEnv } from './projects.ts';
@@ -300,6 +301,69 @@ export async function uploadPlain(s3: S3, key: string, text: string) {
   if (r.code !== 0) throw new Error(`upload ${key} failed: ${tail(r.stderr)}`);
 }
 
+export type ListedObject = { Path: string; Size: number; ModTime: string };
+
+/**
+ * `rclone lsjson --recursive --files-only` of <bucket>/<dir>, read line by
+ * line as it comes (one object per line), so a large history is neither cut
+ * off nor held twice in memory. null when the folder does not exist; any
+ * other failure, or a line that is not an object, throws. `extra`: rclone
+ * flags that keep what is not needed out of the listing (--max-depth,
+ * --exclude).
+ */
+export async function listObjects(
+  s3: S3,
+  dir: string,
+  extra: string[] = [],
+  timeoutMs = 10 * 60_000,
+): Promise<ListedObject[] | null> {
+  const child = spawn('rclone', ['lsjson', '--recursive', '--files-only', ...extra, `${REMOTE}:${s3.bucket}/${dir}`], {
+    env: rcloneEnv(s3),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stderr = '';
+  child.stderr.on('data', (d) => {
+    if (stderr.length < 20000) stderr += d;
+  });
+  const timer = setTimeout(() => {
+    stderr += `\n[timeout after ${timeoutMs} ms]`;
+    child.kill('SIGTERM');
+  }, timeoutMs);
+  const out: ListedObject[] = [];
+  let bad: string | null = null;
+  const closed = new Promise<number | null>((resolve) => {
+    child.on('error', (e) => {
+      stderr += String(e);
+      resolve(-1);
+    });
+    child.on('close', (code) => resolve(code));
+  });
+  try {
+    for await (const raw of createInterface({ input: child.stdout, crlfDelay: Infinity })) {
+      const line = raw.trim().replace(/,$/, '');
+      if (!line || line === '[' || line === ']') continue;
+      try {
+        const v = JSON.parse(line) as ListedObject | ListedObject[];
+        for (const o of Array.isArray(v) ? v : [v]) {
+          if (!o || typeof o.Path !== 'string') throw new Error('no Path');
+          out.push({ Path: o.Path, Size: Number(o.Size), ModTime: String(o.ModTime) });
+        }
+      } catch {
+        bad ??= line.slice(0, 80);
+      }
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+  const code = await closed;
+  if (code !== 0) {
+    if (/directory not found|not found/i.test(stderr)) return null;
+    throw new AgentError(502, `listing failed: ${tail(stderr)}`);
+  }
+  if (bad) throw new AgentError(502, `listing failed: unexpected line ${JSON.stringify(bad)}`);
+  return out;
+}
+
 export function stamp(d = new Date()) {
   const iso = d.toISOString();
   return `${iso.slice(0, 10)}/${iso.slice(11, 19).replace(/:/g, '')}Z`;
@@ -504,19 +568,14 @@ export async function backupFile(relPath: string, name: string) {
   return { prefix, bytes };
 }
 
-export async function listBackups(slug: string) {
-  const { s3 } = requireConfig();
+export async function listBackups(slug: string, s3: S3 = requireConfig().s3) {
   if (slug !== '_hangar' && !SLUG_RE.test(slug)) throw new AgentError(400, 'invalid slug');
-  const r = await run('rclone', ['lsjson', '--recursive', '--files-only', `${REMOTE}:${s3.bucket}/${slug}`], {
-    timeoutMs: 60_000,
-    env: rcloneEnv(s3),
-  });
-  if (r.code !== 0) {
-    if (/directory not found|not found/i.test(r.stderr)) return { backups: [] };
-    throw new AgentError(502, `listing failed: ${tail(r.stderr)}`);
-  }
+  // Only <date>/<time>Z/<object>: not the PITR archive (pitr/…) nor what
+  // joined servers put next to a registry backup (deeper).
+  const listed = await listObjects(s3, slug, ['--max-depth', '3', '--exclude', '/pitr/**']);
+  if (!listed) return { backups: [] };
   const groups = new Map<string, { prefix: string; objects: Record<string, number>; modTime: string }>();
-  for (const o of JSON.parse(r.stdout || '[]') as { Path: string; Size: number; ModTime: string }[]) {
+  for (const o of listed) {
     const m = /^(\d{4}-\d{2}-\d{2}\/\d{6}Z)\/([^/]+)$/.exec(o.Path);
     if (!m) continue;
     const prefix = `${slug}/${m[1]}`;

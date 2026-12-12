@@ -594,9 +594,11 @@ export async function putBackServerEnv(serverId: number) {
       { apps, services },
       120_000,
     );
+    // Not brought back with its data: held (recovery_hold) until it is
+    // restored or started by hand, whatever its status says.
     const set = (id: number, status: string, msg: string) =>
       db
-        .prepare('UPDATE services SET status = ?, status_message = ? WHERE id = ?')
+        .prepare('UPDATE services SET status = ?, status_message = ?, recovery_hold = 1 WHERE id = ?')
         .run(status, publicDetail(msg, 2000), id);
     const { getService } = await import('./services.ts');
     const name = nodes.serverName(serverId) ?? String(serverId);
@@ -626,6 +628,10 @@ export async function putBackServerEnv(serverId: number) {
         waiting++;
         continue;
       }
+      // Held before it exists again: no proxy sync between its creation and
+      // its "error" may serve or open it. Created on 127.0.0.1 (agent
+      // createService), and the registry says so.
+      db.prepare(`UPDATE services SET status = 'creating', recovery_hold = 1, public = 0 WHERE id = ?`).run(s.id);
       try {
         await nodes.agentOn(
           serverId,

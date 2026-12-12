@@ -3195,6 +3195,108 @@ test('restore-all: databases stay on 127.0.0.1 until their data is back; no depl
   }
 });
 
+test('restore-all: what did not come back is held: no proxy route, not opened, no deploy or job until accepted', async () => {
+  for (const [template, slug, domain] of [
+    ['postgres', 'drholddb', undefined],
+    ['umami', 'drholdweb', 'drholdweb.example.com'],
+  ]) {
+    const r = await call('/api/services', { method: 'POST', cookie: member, body: { template, slug, domain } });
+    assert.equal(r.status, 201, r.text);
+    await waitFor(
+      async () => (await call(`/api/services/${slug}`, { cookie: member })).json.service?.status === 'running',
+    );
+  }
+  const c = await call('/api/apps', {
+    method: 'POST',
+    cookie: member,
+    body: {
+      name: 'drholdapp',
+      slug: 'drholdapp',
+      repoUrl: 'acme/web',
+      domain: 'drholdapp.example.com',
+      services: ['drholddb'],
+    },
+  });
+  assert.equal(c.status, 201, c.text);
+  await waitApp('drholdapp', member, (j) => j.app.status === 'live');
+  const job = await call('/api/apps/drholdapp/jobs', {
+    method: 'POST',
+    cookie: member,
+    body: { kind: 'cron', name: 'nightly', command: 'npm run cleanup', schedule: '0 3 * * *' },
+  });
+  assert.equal(job.status, 201, job.text);
+  const jobId = (await call('/api/apps/drholdapp/jobs', { cookie: member })).json.jobs[0].id;
+  // Restored by restore-all, but neither has a backup: created empty.
+  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
+  rdb.prepare(`UPDATE services SET status = 'restoring', public = 1 WHERE slug = 'drholddb'`).run();
+  rdb.prepare(`UPDATE services SET status = 'restoring' WHERE slug = 'drholdweb'`).run();
+  drMarker(rdb);
+  rdb.close();
+  noServiceBackups.add('drholddb');
+  noServiceBackups.add('drholdweb');
+  const svc = async (slug: string) => (await call(`/api/services/${slug}`, { cookie: member })).json.service;
+  try {
+    const r = await cli(['dr', 'apply'], 'AGE-SECRET-KEY-1DRTEST\n');
+    assert.equal(r.code, 1, r.out);
+    assert.equal((await svc('drholddb')).status, 'error');
+    assert.ok(
+      !proxySyncs.at(-1)!.some((x: { domain: string }) => x.domain === 'drholdweb.example.com'),
+      'an empty service is not served',
+    );
+    // Whatever its status says, nothing reaches it yet.
+    const open = await call('/api/services/drholddb/public', { method: 'PUT', cookie: member, body: { public: true } });
+    assert.equal(open.status, 409, open.text);
+    assert.equal(open.json.code, 'SERVICE_RECOVERY_INCOMPLETE');
+    const ran = await call(`/api/apps/drholdapp/jobs/${jobId}/run`, { method: 'POST', cookie: member });
+    assert.equal(ran.status, 409, ran.text);
+    assert.equal(ran.json.code, 'APP_RECOVERY_INCOMPLETE');
+    assert.equal((await call('/api/apps/drholdapp/actions/stop', { method: 'POST', cookie: member })).status, 200);
+    const start = await call('/api/apps/drholdapp/actions/start', { method: 'POST', cookie: member });
+    assert.equal(start.status, 409, start.text);
+    assert.equal(start.json.code, 'APP_RECOVERY_INCOMPLETE');
+    const deploys = appDeploys.length;
+    assert.equal((await call('/api/apps/drholdapp/deploy', { method: 'POST', cookie: member })).status, 202);
+    const j = await waitApp('drholdapp', member, (x) => x.deployments[0].status === 'cancelled');
+    assert.match(j.deployments[0].error, /disaster recovery did not bring back service drholddb/);
+    assert.equal(appDeploys.length, deploys, 'a manual deploy does not start against it either');
+    // A sync for any other reason (a new address) leaves it out too.
+    const syncs = proxySyncs.length;
+    const other = await call('/api/services/drholdweb', {
+      method: 'PATCH',
+      cookie: member,
+      body: { domain: 'drheldweb.example.com' },
+    });
+    assert.equal(other.status, 200, other.text);
+    assert.ok(proxySyncs.length > syncs);
+    assert.ok(!proxySyncs.at(-1)!.some((x: { domain: string }) => x.domain === 'drheldweb.example.com'));
+
+    // Started by hand: accepted as it is, served and openable again.
+    for (const slug of ['drholddb', 'drholdweb']) {
+      assert.equal((await call(`/api/services/${slug}/actions/start`, { method: 'POST', cookie: member })).status, 200);
+      await waitFor(async () => (await svc(slug)).status === 'running');
+    }
+    await waitFor(() => proxySyncs.at(-1)!.some((x: { domain: string }) => x.domain === 'drheldweb.example.com'));
+    assert.equal(
+      (await call('/api/services/drholddb/public', { method: 'PUT', cookie: member, body: { public: true } })).status,
+      200,
+    );
+    const ok = await call(`/api/apps/drholdapp/jobs/${jobId}/run`, { method: 'POST', cookie: member });
+    assert.equal(ok.json.status, 'ok', ok.text);
+    assert.equal((await call('/api/apps/drholdapp/actions/start', { method: 'POST', cookie: member })).status, 200);
+  } finally {
+    noServiceBackups.clear();
+    await call('/api/apps/drholdapp', { method: 'DELETE', cookie: member, body: { confirm: 'drholdapp' } });
+    for (const slug of ['drholddb', 'drholdweb']) {
+      await call(`/api/services/${slug}`, {
+        method: 'DELETE',
+        cookie: member,
+        body: { confirm: slug, skipBackup: true },
+      });
+      await waitFor(() => !fakeServices.has(slug));
+    }
+  }
+});
+
 test('restore-all: the core restart between install and dr apply keeps what is to be restored', async () => {
   assert.equal(
     (await call('/api/services', { method: 'POST', cookie: member, body: { template: 'redis', slug: 'drboot' } }))

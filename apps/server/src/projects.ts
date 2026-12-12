@@ -125,7 +125,9 @@ export type ProxySite = {
   catchAll?: boolean; // app / static: host names no other site serves on its server go to it
 };
 
-// Statuses whose project or service the proxy leaves out (syncProxy).
+// Statuses whose project or service the proxy leaves out (syncProxy), and
+// a recovery not accepted yet (recovery_hold: disaster recovery did not
+// bring it back; it may be empty or half restored, whatever its status).
 const UNSERVED = "('deleting', 'restoring')";
 
 /**
@@ -170,7 +172,7 @@ async function syncProxyNow(): Promise<ProxySync> {
   // The restore syncs the proxy when it ends, whatever the outcome.
   const rows = db
     .prepare(
-      `SELECT slug, domain, gw_port, server_id FROM projects WHERE domain IS NOT NULL AND status NOT IN ${UNSERVED}`,
+      `SELECT slug, domain, gw_port, server_id FROM projects WHERE domain IS NOT NULL AND status NOT IN ${UNSERVED} AND recovery_hold = 0`,
     )
     .all() as {
     slug: string;
@@ -188,7 +190,7 @@ async function syncProxyNow(): Promise<ProxySync> {
   for (const r of rows) put(r.server_id, { domain: r.domain, kind: 'project', gwPort: r.gw_port, slug: r.slug });
   const extra = db
     .prepare(
-      `SELECT d.domain, p.slug, p.gw_port, p.server_id FROM project_domains d JOIN projects p ON p.id = d.project_id WHERE p.status NOT IN ${UNSERVED}`,
+      `SELECT d.domain, p.slug, p.gw_port, p.server_id FROM project_domains d JOIN projects p ON p.id = d.project_id WHERE p.status NOT IN ${UNSERVED} AND p.recovery_hold = 0`,
     )
     .all() as {
     domain: string;
@@ -247,7 +249,7 @@ async function syncProxyNow(): Promise<ProxySync> {
   // Web services (Umami, Uptime Kuma, Plausible) are proxied like apps.
   const svcs = db
     .prepare(
-      `SELECT slug, domain, port, server_id FROM services WHERE domain IS NOT NULL AND status NOT IN ${UNSERVED}`,
+      `SELECT slug, domain, port, server_id FROM services WHERE domain IS NOT NULL AND status NOT IN ${UNSERVED} AND recovery_hold = 0`,
     )
     .all() as {
     slug: string;
@@ -261,7 +263,8 @@ async function syncProxyNow(): Promise<ProxySync> {
     .prepare(
       `SELECT r.domain, COALESCE(p.domain, s.domain) AS target, COALESCE(p.server_id, s.server_id) AS server_id
        FROM resource_redirects r LEFT JOIN projects p ON p.id = r.project_id LEFT JOIN services s ON s.id = r.service_id
-       WHERE COALESCE(p.domain, s.domain) IS NOT NULL AND COALESCE(p.status, s.status) NOT IN ${UNSERVED} ORDER BY r.domain`,
+       WHERE COALESCE(p.domain, s.domain) IS NOT NULL AND COALESCE(p.status, s.status) NOT IN ${UNSERVED}
+         AND COALESCE(p.recovery_hold, s.recovery_hold) = 0 ORDER BY r.domain`,
     )
     .all() as { domain: string; target: string; server_id: number | null }[];
   for (const r of rr) put(r.server_id, { domain: r.domain, kind: 'redirect', target: r.target });
@@ -588,6 +591,11 @@ export async function projectAction(user: User, p: Project, act: string) {
     try {
       await agent('POST', `/projects/${p.slug}/actions/${act}`);
       setStatus(p.id, act === 'stop' ? 'stopped' : 'running');
+      // Started by hand: a recovery that was held is accepted as it is.
+      if (act !== 'stop' && p.recovery_hold) {
+        db.prepare('UPDATE projects SET recovery_hold = 0 WHERE id = ?').run(p.id);
+        await syncProxy().catch((e) => log.error('projects', `proxy sync failed: ${e.message}`));
+      }
     } catch (e) {
       setStatus(p.id, 'error', (e as Error).message);
     }

@@ -18,7 +18,8 @@
 // crash), and the staged plan must survive all of them. A boot that finds
 // the marker with `applying` means the core restarted while dr apply was
 // restoring: the rows still "restoring" are reset like any other
-// interrupted work, and the marker goes.
+// interrupted work (in error, held back from the proxy, exposure and app
+// deploys until accepted: recovery_hold), and the marker goes.
 
 import type { DatabaseSync } from 'node:sqlite';
 import { reconcileMoves } from './move-journal.ts';
@@ -54,7 +55,7 @@ const serviceMessage = (slug: string, status: string) =>
     : message(status);
 
 export const RESTORE_ALL_KEY = 'restore_all';
-const DR_INTERRUPTED =
+export const DR_INTERRUPTED =
   'Disaster recovery was interrupted by a restart of Hangar before this was restored. Restore it from its newest backup.';
 
 type RestoreAllMarker = { since?: string; booted?: string; applying?: string };
@@ -123,6 +124,9 @@ export function reconcileOnBoot(db: DatabaseSync): Recovered {
         dr ? DR_INTERRUPTED : table === 'services' ? serviceMessage(r.slug, r.status) : message(r.status),
         r.id,
       );
+      // Not restored: kept away from the internet and from apps until someone
+      // restores it or starts it to accept it as it is.
+      if (dr) db.prepare(`UPDATE ${table} SET recovery_hold = 1 WHERE id = ?`).run(r.id);
       out[table].push(r.slug);
     }
   }

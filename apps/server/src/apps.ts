@@ -869,13 +869,27 @@ export async function confirmProxy(
   throw new Error(`The proxy did not confirm the new version in time (${last}).`);
 }
 
+/** The app's Supabase project and linked services: their status and recovery hold. */
+export function recoveryDeps(a: App) {
+  const deps: { what: string; status: string | undefined; held: boolean }[] = [];
+  const row = (table: 'projects' | 'services', slug: string) =>
+    db.prepare(`SELECT status, recovery_hold FROM ${table} WHERE slug = ?`).get(slug) as
+      { status: string; recovery_hold: number } | undefined;
+  const add = (what: string, r: ReturnType<typeof row>) =>
+    deps.push({ what, status: r?.status, held: !!r?.recovery_hold });
+  if (a.supabase_project) add(`project ${a.supabase_project}`, row('projects', a.supabase_project));
+  for (const slug of linkedServices(a)) add(`service ${slug}`, row('services', slug));
+  return deps;
+}
+
 /**
  * Why a deploy must not start now because of a recovery, or null. Every
  * deploy passes here (manual, push, a push released after its GitHub
  * checks, rollback, env change), so no path starts an app against a
  * database that is not back:
  *  - its Supabase project or a linked service is being restored (or
- *    created): never;
+ *    created), or disaster recovery did not bring it back and nobody
+ *    accepted it yet (recovery_hold: restored or started by hand): never;
  *  - an automatic deploy (a push) of an app disaster recovery has not
  *    brought back yet ("restoring"), or whose project or service is in
  *    error (a failed or empty restore): not; a person deploys it once they
@@ -883,15 +897,13 @@ export async function confirmProxy(
  * The states are the registry's, so the hold outlasts a restart of the core.
  */
 export function recoveryHold(a: App, trigger: Deployment['trigger']): string | null {
-  const deps: { what: string; status: string | undefined }[] = [];
-  const status = (table: 'projects' | 'services', slug: string) =>
-    (db.prepare(`SELECT status FROM ${table} WHERE slug = ?`).get(slug) as { status: string } | undefined)?.status;
-  if (a.supabase_project)
-    deps.push({ what: `project ${a.supabase_project}`, status: status('projects', a.supabase_project) });
-  for (const slug of linkedServices(a)) deps.push({ what: `service ${slug}`, status: status('services', slug) });
+  const deps = recoveryDeps(a);
   const busy = deps.filter((x) => x.status === 'restoring' || x.status === 'creating');
   if (busy.length)
     return `Not deployed: ${busy.map((x) => `${x.what} (${x.status})`).join(', ')} is not back yet. Deploy it once it is.`;
+  const held = deps.filter((x) => x.held);
+  if (held.length)
+    return `Not deployed: disaster recovery did not bring back ${held.map((x) => x.what).join(', ')} (it may be empty). Restore its data, or start it to accept it as it is, then deploy.`;
   if (trigger !== 'push') return null;
   if (a.status === 'restoring')
     return 'Not deployed: disaster recovery has not brought this app back yet; it is built once its project and services are restored.';
@@ -1218,6 +1230,12 @@ export async function appAction(user: User, a: App, act: 'stop' | 'start' | 'res
         { container: string } | undefined)
     : undefined;
   if (!live?.container) throw new HttpError(409, 'APP_NO_RUNNING_VERSION');
+  // Not (re)started against a database being restored, or one disaster
+  // recovery did not bring back that nobody accepted yet (recoveryHold).
+  if (act !== 'stop' && !opts.move) {
+    const held = recoveryDeps(a).filter((x) => x.held || x.status === 'restoring');
+    if (held.length) throw new HttpError(409, 'APP_RECOVERY_INCOMPLETE', { what: held.map((x) => x.what).join(', ') });
+  }
   // Starting a stopped app takes memory again (the owner's quota).
   if (act === 'start' && a.status === 'stopped')
     await quota.enforce(user, a.owner_id, {

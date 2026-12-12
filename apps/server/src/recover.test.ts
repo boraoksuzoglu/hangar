@@ -61,12 +61,12 @@ test('transient projects, services and running backups become errors with a mess
   assert.deepEqual(reconcileOnBoot(db), { projects: [], services: [], backups: 0, moves: [], restoreAll: null });
 });
 
-test('restore-all: every start before dr apply keeps the "restoring" rows; one while it applies resets them', () => {
+test('restore-all: every start before dr apply keeps the "restoring" rows; one while it applies resets and holds them', () => {
   const db = new DatabaseSync(':memory:');
   db.exec(`
     CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-    CREATE TABLE projects (id INTEGER PRIMARY KEY, slug TEXT, status TEXT, status_message TEXT NOT NULL DEFAULT '');
-    CREATE TABLE services (id INTEGER PRIMARY KEY, slug TEXT, status TEXT, status_message TEXT NOT NULL DEFAULT '');
+    CREATE TABLE projects (id INTEGER PRIMARY KEY, slug TEXT, status TEXT, status_message TEXT NOT NULL DEFAULT '', recovery_hold INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE services (id INTEGER PRIMARY KEY, slug TEXT, status TEXT, status_message TEXT NOT NULL DEFAULT '', recovery_hold INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE backups (id INTEGER PRIMARY KEY, status TEXT, message TEXT NOT NULL DEFAULT '', finished_at TEXT);
   `);
   // As the agent's install step (dr.ts install) leaves the restored registry.
@@ -78,9 +78,17 @@ test('restore-all: every start before dr apply keeps the "restoring" rows; one w
   db.prepare(`INSERT INTO kv (key, value) VALUES (?, ?)`).run(RESTORE_ALL_KEY, JSON.stringify({ since: 'x' }));
   const statuses = () =>
     [
-      ...(db.prepare('SELECT slug, status FROM projects ORDER BY id').all() as { slug: string; status: string }[]),
-      ...(db.prepare('SELECT slug, status FROM services ORDER BY id').all() as { slug: string; status: string }[]),
-    ].map((r) => `${r.slug}:${r.status}`);
+      ...(db.prepare('SELECT slug, status, recovery_hold AS h FROM projects ORDER BY id').all() as {
+        slug: string;
+        status: string;
+        h: number;
+      }[]),
+      ...(db.prepare('SELECT slug, status, recovery_hold AS h FROM services ORDER BY id').all() as {
+        slug: string;
+        status: string;
+        h: number;
+      }[]),
+    ].map((r) => `${r.slug}:${r.status}${r.h ? ':held' : ''}`);
   const marker = () =>
     JSON.parse((db.prepare('SELECT value FROM kv WHERE key = ?').get(RESTORE_ALL_KEY) as { value: string }).value);
 
@@ -101,7 +109,7 @@ test('restore-all: every start before dr apply keeps the "restoring" rows; one w
   assert.equal(marker().since, 'x');
 
   // dr apply started (it notes it in the marker), then the core restarted:
-  // what is still "restoring" was interrupted.
+  // what is still "restoring" was interrupted, and held until accepted.
   db.prepare('UPDATE kv SET value = ? WHERE key = ?').run(
     JSON.stringify({ ...marker(), applying: 'now' }),
     RESTORE_ALL_KEY,
@@ -112,7 +120,7 @@ test('restore-all: every start before dr apply keeps the "restoring" rows; one w
   assert.deepEqual(third.restoreAll, { state: 'interrupted', projects: ['demo2'], services: ['drdb'] });
   assert.deepEqual(third.projects, ['demo2']);
   assert.deepEqual(third.services, ['drdb']);
-  assert.deepEqual(statuses(), ['demo:running', 'demo2:error', 'half:error', 'drdb:error']);
+  assert.deepEqual(statuses(), ['demo:running', 'demo2:error:held', 'half:error', 'drdb:error:held']);
   assert.match(
     (db.prepare(`SELECT status_message FROM projects WHERE slug = 'demo2'`).get() as { status_message: string })
       .status_message,

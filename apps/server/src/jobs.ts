@@ -7,7 +7,7 @@ import { audit, db, type User } from './db.ts';
 import { HttpError } from './errors.ts';
 import { notify } from './notify.ts';
 import { notifyT } from './locale.ts';
-import { heldForMove, linkedServices, liveSite, supabaseEnv, type App } from './apps.ts';
+import { heldForMove, linkedServices, liveSite, recoveryDeps, supabaseEnv, type App } from './apps.ts';
 import { serviceEnvFor } from './services.ts';
 import { log } from '../../agent/src/log.ts';
 import { heldBack, inRehearsal } from './rehearsal.ts';
@@ -254,6 +254,10 @@ export async function runJobNow(user: User | null, a: App, id: number) {
   // A move's write freeze: nothing of the app runs until it is over.
   if (heldForMove(a)) throw new HttpError(409, 'APP_MOVING');
   if (inRehearsal()) throw new HttpError(409, 'REHEARSAL_APPS_HELD');
+  // Not against a database disaster recovery did not bring back (it may be
+  // empty) until someone restored or accepted it (apps.ts recoveryHold).
+  const held = recoveryDeps(a).filter((x) => x.held || x.status === 'restoring');
+  if (held.length) throw new HttpError(409, 'APP_RECOVERY_INCOMPLETE', { what: held.map((x) => x.what).join(', ') });
   const ctx = await liveContext(a);
   if (!ctx) throw new HttpError(409, 'APP_NOT_LIVE');
   // Asked again after the await, right before the job counts as running: a

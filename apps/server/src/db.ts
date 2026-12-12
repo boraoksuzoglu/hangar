@@ -542,11 +542,19 @@ const migrations: string[] = [
   `
   CREATE TABLE port_reservations (port INTEGER PRIMARY KEY, until INTEGER NOT NULL);
   `,
+  // 34: a recovery that was not accepted yet (disaster recovery restored it
+  // empty, failed, or was cut off: dr.ts, recover.ts). Apart from the status: the
+  // proxy does not serve it, it cannot be opened to the internet and no app
+  // deploys against it until its data is restored or someone starts it.
+  `
+  ALTER TABLE projects ADD COLUMN recovery_hold INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE services ADD COLUMN recovery_hold INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 // Bump with every new migration: a deleted or reordered entry then fails at
 // startup instead of silently skipping or repeating schema changes.
-const LATEST = 33;
+const LATEST = 34;
 if (migrations.length !== LATEST)
   throw new Error(`db.ts has ${migrations.length} migrations, expected ${LATEST}: migrations are append-only`);
 
@@ -594,4 +602,6 @@ export type Project = {
   server_id: number | null;
   components: string | null;
   cpus: number | null; // CPU cap per container (cores); NULL = none
+  // 1: disaster recovery did not bring it back (failed, empty, cut off), not accepted yet.
+  recovery_hold: number;
 };

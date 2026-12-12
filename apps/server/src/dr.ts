@@ -7,9 +7,9 @@
 
 import { agent } from './agent.ts';
 import { audit, db, kvDelete, kvGet, kvSet, type Project, type User } from './db.ts';
-import { RESTORE_ALL_KEY, restoreAllState } from './recover.ts';
+import { DR_INTERRUPTED, RESTORE_ALL_KEY, restoreAllState } from './recover.ts';
 import { HttpError } from './errors.ts';
-import { extraDomains, getProject, publicUrl, setStatus, syncProxy } from './projects.ts';
+import { extraDomains, getProject, publicUrl, setStatus as setProjectStatus, syncProxy } from './projects.ts';
 import { enqueueDeploy, getApp, type App } from './apps.ts';
 import { getService, type Service } from './services.ts';
 import { inRehearsal } from './rehearsal.ts';
@@ -94,11 +94,30 @@ async function chosen(kind: 'projects' | 'services', slug: string, o: Opts): Pro
 
 const errText = (e: unknown) => (e as Error).message.slice(0, 500);
 
+// Not brought back (failed, empty, its backups unknown): held apart from its
+// status (recovery_hold) until its data is restored or someone starts it to
+// accept it: no proxy route, no opening to the internet, no app deploy. One
+// that came back is released.
+const hold = (table: 'projects' | 'services', id: number, on: boolean) =>
+  db.prepare(`UPDATE ${table} SET recovery_hold = ? WHERE id = ?`).run(on ? 1 : 0, id);
+
 async function restoreProjects(identity: string, log: Log, server: number | undefined, o: Opts) {
   const rows = db
     .prepare(`SELECT * FROM projects WHERE status = 'restoring'${on(server)} ORDER BY id`)
     .all() as Project[];
   let ok = 0;
+  // In error after disaster recovery: held (above); running or stopped: released.
+  const setStatus = (id: number, status: string, msg: string) => {
+    db.exec('BEGIN');
+    try {
+      setProjectStatus(id, status, msg);
+      hold('projects', id, status === 'error');
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+  };
   // One project's failure (its backups cannot be listed, its restore fails)
   // never stops the others: it is marked and reported, the rest go on.
   for (const p of rows) {
@@ -156,10 +175,11 @@ async function restoreServices(identity: string, log: Log, server: number | unde
     .all() as Service[];
   let ok = 0;
   let empty = 0;
+  // In error: held until accepted (hold, above); running or stopped: released.
   const set = (s: Service, status: string, msg: string) =>
     db
-      .prepare('UPDATE services SET status = ?, status_message = ? WHERE id = ?')
-      .run(status, publicDetail(msg, 2000), s.id);
+      .prepare('UPDATE services SET status = ?, status_message = ?, recovery_hold = ? WHERE id = ?')
+      .run(status, publicDetail(msg, 2000), status === 'error' ? 1 : 0, s.id);
   const stop = (s: Service) =>
     agent('POST', `/services/${s.slug}/actions/stop`, undefined, 10 * 60_000).then(
       () => true,
@@ -428,6 +448,9 @@ export async function restoreAll(identity: string, log: Log, opts: { at?: string
       log(`${t.slice(0, -1)} ${r.slug}: on server ${r.name}, left there (it comes back when that server connects)`);
   }
   const o: Opts = { at, plan, stopped: marker.stopped };
+  const ids = (t: 'projects' | 'services') =>
+    (db.prepare(`SELECT id FROM ${t} WHERE status = 'restoring'`).all() as { id: number }[]).map((r) => r.id);
+  const selected = { projects: ids('projects'), services: ids('services') };
   let projects, services, apps;
   try {
     projects = await restoreProjects(identity, log, undefined, o);
@@ -435,6 +458,13 @@ export async function restoreAll(identity: string, log: Log, opts: { at?: string
     // Apps after services and projects: they connect to them on start.
     apps = await redeployApps(log, undefined, o);
   } finally {
+    // Whatever is still "restoring" here was not brought back (dr apply
+    // stopped on an error): in error and held, as after a restart.
+    for (const t of ['projects', 'services'] as const)
+      for (const id of selected[t])
+        db.prepare(
+          `UPDATE ${t} SET status = 'error', status_message = ?, recovery_hold = 1 WHERE id = ? AND status = 'restoring'`,
+        ).run(DR_INTERRUPTED, id);
     // The install step's marker (recover.ts): from now on a restart treats
     // rows still "restoring" as interrupted.
     kvDelete(RESTORE_ALL_KEY);

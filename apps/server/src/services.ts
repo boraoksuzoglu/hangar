@@ -27,6 +27,8 @@ export type Service = {
   server_id: number | null;
   cpus: number | null; // CPU limit (cores) of each of its containers; null = none
   size: string | null; // size preset as last set through Hangar; null = not recorded (older)
+  // 1: disaster recovery did not bring it back (failed, empty, cut off), not accepted yet.
+  recovery_hold: number;
 };
 
 export type Template = {
@@ -282,6 +284,12 @@ export async function serviceAction(user: User, s: Service, act: string) {
       try {
         await agent('POST', `/services/${s.slug}/actions/${act}`, undefined, 20 * 60_000);
         setStatus(s.id, act === 'stop' ? 'stopped' : 'running');
+        // Started by hand: a recovery that was held (created empty, a failed
+        // restore) is accepted as it is.
+        if (act !== 'stop' && s.recovery_hold) {
+          db.prepare('UPDATE services SET recovery_hold = 0 WHERE id = ?').run(s.id);
+          if (s.domain) await syncProxy().catch((e) => log.error('services', `proxy sync failed: ${e.message}`));
+        }
       } catch (e) {
         setStatus(s.id, 'error', (e as Error).message);
       }
@@ -368,6 +376,11 @@ export async function setPublic(user: User, s: Service, open: boolean) {
   const t = (await templates()).find((x) => x.id === s.template);
   if (!t?.tcp) throw new HttpError(400, 'SERVICE_EXPOSE_DATABASES_ONLY');
   if (busy(s.slug)) throw new HttpError(409, 'SERVICE_BUSY');
+  // Being restored (also by restore-all, another process: the registry's
+  // status is what both see), or not brought back by disaster recovery and
+  // not accepted yet (recovery_hold): never opened to the internet, and the
+  // agent does not restart it under a restore.
+  if (s.status === 'restoring' || (open && s.recovery_hold)) throw new HttpError(409, 'SERVICE_RECOVERY_INCOMPLETE');
   await agent('PUT', `/services/${s.slug}/public`, { public: open }, 20 * 60_000);
   db.prepare('UPDATE services SET public = ? WHERE id = ?').run(open ? 1 : 0, s.id);
   audit(user.id, 'service.update', s.slug, open ? 'public' : 'private');
@@ -592,6 +605,8 @@ export async function restoreService(user: User, s: Service, input: { source?: u
           6 * 3600_000,
         );
         setStatus(s.id, 'running', `Restored from backup (${source}): ${r.report.join('; ')}`);
+        // Its data is back: a recovery that was held is over.
+        db.prepare('UPDATE services SET recovery_hold = 0 WHERE id = ?').run(s.id);
       } catch (e) {
         setStatus(s.id, 'error', `Restore failed: ${(e as Error).message}`);
       }

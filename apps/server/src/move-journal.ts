@@ -32,8 +32,9 @@ export type MoveRecord = {
   sourceDeleted: boolean;
   // Apps stopped for the write freeze of a service move.
   stoppedApps: string[];
-  // App moves: the app's ports on `from`.
+  // App moves: the app's ports on `from`, and the deployment that builds it on `to`.
   ports?: { a: number | null; b: number | null };
+  deploymentId?: number;
   startedAt: string;
   finishedAt?: string;
   message?: string;
@@ -91,6 +92,18 @@ export function leftoverGone(db: DatabaseSync, r: MoveRecord, server: number | n
   writeMove(db, r);
 }
 
+function deploymentStatus(db: DatabaseSync, id: number | undefined): string | null {
+  if (!id) return null;
+  try {
+    return (
+      (db.prepare('SELECT status FROM deployments WHERE id = ?').get(id) as { status: string } | undefined)?.status ??
+      null
+    );
+  } catch {
+    return null; // no deployments table (a bare test database)
+  }
+}
+
 const TABLE: Record<Exclude<MoveKind, 'app'>, 'services' | 'projects'> = {
   service: 'services',
   project: 'projects',
@@ -130,6 +143,8 @@ export function reconcileMoves(db: DatabaseSync): MoveRecord[] {
     r.status = 'interrupted';
     r.finishedAt = new Date().toISOString();
     if (r.kind === 'app') {
+      // Its deploy on `to` went live before the restart: it is there now.
+      if (r.phase === 'deploy' && deploymentStatus(db, r.deploymentId) === 'live') r.phase = 'cleanup';
       if (r.phase !== 'cleanup' && r.ports) {
         db.prepare('UPDATE apps SET server_id = ?, port_a = ?, port_b = ? WHERE slug = ?').run(
           r.from,

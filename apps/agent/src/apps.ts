@@ -863,6 +863,9 @@ export async function appAction(slug: string, act: string, container: string) {
 
 export async function deleteApp(slug: string) {
   const dir = appDir(slug);
+  // A build still running would start its container after the removal (a
+  // move that gave up on a slow deploy asks again later).
+  if (building.has(slug)) throw new AgentError(409, 'a deploy of this app is still running', 'APP_DEPLOY_RUNNING');
   for (const c of await appContainers(slug)) await run('docker', ['rm', '-f', c.name], { timeoutMs: 60_000 });
   // Workers and running cron jobs (jobs.ts).
   const jobs = await run('docker', ['ps', '-aq', '--filter', `label=hangar.appjob=${slug}`], { timeoutMs: 30_000 });

@@ -694,13 +694,33 @@ let current: { appId: number; deploymentId: number } | null = null;
 // in the process that queued it.
 const pins = new Map<number, { commit: string; notes: string[] }>();
 
+// Apps in a move between servers (move.ts): while held, only the move's
+// own deployment runs. Any other deploy is refused (or, if it was already
+// waiting for its checks, cancelled when its turn comes): it would build on
+// the server the app is leaving, or start an app whose service is frozen.
+const moveHolds = new Map<number, { count: number; deployment: number | null }>();
+
+/** Holds the app's deploys for a move; returns the release. */
+export function holdForMove(appId: number): () => void {
+  const h = moveHolds.get(appId) ?? { count: 0, deployment: null };
+  h.count++;
+  moveHolds.set(appId, h);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    if (--h.count <= 0) moveHolds.delete(appId);
+  };
+}
+
 export function enqueueDeploy(
   a: App,
   trigger: Deployment['trigger'],
   userId: number | null,
   rollbackOf?: number,
-  opts: { skipQuota?: boolean; pin?: { commit: string; note: string } } = {},
+  opts: { skipQuota?: boolean; pin?: { commit: string; note: string }; move?: boolean } = {},
 ): Deployment {
+  if (moveHolds.has(a.id) && !opts.move) throw new HttpError(409, 'MOVE_IN_PROGRESS');
   // New builds need disk: the owner's soft disk limit (rollbacks reuse an image).
   if (!opts.skipQuota && trigger !== 'rollback') quota.checkDisk(userId ? ({ id: userId } as User) : null, a.owner_id);
   // A newer queued deploy of the same app replaces older queued ones.
@@ -725,6 +745,8 @@ export function enqueueDeploy(
   );
   if (opts.pin && /^[0-9a-f]{40}$/.test(opts.pin.commit))
     pins.set(id, { commit: opts.pin.commit, notes: [opts.pin.note] });
+  const hold = moveHolds.get(a.id);
+  if (hold && opts.move) hold.deployment = id;
   queue.push(id);
   void pump();
   return db.prepare('SELECT * FROM deployments WHERE id = ?').get(id) as Deployment;
@@ -807,6 +829,11 @@ async function confirmProxy(domain: string | null, since: number) {
 async function runDeployment(d: Deployment) {
   const a = db.prepare('SELECT * FROM apps WHERE id = ?').get(d.app_id) as App | undefined;
   if (!a) return finish(d.id, 'cancelled');
+  const hold = moveHolds.get(a.id);
+  if (hold && hold.deployment !== d.id)
+    return finish(d.id, 'cancelled', {
+      error: 'The app is moving to another server; deploy it again once the move is over.',
+    });
   db.prepare(`UPDATE deployments SET status = 'building', started_at = datetime('now') WHERE id = ?`).run(d.id);
   db.prepare(`UPDATE apps SET status = 'building' WHERE id = ?`).run(a.id);
   const hostPort = a.active_port === a.port_a ? a.port_b : a.port_a;
@@ -934,11 +961,25 @@ async function runDeployment(d: Deployment) {
       ...cols.map((c) => (fields as any)[c]),
       d.id,
     );
-    db.prepare(`UPDATE apps SET active_port = ?, live_deployment_id = ?, status = 'live' WHERE id = ?`).run(
-      r.static ? null : hostPort,
-      d.id,
-      a.id,
-    );
+    // Only where it was built: an app that changed servers meanwhile keeps
+    // its registry as it is, and this version's container goes.
+    const placed =
+      Number(
+        db
+          .prepare(
+            `UPDATE apps SET active_port = ?, live_deployment_id = ?, status = 'live' WHERE id = ? AND server_id IS ?`,
+          )
+          .run(r.static ? null : hostPort, d.id, a.id, a.server_id ?? null).changes,
+      ) === 1;
+    if (!placed) {
+      if (r.container)
+        await (
+          await import('./nodes.ts')
+        )
+          .agentOn(a.server_id ?? null, 'POST', `/apps/${a.slug}/containers/${r.container}/stop`)
+          .catch((e) => log.error('apps', `stop ${r.container}: ${(e as Error).message}`));
+      throw new Error('The app moved to another server while this deploy ran; it was not switched to it.');
+    }
     try {
       const since = Date.now();
       await syncProxy();
@@ -1035,6 +1076,34 @@ export function queueState() {
 
 // Deployments interrupted by a restart of the core.
 export function recoverDeployments() {
+  // A cutover cut off by the restart: the app already pointed at the new
+  // version, which the proxy never confirmed. It goes back to the version
+  // that was live (whose row still says so); the new container is stopped.
+  const cut = db
+    .prepare(
+      `SELECT a.id, a.slug, a.server_id, d.id AS deployment, d.container FROM apps a JOIN deployments d ON d.id = a.live_deployment_id WHERE d.status = 'building'`,
+    )
+    .all() as { id: number; slug: string; server_id: number | null; deployment: number; container: string | null }[];
+  for (const c of cut) {
+    const prev = db
+      .prepare(
+        `SELECT id, host_port, static FROM deployments WHERE app_id = ? AND status = 'live' AND id != ? ORDER BY id DESC LIMIT 1`,
+      )
+      .get(c.id, c.deployment) as { id: number; host_port: number | null; static: number } | undefined;
+    db.prepare('UPDATE apps SET live_deployment_id = ?, active_port = ? WHERE id = ?').run(
+      prev?.id ?? null,
+      prev && prev.static !== 1 ? prev.host_port : null,
+      c.id,
+    );
+    log.warn(
+      'apps',
+      `deploy ${c.deployment} of ${c.slug} was cut off during its switch: back to ${prev ? `deploy ${prev.id}` : 'no version'}`,
+    );
+    if (c.container && !c.server_id)
+      void agent('POST', `/apps/${c.slug}/containers/${c.container}/stop`).catch((e) =>
+        log.error('apps', `stop ${c.container}: ${(e as Error).message}`),
+      );
+  }
   db.prepare(
     `UPDATE deployments SET status = 'failed', error = 'Hangar restarted; the deploy was interrupted.', finished_at = datetime('now')
               WHERE status IN ('building')`,

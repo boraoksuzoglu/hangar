@@ -173,7 +173,13 @@ export async function moveApp(user: User, a: A.App, input: { server?: unknown })
 // old copy is removed (live) or the app is back where it was.
 async function startAppMove(user: User, a: A.App, to: number | null) {
   const from = a.server_id ?? null;
-  const done = once(`app:${a.slug}`);
+  const once_ = once(`app:${a.slug}`);
+  // No other deploy of the app until the move is over (apps.ts holdForMove).
+  const release = A.holdForMove(a.id);
+  const done = () => {
+    release();
+    once_();
+  };
   let r: MoveRecord | null = null;
   const back = () => {
     db.prepare('UPDATE apps SET server_id = ?, port_a = ?, port_b = ? WHERE id = ?').run(
@@ -196,7 +202,8 @@ async function startAppMove(user: User, a: A.App, to: number | null) {
     followRouteHosts(a.id, to);
     step(r, 'deploy', { switched: true });
     audit(user.id, 'app.move', a.slug, `${label(from)} → ${label(to)}`);
-    const d = A.enqueueDeploy(A.getApp(a.slug)!, 'manual', user.id, undefined, { skipQuota: true });
+    const d = A.enqueueDeploy(A.getApp(a.slug)!, 'manual', user.id, undefined, { skipQuota: true, move: true });
+    step(r, 'deploy', { deploymentId: d.id });
     const rec = r;
     // When the new copy is live, the old one goes; if it fails, back.
     const finished = (async () => {
@@ -262,13 +269,15 @@ async function copySource(slug: string, from: number | null, to: number | null) 
   }
 }
 
+// The deploy's end, however long it takes (its own steps have time limits:
+// the build 45 minutes, the proxy's confirmation 3). Giving up earlier would
+// put the app back while the deploy could still switch it to the target.
 async function waitDeploy(id: number) {
-  for (let i = 0; i < 720; i++) {
+  for (;;) {
     const r = db.prepare('SELECT status FROM deployments WHERE id = ?').get(id) as { status: string } | undefined;
-    if (!r || ['live', 'failed', 'cancelled', 'superseded'].includes(r.status)) return r?.status ?? 'gone';
+    if (!r || !['waiting', 'queued', 'building'].includes(r.status)) return r?.status ?? 'gone';
     await new Promise((ok) => setTimeout(ok, 1_000));
   }
-  return 'timeout';
 }
 
 // ---------------- services ----------------

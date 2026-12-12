@@ -274,3 +274,67 @@ test('a service restore cut off by a restart says where the data from before it 
   assert.match(msg('cache'), /label=hangar\.prerestore=cache/);
   assert.match(msg('db'), /^Interrupted by a restart of Hangar while starting it\./);
 });
+
+test('interrupted app move: a deploy that went live before the restart keeps the app on the target', async () => {
+  const { writeMove, readMoves, leftoverOf } = await import('./move-journal.ts');
+  const db = new DatabaseSync(':memory:');
+  db.exec(`
+    CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE projects (id INTEGER PRIMARY KEY, slug TEXT, status TEXT, status_message TEXT NOT NULL DEFAULT '');
+    CREATE TABLE services (id INTEGER PRIMARY KEY, slug TEXT, status TEXT, status_message TEXT NOT NULL DEFAULT '');
+    CREATE TABLE backups (id INTEGER PRIMARY KEY, status TEXT, message TEXT NOT NULL DEFAULT '', finished_at TEXT);
+    CREATE TABLE apps (id INTEGER PRIMARY KEY, slug TEXT, server_id INTEGER, port_a INTEGER, port_b INTEGER);
+    CREATE TABLE app_routes (id INTEGER PRIMARY KEY, app_id INTEGER, domain TEXT);
+    CREATE TABLE route_hosts (domain TEXT PRIMARY KEY, server_id INTEGER);
+    CREATE TABLE deployments (id INTEGER PRIMARY KEY, status TEXT);
+  `);
+  db.prepare(
+    `INSERT INTO apps (id, slug, server_id, port_a, port_b) VALUES (1, 'live-there', 7, 55001, 55002), (2, 'still-building', 7, 55003, 55004)`,
+  ).run();
+  db.prepare(`INSERT INTO deployments (id, status) VALUES (41, 'live'), (42, 'building')`).run();
+  const base = {
+    fromName: 'main',
+    toName: 'eu-2',
+    from: null,
+    to: 7,
+    status: 'running' as const,
+    phase: 'deploy',
+    kind: 'app' as const,
+    created: true,
+    switched: true,
+    sourceStopped: false,
+    sourceDeleted: false,
+    stoppedApps: [] as string[],
+  };
+  writeMove(db, {
+    ...base,
+    id: 'a1',
+    slug: 'live-there',
+    deploymentId: 41,
+    ports: { a: 54001, b: 54002 },
+    startedAt: '2026-12-01T00:00:01Z',
+  });
+  writeMove(db, {
+    ...base,
+    id: 'a2',
+    slug: 'still-building',
+    deploymentId: 42,
+    ports: { a: 54003, b: 54004 },
+    startedAt: '2026-12-01T00:00:02Z',
+  });
+  reconcileOnBoot(db);
+  const apps = db.prepare('SELECT slug, server_id, port_a FROM apps ORDER BY id').all();
+  assert.deepEqual(
+    apps.map((a) => ({ ...a })),
+    [
+      { slug: 'live-there', server_id: 7, port_a: 55001 },
+      { slug: 'still-building', server_id: null, port_a: 54003 },
+    ],
+  );
+  const moves = Object.fromEntries(readMoves(db).map((m) => [m.id, m]));
+  assert.match(moves.a1.message ?? '', /^Moved to eu-2; a restart of Hangar interrupted removing the old copy on main/);
+  assert.match(moves.a2.message ?? '', /the app stays on main/);
+  // The old copy of the app that moved is Hangar's to remove later.
+  assert.equal(leftoverOf(db, 'app', 'live-there', null)?.id, 'a1');
+  assert.equal(leftoverOf(db, 'app', 'still-building', 7)?.id, 'a2');
+});

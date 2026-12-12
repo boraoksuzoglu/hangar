@@ -79,6 +79,19 @@ Kota, değişikliği kim yaparsa yapsın (üye, bir yönetici, bir AI token'ı y
   ekip, arkadaşlar, müşteri projeleri) için uygundur; yabancılara karşı güçlü bir yalıtım sınırı değildir.
 </Callout>
 
+## Dil
+
+Panel İngilizce ve Türkçe gelir. Bir kişinin hangisini gördüğü:
+
+1. **Hesabına kaydedilmiş dil.** Herkes onu hesap menüsünden ya da **Hesap → Dil** altından seçer; her cihaz ve tarayıcıda onunla açılır.
+2. **Bu tarayıcıda seçilmiş dil**, örneğin giriş yapmadan önce giriş ekranında. Tarayıcıda hatırlanır ve hesabın henüz kayıtlı bir dili yoksa bir sonraki girişte hesaba kaydedilir.
+3. **Tarayıcının kendi dili.** Tercih ettiği diller arasında Türkçe olan bir tarayıcı paneli Türkçe açar; diğer her tarayıcı İngilizce açar. Bu yalnızca ilk tahmindir ve hesaba asla kaydedilmez: bir dil seçmek onu geçersiz kılar.
+4. Hiçbiri yoksa İngilizce.
+
+Tek bir kişiye giden e-postalar (giriş uyarıları, iki adımlı giriş) o kişinin kayıtlı dilinde yazılır. Kanallara giden bildirimler (Telegram, e-posta kanalları, Slack, Discord, ntfy, webhook'lar) ve haftalık rapor kurulumun bildirim dilini kullanır; bir yönetici `PUT /api/notifications/locale` ile değiştirmedikçe bu İngilizcedir.
+
+Hangar'ın bir kez kaydedip herkese gösterdiği metinler, örneğin bir projenin son durum mesajı ya da bir geri yükleme tatbikatı raporunun satırları, İngilizcedir. API hataları sabit bir kod taşır ve panel onları okuyanın dilinde gösterir.
+
 ## Fazlası
 
 - Hangar'ın zararı sınırlamak için nasıl kurulduğu (Docker erişimi olmayan core, agent'ın kapalı işlem listesi, şifreli secret'lar) [Kavramlar](/docs/concepts) ve [Kurulum → Güvenlik notları](/docs/installation#güvenlik-notları) sayfalarında.

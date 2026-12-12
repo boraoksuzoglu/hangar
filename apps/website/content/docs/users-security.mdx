@@ -79,6 +79,19 @@ The quota applies to the resource's **owner**, whoever makes the change (the mem
   team, friends, client projects); it is not a strong isolation boundary against strangers.
 </Callout>
 
+## Language
+
+The panel ships in English and Turkish. Which one a person sees:
+
+1. **The language saved to their account.** Everyone picks it in the account menu or under **Account → Language**; it follows them to every device and browser.
+2. **The language chosen on this browser**, for example on the sign-in screen before signing in. It is remembered on the browser and saved to the account at the next sign-in if the account has none yet.
+3. **The browser's own language.** A browser whose preferred languages include Turkish opens the panel in Turkish; any other browser opens it in English. This is only a first guess and is never saved to the account: choosing a language overrides it.
+4. Otherwise English.
+
+Email to one person (sign-in alerts, two-step login) is written in that person's saved language. Notifications to channels (Telegram, email channels, Slack, Discord, ntfy, webhooks) and the weekly report use the instance's notification language, English unless an admin changes it with `PUT /api/notifications/locale`.
+
+Texts Hangar stores once and shows to everyone, such as a project's last status message or the lines of a restore drill report, are in English. API errors carry a stable code, and the panel shows them in the reader's language.
+
 ## More
 
 - How Hangar is built to limit damage (the core without Docker access, the agent's closed list of operations, encrypted secrets) is described in [Concepts](/docs/concepts) and [Installation → Security notes](/docs/installation#security-notes).

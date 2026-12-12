@@ -38,9 +38,9 @@ Everything with `.age` at the end is encrypted: the data, the files, keys and se
 - **Object names**: the names (slugs) of projects and services, the names of joined servers and of the upload apps on them, the date and time of every backup and point-in-time recovery's WAL segment names.
 - **Object sizes**, and so how large each backup is over time.
 - **`manifest.json`** of each backup, in plain JSON:
-  - project: its name, folder, start time and duration, the object names and sizes, the public key (`age1…`), and the Supabase version (the upstream commit and the project's version);
+  - project: its name, folder, start time and duration, the object names and sizes, whether Vault's key is included, the public key (`age1…`), and the Supabase version (the upstream commit and the project's version);
   - service: its name and template (`postgres`, `redis`…), time and duration, the object names and sizes, the public key;
-  - point-in-time base backup: the project's name, folder, start and end time, the WAL position and file it starts at, its size;
+  - point-in-time base backup: the project's name, folder, start and end time, the WAL position and file it starts at, its size, whether Vault's key is included;
   - `_hangar`: the time, the paths of the files inside `hangar.tar.age` (such as `apps/<app>/env` and `services/<service>/.env`, so the names of every app and service), and each joined server's name with the names of its apps and services.
 
 No passwords, keys, table names or row counts are in it. Backups made before row counts were encrypted have them (each schema and table with its number of rows) in their `manifest.json`; Hangar does not rewrite old backups, so they stay there until your lifecycle rule removes those folders.
@@ -82,7 +82,10 @@ From the panel: the project's **Backups → Restore…**, or **Supabase → Rest
   backups and point-in-time base backups include that key (`vault-key.age`), encrypted with the backup public key like
   the project's `.env`: **whoever holds the backup private key can read Vault's secrets.** Backups made by an earlier
   Hangar do not include it: they restore with Vault's secrets unreadable, and the restore's status says so (a move
-  refuses such a backup).
+  refuses such a backup). When the key cannot be read (Docker error, timeout, a file that is not a key) while Vault
+  holds secrets, or Hangar cannot tell whether it does, the backup fails instead of leaving the key out, and so does the
+  last backup before a delete, which stops the delete. The manifest records whether the key is included (`vaultKey`); a
+  restore, a verification and a restore drill of a backup that declares it fail when the key is missing or not valid.
 </Callout>
 
 A restore is accepted only when the data is complete: an error while loading the rows of any of your tables, or of any table of Supabase's Auth, Storage or Vault schemas (users, identities, MFA factors, sessions, buckets, files, secrets), fails it, and so do rows missing compared with the row counts the backup recorded when it was taken (a few rows written during the backup are allowed for). A failed restore removes the half-restored project; try an older backup. A move between servers retires its original only after such a restore.
@@ -102,7 +105,7 @@ The copy is a Docker volume labelled `hangar.prerestore=<service>`, removed when
 
 ## Verification
 
-**Backup verification** restores the newest backups into throwaway databases and compares row counts. A backup whose recorded row counts cannot be read (`counts.json.age` missing, not decrypting or damaged) fails verification, as a restore of it would; only backups made before row counts were recorded are verified without them.
+**Backup verification** restores the newest backups into throwaway databases and compares row counts. A backup whose recorded row counts cannot be read (`counts.json.age` missing, not decrypting or damaged) fails verification, as a restore of it would; only backups made before row counts were recorded are verified without them. The same goes for Vault's key: a backup whose manifest says it includes the key fails verification when `vault-key.age` is missing, does not decrypt or is not a key.
 
 - **Verify now** asks for the private key for that run.
 - **Verify automatically every Saturday** stores the private key on the server, encrypted with the server's data key, and runs on Saturdays after 03:30 UTC. This is a trade-off: whoever has root on the main server, or a copy of its data folder, can then decrypt the key and read every backup. The stored key is also sent, for that run only, to joined servers that verify or drill their own services, and it is inside the registry backup (encrypted with the data key, which is in the same backup, so only someone with the private key can open either). Turning automatic verification off in the panel deletes the stored key; through the API, send `removeKey: true`.

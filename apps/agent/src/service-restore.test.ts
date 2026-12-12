@@ -112,9 +112,18 @@ if (args[0] === 'compose') {
   if (sub === 'exec') {
     const cmd = args[4];
     const data = path.join(vols, 'hangar_svc_' + process.env.SLUG_HINT + '_data');
+    if (cmd === 'pg_restore' && args.includes('--list')) {
+      // Like pg_restore: the table of contents only (the head of the
+      // archive), and a listing of it (long for a big archive: BIGTOC).
+      const head = Buffer.alloc(64); let n = 0;
+      while (n < head.length) { let r = 0; try { r = fs.readSync(0, head, n, head.length - n); } catch { break; } if (!r) break; n += r; }
+      const h = head.subarray(0, n).toString();
+      if (!h.startsWith('PGDMP')) { console.error('pg_restore: error: input file does not appear to be a valid archive'); process.exit(1); }
+      if (h.includes('BIGTOC')) fs.writeSync(1, Buffer.alloc(8 * 1024 * 1024, 'x'));
+      process.exit(0);
+    }
     if (cmd === 'pg_restore') {
       const input = stdin().toString();
-      if (args.includes('--list')) { if (!input.startsWith('PGDMP')) { console.error('pg_restore: error: input file does not appear to be a valid archive'); process.exit(1); } process.exit(0); }
       if (!args.includes('--single-transaction')) { console.error('expected one transaction'); process.exit(9); }
       fs.writeFileSync(path.join(data, 'db'), 'half restored');
       fs.writeFileSync(path.join(home, 'restored'), '');
@@ -370,4 +379,39 @@ test('a copy that is not complete stops the restore before the live data is touc
   assert.equal(fs.readFileSync(path.join(data, 'second.txt'), 'utf8'), 'MORE LIVE DATA');
   assert.ok(!dockerCalls().some((c) => c.startsWith('run --rm -i')), 'nothing was extracted');
   assert.deepEqual(leftovers(), [], 'the incomplete copy is removed');
+});
+
+test(
+  'postgres: a large archive with a long table of contents does not hang the check',
+  { timeout: 60_000 },
+  async () => {
+    reset();
+    const PG = [
+      { type: 'pg_dump', service: 'postgres', user: '${POSTGRES_USER}', db: '${POSTGRES_DB}', file: 'db.dump' },
+    ];
+    process.env.SLUG_HINT = 'pg2';
+    const data = service('pg2', 'postgres', PG);
+    // Larger than a pipe's buffer, and its listing is 8 MiB.
+    const body = `PGDMP BIGTOC ${'d'.repeat(4 * 1024 * 1024)} end`;
+    const source = putBackup('pg2', 'postgres', { 'db.dump': body });
+    const r = await S.restoreService('pg2', { source, identity: GOOD });
+    assert.deepEqual(r.report, ['db.dump: restored']);
+    assert.equal(fs.readFileSync(path.join(data, 'db'), 'utf8'), body);
+  },
+);
+
+test('feed: a step past its deadline is stopped and is an error', { timeout: 30_000 }, async () => {
+  const B = await import('./backup.ts');
+  const file = path.join(home, 'feed-input');
+  fs.writeFileSync(file, 'x');
+  const t = Date.now();
+  await assert.rejects(
+    B.feed(file, B.spawnLogged('sh', ['-c', 'cat >/dev/null; exec sleep 20']), { timeoutMs: 300 }),
+    /did not finish within 1 min/,
+  );
+  assert.ok(Date.now() - t < 10_000, 'it did not wait for the process');
+  // The table of contents is all it needs: an early exit is not an error then.
+  fs.writeFileSync(file, Buffer.alloc(4 * 1024 * 1024, 'x'));
+  await B.feed(file, B.spawnLogged('sh', ['-c', 'head -c 10 >/dev/null']), { partialInput: true });
+  await assert.rejects(B.feed(file, B.spawnLogged('sh', ['-c', 'head -c 10 >/dev/null'])), /EPIPE|premature/i);
 });

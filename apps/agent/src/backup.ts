@@ -781,11 +781,41 @@ export async function stageObject(s3: S3, idFile: string, key: string, file: str
   return file;
 }
 
-/** `sink < file`: done when the sink exits 0 after reading the whole file. */
-export async function feed(file: string, sink: Spawned) {
-  const [read, done] = await Promise.allSettled([pipeline(createReadStream(file), sink.child.stdin!), sink.done]);
-  if (done.status === 'rejected') throw done.reason;
-  if (read.status === 'rejected') throw read.reason;
+/**
+ * `sink < file > /dev/null`: done when the sink exits 0 after reading the
+ * whole file. Its output is read and dropped (a sink whose output nobody
+ * reads blocks once the pipe is full, and then stops reading its input:
+ * `pg_restore --list` of a large archive hung that way). `timeoutMs`: killed
+ * and an error after that long. `partialInput`: the sink may exit 0 before
+ * it read all of the file (`pg_restore --list` reads only the table of
+ * contents).
+ */
+export async function feed(file: string, sink: Spawned, opts: { timeoutMs?: number; partialInput?: boolean } = {}) {
+  sink.child.stdout?.resume();
+  let timer: NodeJS.Timeout | undefined;
+  // Past the deadline: killed, and an error at once (not waiting for
+  // whatever it left behind to close its pipes).
+  const deadline = new Promise<never>((_, reject) => {
+    if (opts.timeoutMs)
+      timer = setTimeout(() => {
+        sink.child.kill('SIGKILL');
+        reject(new Error(`stopped: it did not finish within ${Math.max(1, Math.round(opts.timeoutMs! / 60_000))} min`));
+      }, opts.timeoutMs);
+  });
+  try {
+    const [read, done] = await Promise.race([
+      Promise.allSettled([pipeline(createReadStream(file), sink.child.stdin!), sink.done]),
+      deadline,
+    ]);
+    if (done.status === 'rejected') throw done.reason;
+    if (read.status === 'rejected') {
+      const code = (read.reason as NodeJS.ErrnoException).code ?? '';
+      if (!(opts.partialInput && ['EPIPE', 'ERR_STREAM_PREMATURE_CLOSE', 'ERR_STREAM_DESTROYED'].includes(code)))
+        throw read.reason;
+    }
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**

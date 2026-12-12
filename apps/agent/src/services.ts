@@ -760,6 +760,13 @@ async function checkStaged(step: Step, file: string) {
   }
 }
 
+// Deadlines of a service restore's steps: reading a dump's table of
+// contents, and loading the data (the core waits 6 hours for the whole
+// restore). A step past its deadline is stopped and is an error: the copy
+// taken before goes back.
+const CHECK_TIMEOUT_MS = 30 * 60_000;
+const RESTORE_TIMEOUT_MS = 5 * 3600_000;
+
 async function restoreStep(
   slug: string,
   dir: string,
@@ -770,7 +777,11 @@ async function restoreStep(
 ) {
   if (step.type === 'pg_dump') {
     const exec = ['compose', 'exec', '-T', step.service, 'pg_restore'];
-    await feed(file, spawnLogged('docker', [...exec, '--list'], { cwd: dir })).catch((e) => {
+    // Only the table of contents is read; its listing is dropped.
+    await feed(file, spawnLogged('docker', [...exec, '--list'], { cwd: dir }), {
+      timeoutMs: CHECK_TIMEOUT_MS,
+      partialInput: true,
+    }).catch((e) => {
       throw new Error(`${step.file}: not a readable pg_dump archive: ${(e as Error).message}`);
     });
     // One transaction: any error rolls the whole restore back (the old data
@@ -793,7 +804,17 @@ async function restoreStep(
         ],
         { cwd: dir },
       ),
-    );
+      { timeoutMs: RESTORE_TIMEOUT_MS },
+    ).catch((e) => {
+      // One transaction locks every table it replaces: a database with many
+      // thousands of them can exceed the lock table. Nothing was changed.
+      const msg = (e as Error).message;
+      if (/max_locks_per_transaction|out of shared memory/i.test(msg))
+        throw new Error(
+          `${step.file}: the database has more tables, indexes and sequences than one transaction can lock (PostgreSQL's max_locks_per_transaction); nothing was changed. Raise max_locks_per_transaction for this service and restore again: ${msg}`,
+        );
+      throw e;
+    });
     report.push(`${step.file}: restored`);
   } else if (step.type === 'mongodump') {
     await feed(
@@ -819,6 +840,7 @@ async function restoreStep(
         ],
         { cwd: dir },
       ),
+      { timeoutMs: RESTORE_TIMEOUT_MS },
     );
     report.push(`${step.file}: restored`);
   } else if (step.type === 'redis') {
@@ -836,6 +858,7 @@ async function restoreStep(
         '-c',
         'rm -rf /hangar-data/appendonlydir /hangar-data/*.aof && cat > /hangar-data/dump.rdb',
       ]),
+      { timeoutMs: RESTORE_TIMEOUT_MS },
     );
     // With AOF on, Redis would start empty and ignore the RDB: load it
     // with AOF off, then turn AOF on (Redis writes it from memory).
@@ -860,6 +883,7 @@ async function restoreStep(
         '-c',
         'find /hangar-to -mindepth 1 -delete && tar -C /hangar-to -xf -',
       ]),
+      { timeoutMs: RESTORE_TIMEOUT_MS },
     );
     await composeOk(slug, ['up', '-d', '--wait', '--wait-timeout', '600'], 15 * 60_000);
     report.push(`${step.file}: restored`);

@@ -208,6 +208,43 @@ sleep 3
 check "restored data + same user" rc restored "https://restored.$D" verify
 check "delete with final backup" bash -c "docker exec hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts project delete admin restored | grep -q deleted"
 
+step "a move's strict restore acceptance (Auth user, Storage file, Vault secret, table with RLS)"
+# What move.ts asks of the target's agent, on this one server: the project
+# stops (the move's write freeze), a backup is taken, and it is restored into
+# a new project with {keepKeys, receipt, strict}. Strict acceptance needs
+# every counted row, the project's policies, triggers and grants, and Vault's
+# secrets decrypting on the copy (a new database with a new Vault key).
+cp "$SRC/tests/e2e/strict-restore.mjs" "$HANGAR_HOME/.cache/e2e/"
+sr() { docker exec -i hangar-agent-1 node "$HANGAR_HOME/.cache/e2e/strict-restore.mjs" "$@"; }
+pgq() { docker exec -i "hangar-$1-db-1" psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -tAc "$2"; }
+check "vault secret on demo2" bash -c "docker exec hangar-demo2-db-1 psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -tAc \"select vault.create_secret('e2e vault value', 'e2e_secret')\" >/dev/null"
+sr call POST /projects/demo2/actions/stop >/dev/null
+STRICT_SRC="$(sr call POST /projects/demo2/backup | sed -n 's/.*"prefix":"\([^"]*\)".*/\1/p' || true)"
+check "strict: backup of the stopped project ($STRICT_SRC)" test -n "$STRICT_SRC"
+out="$(sr restore "$STRICT_SRC" strictcopy < "$KEY" 2>&1 || true)"; echo "$out"
+check "strict: restore accepted" grep -q '"strict":true' <<<"$out"
+check "strict: every counted row back" grep -q 'row counts match the backup' <<<"$out"
+check "strict: Vault secrets decrypt" grep -q 'Vault secrets decrypt' <<<"$out"
+if [ -d "$HANGAR_HOME/projects/strictcopy" ]; then
+  check "strict copy: the Vault secret reads back" test "$(pgq strictcopy "select decrypted_secret from vault.decrypted_secrets where name = 'e2e_secret'")" = 'e2e vault value'
+  check "strict copy: the Auth user" test "$(pgq strictcopy "select count(*) from auth.users where email = 'restore@$D'")" = 1
+  check "strict copy: 3 rows" test "$(pgq strictcopy 'select count(*) from public.notes')" = 3
+  check "strict copy: RLS on and both policies" test "$(pgq strictcopy "select (select relrowsecurity from pg_class where oid = 'public.notes'::regclass)::text || ' ' || count(*) from pg_policies where (schemaname, tablename, policyname) in (('public', 'notes', 'own'), ('storage', 'objects', 'own_files'))")" = 'true 2'
+  check "strict copy: the Storage file" bash -c "find '$HANGAR_HOME/projects/strictcopy/volumes/storage' -path '*hello.txt*' -type f | grep -q ."
+  sr call DELETE /projects/strictcopy '{"confirm":"strictcopy"}' >/dev/null
+fi
+# The same backup, with one row of public.notes lost on the way: a
+# best-effort restore lets up to 5 rows go, a move's lets none.
+BAD_SRC="$(sr tamper "$STRICT_SRC" < "$KEY" || true)"
+out="$(sr restore "$BAD_SRC" strictbad < "$KEY" 2>&1 || true)"; echo "$out"
+check "strict: one missing row is refused" grep -q '^REFUSED .*missing rows.*public.notes: 4 in the backup, 3 restored' <<<"$out"
+check "strict: the refused copy is gone" test ! -e "$HANGAR_HOME/projects/strictbad"
+sr call POST /projects/demo2/actions/start >/dev/null
+for _ in $(seq 1 60); do
+  case "$(curl -s --cacert "$CA" -o /dev/null -w '%{http_code}' "https://demo2.$D/auth/v1/health" || true)" in 000 | 502 | 503) sleep 2 ;; *) break ;; esac
+done
+check "demo2 back after the freeze: same user and data" rc demo2 "https://demo2.$D" verify
+
 step "one-click services: Postgres + Redis, backup, wipe, restore"
 check "create postgres" bash -c "docker exec hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts service create admin postgres cidb | tee /dev/stderr | grep -q ': running'"
 check "create redis" bash -c "docker exec hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts service create admin redis cicache | tee /dev/stderr | grep -q ': running'"

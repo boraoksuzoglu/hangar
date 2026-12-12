@@ -469,6 +469,7 @@ export async function createApp(user: User, input: AppInput) {
       )
     : null;
   checkPlacement(server, v.supabase_project ?? null, v.services ?? '[]');
+  linksFenced({ id: 0, slug, services: '[]' }, v.services);
   if (v.catch_all === 1) checkCatchAllFree(server);
   // The member's quota; their CPU ceiling is the default limit.
   const { cpus } = await quota.enforce(user, user.id, {
@@ -545,6 +546,20 @@ export async function createApp(user: User, input: AppInput) {
   return getApp(slug)!;
 }
 
+/**
+ * The services an app uses do not change while a move runs on the app or on
+ * any service it uses or would use: the move decided at its start which apps
+ * freeze and follow it (an app linked meanwhile would write to the frozen
+ * original, or stay behind without it).
+ */
+function linksFenced(a: Pick<App, 'id' | 'slug' | 'services'>, next: string | undefined) {
+  if (next === undefined) return;
+  const before = linkedServices(a);
+  const after = linkedServices({ services: next });
+  if (before.length === after.length && after.every((x) => before.includes(x))) return;
+  if (heldForMove(a) || appInRunningMove(db, a.slug, after)) throw new HttpError(409, 'APP_MOVING');
+}
+
 // Links that need the same server: a service (Docker network) and a
 // Supabase project without a domain (reached on 127.0.0.1).
 function checkPlacement(server: number | null, project: string | null, servicesJson: string) {
@@ -566,6 +581,7 @@ export async function updateApp(user: User, a: App, input: AppInput) {
   const v = await validateSettings(user, input, a, a.server_id ?? null, adopt);
   if ('supabase_project' in v || 'services' in v)
     checkPlacement(a.server_id ?? null, v.supabase_project ?? a.supabase_project, v.services ?? a.services);
+  linksFenced(a, v.services);
   // The owner's repos count (an admin may change a member's app; a member keeps their app's repo).
   if ('github_repo' in v)
     v.github_installation_id = v.github_repo

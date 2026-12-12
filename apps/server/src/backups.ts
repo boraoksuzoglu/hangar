@@ -27,6 +27,7 @@ import { log, publicDetail } from '../../agent/src/log.ts';
 import { isDue, lastSlot, sqlTime, type Attempt, type Freq } from './backup-schedule.ts';
 import { heldBack, inRehearsal } from './rehearsal.ts';
 import { RESTORE_ALL_KEY } from './recover.ts';
+import { runningMove } from './move-journal.ts';
 
 export type BackupRow = {
   id: number;
@@ -82,11 +83,22 @@ export async function backupsConfigured(): Promise<boolean> {
 
 const running = new Set<string>();
 
+/** A move runs on the project (other than `move`): no backup of it now (PROJECT_BUSY). */
+export function refuseDuringMove(slug: string, move?: string) {
+  const m = runningMove(db, 'project', slug);
+  if (m && m.id !== move) throw new HttpError(409, 'PROJECT_BUSY');
+}
+
+// move: the id of the move this backup is part of (move.ts). Any other
+// backup of a project a move runs on is refused (the move journal is the
+// fence, in any process): it would start the database the move stopped.
 export async function backupProject(
   slug: string,
   trigger: BackupRow['trigger'],
   userId: number | null = null,
+  opts: { move?: string } = {},
 ): Promise<BackupRow> {
+  refuseDuringMove(slug, opts.move);
   if (running.has(slug)) throw new HttpError(409, 'BACKUP_ALREADY_RUNNING');
   running.add(slug);
   const id = Number(
@@ -457,7 +469,8 @@ export async function runDue(all = false) {
       .prepare(`SELECT slug FROM projects WHERE status IN ('running', 'stopped') ORDER BY slug`)
       .all() as { slug: string }[];
     for (const { slug } of projects) {
-      if (!due(`project:${slug}`, slug)) continue;
+      // A move runs on it: its own backup is the move's (the next run takes this one).
+      if (runningMove(db, 'project', slug) || !due(`project:${slug}`, slug)) continue;
       ran++;
       const r = await backupProject(slug, 'nightly').catch(
         (e) => ({ status: 'error', message: (e as Error).message }) as BackupRow,
@@ -469,7 +482,7 @@ export async function runDue(all = false) {
       slug: string;
     }[];
     for (const { slug } of svcs) {
-      if (!due(`service:${slug}`, `svc:${slug}`)) continue;
+      if (runningMove(db, 'service', slug) || !due(`service:${slug}`, `svc:${slug}`)) continue;
       ran++;
       services++;
       const r = await backupService(slug, 'nightly').catch((e) => ({ status: 'error', message: (e as Error).message }));

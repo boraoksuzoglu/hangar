@@ -261,6 +261,10 @@ before(async () => {
       mainMarks.set(`${m[1]}:${m[2]}`, body.mark);
       return send({ marked: body.mark });
     }
+    if ((m = /^\/origins\/(apps|services|projects)\/([^/]+)\/verify$/.exec(url)))
+      return mainMarks.get(`${m[1]}:${m[2]}`) === body.mark
+        ? send({ verified: body.mark })
+        : send({ error: 'this copy is not the original that move kept', code: 'MOVE_ORIGIN_MISMATCH' }, 409);
     // Removing a kept original: only the folder that carries that move's mark.
     if (
       req.method === 'DELETE' &&
@@ -9304,6 +9308,11 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   let nodePitrHold: Promise<void> | null = null;
   // An older agent there: it does not answer `strict: true` to a move's restore.
   let nodeNotStrict = false;
+  // The original there does not start (a failed "start original again").
+  let nodeStartFails = false;
+  // The target's answer whether it has the resource, held (a move's
+  // admission is tested meanwhile).
+  let destHold: Promise<void> | null = null;
   // A restore on the target that waits (the fence is tested meanwhile).
   let restoreHold: Promise<void> | null = null;
   const restoreBodies: any[] = [];
@@ -9319,6 +9328,23 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
       let status = 200;
       let body: any = {};
       const mk = /^\/origins\/(apps|services|projects)\/([^/]+)$/.exec(m.path);
+      const vf = /^\/origins\/(apps|services|projects)\/([^/]+)\/verify$/.exec(m.path);
+      if (vf) {
+        const ok = nodeMarks.get(`${vf[1]}:${vf[2]}`) === m.body.mark;
+        ws.send(
+          JSON.stringify({
+            t: 'res',
+            id: m.id,
+            status: ok ? 200 : 409,
+            body: ok ? { verified: m.body.mark } : { error: 'not the original', code: 'MOVE_ORIGIN_MISMATCH' },
+          }),
+        );
+        return;
+      }
+      if (nodeStartFails && m.path === '/services/mvdb/actions/start') {
+        ws.send(JSON.stringify({ t: 'res', id: m.id, status: 500, body: { error: 'container exited (1)' } }));
+        return;
+      }
       const byMark =
         m.method === 'DELETE' && m.body?.origin !== undefined
           ? /^\/(apps|services|projects)\/([^/]+)$/.exec(m.path)
@@ -9406,6 +9432,7 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
       if (res && res[3] && restoreHold) void restoreHold.then(reply);
       else if (m.method === 'PUT' && /^\/projects\/[^/]+\/pitr$/.test(m.path) && nodePitrHold)
         void nodePitrHold.then(reply);
+      else if (res && !res[3] && m.method === 'GET' && destHold) void destHold.then(reply);
       else reply();
     };
   });
@@ -9480,6 +9507,26 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   r = await move({});
   assert.equal(r.status, 409, r.text);
   assert.equal(r.json.code, 'MOVE_SERVICE_PUBLIC');
+  await call('/api/services/mvdb/public', { method: 'PUT', cookie: admin, body: { public: false } });
+  // Opened while the move's checks wait for the target: the admission reads
+  // it again right before the fence and refuses; nothing stops.
+  let letCheck = () => {};
+  destHold = new Promise<void>((ok) => (letCheck = ok));
+  seenN.length = 0;
+  const admitAt = agentCalls.length;
+  const pendingMove = move({});
+  await waitFor(() => seenN.includes('GET /services/mvdb'));
+  assert.equal(
+    (await call('/api/services/mvdb/public', { method: 'PUT', cookie: admin, body: { public: true } })).status,
+    200,
+  );
+  destHold = null;
+  letCheck();
+  r = await pendingMove;
+  assert.equal(r.status, 409, r.text);
+  assert.equal(r.json.code, 'MOVE_SERVICE_PUBLIC');
+  assert.ok(!agentCalls.slice(admitAt).some((c) => /\/stop$|\/backup$|\/origins\//.test(c)), 'nothing stopped');
+  assert.ok(!moves().some((x: { status: string }) => x.status === 'running'));
   await call('/api/services/mvdb/public', { method: 'PUT', cookie: admin, body: { public: false } });
 
   // Something of that name on the target that no move of Hangar left there:
@@ -9779,10 +9826,49 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   assert.deepEqual(k[0].startBlockers, []);
   const svcPortOnMain = svcRow('mvdb').port;
   const appOnMain = appMove();
-  const rev = agentCalls.length;
+  const recordOf = (id: string) => moves().find((x: { id: string }) => x.id === id);
+  // The original there is not the one this move kept (a rebuilt server, a
+  // same-named copy put there since): refused before anything stops or switches.
+  nodeMarks.set('services:mvdb', 'service-mvdb-someone-else');
+  let rev = agentCalls.length;
   seenN.length = 0;
   r = await startOriginal(bm.id, 'mvdb');
+  assert.equal(r.status, 409, r.text);
+  assert.equal(r.json.code, 'MOVE_ORIGINAL_UNVERIFIED');
+  assert.equal(r.json.params.server, 'mvnode');
+  assert.deepEqual(
+    agentCalls.slice(rev).filter((c) => !c.startsWith('GET')),
+    [],
+    'nothing stopped on the main server',
+  );
+  assert.deepEqual(seenN, ['POST /origins/services/mvdb/verify']);
+  assert.equal(svcRow('mvdb').server_id, null);
+  assert.equal(recordOf(bm.id).status, 'done');
+  nodeMarks.set('services:mvdb', bm.id);
+  // The original does not start there: Hangar points at it again (the moved
+  // copy stopped) and says it failed; the moved copy, the only one that ran,
+  // cannot be removed until the original runs.
+  nodeStartFails = true;
+  rev = agentCalls.length;
+  seenN.length = 0;
+  r = await startOriginal(bm.id, 'mvdb');
+  nodeStartFails = false;
   assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.started, false);
+  assert.match(r.json.message, /did not start there: start it/);
+  assert.equal(svcRow('mvdb').status, 'error');
+  assert.equal(recordOf(bm.id).status, 'failed');
+  k = await kept('?slug=mvdb');
+  assert.equal(k[0].role, 'copy');
+  assert.deepEqual(k[0].removeBlockers, [{ code: 'MOVE_KEPT_ORIGINAL_NOT_RUNNING', params: { server: 'mvnode' } }]);
+  r = await removeKept(bm.id, 'mvdb');
+  assert.equal(r.status, 409, r.text);
+  assert.equal(r.json.code, 'MOVE_KEPT_ORIGINAL_NOT_RUNNING');
+  assert.ok(!agentCalls.slice(rev).some((c) => c.startsWith('DELETE')), 'the moved copy stays');
+  // Started there by hand: from now on it is the copy in use.
+  r = await call('/api/services/mvdb/actions/start', { method: 'POST', cookie: admin });
+  assert.equal(r.status, 200, r.text);
+  await waitFor(() => svcRow('mvdb').status === 'running');
   const revCalls = agentCalls.slice(rev);
   assert.ok(
     revCalls.some((c) => /^POST \/apps\/mvapp\/containers\/.*\/stop$/.test(c)),
@@ -9807,6 +9893,30 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   assert.equal(k[0].startBlockers, null);
   // The copy on the main server keeps its port until it is removed.
   assert.ok(reg.prepare('SELECT 1 FROM port_reservations WHERE port = ?').get(svcPortOnMain));
+  // A stale record (as a late settling from before the switch back would
+  // have written it) calls the original on mvnode the kept copy: it is the
+  // one Hangar points at, so it is never removed, whatever the record says.
+  const reverted = recordOf(bm.id);
+  reg
+    .prepare(`UPDATE kv SET value = ? WHERE key = 'moves'`)
+    .run(
+      JSON.stringify(
+        moves().map((x: { id: string }) =>
+          x.id === bm.id ? { ...reverted, switched: true, reverted: false, status: 'done' } : x,
+        ),
+      ),
+    );
+  k = await kept('?kind=service&slug=mvdb');
+  assert.equal(k[0].role, 'original');
+  assert.deepEqual(k[0].removeBlockers, [{ code: 'MOVE_KEPT_ACTIVE', params: { server: 'mvnode' } }]);
+  seenN.length = 0;
+  r = await removeKept(bm.id, 'mvdb');
+  assert.equal(r.status, 409, r.text);
+  assert.equal(r.json.code, 'MOVE_KEPT_ACTIVE');
+  assert.ok(!seenN.some((c) => c.startsWith('DELETE')), 'the copy in use is not touched');
+  reg
+    .prepare(`UPDATE kv SET value = ? WHERE key = 'moves'`)
+    .run(JSON.stringify(moves().map((x: { id: string }) => (x.id === bm.id ? reverted : x))));
   r = await removeKept(bm.id, 'mvdb');
   assert.equal(r.status, 200, r.text);
   assert.ok(agentCalls.slice(rev).includes('DELETE /services/mvdb'));
@@ -9879,6 +9989,12 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
     assert.equal(x.status, 409, x.text);
     assert.equal(x.json.code, 'PROJECT_BUSY');
   }
+  // An ordinary backup too (it would start the stopped database); the
+  // move's own backup, before the restore, was let through.
+  const bx = await call('/api/projects/mvproj/backups', { method: 'POST', cookie: admin });
+  assert.equal(bx.status, 409, bx.text);
+  assert.equal(bx.json.code, 'PROJECT_BUSY');
+  assert.equal(agentCalls.slice(pOk).filter((c) => c === 'POST /projects/mvproj/backup').length, 1);
   assert.ok(!agentCalls.slice(pOk).includes('POST /projects/mvproj/actions/start'), 'the source was not reopened');
   // Switched, while PITR is being turned on there: what the original waits
   // for is already in the journal (written with the switch), so a restart
@@ -10071,6 +10187,33 @@ test('moves: a move recorded as running fences its resource for every other oper
   await refused('/api/apps/fenceapp/actions/start', 'POST', 'APP_MOVING');
   await refused('/api/apps/fenceapp/deploy', 'POST', 'APP_MOVING');
   await refused('/api/apps/fenceapp', 'DELETE', 'APP_MOVING', { confirm: 'fenceapp' });
+  // An ordinary backup would reopen the frozen original (a volume backup
+  // stops the service and starts it again; a project's starts its database).
+  await refused('/api/services/fencedb/backups', 'POST', 'SERVICE_BUSY');
+  await refused('/api/projects/fenced/backups', 'POST', 'PROJECT_BUSY');
+  // From a ./hangar CLI process too (it sees the journal in the registry).
+  for (const args of [
+    ['service', 'backup', 'admin', 'fencedb'],
+    ['backup', 'run', 'admin', 'fenced'],
+  ]) {
+    const x = await cli(args);
+    assert.notEqual(x.code, 0, x.out);
+    assert.match(x.out, /Another operation is already running on this (service|project)/, x.out);
+  }
+  // Which apps use a moving service, and their workers, stay as the move found them.
+  await refused('/api/apps/fenceapp', 'PATCH', 'APP_MOVING', { services: [] });
+  await refused('/api/apps/fenceapp/jobs', 'POST', 'APP_MOVING', {
+    kind: 'worker',
+    name: 'queue',
+    command: 'node worker.js',
+  });
+  r = await call('/api/apps', {
+    method: 'POST',
+    cookie: admin,
+    body: { name: 'latecomer', slug: 'latecomer', repoUrl: 'acme/web', services: ['fencedb'] },
+  });
+  assert.equal(r.status, 409, r.text);
+  assert.equal(r.json.code, 'APP_MOVING');
   assert.deepEqual(
     agentCalls.slice(calls).filter((c) => /fenced|fencedb|fenceapp/.test(c) && !c.startsWith('GET')),
     [],

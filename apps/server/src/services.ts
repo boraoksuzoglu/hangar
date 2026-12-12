@@ -497,13 +497,18 @@ export async function validateLinks(user: User, raw: unknown): Promise<string[]>
 // ---------------- backups ----------------
 
 // freeze: a move's last backup; the agent stops the service's writers first
-// and leaves them stopped (agent services.ts freezeStops).
+// and leaves them stopped (agent services.ts freezeStops). move: the id of
+// that move. Any other backup of a service a move runs on is refused (the
+// move journal is the fence, in any process): a volume backup stops the
+// service and starts it again, which would reopen the frozen original.
 export async function backupService(
   slug: string,
   trigger: 'nightly' | 'manual' | 'before-delete',
   userId: number | null = null,
-  opts: { freeze?: boolean } = {},
+  opts: { freeze?: boolean; move?: string } = {},
 ) {
+  const m = runningMove(db, 'service', slug);
+  if (m && m.id !== opts.move) throw new HttpError(409, 'SERVICE_BUSY');
   const key = `svc:${slug}`;
   const id = Number(
     db.prepare(`INSERT INTO backups (project_slug, status, trigger) VALUES (?, 'running', ?)`).run(key, trigger)

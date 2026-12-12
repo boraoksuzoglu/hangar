@@ -137,6 +137,7 @@ import {
 import {
   backupHistory,
   backupProject,
+  refuseDuringMove,
   backupSettings,
   backupSources,
   bucketBackups,
@@ -2076,6 +2077,8 @@ api.get('/projects/:slug/backups', async (c) => {
 
 api.post('/projects/:slug/backups', async (c) => {
   const p = projectForUser(c.get('user'), c.req.param('slug'));
+  // Refused here, not only in the background: a move runs on it.
+  refuseDuringMove(p.slug);
   if (!(await backupStatus()).configured) throw new HttpError(400, 'BACKUPS_NOT_CONFIGURED');
   backupProject(p.slug, 'manual', c.get('user').id).catch((e) => log.error('core', `backup ${p.slug}: ${e.message}`));
   return c.json({ ok: true }, 202);

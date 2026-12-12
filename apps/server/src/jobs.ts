@@ -182,6 +182,8 @@ async function checkWorker(user: User, a: App, id: number, v: { kind: string; me
 
 export async function createJob(user: User, a: App, input: Record<string, unknown>) {
   noStatic(a);
+  // A move's write freeze: its workers are not started or changed meanwhile.
+  if (heldForMove(a)) throw new HttpError(409, 'APP_MOVING');
   const v = validated(input);
   if (db.prepare('SELECT 1 FROM app_jobs WHERE app_id = ? AND name = ?').get(a.id, v.name))
     throw new HttpError(409, 'JOB_NAME_TAKEN');
@@ -200,6 +202,7 @@ export async function createJob(user: User, a: App, input: Record<string, unknow
 
 export async function updateJob(user: User, a: App, id: number, input: Record<string, unknown>) {
   const cur = getJob(a, id);
+  if (heldForMove(a)) throw new HttpError(409, 'APP_MOVING');
   const v = validated(input, cur);
   await checkWorker(user, a, id, v);
   db.prepare('UPDATE app_jobs SET command = ?, schedule = ?, tz = ?, enabled = ?, memory = ? WHERE id = ?').run(
@@ -217,6 +220,7 @@ export async function updateJob(user: User, a: App, id: number, input: Record<st
 
 export async function deleteJob(user: User, a: App, id: number) {
   const cur = getJob(a, id);
+  if (heldForMove(a)) throw new HttpError(409, 'APP_MOVING');
   db.prepare('DELETE FROM app_jobs WHERE id = ?').run(id);
   audit(user.id, 'app.job.delete', a.slug, cur.name);
   if (cur.kind === 'worker') await syncWorkers(a);

@@ -24,6 +24,7 @@ import { generateEnv, parseEnv, patchEnv, urlValues, SLUG_RE } from './project-e
 import { AgentError, HANGAR_HOME, projectDir, status, upgradeComponentEnv } from './projects.ts';
 import { projectVersion, stampNewProject } from './upgrade.ts';
 import { COUNT_SQL } from './counts.ts';
+import { checkPgRestore } from './pg-restore-check.ts';
 import { validateServers, withPrivateDir, writeServerEnvTree } from './envfiles.ts';
 import { agentConfig } from './config.ts';
 
@@ -201,20 +202,30 @@ export function rcloneEnv(s3: S3): NodeJS.ProcessEnv {
   };
 }
 
-function waitExit(child: ChildProcess, name: string, stderr: { s: string }): Promise<void> {
+function waitExit(
+  child: ChildProcess,
+  name: string,
+  stderr: { s: string },
+  exit: { code: number | null },
+  okCodes: number[],
+): Promise<void> {
   return new Promise((resolve, reject) => {
     child.on('error', (e) => reject(new Error(`${name}: ${e.message}`)));
-    child.on('close', (code) =>
-      code === 0 ? resolve() : reject(new Error(`${name} exited ${code}: ${tail(stderr.s, 4)}`)),
-    );
+    child.on('close', (code) => {
+      exit.code = code;
+      if (code !== null && okCodes.includes(code)) resolve();
+      else reject(new Error(`${name} exited ${code}: ${tail(stderr.s, 4)}`));
+    });
   });
 }
 
-// `stdout`: a file descriptor to write to instead of a pipe.
+// `stdout`: a file descriptor to write to instead of a pipe. `okCodes`: exit
+// codes that count as success (default 0). `stderrMax`: how much of stderr
+// is kept (`err.s`); the exit code is in `exit.code` once done.
 export function spawnLogged(
   cmd: string,
   args: string[],
-  opts: { cwd?: string; env?: NodeJS.ProcessEnv; stdout?: number } = {},
+  opts: { cwd?: string; env?: NodeJS.ProcessEnv; stdout?: number; okCodes?: number[]; stderrMax?: number } = {},
 ) {
   const child = spawn(cmd, args, {
     cwd: opts.cwd,
@@ -222,13 +233,16 @@ export function spawnLogged(
     stdio: ['pipe', opts.stdout ?? 'pipe', 'pipe'],
   });
   const err = { s: '' };
+  const exit: { code: number | null } = { code: null };
+  const max = opts.stderrMax ?? 20000;
   // A downstream process that exits early must not crash the agent (EPIPE).
   child.stdin!.on('error', () => {});
   child.stdout?.on('error', () => {});
   child.stderr!.on('data', (d) => {
-    if (err.s.length < 20000) err.s += d;
+    if (err.s.length < max) err.s += d;
   });
-  return { child, err, done: waitExit(child, cmd === 'docker' ? `docker ${args.slice(0, 4).join(' ')}` : cmd, err) };
+  const name = cmd === 'docker' ? `docker ${args.slice(0, 4).join(' ')}` : cmd;
+  return { child, err, exit, done: waitExit(child, name, err, exit, opts.okCodes ?? [0]) };
 }
 
 type Spawned = ReturnType<typeof spawnLogged>;
@@ -237,7 +251,7 @@ type Spawned = ReturnType<typeof spawnLogged>;
 // wherever b's goes. Done when both are.
 export function pipeTo(a: Spawned, b: Spawned): Spawned {
   a.child.stdout!.pipe(b.child.stdin!);
-  return { child: a.child, err: a.err, done: Promise.all([a.done, b.done]).then(() => {}) };
+  return { child: a.child, err: a.err, exit: b.exit, done: Promise.all([a.done, b.done]).then(() => {}) };
 }
 
 // `cmd > file` without a shell: a new file (never an existing one or a
@@ -767,7 +781,12 @@ export async function restoreProject(slug: string, input: RestoreInput) {
           }
           throw new Error('Postgres did not accept connections in 2 minutes');
         };
-        let restored: { auth: string; warnings: number; log: string } | null = null;
+        // pg_restore goes on after errors: its stderr says which entries
+        // failed (pg-restore-check.ts). An error on the user's tables, rows,
+        // indexes, constraints, policies or functions, or a pg_restore that
+        // did not finish, fails the restore; errors on Supabase's own schemas,
+        // comments and grants are reported as warnings.
+        let restored: { auth: string; warnings: string[] } | null = null;
         let lastErr = '';
         for (let attempt = 1; attempt <= 2 && !restored; attempt++) {
           await ready();
@@ -775,12 +794,10 @@ export async function restoreProject(slug: string, input: RestoreInput) {
           const restore = spawnLogged(
             'docker',
             ['compose', 'exec', '-T', 'db', 'pg_restore', '-U', 'supabase_admin', '-d', 'template1', '--create'],
-            { cwd: dir },
+            { cwd: dir, okCodes: [0, 1], stderrMax: 5_000_000 },
           );
-          // pg_restore exits non-zero on any error, including harmless ones
-          // ("already exists"); judge by what ended up in the database below.
           await download(s3, idFile, `${input.source}/db.dump.age`, restore, true);
-          const restoreErr = restore.err.s;
+          const problems = checkPgRestore(restore.err.s, { supabase: true, exitCode: restore.exit.code });
           const check = await run(
             'docker',
             [
@@ -801,15 +818,14 @@ export async function restoreProject(slug: string, input: RestoreInput) {
               timeoutMs: 60_000,
             },
           );
-          if (check.code === 0)
-            restored = {
-              auth: check.stdout.trim(),
-              warnings: (restoreErr.match(/^pg_restore: error:/gm) ?? []).length,
-              log: restoreErr,
-            };
+          if (check.code === 0 && !problems.critical.length)
+            restored = { auth: check.stdout.trim(), warnings: problems.tolerated };
           else {
-            lastErr = tail(restoreErr || check.stderr, 6);
-            if (attempt === 1) report.push('database restore retried (the first attempt lost its connection)');
+            lastErr = problems.critical.length
+              ? `${problems.critical.length} error(s) on the restored data: ${problems.critical.slice(0, 5).join('; ')}`
+              : tail(restore.err.s || check.stderr, 6);
+            if (attempt === 1)
+              report.push(`database restore retried (the first attempt failed: ${lastErr.slice(0, 200)})`);
           }
         }
         if (!restored) {
@@ -822,7 +838,7 @@ export async function restoreProject(slug: string, input: RestoreInput) {
           );
         }
         report.push(
-          `database restored (${restored.auth} auth users${restored.warnings ? `, ${restored.warnings} pg_restore warnings` : ''})`,
+          `database restored (${restored.auth} auth users${restored.warnings.length ? `, ${restored.warnings.length} pg_restore warnings` : ''})`,
         );
 
         await fs.rm(path.join(dir, 'volumes', 'storage'), { recursive: true, force: true });
@@ -887,7 +903,7 @@ export async function restoreProject(slug: string, input: RestoreInput) {
           cwd: dir,
           timeoutMs: 600_000,
         });
-        return { slug, report, warnings: restored.warnings ? tail(restored.log, 10) : '' };
+        return { slug, report, warnings: restored.warnings.slice(0, 10).join('\n') };
       } catch (e) {
         await run('docker', ['compose', '--profile', '*', 'down', '-v', '--remove-orphans'], {
           cwd: dir,

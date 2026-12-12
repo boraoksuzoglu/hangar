@@ -13,6 +13,7 @@ import path from 'node:path';
 import { run, runOk } from './exec.ts';
 import { composeImages } from './upgrade.ts';
 import { COUNT_SQL } from './counts.ts';
+import { checkPgRestore } from './pg-restore-check.ts';
 import { AgentError } from './projects.ts';
 import { download, rcloneEnv, REMOTE, requireConfig, spawnLogged, withIdentity } from './backup.ts';
 import { manifestObjectNames } from './safe-names.ts';
@@ -150,13 +151,29 @@ export async function verifyProjectBackup(input: { source?: string; identity?: s
         ],
         { timeoutMs: 120_000 },
       );
-      const restore = exec(['pg_restore', '-U', 'supabase_admin', '-h', 'localhost', '-d', 'template1', '--create']);
+      const restore = spawnLogged(
+        'docker',
+        ['exec', '-i', name, 'pg_restore', '-U', 'supabase_admin', '-h', 'localhost', '-d', 'template1', '--create'],
+        { okCodes: [0, 1], stderrMax: 5_000_000 },
+      );
       try {
         await download(s3, idFile, `${source}/db.dump.age`, restore, true);
       } catch (e) {
         checks.push({ name: 'database', ok: false, detail: (e as Error).message.slice(0, 300) });
         throw e;
       }
+      // The same acceptance as a real restore (backup.ts restoreProject).
+      const problems = checkPgRestore(restore.err.s, { supabase: true, exitCode: restore.exit.code });
+      if (problems.critical.length)
+        checks.push({
+          name: 'pg_restore',
+          ok: false,
+          detail:
+            `${problems.critical.length} error(s) on the data (a real restore would fail): ${problems.critical.slice(0, 3).join('; ')}`.slice(
+              0,
+              600,
+            ),
+        });
       const r = await run(
         'docker',
         ['exec', name, 'psql', '-U', 'supabase_admin', '-h', 'localhost', '-d', 'postgres', '-tAc', COUNT_SQL],

@@ -1,0 +1,203 @@
+// Was a pg_restore complete? pg_restore keeps going after an error and exits
+// non-zero for harmless ones too (a comment on an extension, a grant to a
+// role the new server does not have), so its exit code alone cannot tell.
+// This reads its stderr: every error comes after the TOC entry it belongs to
+// ("pg_restore: from TOC entry 4183; 0 29191 TABLE DATA public orders
+// postgres"). An error on the user's data or schema (a table, its rows, an
+// index, a constraint, a policy, a function...) is critical; one on Supabase's
+// own schemas, or on a comment, grant or extension, is tolerated (reported as
+// a warning). An error outside any TOC entry (a lost connection) and a
+// pg_restore that did not finish are critical too. Pure: no I/O.
+
+// Multi-word kinds first: "TABLE DATA" before "TABLE".
+const KINDS = [
+  'PUBLICATION TABLES IN SCHEMA',
+  'MATERIALIZED VIEW DATA',
+  'TEXT SEARCH CONFIGURATION',
+  'TEXT SEARCH DICTIONARY',
+  'TEXT SEARCH PARSER',
+  'TEXT SEARCH TEMPLATE',
+  'FOREIGN DATA WRAPPER',
+  'DATABASE PROPERTIES',
+  'PROCEDURAL LANGUAGE',
+  'SEQUENCE OWNED BY',
+  'MATERIALIZED VIEW',
+  'PUBLICATION TABLE',
+  'SUBSCRIPTION TABLE',
+  'CHECK CONSTRAINT',
+  'OPERATOR CLASS',
+  'OPERATOR FAMILY',
+  'SECURITY LABEL',
+  'FOREIGN SERVER',
+  'STATISTICS DATA',
+  'FK CONSTRAINT',
+  'EVENT TRIGGER',
+  'FOREIGN TABLE',
+  'ACCESS METHOD',
+  'BLOB METADATA',
+  'INDEX ATTACH',
+  'LARGE OBJECT',
+  'ROW SECURITY',
+  'SEQUENCE SET',
+  'TABLE ATTACH',
+  'USER MAPPING',
+  'DEFAULT ACL',
+  'SHELL TYPE',
+  'TABLE DATA',
+  'PUBLICATION',
+  'SUBSCRIPTION',
+  'CONSTRAINT',
+  'STATISTICS',
+  'AGGREGATE',
+  'COLLATION',
+  'CONVERSION',
+  'EXTENSION',
+  'PROCEDURE',
+  'TRANSFORM',
+  'SEARCHPATH',
+  'STDSTRINGS',
+  'DATABASE',
+  'ENCODING',
+  'FUNCTION',
+  'OPERATOR',
+  'SEQUENCE',
+  'TRIGGER',
+  'COMMENT',
+  'DEFAULT',
+  'DOMAIN',
+  'POLICY',
+  'SCHEMA',
+  'BLOBS',
+  'INDEX',
+  'TABLE',
+  'BLOB',
+  'CAST',
+  'RULE',
+  'TYPE',
+  'VIEW',
+  'ACL',
+];
+
+// What holds the user's data and schema: an error on one of these is a hole in the restore.
+const CRITICAL = new Set([
+  'TABLE',
+  'TABLE DATA',
+  'TABLE ATTACH',
+  'INDEX',
+  'INDEX ATTACH',
+  'CONSTRAINT',
+  'CHECK CONSTRAINT',
+  'FK CONSTRAINT',
+  'SEQUENCE',
+  'SEQUENCE SET',
+  'SEQUENCE OWNED BY',
+  'DEFAULT',
+  'ROW SECURITY',
+  'POLICY',
+  'VIEW',
+  'MATERIALIZED VIEW',
+  'MATERIALIZED VIEW DATA',
+  'FUNCTION',
+  'PROCEDURE',
+  'AGGREGATE',
+  'TRIGGER',
+  'TYPE',
+  'DOMAIN',
+  'RULE',
+  'BLOB',
+  'BLOBS',
+  'BLOB METADATA',
+  'LARGE OBJECT',
+  'DATABASE',
+]);
+
+// Schemas made and owned by Supabase's images (a fresh project has them):
+// errors there are the image's business. Their user data tables are the
+// exception (auth.users, auth.identities, storage.objects, storage.buckets).
+export const SUPABASE_SCHEMAS = new Set([
+  'auth',
+  'storage',
+  'extensions',
+  'graphql',
+  'graphql_public',
+  'realtime',
+  '_realtime',
+  'supabase_functions',
+  'supabase_migrations',
+  'vault',
+  'pgsodium',
+  'pgsodium_masks',
+  'net',
+  'cron',
+  '_analytics',
+  '_supavisor',
+  'pgbouncer',
+  'pgtle',
+  'repack',
+]);
+const USER_DATA = new Set(['auth.users', 'auth.identities', 'storage.objects', 'storage.buckets']);
+
+export type TocEntry = { kind: string; schema: string | null; name: string };
+
+/** "4183; 0 29191 TABLE DATA public orders postgres" -> {kind, schema, name}; null if unreadable. */
+export function parseTocEntry(text: string): TocEntry | null {
+  const m = /^\d+;\s+\d+\s+\d+\s+(.*)$/.exec(text.trim());
+  if (!m) return null;
+  const rest = m[1];
+  const kind = KINDS.find((k) => rest === k || rest.startsWith(`${k} `));
+  if (!kind) return null;
+  // <schema or -> <name...> <owner>; an entry without an owner ends in a space.
+  const ownerless = /[ \t]$/.test(text);
+  const words = rest.slice(kind.length).trim().split(/\s+/);
+  if (words.length < 2) return null;
+  const schema = words[0] === '-' ? null : words[0];
+  const name = (ownerless ? words.slice(1) : words.slice(1, -1)).join(' ') || words[1];
+  return { kind, schema, name };
+}
+
+/** Does an error on this entry leave a hole in the restored data or schema? */
+export function isCritical(e: TocEntry, opts: { supabase: boolean }): boolean {
+  if (!CRITICAL.has(e.kind)) return false;
+  if (opts.supabase && e.schema && SUPABASE_SCHEMAS.has(e.schema))
+    return e.kind === 'TABLE DATA' && USER_DATA.has(`${e.schema}.${e.name}`);
+  if (e.schema && /^pg_/.test(e.schema)) return false;
+  return true;
+}
+
+export type RestoreCheck = { critical: string[]; tolerated: string[] };
+
+/**
+ * The errors of one pg_restore run, split into critical and tolerated (as
+ * "<entry>: <error>" lines). `finished`: pg_restore exited 0, or exited 1
+ * after reporting its ignored errors; anything else (killed, out of memory,
+ * cut off) is a critical problem of its own. `supabase`: the database of a
+ * Supabase project (its own schemas' errors are tolerated).
+ */
+export function checkPgRestore(stderr: string, opts: { supabase: boolean; exitCode: number | null }): RestoreCheck {
+  const out: RestoreCheck = { critical: [], tolerated: [] };
+  let entry: { text: string; parsed: TocEntry | null } | null = null;
+  for (const line of stderr.split('\n')) {
+    const toc = /^pg_restore: from TOC entry (.*)$/.exec(line);
+    if (toc) {
+      entry = { text: toc[1].trim(), parsed: parseTocEntry(toc[1]) };
+      continue;
+    }
+    if (/^pg_restore: while [A-Z ]+:\s*$/.test(line)) {
+      entry = null;
+      continue;
+    }
+    const err = /^pg_restore: error: (.*)$/.exec(line);
+    if (!err) continue;
+    const where = entry?.parsed
+      ? `${entry.parsed.kind} ${entry.parsed.schema ? `${entry.parsed.schema}.` : ''}${entry.parsed.name}`
+      : (entry?.text ?? 'pg_restore');
+    const text = `${where}: ${err[1].slice(0, 300)}`;
+    if (entry?.parsed && !isCritical(entry.parsed, opts)) out.tolerated.push(text);
+    else out.critical.push(text);
+  }
+  const finished =
+    opts.exitCode === 0 ||
+    (opts.exitCode === 1 && /^pg_restore: warning: errors ignored on restore: \d+/m.test(stderr));
+  if (!finished) out.critical.push(`pg_restore did not finish (exit ${opts.exitCode ?? 'signal'})`);
+  return out;
+}

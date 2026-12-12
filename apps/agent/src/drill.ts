@@ -27,6 +27,7 @@ import { run, tail, type ExecResult } from './exec.ts';
 import { AgentError, HANGAR_HOME, projectDir } from './projects.ts';
 import { rcloneEnv, REMOTE, requireConfig, withIdentity } from './backup.ts';
 import { COUNT_SQL } from './counts.ts';
+import { checkPgRestore } from './pg-restore-check.ts';
 import { pgImage } from './verify.ts';
 import { composeImages } from './upgrade.ts';
 import { fill, templateManifest, SERVICE_SLUG_RE } from './services.ts';
@@ -111,7 +112,7 @@ function drun(
       if (stdout.length < 4_000_000) stdout += d;
     });
     child.stderr!.on('data', (d) => {
-      if (stderr.length < 200_000) stderr += d;
+      if (stderr.length < 5_000_000) stderr += d;
     });
     const timer = setTimeout(
       () => {
@@ -346,7 +347,9 @@ async function projectItem(
     { input: got.files['db.dump.age'] },
   );
   stop(a);
-  const warnings = (restore.stderr.match(/^pg_restore: error:/gm) ?? []).length;
+  // The same acceptance as a real restore (backup.ts restoreProject).
+  const problems = checkPgRestore(restore.stderr, { supabase: true, exitCode: restore.code });
+  const warnings = problems.tolerated.length;
   const counted = await drun(
     a,
     'docker',
@@ -364,11 +367,23 @@ async function projectItem(
     return;
   }
   const restored = json(counted.stdout) as Record<string, number>;
-  checks.push({
-    name: 'database',
-    level: 'ok',
-    detail: `restored into a throwaway Postgres${warnings ? ` (${warnings} pg_restore warnings)` : ''}`,
-  });
+  checks.push(
+    problems.critical.length
+      ? {
+          name: 'database',
+          level: 'error',
+          detail:
+            `restored with ${problems.critical.length} error(s) on the data (a real restore would fail): ${problems.critical.slice(0, 3).join('; ')}`.slice(
+              0,
+              600,
+            ),
+        }
+      : {
+          name: 'database',
+          level: 'ok',
+          detail: `restored into a throwaway Postgres${warnings ? ` (${warnings} pg_restore warnings)` : ''}`,
+        },
+  );
   checks.push(...P.compareCounts(restored, man.counts ?? null, live ? await liveProjectCounts(a, slug) : null));
 
   if (got.files['storage.tar.age']) {
@@ -495,7 +510,10 @@ async function serviceItem(
         { input: file },
       );
       stop(a);
-      const warnings = (r.stderr.match(/^pg_restore: error:/gm) ?? []).length;
+      // A real service restore runs in one transaction: any error fails it.
+      const found = checkPgRestore(r.stderr, { supabase: false, exitCode: r.code });
+      const problems = { critical: [...found.critical, ...found.tolerated], tolerated: [] as string[] };
+      const warnings = 0;
       const c = await drun(
         a,
         'docker',
@@ -507,11 +525,23 @@ async function serviceItem(
         checks.push({ name: step.file, level: 'error', detail: `not restored: ${tail(r.stderr || c.stderr, 3)}` });
         continue;
       }
-      checks.push({
-        name: step.file,
-        level: 'ok',
-        detail: `restored into a throwaway Postgres${warnings ? ` (${warnings} pg_restore warnings)` : ''}`,
-      });
+      checks.push(
+        problems.critical.length
+          ? {
+              name: step.file,
+              level: 'error',
+              detail:
+                `restored with ${problems.critical.length} error(s) on the data (a real restore would fail): ${problems.critical.slice(0, 3).join('; ')}`.slice(
+                  0,
+                  600,
+                ),
+            }
+          : {
+              name: step.file,
+              level: 'ok',
+              detail: `restored into a throwaway Postgres${warnings ? ` (${warnings} pg_restore warnings)` : ''}`,
+            },
+      );
       const liveOut = liveEnv
         ? await liveExec(step.service, [
             'psql',

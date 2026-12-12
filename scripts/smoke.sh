@@ -13,6 +13,11 @@ url="${2:-http://127.0.0.1:$port}"
 cache="$HANGAR_HOME/.cache/e2e"
 mkdir -p "$cache"
 cp "$SRC/tests/e2e/package.json" "$SRC/tests/e2e/smoke.mjs" "$cache/"
+# The test's schema, with psql in the project's database container (the
+# gateway's /pg/ needs postgres-meta, which Hangar runs only on demand).
+docker exec -i "hangar-$slug-db-1" psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -q \
+  < "$SRC/tests/e2e/smoke.sql"
+sleep 1 # PostgREST reloads its schema cache
 docker run --rm --network host -v "$cache:/e2e" -w /e2e "${HANGAR_NODE_IMAGE:-node:24-alpine}" \
   sh -c 'npm install --silent --no-audit --no-fund >/dev/null 2>&1 || npm install --no-audit --no-fund' 
 # HANGAR_E2E_CA: extra CA certificate to trust (e.g. Caddy's local CA in CI).

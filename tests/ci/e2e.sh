@@ -148,10 +148,13 @@ totp_enrolled() { grep -q recoveryCodes <<<"$(api POST /me/2fa/totp/confirm "{\"
 check "TOTP enrolled" totp_enrolled
 
 step "create two projects from the API"
-api POST /projects '{"name":"Demo","slug":"demo"}' >/dev/null
+# demo also runs Realtime (off by default), which the supabase-js test uses.
+api POST /projects '{"name":"Demo","slug":"demo","components":{"realtime":true}}' >/dev/null
 api POST /projects '{"name":"Demo 2","slug":"demo2"}' >/dev/null
 check "demo running" wait_running demo
 check "demo2 running" wait_running demo2
+has_realtime() { grep -q '"realtime":true' <<<"$(api GET /projects/demo)"; }
+check "demo has Realtime" has_realtime
 # Wait until Caddy serves the new project domains (any HTTP answer).
 for h in demo demo2; do
   for _ in $(seq 1 30); do
@@ -187,9 +190,13 @@ printf 'E2E_EMAIL=restore@%s\nE2E_PASSWORD=%s\n' "$D" "$(openssl rand -hex 16)" 
 umask 022
 cp "$SRC/tests/e2e/restore-check.mjs" "$HANGAR_HOME/.cache/e2e/"
 rc() { # slug url mode
-  local port; port="$(grep ^HANGAR_GW_PORT= "$HANGAR_HOME/projects/$1/.env" | cut -d= -f2)"
+  if [ "$3" = seed ]; then # the schema, with psql (postgres-meta behind /pg/ runs only on demand)
+    docker exec -i "hangar-$1-db-1" psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -q \
+      < "$SRC/tests/e2e/restore-seed.sql" || return 1
+    sleep 1 # PostgREST reloads its schema cache
+  fi
   docker run --rm --network host -v "$HANGAR_HOME/.cache/e2e:/e2e:ro" -w /e2e -v "$CA:/ca.crt:ro" -e NODE_EXTRA_CA_CERTS=/ca.crt \
-    --env-file "$HANGAR_HOME/projects/$1/.env" --env-file "$WORK/cred.env" -e SUPABASE_URL="$2" -e SUPABASE_ADMIN_URL="http://127.0.0.1:$port" \
+    --env-file "$HANGAR_HOME/projects/$1/.env" --env-file "$WORK/cred.env" -e SUPABASE_URL="$2" \
     node:24-alpine node restore-check.mjs "$3"
 }
 check "seed demo2" rc demo2 "https://demo2.$D" seed

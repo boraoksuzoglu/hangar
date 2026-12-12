@@ -3,17 +3,21 @@
 // Env (from the project's .env, never printed):
 //   SUPABASE_URL                     gateway URL to test (e.g. http://127.0.0.1:54101)
 //   SUPABASE_PUBLISHABLE_KEY, SUPABASE_SECRET_KEY, ANON_KEY, SERVICE_ROLE_KEY
+//   COMPOSE_PROFILES                 the project's components (realtime is optional)
 //
-// Checks: admin SQL through /pg/query, auth sign-up/sign-in, table CRUD under
-// RLS, realtime postgres_changes, storage upload/download/signed URL, and
-// both key styles (sb_publishable_/sb_secret_ and legacy JWT keys).
+// The schema (tests/e2e/smoke.sql) is created first by scripts/smoke.sh.
+//
+// Checks: the gateway's admin route /pg/ (service keys only), auth
+// sign-up/sign-in, table CRUD under RLS, realtime postgres_changes, storage
+// upload/download/signed URL, and both key styles (sb_publishable_/sb_secret_
+// and legacy JWT keys).
 
 import { createClient } from '@supabase/supabase-js';
 import { randomUUID } from 'node:crypto';
 
 const url = process.env.SUPABASE_URL;
-// /pg/ is internal-only; when testing through a public domain, admin SQL goes
-// to the local gateway.
+// /pg/ is internal-only; when testing through a public domain, the admin
+// route is checked on the local gateway.
 const adminUrl = process.env.SUPABASE_ADMIN_URL || url;
 const publishable = process.env.SUPABASE_PUBLISHABLE_KEY;
 const secret = process.env.SUPABASE_SECRET_KEY;
@@ -23,6 +27,10 @@ if (!url || !publishable || !secret || !anonLegacy || !serviceLegacy) {
   console.error('missing env');
   process.exit(2);
 }
+// Realtime is off unless the project turned it on (an .env without
+// COMPOSE_PROFILES is from before components were optional: everything on).
+const profiles = process.env.COMPOSE_PROFILES;
+const realtime = profiles === undefined || profiles.split(',').some((p) => p.trim() === 'realtime');
 
 const results = [];
 async function step(name, fn) {
@@ -40,60 +48,34 @@ const assert = (cond, msg) => {
   if (!cond) throw new Error(msg);
 };
 
-async function sql(query, apikey = secret) {
+// postgres-meta behind /pg/ runs only while Hangar needs it (Studio, SQL
+// tools), so the upstream may be down (503): these check the gateway's own
+// rule, which lets only the service keys through.
+async function pgStatus(apikey) {
   const res = await fetch(`${adminUrl}/pg/query`, {
     method: 'POST',
     headers: { apikey, authorization: `Bearer ${apikey}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ query }),
+    body: JSON.stringify({ query: 'select 1' }),
   });
-  const body = await res.text();
-  if (!res.ok) throw new Error(`pg/query ${res.status}: ${body.slice(0, 200)}`);
-  return JSON.parse(body);
+  await res.arrayBuffer();
+  return res.status;
 }
-
-await step('admin SQL via /pg/query (secret key)', async () => {
-  await sql(`
-    create table if not exists public.smoke_todos (
-      id bigserial primary key,
-      user_id uuid not null default auth.uid() references auth.users on delete cascade,
-      title text not null,
-      done boolean not null default false
-    );
-    alter table public.smoke_todos enable row level security;
-    drop policy if exists "own rows" on public.smoke_todos;
-    create policy "own rows" on public.smoke_todos for all to authenticated
-      using (user_id = auth.uid()) with check (user_id = auth.uid());
-    do $$ begin
-      if not exists (select 1 from pg_publication_tables
-                     where pubname = 'supabase_realtime' and tablename = 'smoke_todos') then
-        alter publication supabase_realtime add table public.smoke_todos;
-      end if;
-    end $$;
-    insert into storage.buckets (id, name, public) values ('smoke', 'smoke', false)
-      on conflict (id) do nothing;
-    drop policy if exists "smoke own folder" on storage.objects;
-    create policy "smoke own folder" on storage.objects for all to authenticated
-      using (bucket_id = 'smoke' and (storage.foldername(name))[1] = auth.uid()::text)
-      with check (bucket_id = 'smoke' and (storage.foldername(name))[1] = auth.uid()::text);
-    notify pgrst, 'reload schema';
-  `);
-  await new Promise((r) => setTimeout(r, 1000));
-});
-
-await step('admin SQL via /pg/query (legacy service_role key)', async () => {
-  const rows = await sql('select 1 as one', serviceLegacy);
-  assert(rows?.[0]?.one === 1, 'unexpected result');
-});
-
-await step('/pg/query rejects the publishable key', async () => {
-  let rejected = false;
-  try {
-    await sql('select 1', publishable);
-  } catch {
-    rejected = true;
-  }
-  assert(rejected, 'publishable key could run admin SQL');
-});
+for (const [name, key] of [
+  ['secret key', secret],
+  ['legacy service_role key', serviceLegacy],
+])
+  await step(`/pg/ admits the ${name}`, async () => {
+    const st = await pgStatus(key);
+    assert(st !== 401 && st !== 403, `status ${st}`);
+  });
+for (const [name, key] of [
+  ['publishable key', publishable],
+  ['legacy anon key', anonLegacy],
+])
+  await step(`/pg/ rejects the ${name}`, async () => {
+    const st = await pgStatus(key);
+    assert(st === 401 || st === 403, `status ${st}`);
+  });
 
 const supabase = createClient(url, publishable, { auth: { persistSession: false } });
 const email = `smoke-${randomUUID().slice(0, 8)}@example.com`;
@@ -117,7 +99,9 @@ await step('auth sign-in', async () => {
 
 const changes = [];
 let channel;
-await step('realtime subscribe', async () => {
+if (!realtime) console.log('SKIP realtime (the project has it off)');
+const rtStep = (name, fn) => (realtime ? step(name, fn) : undefined);
+await rtStep('realtime subscribe', async () => {
   // SUBSCRIBED arrives before the postgres_changes listener is ready; Realtime
   // then sends a system message for the extension.
   let cdcReady;
@@ -162,7 +146,7 @@ await step('CRUD insert', async () => {
   assert(data.user_id === user.id, 'wrong owner');
   todoId = data.id;
 });
-await step('realtime INSERT event', async () => {
+await rtStep('realtime INSERT event', async () => {
   await waitForEvent('INSERT');
 });
 await step('CRUD select', async () => {
@@ -175,7 +159,7 @@ await step('CRUD update', async () => {
   if (error) throw error;
   assert(data.done === true, 'not updated');
 });
-await step('realtime UPDATE event', async () => {
+await rtStep('realtime UPDATE event', async () => {
   await waitForEvent('UPDATE');
 });
 await step('RLS hides rows from anon', async () => {
@@ -189,7 +173,7 @@ await step('CRUD delete', async () => {
   if (error) throw error;
 });
 
-await step('realtime DELETE event', async () => {
+await rtStep('realtime DELETE event', async () => {
   await waitForEvent('DELETE');
 });
 if (channel) await supabase.removeChannel(channel);

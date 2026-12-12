@@ -186,8 +186,9 @@ function CloudflareSection({ o, onChange }: { o: Overview; onChange: () => void 
           <a href={o.tokenUrl} target="_blank" rel="noreferrer" className={buttonClass()}>
             {t('dns.createToken')}
           </a>
+          {/* basis-56: on a phone the field wraps under the button instead of being squeezed beside it. */}
           <SecretInput
-            className="min-w-0 flex-1"
+            className="min-w-0 flex-1 basis-56"
             value={token}
             onChange={(v) => setToken(v.trim())}
             placeholder={o.configured ? t('dns.newToken') : t('dns.token')}

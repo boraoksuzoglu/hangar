@@ -52,7 +52,10 @@ function LineChart({
   const max = Math.max(1, ...lines.flatMap((l) => l.values));
   const nice = (() => {
     const p = 10 ** Math.floor(Math.log10(max));
-    return Math.ceil(max / p) * p;
+    const top = Math.ceil(max / p) * p;
+    // Counts are whole numbers: an odd top below 10 (1 when every count is 0)
+    // would put the middle line at 0.5 or 1.5, labelled "1" or "2".
+    return fmt === fmtN && top < 10 && top % 2 ? top + 1 : top;
   })();
   const x = (i: number) => pad.l + (i / Math.max(1, times.length - 1)) * (W - pad.l - pad.r);
   const y = (v: number) => pad.t + (1 - v / nice) * (H - pad.t - pad.b);

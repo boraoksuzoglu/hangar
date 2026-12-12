@@ -130,7 +130,11 @@ check "setup link removed" test ! -f "$HANGAR_HOME/data/setup-url.txt"
 check "API needs a session" bash -c "[ \"\$(curl -s --cacert '$CA' -o /dev/null -w '%{http_code}' '$PANEL/api/projects')\" = 401 ]"
 
 step "admins must set up 2-step login first (TOTP)"
-blocked_until_2fa() { grep -q 2fa_setup <<<"$(api GET /projects)"; }
+blocked_until_2fa() { # 403 with the error code until TOTP is set up
+  local out
+  out="$(curl -sS --cacert "$CA" -b "$JAR" -c "$JAR" -H 'x-hangar: 1' -w '\n%{http_code}' "$PANEL/api/projects")"
+  [ "$(tail -n 1 <<<"$out")" = 403 ] && grep -q '"code":"TWO_FACTOR_SETUP_REQUIRED"' <<<"$out"
+}
 check "blocked until 2FA" blocked_until_2fa
 TOTP_SECRET="$(api POST /me/2fa/totp/start '{}' | sed -n 's/.*"secret":"\([A-Z2-7]*\)".*/\1/p')"
 TOTP_CODE="$(node -e '

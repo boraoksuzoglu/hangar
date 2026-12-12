@@ -12,6 +12,7 @@ supabase-versions.yaml
 # source) and files the agent copies to servers as they are
 templates/
 
-# License texts
+# License texts, and the Contributor Covenant kept as published
 LICENSE
 NOTICE
+CODE_OF_CONDUCT.md

@@ -160,7 +160,7 @@ export function UpgradeSection({ p, reload, id }: { p: Project; reload: () => vo
                       <div className="font-medium">
                         {`v${n.version}`}
                         {n.breaking && (
-                          <span className="ml-2 rounded-pill bg-amber-500/15 px-1.5 py-0.5 text-xs text-amber-700 dark:text-amber-400">
+                          <span className="ml-2 rounded-pill bg-[var(--warn)]/15 px-1.5 py-0.5 text-xs text-[var(--warn-text)]">
                             {t('upgrade.breaking')}
                           </span>
                         )}

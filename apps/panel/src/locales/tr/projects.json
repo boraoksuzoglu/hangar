@@ -140,19 +140,19 @@
     "presets": {
       "label": "Hazır seçimler",
       "databaseOnly": {
-        "label": "Database only",
+        "label": "Yalnızca veritabanı",
         "hint": "Yalnızca Postgres"
       },
       "lite": {
-        "label": "Lite",
+        "label": "Hafif",
         "hint": "Postgres ve Auth"
       },
       "standard": {
-        "label": "Standard",
+        "label": "Standart",
         "hint": "Auth, Data API ve Storage"
       },
       "full": {
-        "label": "Full",
+        "label": "Tam",
         "hint": "Tüm bileşenler"
       }
     },

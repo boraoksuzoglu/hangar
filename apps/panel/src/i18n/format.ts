@@ -64,7 +64,7 @@ const DATE_STYLES = {
   dayTime: { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' },
   /** Dec 12 · 12 Ara */
   dayMonth: { day: 'numeric', month: 'short' },
-  /** December 12, 2026 · 12 Aralık 2026 */
+  /** December 12, 2026 */
   long: { day: 'numeric', month: 'long', year: 'numeric' },
   /** 2:30:05 PM · 14:30:05 */
   time: { hour: 'numeric', minute: '2-digit', second: '2-digit' },
@@ -232,7 +232,8 @@ export function compareText(a: string, b: string) {
 
 /**
  * A string folded for search matching, the same in every language: lower
- * case, accents removed, dotless i as i ("Işık" and "isik" match).
+ * case, accents removed, the dotless i (U+0131) read as i, so "Isik" finds the
+ * Turkish word for light.
  */
 export const foldSearch = (s: string) =>
   s.toLocaleLowerCase(currentLocale()).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ı/g, 'i');

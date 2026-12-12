@@ -220,6 +220,11 @@ test('nginx: a reload that is signalled but not taken up by nginx is no withdraw
   assert.equal(fs.existsSync(path.join(ROOT, '.reload-pending')), false);
   // The generation file is not a site: never removed as one.
   assert.ok(fs.existsSync(path.join(SITES, 'hangar-generation.conf')));
+  // It answers on a Unix socket only: no TCP listen, so it can never serve a
+  // public request or become the default server of a port.
+  const gen = fs.readFileSync(path.join(SITES, 'hangar-generation.conf'), 'utf8');
+  const listens = [...gen.matchAll(/^\s*listen\s+([^;]+);/gm)].map((m) => m[1].trim());
+  assert.deepEqual(listens, ['unix:/run/hangar-nginx-generation.sock']);
 });
 
 test('nginx: a run killed after removing a site leaves the reload for the next one', async () => {

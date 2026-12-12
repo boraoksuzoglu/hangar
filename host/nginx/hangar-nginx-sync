@@ -53,7 +53,8 @@ CERTBOT_EMAIL="${HANGAR_CERTBOT_EMAIL:-}"
 
 mkdir -p "$SITES" "$RENDERED/extra" "$STATUS" "$CERTS" "$EXTERNAL" "$WEBROOT"
 exec 9>"$ROOT/.lock"
-flock 9
+# Bounded: a run stuck elsewhere must not pile up waiting runs forever.
+flock -w 600 9 || { echo "hangar-nginx-sync: another run has held the lock for 10 minutes" >&2; exit 1; }
 # What this run starts from (the agent writes the lists before the trigger).
 TOKEN="$(head -n 1 "$ROOT/trigger" 2>/dev/null)"
 
@@ -120,9 +121,15 @@ find_existing_cert() { # domain
   done
 }
 
+# A command with a time limit where timeout(1) exists (every Linux host).
+bounded() { # seconds command...
+  t="$1"; shift
+  if command -v timeout >/dev/null 2>&1; then timeout "$t" "$@"; else "$@"; fi
+}
+
 reload_if_ok() {
   if nginx -t >/dev/null 2>&1; then
-    systemctl reload nginx
+    bounded 60 systemctl reload nginx
     return 0
   fi
   return 1
@@ -134,7 +141,7 @@ reload_checked() {
     reload_err="nginx -t failed: $(printf '%s' "$reload_err" | grep -E 'emerg|error' | head -2 | tr '\n\t' '  ')"
     return 1
   fi
-  if ! reload_err="$(systemctl reload nginx 2>&1)"; then
+  if ! reload_err="$(bounded 60 systemctl reload nginx 2>&1)"; then
     reload_err="systemctl reload nginx failed: $(printf '%s' "$reload_err" | head -2 | tr '\n\t' '  ')"
     return 1
   fi
@@ -144,20 +151,20 @@ reload_checked() {
 # A reload is only signalled: `systemctl reload nginx` returns 0 and the master
 # may still reject the configuration and keep the old one. Before a reload
 # that must take effect, $SITES/hangar-generation.conf gets a new generation,
-# a local-only answer for the host name below; the reload counts once the
-# running nginx gives that answer (three times in a row, so no old worker
-# still accepting is taken for the new configuration). Bounded: 60 tries.
+# served only on a Unix socket (no TCP port, so it cannot answer or become the
+# default for any public host); the reload counts once the running nginx gives
+# that answer (three times in a row, so no old worker still accepting is taken
+# for the new configuration). Bounded: about 30 seconds.
 GEN_HOST="hangar-generation.invalid"
+GEN_SOCK="${HANGAR_NGINX_GEN_SOCK:-/run/hangar-nginx-generation.sock}"
 write_generation() { # generation
   cat > "$SITES/.hangar-generation.new" <<GEN
 # Written by hangar-nginx-sync: the configuration generation nginx runs (checked after a reload).
 server {
-    listen 80;
+    listen unix:$GEN_SOCK;
     server_name $GEN_HOST;
     access_log off;
     location = /hangar-generation {
-        allow 127.0.0.1;
-        deny all;
         default_type text/plain;
         return 200 "$1";
     }
@@ -170,14 +177,14 @@ GEN
 }
 nginx_runs() { # generation
   gi=0; ghits=0
-  while [ "$gi" -lt 60 ]; do
-    if [ "$(curl -s --connect-timeout 1 --max-time 2 -H "Host: $GEN_HOST" "http://127.0.0.1/hangar-generation" 2>/dev/null)" = "$1" ]; then
+  while [ "$gi" -lt 40 ]; do
+    if [ "$(curl -s --unix-socket "$GEN_SOCK" --max-time 0.5 -H "Host: $GEN_HOST" "http://localhost/hangar-generation" 2>/dev/null)" = "$1" ]; then
       ghits=$((ghits + 1))
       [ "$ghits" -ge 3 ] && return 0
     else
       ghits=0
     fi
-    gi=$((gi + 1)); sleep 0.5
+    gi=$((gi + 1)); sleep 0.25
   done
   return 1
 }

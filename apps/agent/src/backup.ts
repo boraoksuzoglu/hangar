@@ -178,11 +178,13 @@ export async function setBackupTarget(input: TargetInput) {
 const S3_KEYS = ['ENDPOINT', 'BUCKET', 'ACCESS_KEY_ID', 'SECRET_ACCESS_KEY'];
 
 /**
- * Are backups set up? `state`: "unconfigured" (no storage settings at all),
- * "configured", or "invalid": storage settings are there but incomplete, or
- * the encryption key is missing or malformed (`problem` says what). Final
- * backups before destructive work treat "invalid" as an error, never as
- * "backups are off".
+ * Are backups set up? `state`: "unconfigured" (no settings file, or one
+ * with nothing set in it), "configured", or "invalid": storage settings are
+ * there but incomplete, the encryption key is missing or malformed, or the
+ * settings file has values but none of the storage settings (a damaged or
+ * truncated file is not a server that never had backups; `problem` says
+ * what). Final backups before destructive work treat "invalid" as an
+ * error, never as "backups are off".
  */
 export function backupStatus() {
   const e = readConfigFile();
@@ -192,7 +194,7 @@ export function backupStatus() {
   let state: 'unconfigured' | 'configured' | 'invalid' = 'unconfigured';
   let problem = '';
   if (s3 && keyOk) state = 'configured';
-  else if (S3_KEYS.some(set)) {
+  else if (S3_KEYS.some(set) || [...(e?.values() ?? [])].some((v) => v.trim())) {
     state = 'invalid';
     problem = s3
       ? 'the backup encryption key (BACKUP_AGE_RECIPIENT) is missing or not valid'

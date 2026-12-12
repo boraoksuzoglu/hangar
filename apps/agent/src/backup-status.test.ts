@@ -52,3 +52,19 @@ test('backup status: unconfigured, configured, or invalid with what is wrong', (
   fs.writeFileSync(file, [...FULL, ''].join('\n'));
   assert.equal(backupStatus().state, 'invalid');
 });
+
+test('backup status: a settings file with values but no storage settings is invalid, not "never set up"', () => {
+  // Damaged or truncated: something is set, none of the storage settings.
+  for (const text of [`BACKUP_AGE_RECIPIENT=${KEY}\n`, 'BACKUP_S3_REGION=auto\n', 'SOMETHING_ELSE=1\n']) {
+    fs.writeFileSync(file, text);
+    const st = backupStatus();
+    assert.equal(st.state, 'invalid', text);
+    assert.equal(st.configured, false);
+    assert.match(st.problem!, /storage settings are incomplete/);
+  }
+  // Nothing set in it: as if there were none.
+  for (const text of ['', '\n', '# nothing yet\n', 'BACKUP_S3_BUCKET=\n']) {
+    fs.writeFileSync(file, text);
+    assert.equal(backupStatus().state, 'unconfigured', JSON.stringify(text));
+  }
+});

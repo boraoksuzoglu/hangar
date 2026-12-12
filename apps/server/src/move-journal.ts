@@ -217,6 +217,11 @@ function interruptedText(r: MoveRecord): string {
     `Moved to ${r.toName}, but a restart of Hangar interrupted the end of the move (${step}). Check that it runs there.`,
   ];
   if (!r.sourceDeleted) parts.push(`The original is kept on ${r.fromName}, stopped, until you remove it.`);
+  // Recorded with the switch, cleared only once confirmed (move.ts).
+  if (r.waitingPitr)
+    parts.push(
+      `Point-in-time recovery may not be on there yet: turn it on for the project; the original can be removed once it runs there.`,
+    );
   if (r.phase === 'apps' && r.stoppedApps.length)
     parts.push(`Its apps may not have followed: move them to ${r.toName} (${r.stoppedApps.join(', ')}).`);
   return parts.join(' ');

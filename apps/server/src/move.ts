@@ -870,10 +870,14 @@ export async function moveProject(user: User, p: Project, input: { server?: unkn
       if (extra.length)
         await nodes.agentOn(to, 'PUT', `/projects/${p.slug}/domains`, { publicUrl: publicUrl(p), extraHosts: extra });
       // The switch: registry, the original's gateway port held for it, journal.
+      // What the kept original waits for is recorded with it, before it is
+      // known: the address following and, with PITR on, PITR running on the
+      // target. Each is cleared only once confirmed below, so a restart in
+      // between leaves the original unremovable until settleMoves sees both.
       atomically(() => {
         db.prepare('UPDATE projects SET server_id = ?, gw_port = ? WHERE id = ?').run(to, gwPort, p.id);
         holdPorts(db, [p.gw_port]);
-        Object.assign(r, { phase: 'switch', switched: true });
+        Object.assign(r, { phase: 'switch', switched: true, waitingProxy: true, waitingPitr: pitrOn });
         writeMove(db, r);
       }, r);
       const kept = `The original is kept on ${label(from)}, stopped, until you remove it.`;
@@ -883,6 +887,7 @@ export async function moveProject(user: User, p: Project, input: { server?: unkn
         `Moved ${label(from)} → ${label(to)}. ${(res.report ?? []).join('; ')}. ${kept}`,
       );
       const proxy = await addressFollowed(p.domain, from, to);
+      if (!proxy) step(r, r.phase, { waitingProxy: false });
       // Point-in-time recovery: the copy on the target is a new database, so
       // it gets its own archive there (a new archive period with a new base);
       // the old period stays in the bucket, and the original's waiting WAL is
@@ -904,9 +909,11 @@ export async function moveProject(user: User, p: Project, input: { server?: unkn
             (x) => ({ ok: true as const, at: x?.base?.finishedAt ?? null }),
             (e: Error) => ({ ok: false as const, error: e.message }),
           );
-        if (on.ok)
+        if (on.ok) {
+          // On there, with its first base backup: confirmed.
+          step(r, r.phase, { waitingPitr: false });
           pitrNote = ` Point-in-time recovery: moments up to the stop on ${label(from)} come from the earlier archive period, moments from ${on.at ?? 'the new base backup'} on from the new one on ${label(to)} (the project was stopped in between).`;
-        else {
+        } else {
           log.error('move', `move ${p.slug}: point-in-time recovery: ${on.error}`);
           pitrFailed = `${proxy ? 'Point-in-time recovery' : 'point-in-time recovery'} could not be turned on on ${label(to)}: ${on.error}. Moments up to the stop on ${label(from)} can still be restored from the earlier archive period; nothing after the move is archived until it is on. Turn it on for the project.`;
         }

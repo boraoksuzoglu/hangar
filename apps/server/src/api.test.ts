@@ -9300,6 +9300,8 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   let restoreFails = false;
   let nodePitrFails = false;
   let nodePitrOn = false;
+  // Turning PITR on there waits (the journal is read meanwhile).
+  let nodePitrHold: Promise<void> | null = null;
   // An older agent there: it does not answer `strict: true` to a move's restore.
   let nodeNotStrict = false;
   // A restore on the target that waits (the fence is tested meanwhile).
@@ -9402,6 +9404,8 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
         body = { prefix: `_services/${bk[1]}/2026-12-10/010000Z`, objects: { 'db.dump.age': 1 } };
       const reply = () => ws.send(JSON.stringify({ t: 'res', id: m.id, status, body }));
       if (res && res[3] && restoreHold) void restoreHold.then(reply);
+      else if (m.method === 'PUT' && /^\/projects\/[^/]+\/pitr$/.test(m.path) && nodePitrHold)
+        void nodePitrHold.then(reply);
       else reply();
     };
   });
@@ -9876,8 +9880,37 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
     assert.equal(x.json.code, 'PROJECT_BUSY');
   }
   assert.ok(!agentCalls.slice(pOk).includes('POST /projects/mvproj/actions/start'), 'the source was not reopened');
+  // Switched, while PITR is being turned on there: what the original waits
+  // for is already in the journal (written with the switch), so a restart
+  // of the core right now would not let it be removed.
+  let pitrGo = () => {};
+  nodePitrHold = new Promise<void>((ok) => (pitrGo = ok));
+  const nAt = seenN.length;
   restoreHold = null;
   letGo();
+  await waitFor(() => seenN.slice(nAt).includes('PUT /projects/mvproj/pitr'), 20_000);
+  const mid = moves()[0];
+  assert.equal(mid.status, 'running');
+  assert.equal(mid.switched, true);
+  assert.equal(mid.waitingPitr, true);
+  assert.equal(mid.waitingProxy, true);
+  {
+    const { reconcileMoves, keptCopy } = await import('./move-journal.ts');
+    const mem = new DatabaseSync(':memory:');
+    mem.exec('CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)');
+    mem.exec('CREATE TABLE projects (slug TEXT, server_id INTEGER, status_message TEXT)');
+    mem.prepare(`INSERT INTO projects (slug, server_id) VALUES ('mvproj', ?)`).run(mid.to);
+    mem.prepare(`INSERT INTO kv (key, value) VALUES ('moves', ?)`).run(JSON.stringify([mid]));
+    const [after] = reconcileMoves(mem);
+    assert.equal(after.status, 'interrupted');
+    assert.equal(keptCopy(after)?.role, 'original');
+    assert.equal(after.waitingPitr, true);
+    assert.equal(after.waitingProxy, true);
+    assert.match(after.message ?? '', /Point-in-time recovery may not be on there yet/);
+    mem.close();
+  }
+  nodePitrHold = null;
+  pitrGo();
   await waitFor(() => moves()[0].status !== 'running', 20_000);
   const pm = moves()[0];
   assert.equal(pm.status, 'failed', JSON.stringify(pm));

@@ -639,5 +639,50 @@ export function hangarTools(): Tool[] {
         throw new HttpError(400, 'UNKNOWN_ACTION');
       },
     },
+    {
+      name: 'hangar_moved_originals',
+      title: 'Originals kept by moves',
+      description:
+        'A move to another server never deletes the original: it stays on the old server, stopped ("Original kept on <server> (stopped)"), until an admin removes it or starts it again. Lists those originals (role "original"), and moved copies kept after "start the original again" (role "copy"), each with why it cannot be removed (removeBlockers) or started again (startBlockers) right now. Admin only.',
+      input: {
+        type: 'object',
+        properties: {
+          kind: { type: 'string', enum: ['app', 'service', 'project'] },
+          slug: { type: 'string', description: 'Only this resource.' },
+        },
+      },
+      read: true,
+      admin: true,
+      run: async (a) => {
+        const kind = ['app', 'service', 'project'].includes(str(a.kind))
+          ? (str(a.kind) as 'app' | 'service' | 'project')
+          : undefined;
+        return { kept: (await import('../move.ts')).keptCopies({ kind, slug: str(a.slug) || undefined }) };
+      },
+    },
+    {
+      name: 'hangar_moved_original_manage',
+      title: 'Remove or restart a kept original',
+      description:
+        'For a copy hangar_moved_originals lists (move_id). action "remove" deletes it on its server (refused while anything still depends on it; this cannot be undone). action "start_again" (an original only), when a move turned out wrong: the moved copy stops and is kept, Hangar points at the original again and starts it; anything written to the moved copy since the move stays only in that copy. Ask the user first. Admin only.',
+      input: {
+        type: 'object',
+        properties: {
+          move_id: { type: 'string', description: 'The id from hangar_moved_originals.' },
+          action: { type: 'string', enum: ['remove', 'start_again'] },
+          confirm: confirmArg('resource'),
+        },
+        required: ['move_id', 'action', 'confirm'],
+      },
+      admin: true,
+      destructive: true,
+      run: async (a, ctx) => {
+        const m = await import('../move.ts');
+        const id = need(a, 'move_id');
+        if (a.action === 'remove') return m.removeKept(ctx.user, id, str(a.confirm));
+        if (a.action === 'start_again') return m.startOriginal(ctx.user, id, str(a.confirm));
+        throw new HttpError(400, 'UNKNOWN_ACTION');
+      },
+    },
   ];
 }

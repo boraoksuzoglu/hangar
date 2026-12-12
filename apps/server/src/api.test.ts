@@ -9936,9 +9936,24 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
     (reg.prepare(`SELECT server_id FROM projects WHERE slug = 'mvproj'`).get() as { server_id: number }).server_id,
     nodeId,
   );
-  r = await removeKept(pm.id, 'mvproj');
-  assert.equal(r.status, 200, r.text);
+  // MCP: listed with its server; removed with the slug as confirmation.
+  const mtok = (await call('/api/mcp/tokens', { method: 'POST', cookie: admin, body: { name: 'moves' } })).json.token;
+  const mtool = async (name: string, args: Record<string, unknown>) => {
+    const x = (await mcp(mtok, 'tools/call', { name, arguments: args })).json.result;
+    return { error: x.isError === true, text: x.content[0].text as string };
+  };
+  const listed = await mtool('hangar_moved_originals', { kind: 'project' });
+  assert.equal(listed.error, false, listed.text);
+  const mine = JSON.parse(listed.text).kept.find((x: { id: string }) => x.id === pm.id);
+  assert.equal(mine.server, 'Main server');
+  assert.equal(mine.role, 'original');
+  assert.deepEqual(mine.removeBlockers, []);
+  const wrong = await mtool('hangar_moved_original_manage', { move_id: pm.id, action: 'remove', confirm: 'nope' });
+  assert.equal(wrong.error, true);
+  const gone = await mtool('hangar_moved_original_manage', { move_id: pm.id, action: 'remove', confirm: 'mvproj' });
+  assert.equal(gone.error, false, gone.text);
   assert.deepEqual(mainOriginDeletes.at(-1), { path: '/projects/mvproj', body: { confirm: 'mvproj', origin: pm.id } });
+  assert.deepEqual(await kept('?kind=project&slug=mvproj'), []);
 
   reg.prepare(`DELETE FROM projects WHERE slug = 'mvproj'`).run();
   reg.prepare(`DELETE FROM apps WHERE slug = 'mvapp'`).run();

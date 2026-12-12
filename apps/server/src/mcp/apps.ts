@@ -321,7 +321,7 @@ export function appTools(): Tool[] {
       name: 'app_move',
       title: 'Move app to another server',
       description:
-        'Moves an app to another server (see hangar_status servers): its env and source are copied, it is built and started there, then its address follows and the old copy is removed. If the build fails it stays where it was. Apps that use a service move together with that service (panel: service → Move to another server; services and Supabase projects move from their encrypted backups, which needs the backup key, so only in the panel). Admin only.',
+        'Moves an app to another server (see hangar_status servers): its env and source are copied, it is built and started there, then its address follows and the original stops; it is kept on the old server until an admin removes it (hangar_moved_originals). If the build fails it stays where it was. Apps that use a service move together with that service (panel: service → Move to another server; services and Supabase projects move from their encrypted backups, which needs the backup key, so only in the panel). Admin only.',
       input: {
         type: 'object',
         properties: {
@@ -337,7 +337,7 @@ export function appTools(): Tool[] {
         const r = await (await import('../move.ts')).moveApp(ctx.user, x, { server: a.server });
         return {
           ...r,
-          next: 'Follow the build with app_get_deployment; the old copy is removed once the new one is live.',
+          next: 'Follow the build with app_get_deployment. Once the new one is live, the original stops and is kept on the old server: remove it with hangar_moved_original_manage when the move is confirmed.',
         };
       },
     },

@@ -6,9 +6,9 @@ import { HttpError } from './errors.ts';
 import { audit, db, type Project, type User } from './db.ts';
 import * as quota from './quotas.ts';
 import { log } from '../../agent/src/log.ts';
+import { DOMAIN_RE, SLUG_RE } from '../../agent/src/patterns.ts';
 
-export const SLUG_RE = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
-const DOMAIN_RE = /^(?=.{3,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+export { SLUG_RE };
 const RESERVED_SLUGS = new Set(['new', 'api', 'admin', 'settings', 'users', 'setup', 'login']);
 
 // HttpError lives in errors.ts; re-exported here for the modules that import it from this one.

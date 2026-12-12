@@ -25,6 +25,7 @@ import {
   type PathRoute,
 } from './proxy-routes.ts';
 import { agentConfig } from './config.ts';
+import { DOMAIN_RE } from './patterns.ts';
 
 const ROOT = path.join(HANGAR_HOME, 'proxy/nginx');
 const RENDERED = path.join(ROOT, 'rendered');
@@ -99,7 +100,6 @@ export type Site = {
   catchAll?: boolean;
 };
 
-const DOMAIN_RE = /^(?=.{3,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 export const validDomain = (d: string) => DOMAIN_RE.test(d);
 
 const proxyHeadersFor = (timeout = 3600) => `

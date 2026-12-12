@@ -12,6 +12,7 @@ import { stampNewProject } from './upgrade.ts';
 import { parseCpus } from './cpus.ts';
 import { agentConfig } from './config.ts';
 import { log } from './log.ts';
+import { DOMAIN_RE } from './patterns.ts';
 
 export const HANGAR_HOME = agentConfig().home;
 const TEMPLATES = agentConfig().templates;
@@ -388,7 +389,7 @@ export async function writeSettings(slug: string, values: Record<string, string>
   });
 }
 
-const HOST_RE = /^(?=.{3,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+const HOST_RE = DOMAIN_RE;
 
 // Main address (SUPABASE_PUBLIC_URL, API_EXTERNAL_URL) and additional hosts.
 export async function setDomains(slug: string, publicUrl: string, extraHosts: unknown) {

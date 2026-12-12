@@ -20,11 +20,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { SLUG_RE } from './project-env.ts';
 import { AgentError, HANGAR_HOME } from './projects.ts';
+import { SERVER_NAME_RE } from './patterns.ts';
 
 export type EnvFiles = { apps: Record<string, string>; services: Record<string, string> };
 export type ServerEnv = EnvFiles & { name: string };
 
-const SERVER_NAME_RE = /^[a-z0-9][a-z0-9-]{0,30}$/;
 const MAX_FILE = 1024 * 1024;
 
 const appEnvPath = (slug: string) => path.join(HANGAR_HOME, 'apps', slug, 'env');

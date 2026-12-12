@@ -33,9 +33,8 @@ import {
 } from './backup.ts';
 import { appSourceKeys, appSourceObject, isAppSourceKey, REGISTRY_PREFIX_RE } from './drill-plan.ts';
 import { sourceDir } from './source.ts';
+import { SERVER_NAME_RE, SLUG_RE } from './patterns.ts';
 
-const SLUG_RE = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
-const SERVER_NAME_RE = /^[a-z0-9][a-z0-9-]{0,30}$/;
 // Uncompressed. Uploads are capped at 150 MB (source.ts); a source that grew
 // past this some other way is left out of the backup with a warning rather
 // than filling the bucket every night.

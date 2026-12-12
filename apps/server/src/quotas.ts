@@ -26,6 +26,7 @@ import { t, type TParams } from './i18n.ts';
 import { notifyLocale } from './locale.ts';
 import * as nodes from './nodes.ts';
 import { log } from '../../agent/src/log.ts';
+import { DOMAIN_RE } from '../../agent/src/patterns.ts';
 
 export type Quota = {
   projects: number | null; // null = unlimited
@@ -79,8 +80,6 @@ export const UNLIMITED: Quota = {
 export { QuotaError } from './errors.ts';
 
 // ---------------- parsing ----------------
-
-const DOMAIN_RE = /^(?=.{3,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 function count(v: unknown, code: ErrorCode, max: number): number | null {
   if (v === null || v === undefined || v === '') return null;

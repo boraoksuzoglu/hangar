@@ -17,8 +17,9 @@ import { run } from './exec.ts';
 import { HANGAR_HOME } from './projects.ts';
 import { parseSize } from './maintenance.ts';
 import { SITES } from './static-sites.ts';
+import { SLUG_RE } from './patterns.ts';
 
-const SLUG = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
+const SLUG = SLUG_RE;
 
 type DfVolume = { Name?: string; Size?: string; Labels?: string | Record<string, string> };
 type DfImage = { Repository?: string; UniqueSize?: string; Size?: string };

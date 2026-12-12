@@ -13,6 +13,7 @@ import { localAgent, setRemote, AgentRequestError } from './agent.ts';
 import { HttpError } from './errors.ts';
 import { config } from './config.ts';
 import { clientIp } from './client-ip.ts';
+import { SERVER_NAME_RE } from '../../agent/src/patterns.ts';
 
 export type NodeInfo = {
   hostname?: string;
@@ -40,7 +41,7 @@ type Conn = { ws: WebSocket; pending: Map<number, Pending>; seq: number; lastPon
 
 const conns = new Map<number, Conn>();
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
-const NAME = /^[a-z0-9][a-z0-9-]{0,30}$/;
+const NAME = SERVER_NAME_RE;
 
 export function listServers() {
   return (db.prepare('SELECT * FROM servers ORDER BY id').all() as Row[]).map((r) => ({

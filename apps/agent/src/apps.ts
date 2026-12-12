@@ -26,12 +26,13 @@ import { deleteSites, ensureSite, extractSite, pruneSites } from './static-sites
 import { pruneSecretFiles, secretMounts } from './secret-files.ts';
 import { cpusArgs, parseCpus } from './cpus.ts';
 import { agentConfig } from './config.ts';
+import { SLUG_RE } from './patterns.ts';
 
 const APPS = path.join(HANGAR_HOME, 'apps');
 const BUILDER = 'hangar-builder';
 const BUILD_MEMORY = agentConfig().buildMemory;
 const KEEP_IMAGES = 5;
-export const APP_SLUG_RE = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
+export const APP_SLUG_RE = SLUG_RE;
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const PUBLIC_BUILD_ARG_RE = /^(NEXT_PUBLIC_|VITE_|PUBLIC_|REACT_APP_|NUXT_PUBLIC_)/;
 

@@ -27,6 +27,7 @@ import { canAccessApp, type App } from './apps.ts';
 import * as R from './app-routes.ts';
 import * as quota from './quotas.ts';
 import { log } from '../../agent/src/log.ts';
+import { isPort } from '../../agent/src/patterns.ts';
 
 export type RedirectRow = {
   id: number;
@@ -67,7 +68,7 @@ export function parseUrl(raw: unknown, keepPath: boolean): string {
   s = `${m[1].toLowerCase()}${m[2].toLowerCase()}${m[3]}`;
   if (!URL_RE.test(s)) throw new HttpError(400, 'REDIRECT_TARGET_INVALID');
   const port = /:(\d+)/.exec(m[2])?.[1];
-  if (port && (Number(port) < 1 || Number(port) > 65535)) throw new HttpError(400, 'PORT_INVALID');
+  if (port && !isPort(Number(port))) throw new HttpError(400, 'PORT_INVALID');
   if (keepPath && s.includes('?')) throw new HttpError(400, 'REDIRECT_TARGET_QUERY_WITH_KEEP_PATH');
   return s;
 }

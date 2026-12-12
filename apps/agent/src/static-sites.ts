@@ -17,9 +17,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { run, tail } from './exec.ts';
 import { AgentError, HANGAR_HOME } from './projects.ts';
+import { SLUG_RE } from './patterns.ts';
 
 export const SITES = path.join(HANGAR_HOME, 'sites');
-const SLUG_RE = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
 
 export type Redirect = {
   from: string; // exact path, or a prefix ending in "/" when splat

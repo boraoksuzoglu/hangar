@@ -31,6 +31,7 @@ import {
 } from './projects.ts';
 import * as quota from './quotas.ts';
 import { log } from '../../agent/src/log.ts';
+import { isPort } from '../../agent/src/patterns.ts';
 
 export type App = {
   id: number;
@@ -225,7 +226,7 @@ async function validateSettings(
   }
   if (input.containerPort !== undefined) {
     const v = input.containerPort === null || input.containerPort === '' ? null : Number(input.containerPort);
-    if (v !== null && (!Number.isInteger(v) || v < 1 || v > 65535)) throw new HttpError(400, 'PORT_INVALID');
+    if (v !== null && !isPort(v)) throw new HttpError(400, 'PORT_INVALID');
     out.container_port = v;
   }
   if (input.memory !== undefined) {

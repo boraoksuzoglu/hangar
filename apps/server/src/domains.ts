@@ -37,8 +37,8 @@ import { checkDns, dnsStatus } from './dns.ts';
 import * as X from './redirects.ts';
 import { HttpError } from './errors.ts';
 import { log } from '../../agent/src/log.ts';
+import { DOMAIN_RE } from '../../agent/src/patterns.ts';
 
-const DOMAIN_RE = /^(?=.{3,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 
 export type Address = { host: string; path: string | null };

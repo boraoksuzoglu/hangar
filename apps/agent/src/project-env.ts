@@ -5,6 +5,7 @@
 // docker/utils/add-new-auth-keys.sh (supabase/supabase, Apache-2.0).
 
 import crypto from 'node:crypto';
+import { SLUG_RE } from './patterns.ts';
 
 export type EnvOptions = {
   slug: string;
@@ -13,7 +14,7 @@ export type EnvOptions = {
   siteUrl?: string;
 };
 
-export const SLUG_RE = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
+export { SLUG_RE };
 
 const hex = (n: number) => crypto.randomBytes(n).toString('hex');
 const b64 = (n: number) => crypto.randomBytes(n).toString('base64');

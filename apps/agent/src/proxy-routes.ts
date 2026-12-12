@@ -1,3 +1,4 @@
+import { SLUG_RE } from './patterns.ts';
 // Path routes: an app also serves a path prefix of another app's domain on
 // the same server (example.com/api/ -> the API app). The core attaches them
 // to the owner's site; both proxies render them before anything else of that
@@ -15,7 +16,6 @@ export type PathRoute = {
 // Segments of letters, digits and . _ ~ - (no spaces, quotes, braces,
 // semicolons, $, regex or glob characters).
 export const ROUTE_PREFIX_RE = /^\/(?:[A-Za-z0-9._~-]+\/)+$/;
-const SLUG_RE = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
 export const MIN_TIMEOUT = 10;
 export const MAX_TIMEOUT = 86400;
 

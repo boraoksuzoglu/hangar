@@ -35,11 +35,12 @@ import { composeVolumes, type ComposeVolume } from './compose-volumes.ts';
 import { isSize, renderSize, sizeForMemory, sizingOf, type ServiceSizing, type SizeId } from './service-sizes.ts';
 import { parseCpus } from './cpus.ts';
 import { agentConfig } from './config.ts';
+import { SLUG_RE } from './patterns.ts';
 
 const TEMPLATES = agentConfig().templates;
 const TPL = path.join(TEMPLATES, 'services');
 const SERVICES = path.join(HANGAR_HOME, 'services');
-export const SERVICE_SLUG_RE = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
+export const SERVICE_SLUG_RE = SLUG_RE;
 const HELPER_IMAGE = 'alpine:3';
 
 type Step =

@@ -22,7 +22,7 @@ Read this before you install Hangar or give someone access to it.
 - **Backups are encrypted, not signed**: protect write access to the bucket, and use object lock and versioning.
 - **A public database bypasses your firewall** (Docker skips ufw) and has no TLS.
 - **Self-update trusts the repository**; updates are not signature-checked yet.
-- **Error texts from the servers are cleaned, not rewritten**: before an agent's error reaches the panel, the API, a status message or a notification, diagnostics such as a container's log tail are cut, token-like values and `NAME=value` secrets are redacted, and the text is capped. The rest of a tool's message (a `pg_restore` or `docker compose` line) still shows, to the owner of the resource. The agent's log (`docker logs hangar-agent-1`) keeps the whole message for admins.
+- **Error texts from the servers are cleaned, not rewritten**: before an agent's error reaches the panel, the API, a status message or a notification, diagnostics such as a container's log tail are cut, token-like values and `NAME=value` secrets are redacted, and the text is capped. The rest of a tool's message (a `pg_restore` or `docker compose` line) still shows, to the owner of the resource. The agent's log (`docker logs hangar-agent-1`) keeps the whole message for admins. The reports of a restore, an upgrade or a check are cleaned the same way, and so is every notification, e-mail included. Data Hangar uses or stores (env files, backup settings, credentials, query results) is passed on exactly as it is.
 
 ## Hardening checklist
 

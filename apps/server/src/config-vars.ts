@@ -89,7 +89,7 @@ export const SERVER_VARS: readonly VarSpec[] = [
     name: 'HANGAR_TEMPLATES',
     kind: 'string',
     group: 'Paths',
-    doc: 'Compose, service, migration and skill templates. Default: templates/ of this installation (/app/templates in the image).',
+    doc: 'Compose, service and migration templates. Default: templates/ of this installation (/app/templates in the image).',
     advanced: true,
     check: checks.absPath,
   },

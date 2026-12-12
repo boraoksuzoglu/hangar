@@ -4832,7 +4832,7 @@ test('migration: token, import from supabase.com, export, MCP tools and prompts'
   ])
     assert.ok(names.includes(n), n);
   const prompts = (await mcp(tok, 'prompts/list')).json.result.prompts.map((p: { name: string }) => p.name);
-  assert.deepEqual(prompts, ['build_app', 'move_from_supabase', 'move_to_supabase']);
+  assert.deepEqual(prompts, ['move_from_supabase', 'move_to_supabase']);
   const got = (await mcp(tok, 'prompts/get', { name: 'move_to_supabase', arguments: { project: 'cloud-app' } })).json
     .result;
   assert.match(got.messages[0].content.text, /"cloud-app"/);
@@ -5489,15 +5489,9 @@ test('mcp: new tools - create project, auth config, permissions, URL check guard
     names.join(','),
   );
 
-  // The build-and-ship guide: as a skill and as a prompt.
-  const skills = await mcp(tok, 'skills/list');
-  assert.match(JSON.stringify(skills.json), /hangar-build-app/, JSON.stringify(skills.json).slice(0, 400));
+  // Members get no prompts (the move prompts are for admins).
   const prompts = (await mcp(tok, 'prompts/list')).json.result.prompts.map((p: { name: string }) => p.name);
-  assert.ok(prompts.includes('build_app') && !prompts.includes('move_from_supabase'), prompts.join(','));
-  const bp = (
-    await mcp(tok, 'prompts/get', { name: 'build_app', arguments: { idea: 'a todo app', address: 'todo.example.com' } })
-  ).json.result;
-  assert.match(bp.messages[0].content.text, /a todo app[\s\S]*supabase_create_project[\s\S]*app_write_files/);
+  assert.deepEqual(prompts, []);
   const st = await tool('hangar_status', {});
   assert.ok(st.json.supabase_projects.some((p: { slug: string }) => p.slug === 'demo'));
 

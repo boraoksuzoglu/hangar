@@ -8,8 +8,7 @@ Hangar has its own [Model Context Protocol](https://modelcontextprotocol.io) ser
 - **Endpoint**: `https://<panel>/mcp`, Streamable HTTP.
 - **Authentication**: `Authorization: Bearer hgr_…`. There is no OAuth flow.
 - **Tools**: `supabase_*` (projects: SQL, migrations, functions, Auth, Storage, backups, PITR, upgrades…), `app_*` (create, files, deploys, logs, env, jobs, routes…), `service_*` (databases and ready-made apps) and `hangar_*` (servers, domains, groups, uptime, notifications, the restore drill). The [tool reference](/docs/mcp/tools) is generated from the server code.
-- **Prompts**: `build_app` (build and ship an app with a Supabase backend), and for admins `move_from_supabase` and `move_to_supabase`.
-- **Skill**: `hangar-build-app`, the same end-to-end instructions as a skill, for clients that load skills (such as Claude Code).
+- **Prompts** (admins only): `move_from_supabase` and `move_to_supabase`.
 
 A good first request: _"What runs on my Hangar?"_ (the agent starts with `hangar_status`). Then, for example: _"Build a todo app with Supabase auth and put it on todo.example.com."_ The agent creates a Supabase project, applies a migration with Row Level Security on every table, creates an app linked to the project, uploads the code, follows the deploy and checks the address.
 
@@ -19,7 +18,7 @@ Create tokens in **Settings → AI → Create token**. Members can create their 
 
 | Option                                                    | Effect                                                                                   |
 | --------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| **Scope**: all projects and apps, or one Supabase project | A project token sees only that project's tools and gets no prompts or skills             |
+| **Scope**: all projects and apps, or one Supabase project | A project token sees only that project's tools and gets no prompts                       |
 | **Read only**                                             | Only tools that change nothing; SQL runs read-only (it can still read every table)       |
 | **Block deletion**                                        | No deleting projects, apps, services, functions or buckets, and no applying schema diffs |
 | **Validity**: unlimited, 7, 30, 90 or 365 days            | The token stops working afterwards                                                       |

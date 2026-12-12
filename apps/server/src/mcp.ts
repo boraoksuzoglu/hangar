@@ -22,7 +22,6 @@ import { hangarTools, serviceTools } from './mcp/services.ts';
 import { groupTools } from './mcp/groups.ts';
 import { domainTools } from './mcp/domains.ts';
 import { PROMPTS } from './mcp/prompts.ts';
-import { attachSkills, skillsReady } from './mcp/skills.ts';
 import { log } from '../../agent/src/log.ts';
 
 export type McpToken = {
@@ -189,12 +188,10 @@ function buildServer(ctx: Ctx) {
       };
     });
   }
-  attachSkills(mcp, ctx);
   return mcp;
 }
 
 export async function handleMcp(request: Request): Promise<Response> {
-  await skillsReady();
   const auth = request.headers.get('authorization') ?? '';
   const m = /^Bearer\s+(\S+)$/i.exec(auth);
   const found = m ? tokenUser(m[1]) : null;

@@ -1,7 +1,6 @@
-// MCP prompts: ready-made instructions for longer jobs.
+// MCP prompts (admins): guided moves between supabase.com and Hangar.
 
 import { config } from '../config.ts';
-import { BUILD_APP } from './skills.ts';
 
 export type Prompt = {
   name: string;
@@ -22,18 +21,6 @@ General rules:
 - "SQL errors" in the log are often harmless ("already exists"). Errors about the user's own tables, functions or policies matter; errors about platform schemas usually do not.`;
 
 export const PROMPTS: Prompt[] = [
-  {
-    name: 'build_app',
-    title: 'Build and ship an app on Hangar',
-    description: 'Make (or change) a web app with a Supabase backend and put it live on Hangar.',
-    arguments: [
-      { name: 'idea', description: 'What the app should do.', required: true },
-      { name: 'address', description: 'Where it should run, e.g. todo.example.com (optional).' },
-      { name: 'stack', description: 'Default: Next.js + Supabase.' },
-    ],
-    text: (a) =>
-      `${a.idea ? `Build this app and ship it on Hangar: ${a.idea}` : 'Build an app and ship it on Hangar.'}${a.address ? `\nAddress: ${a.address}` : ''}\nStack: ${a.stack || 'Next.js (App Router) + Supabase'}\n\nFollow these instructions:\n\n${BUILD_APP.replace(/^---[\s\S]*?---\n/, '')}`,
-  },
   {
     name: 'move_from_supabase',
     title: 'supabase.com → Hangar',

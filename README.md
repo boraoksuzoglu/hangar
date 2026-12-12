@@ -20,7 +20,7 @@ Hangar runs several isolated Supabase projects on one server, much like supabase
 - **Several servers.** Join another server with one command. Its agent dials out to the panel, so it needs no open port. Projects, apps and services can run on any server and move between servers.
 - **Multi-user panel.** Two-step login (passkeys, TOTP, recovery codes, trusted networks), login alerts, an audit log, per-member quotas, groups, and light and dark themes.
 - **Monitoring and notifications.** Telegram, email, Discord, Slack, ntfy and webhooks. Alerts for 5xx spikes and error logs, uptime checks, a public status page and a weekly health report.
-- **MCP for AI agents.** One endpoint (`/mcp`) with `supabase_*`, `app_*`, `service_*` and `hangar_*` tools, and a skill for building an app end to end. Tokens can be limited to one project, made read-only, or barred from destructive tools.
+- **MCP for AI agents.** One endpoint (`/mcp`) with `supabase_*`, `app_*`, `service_*` and `hangar_*` tools. Tokens can be limited to one project, made read-only, or barred from destructive tools.
 - **Updates.** Hangar updates itself from its Git repository, either from the latest `main` or from stable release tags.
 
 ## Architecture

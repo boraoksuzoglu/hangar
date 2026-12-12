@@ -19,7 +19,6 @@
     }
   ],
   "prompts": [
-    "build_app",
     "move_from_supabase",
     "move_to_supabase"
   ]

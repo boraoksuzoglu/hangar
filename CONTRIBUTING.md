@@ -22,7 +22,6 @@ Before you start:
 | `templates/supabase/hangar.override.yml`         | Hangar's only changes to the Supabase stack.                                                              |
 | `templates/services/`                            | One-click service templates (`compose.yml` + `service.json`).                                             |
 | `templates/splinter/`, `templates/migrate/`      | Supabase's linter SQL and the supabase.com export scripts (third-party, see `NOTICE`).                    |
-| `templates/skills/`                              | The skill served to AI agents over MCP.                                                                   |
 | `supabase-versions.yaml`                         | The tested Supabase version set.                                                                          |
 | `tools/`                                         | `age-keygen.mjs` (backup key pair) and `dev-fake-agent.mjs` (panel development without Docker).           |
 | `scripts/`                                       | Release, upstream sync and smoke-test scripts.                                                            |

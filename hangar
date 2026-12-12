@@ -135,13 +135,16 @@ case "${1:-}" in
     wait_core && echo "Hangar updated."
     ;;
   version)
-    echo "checkout: ${HANGAR_VERSION:-?} ($(echo "$HANGAR_COMMIT" | cut -c1-7))"
+    # Without .git (a tarball) the checkout's commit is not known.
+    cc="$(echo "$HANGAR_COMMIT" | cut -c1-7)"
+    [ -n "$cc" ] || { [ -d "$SRC/.git" ] && cc="commit unknown"; } || cc="not a Git checkout"
+    echo "checkout: ${HANGAR_VERSION:-unknown} ($cc)"
     c="$(docker ps --filter label=com.docker.compose.project=hangar --format '{{.Names}}' 2>/dev/null | grep -E 'core|agent' | head -n 1 || true)"
     if [ -n "$c" ]; then
       env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$c")"
       rv="$(echo "$env" | sed -n 's/^HANGAR_BUILD_VERSION=//p')"
       rc="$(echo "$env" | sed -n 's/^HANGAR_BUILD_COMMIT=//p' | cut -c1-7)"
-      echo "running:  ${rv:-?} (${rc:-?})"
+      echo "running:  ${rv:-unknown} (${rc:-commit unknown})"
     else
       echo "running:  not running"
     fi

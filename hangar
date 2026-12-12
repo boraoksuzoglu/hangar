@@ -29,7 +29,6 @@ ENV_FILE="$HANGAR_HOME/hangar.env"
 MODE="$(grep '^HANGAR_PROXY_MODE=' "$ENV_FILE" | cut -d= -f2)"
 PROFILE=""
 [ "$MODE" = caddy ] && PROFILE="--profile caddy"
-# shellcheck disable=SC2086
 # The commit being built: Git checkout, or the file a joined server's source comes with.
 if [ -d "$SRC/.git" ]; then
   HANGAR_COMMIT="$(git -c safe.directory="*" -C "$SRC" rev-parse HEAD 2>/dev/null || true)"
@@ -39,7 +38,22 @@ fi
 # The version being built (VERSION file, single source of truth).
 HANGAR_VERSION="$(head -n 1 "$SRC/VERSION" 2>/dev/null | tr -d ' \r' || true)"
 export HANGAR_COMMIT HANGAR_VERSION
-dc() { HANGAR_HOME="$HANGAR_HOME" docker compose --env-file "$ENV_FILE" -f "$SRC/compose/docker-compose.yml" $PROFILE "$@"; }
+# Hangar's Git checkout, which the panel's self-update pulls into: this folder,
+# wherever it was cloned (HANGAR_SRC in hangar.env overrides it). Outside
+# $HANGAR_HOME the agent gets it mounted at the same path.
+HANGAR_SRC="$(grep '^HANGAR_SRC=' "$ENV_FILE" | cut -d= -f2-)"
+HANGAR_SRC="${HANGAR_SRC:-$SRC}"
+case "$HANGAR_SRC" in
+  *:*) echo "the Hangar folder '$HANGAR_SRC' contains ':', which Docker cannot mount; move it (e.g. to $HANGAR_HOME/src)" >&2; exit 1 ;;
+esac
+export HANGAR_SRC
+SRC_MOUNT=1
+case "$HANGAR_SRC/" in "$HANGAR_HOME"/*) SRC_MOUNT="" ;; esac
+dc() {
+  [ -z "$SRC_MOUNT" ] || set -- -f "$SRC/compose/docker-compose.src.yml" "$@"
+  # shellcheck disable=SC2086 # $PROFILE is a list of arguments
+  HANGAR_HOME="$HANGAR_HOME" docker compose --env-file "$ENV_FILE" -f "$SRC/compose/docker-compose.yml" $PROFILE "$@"
+}
 # A joined server (HANGAR_ROLE=node) runs only the agent (and Caddy in caddy mode).
 ROLE="$(grep '^HANGAR_ROLE=' "$ENV_FILE" | cut -d= -f2)"
 SERVICES=""

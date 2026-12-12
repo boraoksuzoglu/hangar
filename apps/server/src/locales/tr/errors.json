@@ -417,7 +417,7 @@
   "UNKNOWN_SERVICE_TYPE": "Bilinmeyen servis türü.",
   "UPDATE_CHANNEL_INVALID": "Kanal \"stable\" ya da \"main\" olmalı.",
   "UPDATE_GITHUB_REPO_NOT_FOUND": "GitHub repoyu bulamadı. Private bir repo için GitHub App bağlı olmalı (Uygulamalar → GitHub).",
-  "UPDATE_NOT_GIT_CHECKOUT": "{{path}} bir Git kopyası değil. Panelden güncelleme için Hangar git clone ile kurulmuş olmalı.",
+  "UPDATE_NOT_GIT_CHECKOUT": "Hangar klasörü ({{path}}) bir Git kopyası değil, bu yüzden Hangar panelden kendini güncelleyemez. Kurulum rehberindeki gibi git clone ile kur.",
   "UPDATE_STABLE_NEEDS_GITHUB": "Kararlı sürüm kanalı için Hangar GitHub'daki bir repodan kurulmuş olmalı. \"En son (main)\" kanalını kullan.",
   "UPTIME_INTERVAL_INVALID": "Aralık 30, 60, 120, 300 ya da 600 saniye olabilir.",
   "UPTIME_MONITOR_NOT_FOUND": "İzleme bulunamadı.",

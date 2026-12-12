@@ -47,8 +47,8 @@ flowchart LR
 On a fresh Linux server, with a DNS record for the panel's domain pointing at it:
 
 ```bash
-git clone https://github.com/boraoksuzoglu/hangar.git && cd hangar
-sudo ./install.sh
+sudo git clone https://github.com/boraoksuzoglu/hangar.git /opt/hangar/src
+cd /opt/hangar/src && sudo ./install.sh
 ```
 
 The installer:
@@ -62,6 +62,8 @@ The installer:
 4. builds and starts Hangar;
 5. prints a one-time setup link where you create the first admin account.
 
+The checkout in `/opt/hangar/src` is the Hangar folder: run `./hangar` there, and updates from the panel pull into it. You can clone somewhere else; updates then pull into that folder, so keep it.
+
 To see the setup link again, run `sudo ./hangar setup-link`.
 
 For a non-interactive install, pass the answers as environment variables:
@@ -70,13 +72,13 @@ For a non-interactive install, pass the answers as environment variables:
 sudo HANGAR_PANEL_URL=https://hangar.example.com HANGAR_PROXY_MODE=caddy HANGAR_YES=1 ./install.sh
 ```
 
-Day-to-day commands: `sudo ./hangar status`, `sudo ./hangar logs core` (or `agent`) and `git pull && sudo ./hangar update`. You can also update from the panel. Run `./hangar` with no arguments to list every command.
+Day-to-day commands: `sudo ./hangar status`, `sudo ./hangar logs core` (or `agent`) and `sudo git pull && sudo ./hangar update`. You can also update from the panel. Run `./hangar` with no arguments to list every command.
 
 ## System requirements
 
 - **OS:** Linux on amd64 or arm64. The Hangar image is built on the server, and every image it pulls is published for both architectures.
 - **Docker:** Docker Engine with the Compose plugin, version 2.24 or later.
-- **Tools:** `openssl` and `curl`; the installer must run as root.
+- **Tools:** `git`, `openssl` and `curl`; the installer must run as root.
 - **Proxy mode:**
   - `caddy` mode needs ports 80 and 443 free;
   - `nginx` mode needs nginx, certbot and systemd on the host.

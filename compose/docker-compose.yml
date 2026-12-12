@@ -48,6 +48,9 @@ services:
     environment:
       HANGAR_AGENT_SOCKET: /run/hangar/agent.sock
       HANGAR_SOCKET_GID: '1000'
+      # Hangar's Git checkout for self-update (./hangar sets it to its own
+      # folder; outside $HANGAR_HOME it adds docker-compose.src.yml).
+      HANGAR_SRC: ${HANGAR_SRC:-${HANGAR_HOME}/src}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       # Same path inside and outside: compose resolves the projects' bind

@@ -1,0 +1,6 @@
+# Added by ./hangar when Hangar's Git checkout is outside $HANGAR_HOME: the
+# agent pulls updates into it, so it is mounted at the same path inside.
+services:
+  agent:
+    volumes:
+      - ${HANGAR_SRC:?}:${HANGAR_SRC:?}

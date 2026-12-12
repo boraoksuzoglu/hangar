@@ -20,11 +20,11 @@ Bellek için Hangar'ın kendisine yaklaşık 0,2 GB, varsayılan bileşenlerle h
 ### Kur
 
 ```bash
-git clone https://github.com/boraoksuzoglu/hangar.git && cd hangar
-sudo ./install.sh
+sudo git clone https://github.com/boraoksuzoglu/hangar.git /opt/hangar/src
+cd /opt/hangar/src && sudo ./install.sh
 ```
 
-Kurulum panel adresini ve proxy modunu sorar. Temiz bir sunucuda **caddy** seç: Hangar 80 ve 443'ü kendisi açar ve sertifikaları alır. Sunucuda zaten nginx varsa **nginx** seç; Hangar kendi sitelerini seninkilerin yanına ekler.
+`/opt/hangar/src` Hangar klasörüdür: `./hangar` komutlarını orada çalıştır; panelden yapılan güncellemeler de buraya çekilir. Kurulum panel adresini ve proxy modunu sorar. Temiz bir sunucuda **caddy** seç: Hangar 80 ve 443'ü kendisi açar ve sertifikaları alır. Sunucuda zaten nginx varsa **nginx** seç; Hangar kendi sitelerini seninkilerin yanına ekler.
 
 </Step>
 <Step>

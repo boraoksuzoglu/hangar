@@ -20,11 +20,11 @@ For memory, plan about 0.2 GB for Hangar itself and roughly 0.7 to 1 GB per Supa
 ### Install
 
 ```bash
-git clone https://github.com/boraoksuzoglu/hangar.git && cd hangar
-sudo ./install.sh
+sudo git clone https://github.com/boraoksuzoglu/hangar.git /opt/hangar/src
+cd /opt/hangar/src && sudo ./install.sh
 ```
 
-The installer asks for the panel address and the proxy mode. On a clean server choose **caddy**: Hangar opens ports 80 and 443 itself and gets certificates. If the server already runs nginx, choose **nginx** and Hangar adds its sites next to yours.
+`/opt/hangar/src` is the Hangar folder: run the `./hangar` commands there, and updates from the panel pull into it. The installer asks for the panel address and the proxy mode. On a clean server choose **caddy**: Hangar opens ports 80 and 443 itself and gets certificates. If the server already runs nginx, choose **nginx** and Hangar adds its sites next to yours.
 
 </Step>
 <Step>

@@ -417,7 +417,7 @@
   "UNKNOWN_SERVICE_TYPE": "Unknown service type.",
   "UPDATE_CHANNEL_INVALID": "The channel must be \"stable\" or \"main\".",
   "UPDATE_GITHUB_REPO_NOT_FOUND": "GitHub could not find the repository. A private repository needs the GitHub App to be connected (Apps → GitHub).",
-  "UPDATE_NOT_GIT_CHECKOUT": "{{path}} is not a Git checkout. Updating from the panel needs Hangar to be installed with git clone.",
+  "UPDATE_NOT_GIT_CHECKOUT": "Hangar's folder ({{path}}) is not a Git checkout, so Hangar cannot update itself from the panel. Install it from a git clone, as the installation guide shows.",
   "UPDATE_STABLE_NEEDS_GITHUB": "The stable release channel needs Hangar to be installed from a repository on GitHub. Use the \"Latest (main)\" channel.",
   "UPTIME_INTERVAL_INVALID": "The interval can be 30, 60, 120, 300 or 600 seconds.",
   "UPTIME_MONITOR_NOT_FOUND": "Monitor not found.",

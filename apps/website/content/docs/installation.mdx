@@ -17,9 +17,11 @@ The goal of this page: someone who has never seen the repository can install Han
 ## Install
 
 ```bash
-git clone https://github.com/boraoksuzoglu/hangar.git && cd hangar
-sudo ./install.sh
+sudo git clone https://github.com/boraoksuzoglu/hangar.git /opt/hangar/src
+cd /opt/hangar/src && sudo ./install.sh
 ```
+
+`/opt/hangar/src` is the **Hangar folder**: the `./hangar` commands below run there, and updates from the panel pull into this checkout. You can clone somewhere else; updates then pull into that folder, so keep it where it is. With another `HANGAR_HOME`, clone into `$HANGAR_HOME/src`.
 
 The installer checks the requirements, asks a few questions, writes `/opt/hangar/hangar.env` (mode 600) with freshly generated secrets, builds the image and starts Hangar. It only asks when `hangar.env` does not exist yet; every answer can also be given as an environment variable, which skips its question.
 
@@ -124,7 +126,7 @@ More in [Users and security](/docs/users-security) and the [security policy](htt
 
 ## Day to day
 
-Run these in the folder you cloned:
+Run these in the Hangar folder (`/opt/hangar/src`):
 
 ```bash
 sudo ./hangar status          # Hangar's containers and every project

@@ -17,9 +17,11 @@ Bu sayfanın amacı: repoyu hiç görmemiş biri, sayfayı izleyerek Hangar'ı t
 ## Kur
 
 ```bash
-git clone https://github.com/boraoksuzoglu/hangar.git && cd hangar
-sudo ./install.sh
+sudo git clone https://github.com/boraoksuzoglu/hangar.git /opt/hangar/src
+cd /opt/hangar/src && sudo ./install.sh
 ```
+
+`/opt/hangar/src` **Hangar klasörüdür**: aşağıdaki `./hangar` komutları orada çalışır ve panelden yapılan güncellemeler bu kopyaya çekilir. Başka bir yere de klonlayabilirsin; güncellemeler o zaman o klasöre çekilir, o yüzden onu yerinde tut. Başka bir `HANGAR_HOME` ile `$HANGAR_HOME/src` içine klonla.
 
 Kurulum gereksinimleri kontrol eder, birkaç soru sorar, yeni üretilmiş secret'larla `/opt/hangar/hangar.env` dosyasını (izin 600) yazar, imajı derler ve Hangar'ı başlatır. Soruları yalnızca `hangar.env` henüz yoksa sorar; her cevap bir ortam değişkeni olarak da verilebilir, o zaman o soru atlanır.
 
@@ -124,7 +126,7 @@ Fazlası [Kullanıcılar ve güvenlik](/docs/users-security) sayfasında ve [gü
 
 ## Günlük işler
 
-Klonladığın klasörde çalıştır:
+Hangar klasöründe (`/opt/hangar/src`) çalıştır:
 
 ```bash
 sudo ./hangar status          # Hangar'ın container'ları ve bütün projeler

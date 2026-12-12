@@ -99,6 +99,11 @@ case "$cv" in
 esac
 command -v openssl >/dev/null || die "openssl is required"
 command -v curl >/dev/null || die "curl is required"
+# This folder is Hangar's checkout: updates from the panel pull into it, and
+# outside $HANGAR_HOME it is mounted into the agent (a ':' breaks the mount).
+case "$SRC" in
+  *:*) die "the Hangar folder '$SRC' contains ':'; clone it to $HANGAR_HOME/src instead" ;;
+esac
 say "Docker $(docker version --format '{{.Server.Version}}'), Compose $cv, $(uname -m)"
 
 # ---------- 2. questions ----------
@@ -240,6 +245,13 @@ fi
 say "Panel: $(grep '^HANGAR_PANEL_URL=' "$ENV_FILE" | cut -d= -f2-)"
 if [ "$mode" != none ]; then
   say "Point the panel's DNS record at this server; the certificate is requested automatically."
+fi
+# Updates from the panel pull into this checkout.
+if [ ! -d "$SRC/.git" ]; then
+  say "Note: $SRC is not a Git checkout, so updating from the panel will not work."
+  say "Install from a clone instead: git clone https://github.com/boraoksuzoglu/hangar.git $HANGAR_HOME/src"
+elif [ "$SRC" != "$HANGAR_HOME/src" ]; then
+  say "Hangar's folder is $SRC: updates from the panel pull into it, so keep it there."
 fi
 if [ -t 1 ] && [ -z "${HANGAR_QUIET:-}" ]; then
   "$SRC/hangar" setup-link

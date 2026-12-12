@@ -138,7 +138,10 @@ async function main() {
     if (!p) throw new Error('project not found');
     await deleteProject(user, p, p.slug, { skipBackup: flags.has('--no-backup') });
     await waitForJob(p.slug);
-    console.log(getProject(p.slug) ? `project ${p.slug}: ${getProject(p.slug)?.status}` : `project ${p.slug} deleted`);
+    // Still in the registry: the delete failed (its status message says why).
+    const left = getProject(p.slug);
+    console.log(left ? `project ${p.slug}: ${left.status} ${left.status_message ?? ''}` : `project ${p.slug} deleted`);
+    if (left) process.exitCode = 1;
   } else if (group === 'project' && cmd === 'upgrade') {
     const p = getProject(args[0] ?? '');
     if (!p) throw new Error('project not found');
@@ -240,7 +243,11 @@ async function main() {
       if (n?.status !== 'running') process.exitCode = 1;
     }
   } else if (group === 'backup' && cmd === 'nightly') {
-    await runNightly();
+    const r = await runNightly();
+    for (const f of r.failures) console.log(`FAILED ${f}`);
+    for (const w of r.warnings) console.log(`warning: ${w}`);
+    console.log(`backup nightly: ${r.ran} run, ${r.failures.length} failed, ${r.warnings.length} warnings`);
+    if (r.failures.length) process.exitCode = 1;
   } else if (group === 'backup' && cmd === 'run') {
     const r = await backupProject(args[0] ?? '', 'manual', user.id);
     console.log(`backup ${args[0]}: ${r.status} ${r.prefix ?? ''} ${r.bytes} bytes ${r.message}`);
@@ -269,11 +276,10 @@ async function main() {
     if (!s) throw new Error('service not found');
     await svc.deleteService(user, s, s.slug, { skipBackup: flags.has('--no-backup') });
     await svc.waitForService(s.slug);
-    console.log(
-      svc.getService(s.slug)
-        ? `service ${s.slug}: ${svc.getService(s.slug)?.status} ${svc.getService(s.slug)?.status_message}`
-        : `service ${s.slug} deleted`,
-    );
+    // Still in the registry: the delete failed (its status message says why).
+    const left = svc.getService(s.slug);
+    console.log(left ? `service ${s.slug}: ${left.status} ${left.status_message}` : `service ${s.slug} deleted`);
+    if (left) process.exitCode = 1;
   } else if (group === 'service' && cmd === 'backup') {
     const b = await svc.backupService(args[0] ?? '', 'manual', user.id);
     console.log(`backup: ${b.status} ${b.prefix ?? ''} ${b.bytes} bytes ${b.message}`);

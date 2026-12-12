@@ -189,7 +189,7 @@ test('install: what it replaces is saved first; an interrupted one is rolled bac
   assert.equal(fs.readFileSync(data('secret.key'), 'utf8'), 'BACKUP KEY');
   assert.ok(fs.existsSync(data('.restore-installing')), 'the core will not start on it');
   assert.equal(drRun('pending').stdout.trim(), 'yes');
-  assert.match(stage('--force').stderr, /stopped while installing/, 'no new stage over an unfinished install');
+  assert.match(stage('--force').stderr, /did not finish installing/, 'no new stage over an unfinished install');
 
   // Rolled back: everything as before, together.
   const rb = drRun('rollback');

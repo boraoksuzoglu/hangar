@@ -153,7 +153,7 @@ async function stage(force: boolean, at: string | null) {
 
   if (existsSync(JOURNAL))
     throw new Error(
-      'an earlier restore-all stopped while installing; finish it (./hangar restore-all --resume) or put back what it replaced (./hangar restore-all --rollback) first',
+      'an earlier restore-all did not finish installing; finish it (./hangar restore-all --resume) or put back what it replaced (./hangar restore-all --rollback) first',
     );
   // This server must be empty, unless --force.
   const current = path.join(HANGAR_HOME, 'data', 'hangar.db');

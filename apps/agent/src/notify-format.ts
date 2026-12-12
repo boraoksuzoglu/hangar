@@ -338,7 +338,9 @@ export function webhookPayload(m: Message, panelUrl: string) {
   };
 }
 
-export function emailContent(m: Message, panelUrl: string, org = 'Hangar') {
+export function emailContent(raw: Message, panelUrl: string, org = 'Hangar') {
+  // Mail leaves Hangar like every other channel: cleaned first (scrubMessage).
+  const m = scrubMessage(raw);
   const color = HEX(COLOR[m.severity ?? 'info']);
   const body = m.htmlBody !== undefined ? htmlToEmail(m.htmlBody) : esc(m.text ?? '').replace(/\n/g, '<br>');
   const fields = m.fields?.length
@@ -493,7 +495,8 @@ export async function telegramCall<T = unknown>(
 /**
  * A notification can quote a status message or an agent's report, and it
  * leaves Hangar (chat, e-mail, webhooks): token-like strings and named
- * secrets go first (log.ts scrub).
+ * secrets go first (log.ts scrub). deliver and emailContent, the two ways
+ * out, both start with it.
  */
 export function scrubMessage(m: Message): Message {
   const s = (t: string | undefined) => (t === undefined ? t : scrub(t));

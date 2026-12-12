@@ -145,3 +145,19 @@ test('a notification leaves without the secrets it quotes', () => {
   assert.equal(m.link, 'https://panel.example.com/projects/shop');
   assert.equal(m.title, 'Restore of shop done');
 });
+
+test('an e-mail leaves without the secrets it quotes (subject, text and HTML)', () => {
+  // A failed job's notification quotes its output (core jobs.ts).
+  const raw = {
+    title: 'Job nightly failed: password=SYNTH-MAIL-1',
+    text: 'output:\nDATABASE_URL=postgres://u:SYNTH-MAIL-2@db/x\nAPI_KEY=SYNTH-MAIL-3',
+    code: ['JWT_SECRET=SYNTH-MAIL-4'],
+    fields: [{ name: 'error', value: 'Bearer SYNTHMAIL5abcdefgh' }],
+    link: 'https://panel.example.com/apps/web',
+  };
+  for (const m of [raw, { ...raw, text: undefined, htmlBody: '<p>token=SYNTH-MAIL-6</p>' }]) {
+    const e = emailContent(m, 'https://panel.example.com');
+    assert.doesNotMatch(JSON.stringify(e), /SYNTH-?MAIL/);
+    assert.match(e.html, /panel\.example\.com\/apps\/web/);
+  }
+});

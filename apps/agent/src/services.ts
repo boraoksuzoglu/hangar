@@ -19,6 +19,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { run, runOk, tail, withLock } from './exec.ts';
 import { formatValue, parseEnv, patchEnv } from './project-env.ts';
+import { receiptOf, requireReceipt, writeReceipt } from './receipts.ts';
 import { AgentError, HANGAR_HOME, readDirsOrNone } from './projects.ts';
 import {
   REMOTE,
@@ -206,6 +207,8 @@ export type CreateServiceInput = {
   mode?: string;
   restoreEnv?: boolean;
   cpus?: string | number;
+  // A move's id: written into the new folder (receipts.ts).
+  receipt?: string;
 };
 
 export async function createService(slug: string, input: CreateServiceInput) {
@@ -224,10 +227,12 @@ export async function createService(slug: string, input: CreateServiceInput) {
     throw new AgentError(400, `invalid size for ${m.id}`);
   const mode = checkMode(m.id, input.mode);
   const cpus = parseCpus(input.cpus);
+  const receipt = receiptOf(input.receipt);
   return withLock(`svc:${slug}`, async () => {
     if (existsSync(dir)) throw new AgentError(409, `service ${slug} already exists`);
     await fs.mkdir(SERVICES, { recursive: true, mode: 0o700 });
     await fs.mkdir(dir, { mode: 0o700 });
+    await writeReceipt(dir, receipt);
     await copyTemplate(path.join(TPL, m.id), dir);
     await fs.writeFile(path.join(dir, '.hangar-service.json'), JSON.stringify(m, null, 2), { mode: 0o600 });
     const values: Record<string, string> = {
@@ -416,10 +421,12 @@ export async function serviceAction(slug: string, act: string) {
   });
 }
 
-export async function deleteService(slug: string, confirm: string) {
+export async function deleteService(slug: string, confirm: string, receipt?: unknown) {
   if (confirm !== slug) throw new AgentError(400, 'confirmation does not match the service slug');
+  const own = receiptOf(receipt);
   await readEnv(slug);
   return withLock(`svc:${slug}`, async () => {
+    await requireReceipt(serviceDir(slug), own);
     await composeOk(slug, ['down', '-v', '--remove-orphans']);
     // Copies a failed restore could not put back (restoreService) go with it.
     for (const v of await restoreCopies(slug)) await run('docker', ['volume', 'rm', '-f', v], { timeoutMs: 120_000 });

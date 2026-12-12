@@ -23,8 +23,11 @@ export type MoveRecord = {
   // cleanup, deploy (app moves), done
   phase: string;
   status: 'running' | 'done' | 'failed' | 'interrupted';
-  // The copy on `to` was made by this move (a creation receipt).
+  // The copy on `to` was made by this move (asked for: it may exist).
   created: boolean;
+  // Its copies carry the move's id as the agent's receipt (agent
+  // receipts.ts); records from before receipts do not.
+  receipts?: boolean;
   // The registry points at `to`.
   switched: boolean;
   // The original on `from` was stopped by this move / removed after it.

@@ -181,6 +181,7 @@
   "MOVE_IN_PROGRESS": "This move is already in progress.",
   "MOVE_PROJECT_NOT_RUNNING": "The project must be running.",
   "MOVE_PROJECT_NO_DOMAIN": "A project without a domain cannot be moved.",
+  "MOVE_RECEIPT_MISMATCH": "That copy on the server was not made by this move of Hangar, so it was not removed.",
   "MOVE_SAME_SERVER": "It is already on that server.",
   "MOVE_SERVICE_ENV_MISSING": "The settings of this service (its .env with its passwords and keys) could not be read on server {{server}}. Nothing was changed; it cannot move without them.",
   "MOVE_SERVICE_NOT_RUNNING": "The service must be running.",

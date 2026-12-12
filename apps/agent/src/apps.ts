@@ -22,6 +22,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { run, tail } from './exec.ts';
 import { AgentError, HANGAR_HOME } from './projects.ts';
+import { receiptOf, requireReceipt, writeReceipt } from './receipts.ts';
 import { deleteSites, ensureSite, extractSite, pruneSites } from './static-sites.ts';
 import { pruneSecretFiles, secretMounts } from './secret-files.ts';
 import { cpusArgs, parseCpus } from './cpus.ts';
@@ -73,9 +74,20 @@ export async function readAppEnv(slug: string): Promise<Record<string, string>> 
   }
 }
 
-export async function writeAppEnv(slug: string, values: Record<string, unknown>) {
+// receipt: a move's first write on this server. The app's folder must not
+// be here yet; it is created and marked as that move's copy (receipts.ts).
+export async function writeAppEnv(slug: string, values: Record<string, unknown>, receipt?: unknown) {
   validateEnv(values);
+  const own = receiptOf(receipt);
   const dir = appDir(slug);
+  if (own) {
+    await fs.mkdir(path.dirname(dir), { recursive: true, mode: 0o700 });
+    await fs.mkdir(dir, { mode: 0o700 }).catch((e: NodeJS.ErrnoException) => {
+      if (e.code === 'EEXIST') throw new AgentError(409, `app ${slug} is already on this server`);
+      throw e;
+    });
+    await writeReceipt(dir, own);
+  }
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   const text = Object.entries(values)
     .map(([k, v]) => `${k}=${v}`)
@@ -861,8 +873,9 @@ export async function appAction(slug: string, act: string, container: string) {
   return { ok: true };
 }
 
-export async function deleteApp(slug: string) {
+export async function deleteApp(slug: string, receipt?: unknown) {
   const dir = appDir(slug);
+  await requireReceipt(dir, receiptOf(receipt));
   // A build still running would start its container after the removal (a
   // move that gave up on a slow deploy asks again later).
   if (building.has(slug)) throw new AgentError(409, 'a deploy of this app is still running', 'APP_DEPLOY_RUNNING');

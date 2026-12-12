@@ -9037,6 +9037,7 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   const nodeEnv = new Map<string, string>();
   const nodeStaged = new Map<string, string>();
   const createBodies: any[] = [];
+  const deleteBodies: { path: string; body: any }[] = [];
   let nodeIgnoresEnv = false;
   let nodeDeployFails = false;
   let restoreFails = false;
@@ -9047,6 +9048,7 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
       if (m.t === 'welcome') ok();
       if (m.t !== 'req') return;
       seenN.push(`${m.method} ${m.path}`);
+      if (m.method === 'DELETE') deleteBodies.push({ path: m.path, body: m.body });
       let status = 200;
       let body: any = {};
       const res = /^\/(services|projects)\/([^/]+)(\/restore)?$/.exec(m.path);
@@ -9217,6 +9219,12 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   assert.ok(!nodeHas.has('services:mvdb'));
   assert.equal(moves()[0].status, 'failed');
   assert.equal(moves()[0].created, false);
+  // Made and removed under the move's own receipt.
+  assert.equal(createBodies.at(-1).receipt, moves()[0].id);
+  assert.deepEqual(deleteBodies.at(-1), {
+    path: '/services/mvdb',
+    body: { confirm: 'mvdb', receipt: moves()[0].id },
+  });
 
   // The source does not start again: an error that says so.
   svcStartFails = true;

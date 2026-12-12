@@ -181,6 +181,7 @@
   "MOVE_IN_PROGRESS": "Bu taşıma zaten sürüyor.",
   "MOVE_PROJECT_NOT_RUNNING": "Proje çalışır durumda olmalı.",
   "MOVE_PROJECT_NO_DOMAIN": "Alan adı olmayan bir proje taşınamaz.",
+  "MOVE_RECEIPT_MISMATCH": "Sunucudaki bu kopyayı Hangar'ın bu taşıması oluşturmadı; bu yüzden kaldırılmadı.",
   "MOVE_SAME_SERVER": "Zaten o sunucuda.",
   "MOVE_SERVICE_ENV_MISSING": "Bu servisin ayarları (parolalarını ve anahtarlarını tutan .env dosyası) {{server}} sunucusunda okunamadı. Hiçbir şey değiştirilmedi; servis bunlar olmadan taşınamaz.",
   "MOVE_SERVICE_NOT_RUNNING": "Servis çalışır durumda olmalı.",

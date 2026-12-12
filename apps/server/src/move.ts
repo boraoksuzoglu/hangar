@@ -70,6 +70,7 @@ function begin(kind: MoveKind, slug: string, from: number | null, to: number | n
     sourceStopped: false,
     sourceDeleted: false,
     stoppedApps: [],
+    receipts: true,
     startedAt: new Date().toISOString(),
     ...extra,
   };
@@ -103,29 +104,44 @@ async function destination(kind: 'service' | 'project', slug: string, to: number
   throw new HttpError(409, 'MOVE_DESTINATION_EXISTS', { slug, server: label(to) });
 }
 
-async function removeLeftover(kind: 'service' | 'project', slug: string, to: number | null, left: MoveRecord | null) {
+// What proves a copy is a move's own: the agent marks a folder it creates
+// for a move with the move's id (agent receipts.ts) and removes it with that
+// id only. Records from before receipts (no `receipts`) go without one.
+const receiptFor = (r: MoveRecord) => (r.receipts ? { receipt: r.id } : {});
+
+async function removeLeftover(kind: MoveKind, slug: string, to: number | null, left: MoveRecord | null) {
   if (!left) return;
-  await nodes.agentOn(to, 'DELETE', `/${kind}s/${slug}`, { confirm: slug }, 10 * 60_000);
+  // The copy a move made there carries its receipt; an original it moved away from does not.
+  const made = left.created && !left.switched && (left.to ?? null) === (to ?? null);
+  await nodes.agentOn(
+    to,
+    'DELETE',
+    `/${kind}s/${slug}`,
+    { confirm: slug, ...(made ? receiptFor(left) : {}) },
+    10 * 60_000,
+  );
   leftoverGone(db, left, to);
   log.info('move', `move ${slug}: removed the copy an earlier move left on ${label(to)}`);
 }
 
-// The copy this move makes on the target (its receipt: r.created). A 409
-// from the agent means something else got there first: not ours.
-async function createOnTarget<T>(r: MoveRecord, call: () => Promise<T>): Promise<T> {
+// The copy this move makes on the target. r.created is set before the
+// request (the agent may make it even if the answer is lost); the agent
+// marks it with the move's id, so only that copy can be removed in its
+// name. A 409 from the agent means something else got there first.
+async function createOnTarget<T>(r: MoveRecord, call: (receipt: string) => Promise<T>): Promise<T> {
   step(r, r.phase, { created: true });
   try {
-    return await call();
+    return await call(r.id);
   } catch (e) {
     if ((e as { status?: number }).status === 409) step(r, r.phase, { created: false });
     throw e;
   }
 }
 
-async function dropCreated(r: MoveRecord, kind: 'service' | 'project') {
+async function dropCreated(r: MoveRecord, kind: MoveKind) {
   if (!r.created) return;
   await nodes
-    .agentOn(r.to, 'DELETE', `/${kind}s/${r.slug}`, { confirm: r.slug }, 10 * 60_000)
+    .agentOn(r.to, 'DELETE', `/${kind}s/${r.slug}`, { confirm: r.slug, ...receiptFor(r) }, 10 * 60_000)
     .then(() => step(r, r.phase, { created: false }))
     .catch((e) => log.error('move', `move ${r.slug}: removing the copy on ${r.toName}: ${(e as Error).message}`));
 }
@@ -193,20 +209,29 @@ async function startAppMove(user: User, a: A.App, to: number | null) {
     followRouteHosts(a.id, from);
   };
   try {
+    r = begin('app', a.slug, from, to, { ports: { a: a.port_a, b: a.port_b } });
+    const rec = r;
+    // A copy an earlier move left there goes first; anything else of that
+    // name there is refused (the agent: the app's folder must be new).
+    await removeLeftover('app', a.slug, to, leftoverOf(db, 'app', a.slug, to) ?? null);
     // Env and source to the target first (both servers are reachable now).
     const { values } = await nodes.agentOn<{ values: Record<string, string> }>(from, 'GET', `/apps/${a.slug}/env`);
-    await nodes.agentOn(to, 'PUT', `/apps/${a.slug}/env`, { values });
+    await createOnTarget(rec, (receipt) =>
+      nodes.agentOn(to, 'PUT', `/apps/${a.slug}/env`, { values, receipt }).catch((e) => {
+        if ((e as { status?: number }).status === 409)
+          throw new HttpError(409, 'MOVE_DESTINATION_EXISTS', { slug: a.slug, server: label(to) });
+        throw e;
+      }),
+    );
     if (!a.repo_url) await copySource(a.slug, from, to);
     const portA = await allocatePort([], to);
     const portB = await allocatePort([portA], to);
-    r = begin('app', a.slug, from, to, { ports: { a: a.port_a, b: a.port_b }, created: true });
     db.prepare('UPDATE apps SET server_id = ?, port_a = ?, port_b = ? WHERE id = ?').run(to, portA, portB, a.id);
     followRouteHosts(a.id, to);
-    step(r, 'deploy', { switched: true });
+    step(rec, 'deploy', { switched: true });
     audit(user.id, 'app.move', a.slug, `${label(from)} → ${label(to)}`);
     const d = A.enqueueDeploy(A.getApp(a.slug)!, 'manual', user.id, undefined, { skipQuota: true, move: true });
-    step(r, 'deploy', { deploymentId: d.id });
-    const rec = r;
+    step(rec, 'deploy', { deploymentId: d.id });
     // When the new copy is live, the old one goes; if it fails, back.
     const finished = (async () => {
       try {
@@ -222,8 +247,10 @@ async function startAppMove(user: User, a: A.App, to: number | null) {
         } else {
           back();
           step(rec, rec.phase, { switched: false });
-          await nodes.agentOn(to, 'DELETE', `/apps/${a.slug}`).catch(() => {});
-          await syncProxy().catch(() => {});
+          // Only its own copy, and only once no build runs there (the agent
+          // refuses otherwise; the next move removes it).
+          await dropCreated(rec, 'app');
+          await syncProxy().catch((e) => log.error('move', `move ${a.slug}: proxy: ${(e as Error).message}`));
           end(rec, 'failed', `deploy ${status}`);
         }
         return status;
@@ -234,7 +261,11 @@ async function startAppMove(user: User, a: A.App, to: number | null) {
     return { deploymentId: d.id, from, finished };
   } catch (e) {
     if (r) {
-      if (r.switched) back();
+      if (r.switched) {
+        back();
+        step(r, r.phase, { switched: false });
+      }
+      await dropCreated(r, 'app');
       end(r, 'failed', (e as Error).message);
     }
     done();
@@ -396,7 +427,7 @@ export async function moveService(user: User, s: S.Service, input: { server?: un
         60_000,
       );
       if (put.services?.[s.slug] !== 'staged') throw new Error(`its .env could not be put on ${label(to)}`);
-      await createOnTarget(r, () =>
+      await createOnTarget(r, (receipt) =>
         nodes.agentOn(
           to,
           'POST',
@@ -410,6 +441,7 @@ export async function moveService(user: User, s: S.Service, input: { server?: un
             ...(s.cpus ? { cpus: String(s.cpus) } : {}),
             url: s.domain ? `https://${s.domain}` : `http://127.0.0.1:${port}`,
             restoreEnv: true,
+            receipt,
           },
           30 * 60_000,
         ),
@@ -572,12 +604,12 @@ export async function moveProject(user: User, p: Project, input: { server?: unkn
       if (b.status !== 'ok' || !b.prefix) throw new Error(`Backup failed: ${b.message}`);
       const gwPort = await allocatePort([], to);
       step(r, 'restore');
-      const res = await createOnTarget(r, () =>
+      const res = await createOnTarget(r, (receipt) =>
         nodes.agentOn<{ report: string[] }>(
           to,
           'POST',
           `/projects/${p.slug}/restore`,
-          { source: b.prefix, identity, gwPort, publicUrl: publicUrl(p), keepKeys: true },
+          { source: b.prefix, identity, gwPort, publicUrl: publicUrl(p), keepKeys: true, receipt },
           6 * 3600_000,
         ),
       );

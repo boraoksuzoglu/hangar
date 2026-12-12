@@ -25,6 +25,7 @@ import { pipeline } from 'node:stream/promises';
 import { createInterface } from 'node:readline';
 import { run, runOk, tail, withLock } from './exec.ts';
 import { generateEnv, parseEnv, patchEnv, urlValues, SLUG_RE } from './project-env.ts';
+import { receiptOf, writeReceipt } from './receipts.ts';
 import { AgentError, HANGAR_HOME, projectDir, status, upgradeComponentEnv } from './projects.ts';
 import { projectVersion, stampNewProject } from './upgrade.ts';
 import { COUNT_SQL, parseCounts } from './counts.ts';
@@ -681,6 +682,8 @@ export type RestoreInput = {
   gwPort: number;
   publicUrl: string;
   keepKeys: boolean;
+  // A move's id: written into the new folder (receipts.ts).
+  receipt?: string;
 };
 
 export async function withIdentity<T>(identity: string, fn: (file: string) => Promise<T>): Promise<T> {
@@ -818,12 +821,14 @@ export async function restoreProject(slug: string, input: RestoreInput) {
   if (!/^https?:\/\/[^\s/']+$/.test(input.publicUrl)) throw new AgentError(400, 'invalid public URL');
   const dir = projectDir(slug);
   if (existsSync(dir)) throw new AgentError(409, `project ${slug} already exists`);
+  const receipt = receiptOf(input.receipt);
 
   return withLock(slug, () =>
     withIdentity(input.identity, async (idFile) => {
       const report: string[] = [];
       await fs.mkdir(path.dirname(dir), { recursive: true, mode: 0o700 });
       await fs.mkdir(dir, { mode: 0o700 });
+      await writeReceipt(dir, receipt);
       try {
         await fs.cp(path.join(TEMPLATES, 'supabase/upstream'), dir, { recursive: true });
         await fs.rm(path.join(dir, 'volumes/functions/hello'), { recursive: true, force: true });

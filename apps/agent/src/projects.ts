@@ -13,6 +13,7 @@ import { parseCpus } from './cpus.ts';
 import { agentConfig } from './config.ts';
 import { log } from './log.ts';
 import { DOMAIN_RE } from './patterns.ts';
+import { receiptOf, requireReceipt } from './receipts.ts';
 
 export const HANGAR_HOME = agentConfig().home;
 const TEMPLATES = agentConfig().templates;
@@ -329,10 +330,12 @@ export async function migrateFeatures() {
   }
 }
 
-export async function destroyProject(slug: string, confirm: string) {
+export async function destroyProject(slug: string, confirm: string, receipt?: unknown) {
   if (confirm !== slug) throw new AgentError(400, 'confirmation does not match the project slug');
+  const own = receiptOf(receipt);
   await readEnvFile(slug);
   return withLock(slug, async () => {
+    await requireReceipt(projectDir(slug), own);
     await composeOk(slug, ['--profile', '*', 'down', '-v', '--remove-orphans']);
     await fs.rm(projectDir(slug), { recursive: true, force: true });
     return { slug, deleted: true };

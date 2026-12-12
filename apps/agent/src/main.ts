@@ -24,7 +24,9 @@ import {
   setFeatures,
   migrateFeatures,
   reapMeta,
+  projectDir,
 } from './projects.ts';
+import { receiptOf, requireReceipt } from './receipts.ts';
 import { siteStatus, syncSites, type Site } from './proxy-nginx.ts';
 import { caddyStatus, syncCaddy } from './proxy-caddy.ts';
 import { executeSql, generateTypes, lints } from './sql.ts';
@@ -151,10 +153,12 @@ route('GET', '/projects/:slug/features', async (p) => features(p.slug));
 route('PUT', '/projects/:slug/features', async (p, b) => setFeatures(p.slug, b ?? {}));
 route('GET', '/projects/:slug', async (p) => status(p.slug));
 route('DELETE', '/projects/:slug', async (p, b) => {
+  // A move's cleanup removes only its own copy (receipts.ts): checked first.
+  if (b?.receipt !== undefined) await requireReceipt(projectDir(p.slug), receiptOf(b.receipt));
   // WAL still waiting for point-in-time recovery is uploaded first (or the
   // delete is refused), unless the caller gives it up (discardWal).
   if (b?.confirm === p.slug) await pitrBeforeDelete(p.slug, b?.discardWal === true);
-  return destroyProject(p.slug, b?.confirm);
+  return destroyProject(p.slug, b?.confirm, b?.receipt);
 });
 route('POST', '/projects/:slug/actions/:act', async (p) => action(p.slug, p.act));
 route('POST', '/projects/:slug/values', async (p, b) => readValues(p.slug, b?.keys ?? []));
@@ -314,7 +318,7 @@ route('GET', '/service-templates', async () => ({ templates: await listTemplates
 route('GET', '/services', async () => ({ services: await listServices() }));
 route('POST', '/services/:slug', async (p, b) => createService(p.slug, b ?? {}));
 route('GET', '/services/:slug', async (p) => serviceStatus(p.slug));
-route('DELETE', '/services/:slug', async (p, b) => deleteService(p.slug, b?.confirm));
+route('DELETE', '/services/:slug', async (p, b) => deleteService(p.slug, b?.confirm, b?.receipt));
 route('POST', '/services/:slug/actions/:act', async (p) => serviceAction(p.slug, p.act));
 route('GET', '/services/:slug/connection', async (p) => serviceConnection(p.slug));
 route('PUT', '/services/:slug/public', async (p, b) => setServicePublic(p.slug, b?.public === true));
@@ -333,11 +337,11 @@ route('POST', '/apps/:slug/activate', async (p, b) =>
 );
 route('POST', '/apps/:slug/static/prepare', async (p, b) => prepareStatic(p.slug, String(b?.image ?? '')));
 route('POST', '/apps/:slug/containers/:container/:act', async (p) => appAction(p.slug, p.act, p.container));
-route('DELETE', '/apps/:slug', async (p) => deleteApp(p.slug));
+route('DELETE', '/apps/:slug', async (p, b) => deleteApp(p.slug, b?.receipt));
 route('GET', '/apps/:slug/env', async (p) => ({ values: await readAppEnv(p.slug) }));
 route('GET', '/apps/:slug/secret-files', async (p) => listSecretFiles(p.slug));
 route('PUT', '/apps/:slug/secret-files', async (p, b) => writeSecretFiles(p.slug, b ?? {}));
-route('PUT', '/apps/:slug/env', async (p, b) => writeAppEnv(p.slug, b?.values ?? {}));
+route('PUT', '/apps/:slug/env', async (p, b) => writeAppEnv(p.slug, b?.values ?? {}, b?.receipt));
 route('GET', '/apps/:slug/builds/:id/log', async (p, _b, u) =>
   buildLog(p.slug, Number(p.id), Number(u.searchParams.get('offset') ?? 0)),
 );

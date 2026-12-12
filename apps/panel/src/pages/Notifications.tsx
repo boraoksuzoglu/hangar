@@ -1,11 +1,13 @@
-// i18n-pending: settings-notifications — strings here are not translated yet; translate them, then delete this line.
-// Ayarlar → Bildirimler: the channels alerts go to (Telegram, e-mail,
+// Settings → Notifications: the channels alerts go to (Telegram, email,
 // Discord, Slack, ntfy, a JSON webhook), each with the events it takes, and
 // the weekly report. Server side: apps/server/src/notify.ts.
 
 import { useMemo, useState, type FormEvent } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { Link } from 'react-router';
-import { api } from '../api.ts';
+import { api, errorText } from '../api.ts';
+import { formatDate, formatList, formatRelativeTime } from '../i18n/format.ts';
 import { BrandLogo } from '../brands.tsx';
 import {
   ask,
@@ -28,26 +30,32 @@ import {
 } from '../ui.tsx';
 import { CodeBlock } from '../CodeBlock.tsx';
 
-// What a webhook receives (apps/agent/src/notify-format.ts, webhookPayload).
-const WEBHOOK_SAMPLE = JSON.stringify(
-  {
-    source: 'hangar',
-    panel: 'https://panel.example.com',
-    event: 'deploy_failed',
-    severity: 'critical',
-    title: 'Deploy başarısız: web',
-    body: 'Build adımı hata verdi.',
-    link: 'https://panel.example.com/apps/web',
-    fields: [
-      { name: 'Uygulama', value: 'web' },
-      { name: 'Sürüm', value: '3f2a9c1' },
-    ],
-    text: 'Deploy başarısız: web\nBuild adımı hata verdi.\nUygulama: web\nSürüm: 3f2a9c1',
-    at: '2026-12-11T09:30:00.000Z',
-  },
-  null,
-  2,
-);
+// What a webhook receives (apps/agent/src/notify-format.ts, webhookPayload),
+// with the texts in the panel's language.
+function webhookSample(t: TFunction<'settings-notifications'>) {
+  const title = t('webhook.sample.title', { name: 'web' });
+  const body = t('webhook.sample.body');
+  const fields = [
+    { name: t('webhook.sample.app'), value: 'web' },
+    { name: t('webhook.sample.version'), value: '3f2a9c1' },
+  ];
+  return JSON.stringify(
+    {
+      source: 'hangar',
+      panel: 'https://panel.example.com',
+      event: 'deploy_failed',
+      severity: 'critical',
+      title,
+      body,
+      link: 'https://panel.example.com/apps/web',
+      fields,
+      text: [title, body, ...fields.map((x) => `${x.name}: ${x.value}`)].join('\n'),
+      at: '2026-12-11T09:30:00.000Z',
+    },
+    null,
+    2,
+  );
+}
 
 type ChannelType = 'telegram' | 'email' | 'discord' | 'slack' | 'ntfy' | 'webhook';
 type Channel = {
@@ -82,21 +90,55 @@ type Settings = {
   weeklyReport?: { tz: string; hour: number; lastSent: string | null };
 };
 
-const TYPES: { id: ChannelType; label: string; hint: string }[] = [
-  { id: 'telegram', label: 'Telegram', hint: 'Kendi botunla bir sohbete ya da gruba' },
-  { id: 'email', label: 'E-posta', hint: 'Ortak SMTP ile seçtiğin adreslere' },
-  { id: 'discord', label: 'Discord', hint: 'Kanal webhook’u, renkli kartlar' },
-  { id: 'slack', label: 'Slack', hint: 'Incoming webhook ile bir kanala' },
-  { id: 'ntfy', label: 'ntfy', hint: 'Telefona anlık bildirim' },
-  { id: 'webhook', label: 'Webhook', hint: 'Kendi sistemine JSON (n8n, Zapier…)' },
-];
-const typeLabel = (t: ChannelType) => TYPES.find((x) => x.id === t)?.label ?? t;
+const TYPES: ChannelType[] = ['telegram', 'email', 'discord', 'slack', 'ntfy', 'webhook'];
+
+// The server sends Turkish event and group labels; the panel names them by
+// event key. A group is named after the events in it.
+const EVENT_GROUP = {
+  servers: 'server',
+  down: 'server',
+  resources: 'server',
+  certificate: 'server',
+  deploy_failed: 'deploy',
+  deploy_ok: 'deploy',
+  job_failed: 'deploy',
+  app_errors: 'deploy',
+  backup_failed: 'backup',
+  backup_ok: 'backup',
+  security: 'security',
+  login_new: 'security',
+  quota: 'security',
+  upgrade: 'update',
+  hangar_update: 'update',
+  app_updates: 'update',
+  weekly_report: 'report',
+} as const;
+type EventKey = keyof typeof EVENT_GROUP;
+const isEventKey = (k: string): k is EventKey => Object.hasOwn(EVENT_GROUP, k);
+
+function useLabels() {
+  const { t } = useTranslation('settings-notifications');
+  return {
+    type: (type: ChannelType) => t(`types.${type}.label`),
+    event: (e: EventDef) => (isEventKey(e.key) ? t(`events.${e.key}`) : e.label),
+    group: (s: Settings, g: string) => {
+      const k = s.events.find((e) => e.group === g && isEventKey(e.key))?.key as EventKey | undefined;
+      return k ? t(`groups.${EVENT_GROUP[k]}`) : g;
+    },
+  };
+}
 
 // ---------------- icons ----------------
 
 function SlackLogo({ size }: { size: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" role="img" aria-label="Slack">
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      role="img"
+      aria-label="Slack" // i18n-ignore
+    >
       <path
         fill="#E01E5A"
         d="M5.04 15.17a2.53 2.53 0 1 1-2.52-2.53h2.52v2.53zm1.27 0a2.53 2.53 0 0 1 5.05 0v6.31a2.53 2.53 0 1 1-5.05 0v-6.31z"
@@ -118,6 +160,7 @@ function SlackLogo({ size }: { size: number }) {
 }
 
 function Glyph({ type, size = 18 }: { type: ChannelType; size?: number }) {
+  const { t } = useTranslation('settings-notifications');
   if (type === 'telegram' || type === 'discord' || type === 'ntfy') return <BrandLogo id={type} size={size} />;
   if (type === 'slack') return <SlackLogo size={size} />;
   const stroke = {
@@ -128,12 +171,12 @@ function Glyph({ type, size = 18 }: { type: ChannelType; size?: number }) {
     strokeLinejoin: 'round',
   } as const;
   return type === 'email' ? (
-    <svg width={size} height={size} viewBox="0 0 24 24" aria-label="E-posta" role="img">
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-label={t('types.email.label')} role="img">
       <rect x="3" y="5" width="18" height="14" rx="2.5" {...stroke} />
       <path d="m4 7 8 6 8-6" {...stroke} />
     </svg>
   ) : (
-    <svg width={size} height={size} viewBox="0 0 24 24" aria-label="Webhook" role="img">
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-label={t('types.webhook.label')} role="img">
       <path d="M9 7.5a3 3 0 1 1 4.6 2.5L16.5 15" {...stroke} />
       <path d="M7.4 11.6 4.6 16.5A3 3 0 1 0 9 19h6" {...stroke} />
       <path d="M17 19a3 3 0 1 0-.5-5.95L13.6 8" {...stroke} />
@@ -152,53 +195,55 @@ function ChannelIcon({ type }: { type: ChannelType }) {
 // ---------------- helpers ----------------
 
 const parseTime = (s: string | null) => (s ? Date.parse(`${s.replace(' ', 'T')}Z`) : NaN);
-function ago(s: string | null) {
-  const t = parseTime(s);
-  if (Number.isNaN(t)) return '';
-  const m = Math.round((Date.now() - t) / 60_000);
-  return m < 1
-    ? 'az önce'
-    : m < 60
-      ? `${m} dk önce`
-      : m < 1440
-        ? `${Math.round(m / 60)} sa önce`
-        : `${Math.round(m / 1440)} gün önce`;
-}
+const ago = (s: string | null) => formatRelativeTime(s, {}, '');
 
-function eventsSummary(c: Channel, s: Settings) {
-  const keys = c.events === 'all' ? s.events.map((e) => e.key) : c.events;
-  if (c.events === 'all' || keys.length === s.events.length) return { text: 'Tüm olaylar', title: '' };
-  if (!keys.length) return { text: 'Olay seçilmedi', title: '' };
-  const groups = s.groups.filter((g) => s.events.some((e) => e.group === g && keys.includes(e.key)));
-  const labels = s.events.filter((e) => keys.includes(e.key)).map((e) => e.label);
-  return {
-    text: `${keys.length} olay · ${groups.slice(0, 3).join(', ')}${groups.length > 3 ? '…' : ''}`,
-    title: labels.join('\n'),
+function useEventsSummary() {
+  const { t } = useTranslation('settings-notifications');
+  const label = useLabels();
+  return (c: Channel, s: Settings) => {
+    const keys = c.events === 'all' ? s.events.map((e) => e.key) : c.events;
+    if (c.events === 'all' || keys.length === s.events.length) return { text: t('channels.allEvents'), title: '' };
+    if (!keys.length) return { text: t('channels.noEvents'), title: '' };
+    const groups = s.groups
+      .filter((g) => s.events.some((e) => e.group === g && keys.includes(e.key)))
+      .map((g) => label.group(s, g));
+    const labels = s.events.filter((e) => keys.includes(e.key)).map(label.event);
+    return {
+      text: t('channels.someEvents', {
+        count: keys.length,
+        groups: `${groups.slice(0, 3).join(', ')}${groups.length > 3 ? '…' : ''}`,
+      }),
+      title: labels.join('\n'),
+    };
   };
 }
 
 function Delivery({ c }: { c: Channel }) {
+  const { t } = useTranslation('settings-notifications');
   const failed = !!c.lastError && (!c.lastOkAt || parseTime(c.lastErrorAt) >= parseTime(c.lastOkAt));
   if (failed)
     return (
       <span className="inline-flex items-center gap-1.5 text-[var(--bad-text)]">
         <span className="h-1.5 w-1.5 rounded-full bg-[var(--bad)]" aria-hidden />
-        Son gönderim başarısız · {ago(c.lastErrorAt)}
+        {t('channels.lastFailed', { when: ago(c.lastErrorAt) })}
       </span>
     );
   if (c.lastOkAt)
     return (
       <span className="inline-flex items-center gap-1.5">
         <span className="h-1.5 w-1.5 rounded-full bg-[var(--ok)]" aria-hidden />
-        Son gönderim {ago(c.lastOkAt)}
+        {t('channels.lastOk', { when: ago(c.lastOkAt) })}
       </span>
     );
-  return <span>Henüz gönderim yok</span>;
+  return <span>{t('channels.neverSent')}</span>;
 }
 
 // ---------------- page ----------------
 
 export function NotificationsPage() {
+  const { t } = useTranslation(['settings-notifications', 'common']);
+  const label = useLabels();
+  const eventsSummary = useEventsSummary();
   const { data, error, reload, setData } = usePoll(() => api<Settings>('/notifications'), 0);
   const [dialog, setDialog] = useState<{ edit?: Channel } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -212,7 +257,7 @@ export function NotificationsPage() {
       await fn();
       if (ok) setMsg(ok);
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setBusy(null);
       reload();
@@ -223,27 +268,26 @@ export function NotificationsPage() {
 
   const toggle = async (c: Channel, enabled: boolean) => {
     setData({ ...data, channels: data.channels.map((x) => (x.id === c.id ? { ...x, enabled } : x)) });
-    await api(`/notifications/channels/${c.id}`, { method: 'PUT', body: { enabled } }).catch((e) => setErr(e.message));
+    await api(`/notifications/channels/${c.id}`, { method: 'PUT', body: { enabled } }).catch((e) =>
+      setErr(errorText(e)),
+    );
     reload();
   };
 
   return (
     <SettingsStack>
       <SettingsSection
-        title="Kanallar"
+        title={t('channels.title')}
         desc={
           <>
-            Bildirimlerin gideceği yerler. Her kanal hangi olayları alacağını kendisi seçer.
-            <span className="mt-2 block text-xs">
-              Ana sunucuya ulaşılamazsa bağlı sunucular “Sunucuya ulaşılamıyor” olayını alan kanallara kendileri yazar
-              (e-posta hariç).
-            </span>
+            {t('channels.desc')}
+            <span className="mt-2 block text-xs">{t('channels.descServers')}</span>
           </>
         }
         aside={
           data.channels.length > 0 && (
             <Button variant="primary" onClick={() => setDialog({})}>
-              + Kanal ekle
+              {t('channels.add')}
             </Button>
           )
         }
@@ -252,9 +296,9 @@ export function NotificationsPage() {
           <EmptyState
             size="compact"
             icon="bell"
-            title="Henüz kanal yok"
-            description="Kesintiler, başarısız deploy'lar ve yedek sorunları için bir kanal ekle: Telegram, e-posta, Discord, Slack, ntfy ya da webhook."
-            action={{ label: '+ Kanal ekle', onClick: () => setDialog({}) }}
+            title={t('channels.empty')}
+            description={t('channels.emptyHint')}
+            action={{ label: t('channels.add'), onClick: () => setDialog({}) }}
           />
         ) : (
           <ul className="-my-1 divide-y divide-[var(--line)]">
@@ -270,7 +314,7 @@ export function NotificationsPage() {
                   <div className="min-w-0 flex-1 basis-48">
                     <div className="flex min-w-0 items-baseline gap-2">
                       <span className="truncate text-sm font-medium">{c.name}</span>
-                      <span className="shrink-0 text-xs text-muted">{typeLabel(c.type)}</span>
+                      <span className="shrink-0 text-xs text-muted">{label.type(c.type)}</span>
                     </div>
                     <div className="truncate text-sm text-muted">{c.target}</div>
                     <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted">
@@ -287,30 +331,34 @@ export function NotificationsPage() {
                         act(
                           `test:${c.id}`,
                           () => api(`/notifications/channels/${c.id}/test`, { method: 'POST' }),
-                          `Test mesajı gönderildi: ${c.name}.`,
+                          t('channels.testSent', { name: c.name }),
                         )
                       }
                     >
-                      Test gönder
+                      {t('common:actions.sendTest')}
                     </Button>
-                    <Switch checked={c.enabled} onChange={(v) => toggle(c, v)} label={`${c.name} açık`} />
+                    <Switch
+                      checked={c.enabled}
+                      onChange={(v) => toggle(c, v)}
+                      label={t('channels.enabledLabel', { name: c.name })}
+                    />
                     <Menu
-                      label={`${c.name} işlemleri`}
+                      label={t('channels.menuLabel', { name: c.name })}
                       items={[
-                        { label: 'Düzenle', onClick: () => setDialog({ edit: c }) },
+                        { label: t('common:actions.edit'), onClick: () => setDialog({ edit: c }) },
                         {
-                          label: 'Sil',
+                          label: t('common:actions.delete'),
                           danger: true,
                           onClick: async () =>
                             (await ask({
-                              title: `“${c.name}” kanalı silinsin mi?`,
-                              body: 'Bu kanala artık bildirim gönderilmez.',
-                              confirm: 'Sil',
+                              title: t('channels.deleteTitle', { name: c.name }),
+                              body: t('channels.deleteBody'),
+                              confirm: t('common:actions.delete'),
                             })) &&
                             act(
                               `rm:${c.id}`,
                               () => api(`/notifications/channels/${c.id}`, { method: 'DELETE' }),
-                              'Kanal silindi.',
+                              t('channels.deleted'),
                             ),
                         },
                       ]}
@@ -326,24 +374,25 @@ export function NotificationsPage() {
       </SettingsSection>
 
       <SettingsSection
-        title="Haftalık rapor"
+        title={t('weekly.title')}
         desc={
           data.weeklyReport
-            ? `Her pazartesi ${String(data.weeklyReport.hour).padStart(2, '0')}:00 (${data.weeklyReport.tz}): sunucular, yedekler, güncellemeler ve geçen haftanın özeti.`
-            : 'Her pazartesi sabahı sunucular, yedekler ve geçen haftanın özeti.'
+            ? t('weekly.desc', {
+                time: formatDate(new Date(2000, 0, 1, data.weeklyReport.hour), 'hourMinute'),
+                tz: data.weeklyReport.tz,
+              })
+            : t('weekly.descDefault')
         }
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0 text-sm">
             {weekly.length ? (
               <>
-                <span className="text-muted">Alan kanallar: </span>
-                {weekly.map((c) => c.name).join(', ')}
+                <span className="text-muted">{t('weekly.recipients')} </span>
+                {formatList(weekly.map((c) => c.name))}
               </>
             ) : (
-              <span className="text-muted">
-                Haftalık raporu alan bir kanal yok. Bir kanalın olaylarına “Haftalık sağlık raporu”nu ekle.
-              </span>
+              <span className="text-muted">{t('weekly.none')}</span>
             )}
           </div>
           <Button
@@ -355,13 +404,13 @@ export function NotificationsPage() {
                   '/notifications/weekly-report',
                   { method: 'POST' },
                 );
-                setMsg(
-                  `Rapor ${r.sent} kanala gönderildi.${r.failed.length ? ` Gönderilemedi: ${r.failed.map((f) => `${f.name} (${f.error})`).join(', ')}` : ''}`,
-                );
+                const sent = t('weekly.sent', { count: r.sent });
+                const failed = r.failed.map((f) => `${f.name} (${f.error})`);
+                setMsg(failed.length ? `${sent} ${t('weekly.failed', { channels: formatList(failed) })}` : sent);
               })
             }
           >
-            Şimdi gönder
+            {t('weekly.send')}
           </Button>
         </div>
       </SettingsSection>
@@ -394,7 +443,7 @@ type Form = {
   changeBot: boolean;
   chatId: string;
   chatName: string;
-  // E-mail
+  // Email
   to: string;
   admins: boolean;
   // Discord, Slack, webhook
@@ -424,6 +473,8 @@ function ChannelDialog({
   onClose: () => void;
   onSaved: (msg: string) => void;
 }) {
+  const { t } = useTranslation(['settings-notifications', 'common']);
+  const label = useLabels();
   const [step, setStep] = useState<1 | 2 | 3>(edit ? 2 : 1);
   const [type, setType] = useState<ChannelType | ''>(edit?.type ?? '');
   const [f, setF] = useState<Form>({
@@ -467,7 +518,7 @@ function ChannelDialog({
     try {
       await fn();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setBusy(null);
     }
@@ -503,11 +554,10 @@ function ChannelDialog({
 
   // What step 2 needs before the events (the server checks the rest).
   const missing = (): string | null => {
-    if (type === 'telegram' && !f.chatId && !edit?.linked) return 'Önce sohbeti bağla.';
-    if ((type === 'discord' || type === 'slack' || type === 'webhook') && !f.url && !edit)
-      return 'Webhook adresini gir.';
-    if (type === 'email' && !f.to.trim() && !f.admins) return 'En az bir alıcı gir ya da “Tüm yöneticiler”i seç.';
-    if (type === 'ntfy' && !f.topic.trim()) return 'Konu adı gir.';
+    if (type === 'telegram' && !f.chatId && !edit?.linked) return t('missing.chat');
+    if ((type === 'discord' || type === 'slack' || type === 'webhook') && !f.url && !edit) return t('missing.url');
+    if (type === 'email' && !f.to.trim() && !f.admins) return t('missing.recipients');
+    if (type === 'ntfy' && !f.topic.trim()) return t('missing.topic');
     return null;
   };
 
@@ -517,7 +567,7 @@ function ChannelDialog({
         method: 'POST',
         body: { id: edit?.id, type, name: f.name || undefined, config: config() },
       });
-      setOk('Test mesajı gönderildi.');
+      setOk(t('dialog.testSent'));
     });
 
   const save = (e?: FormEvent) => {
@@ -526,7 +576,7 @@ function ChannelDialog({
       const body = { type, name: f.name || undefined, config: config(), events };
       if (edit) await api(`/notifications/channels/${edit.id}`, { method: 'PUT', body });
       else await api('/notifications/channels', { method: 'POST', body });
-      onSaved(edit ? 'Kanal kaydedildi.' : 'Kanal eklendi.');
+      onSaved(edit ? t('dialog.saved') : t('dialog.added'));
     });
   };
 
@@ -542,12 +592,12 @@ function ChannelDialog({
     setStep(3);
   };
 
-  const steps = ['Tür', 'Ayarlar', 'Olaylar'];
+  const steps = [t('dialog.steps.type'), t('dialog.steps.settings'), t('dialog.steps.events')];
   return (
-    <Modal open onClose={onClose} title={edit ? `${edit.name} · ${typeLabel(edit.type)}` : 'Kanal ekle'}>
-      <ol className="mb-5 flex items-center gap-2 text-xs text-muted" aria-label="Adımlar">
-        {steps.map((label, i) => (
-          <li key={label} className="flex items-center gap-2">
+    <Modal open onClose={onClose} title={edit ? `${edit.name} · ${label.type(edit.type)}` : t('dialog.addTitle')}>
+      <ol className="mb-5 flex items-center gap-2 text-xs text-muted" aria-label={t('dialog.steps.label')}>
+        {steps.map((stepLabel, i) => (
+          <li key={i} className="flex items-center gap-2">
             {i > 0 && <span className="h-px w-4 bg-[var(--line-strong)]" aria-hidden />}
             <span
               aria-current={step === i + 1 ? 'step' : undefined}
@@ -558,7 +608,7 @@ function ChannelDialog({
               >
                 {i + 1}
               </span>
-              {label}
+              {stepLabel}
             </span>
           </li>
         ))}
@@ -567,30 +617,30 @@ function ChannelDialog({
       <form className="space-y-4" onSubmit={(e) => (step === 3 ? save(e) : (e.preventDefault(), next()))}>
         {step === 1 && (
           <OptionCards
-            label="Kanal türü"
+            label={t('dialog.typeLabel')}
             columns={2}
             value={type}
             onChange={(v) => setType(v)}
-            options={TYPES.map((t) => ({
-              id: t.id,
+            options={TYPES.map((id) => ({
+              id,
               label: (
                 <span className="inline-flex items-center gap-2">
-                  <Glyph type={t.id} size={16} />
-                  {t.label}
+                  <Glyph type={id} size={16} />
+                  {label.type(id)}
                 </span>
               ),
-              hint: t.hint,
+              hint: t(`types.${id}.hint`),
             }))}
           />
         )}
 
         {step === 2 && type && (
           <>
-            <Field label="Ad" hint="Listede görünür (ör. #alerts, Ekip telefonu).">
+            <Field label={t('common:fields.name')} hint={t('dialog.nameHint')}>
               <input
                 value={f.name}
                 onChange={(e) => set('name', e.target.value)}
-                placeholder={typeLabel(type)}
+                placeholder={label.type(type)}
                 maxLength={60}
               />
             </Field>
@@ -601,58 +651,65 @@ function ChannelDialog({
               <>
                 {!s.smtp.configured && (
                   <Notice tone="warn">
-                    E-postalar ortak SMTP ile gönderilir ve henüz ayarlı değil.{' '}
-                    <Link to="/settings/email" className="underline underline-offset-2">
-                      E-posta ayarları
-                    </Link>
+                    <Trans
+                      t={t}
+                      i18nKey="email.noSmtp"
+                      components={{ link: <Link to="/settings/email" className="underline underline-offset-2" /> }}
+                    />
                   </Notice>
                 )}
-                <Field label="Alıcılar" hint="Virgülle ayır (en fazla 20). HTML ve düz metin olarak gider.">
+                <Field label={t('email.to')} hint={t('email.toHint')}>
                   <textarea
                     rows={2}
                     value={f.to}
                     onChange={(e) => set('to', e.target.value)}
-                    placeholder="ops@example.com, me@example.com"
+                    placeholder="ops@example.com, me@example.com" // i18n-ignore
                   />
                 </Field>
                 <Toggle
                   checked={f.admins}
                   onChange={(v) => set('admins', v)}
-                  label="Tüm yöneticiler"
-                  hint="Panelin yöneticilerine de gönder (yeni yöneticiler dahil)."
+                  label={t('email.admins')}
+                  hint={t('email.adminsHint')}
                 />
               </>
             )}
             {(type === 'discord' || type === 'slack' || type === 'webhook') && (
               <Field
-                label="Webhook adresi"
+                label={t('webhook.url')}
                 hint={
                   type === 'discord' ? (
-                    <>
-                      Kanal ayarları → Entegrasyonlar → Webhook’lar → Yeni Webhook → adresi kopyala.{' '}
-                      <a
-                        className="underline underline-offset-2"
-                        href="https://support.discord.com/hc/articles/228383668"
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        Nasıl?
-                      </a>
-                    </>
+                    <Trans
+                      t={t}
+                      i18nKey="webhook.discordHint"
+                      components={{
+                        a: (
+                          <a
+                            className="underline underline-offset-2"
+                            href="https://support.discord.com/hc/articles/228383668"
+                            target="_blank"
+                            rel="noreferrer"
+                          />
+                        ),
+                      }}
+                    />
                   ) : type === 'slack' ? (
-                    <>
-                      Bir Slack uygulamasında Incoming Webhooks’u aç ve kanala ekle.{' '}
-                      <a
-                        className="underline underline-offset-2"
-                        href="https://api.slack.com/messaging/webhooks"
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        Nasıl?
-                      </a>
-                    </>
+                    <Trans
+                      t={t}
+                      i18nKey="webhook.slackHint"
+                      components={{
+                        a: (
+                          <a
+                            className="underline underline-offset-2"
+                            href="https://api.slack.com/messaging/webhooks"
+                            target="_blank"
+                            rel="noreferrer"
+                          />
+                        ),
+                      }}
+                    />
                   ) : (
-                    'Her bildirim bu adrese JSON olarak POST edilir: title, body, severity, event, link, fields, text.'
+                    t('webhook.jsonHint')
                   )
                 }
               >
@@ -661,7 +718,7 @@ function ChannelDialog({
                   onChange={(v) => set('url', v.trim())}
                   placeholder={
                     edit
-                      ? `Kayıtlı (${edit.target}). Değiştirmek için yeni adres gir.`
+                      ? t('webhook.savedPlaceholder', { target: edit.target })
                       : type === 'discord'
                         ? 'https://discord.com/api/webhooks/…'
                         : type === 'slack'
@@ -674,26 +731,23 @@ function ChannelDialog({
             {type === 'webhook' && (
               <details className="group">
                 <summary className="cursor-pointer text-xs text-muted select-none hover:text-strong">
-                  Örnek istek gövdesi
+                  {t('webhook.sampleTitle')}
                 </summary>
-                <CodeBlock lang="json" className="mt-2" maxHeight="16rem" code={WEBHOOK_SAMPLE} />
+                <CodeBlock lang="json" className="mt-2" maxHeight="16rem" code={webhookSample(t)} />
               </details>
             )}
             {type === 'webhook' && (
-              <Field
-                label="İmza anahtarı (isteğe bağlı)"
-                hint="Doluysa her isteğe X-Hangar-Signature: sha256=HMAC(anahtar, zaman.gövde) ve X-Hangar-Timestamp eklenir."
-              >
+              <Field label={t('webhook.secret')} hint={t('webhook.secretHint')}>
                 <div className="flex items-center gap-2">
                   <SecretInput
                     className="flex-1"
                     value={f.secret}
                     onChange={(v) => set('secret', v.trim())}
-                    placeholder={edit?.signed ? 'Kayıtlı. Boş bırakırsan değişmez.' : ''}
+                    placeholder={edit?.signed ? t('dialog.keepSaved') : ''}
                   />
                   {edit?.signed && !f.secret && (
                     <Button type="button" variant="ghost" onClick={() => set('clearSecret', !f.clearSecret)}>
-                      {f.clearSecret ? 'Kaldırılacak' : 'Kaldır'}
+                      {f.clearSecret ? t('dialog.willRemove') : t('common:actions.remove')}
                     </Button>
                   )}
                 </div>
@@ -702,40 +756,44 @@ function ChannelDialog({
             {type === 'ntfy' && (
               <>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label="Sunucu">
+                  <Field label={t('common:fields.server')}>
                     <input
                       value={f.server}
                       onChange={(e) => set('server', e.target.value.trim())}
                       placeholder="https://ntfy.sh"
                     />
                   </Field>
-                  <Field label="Konu">
+                  <Field label={t('ntfy.topic')}>
                     <input value={f.topic} onChange={(e) => set('topic', e.target.value.trim())} maxLength={64} />
                   </Field>
                 </div>
                 <p className="text-xs text-muted">
-                  Telefona ntfy uygulamasını kur ve bu konuya abone ol. ntfy.sh’de konular herkese açıktır: tahmin
-                  edilmesi zor bir ad seç.{' '}
-                  <a
-                    className="underline underline-offset-2"
-                    href="https://docs.ntfy.sh/subscribe/phone/"
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Nasıl?
-                  </a>
+                  <Trans
+                    t={t}
+                    i18nKey="ntfy.subscribe"
+                    components={{
+                      a: (
+                        <a
+                          className="underline underline-offset-2"
+                          href="https://docs.ntfy.sh/subscribe/phone/"
+                          target="_blank"
+                          rel="noreferrer"
+                        />
+                      ),
+                    }}
+                  />
                 </p>
-                <Field label="Erişim token’ı (isteğe bağlı)" hint="Korumalı bir konu ya da kendi sunucun için.">
+                <Field label={t('ntfy.token')} hint={t('ntfy.tokenHint')}>
                   <div className="flex items-center gap-2">
                     <SecretInput
                       className="flex-1"
                       value={f.ntfyToken}
                       onChange={(v) => set('ntfyToken', v.trim())}
-                      placeholder={edit?.hasToken ? 'Kayıtlı. Boş bırakırsan değişmez.' : 'tk_…'}
+                      placeholder={edit?.hasToken ? t('dialog.keepSaved') : 'tk_…'}
                     />
                     {edit?.hasToken && !f.ntfyToken && (
                       <Button type="button" variant="ghost" onClick={() => set('clearToken', !f.clearToken)}>
-                        {f.clearToken ? 'Kaldırılacak' : 'Kaldır'}
+                        {f.clearToken ? t('dialog.willRemove') : t('common:actions.remove')}
                       </Button>
                     )}
                   </div>
@@ -753,23 +811,23 @@ function ChannelDialog({
           <div>
             {step > (edit ? 2 : 1) && (
               <Button type="button" variant="ghost" onClick={() => (setErr(null), setStep((step - 1) as 1 | 2))}>
-                ← Geri
+                ← {t('common:actions.back')}
               </Button>
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {step >= 2 && (
               <Button type="button" onClick={test} loading={busy === 'test'} disabled={!!missing()}>
-                Test gönder
+                {t('common:actions.sendTest')}
               </Button>
             )}
             {step < 3 ? (
               <Button type="submit" variant="primary" disabled={step === 1 && !type}>
-                İleri
+                {t('dialog.next')}
               </Button>
             ) : (
               <Button type="submit" variant="primary" loading={busy === 'save'} disabled={!events.length}>
-                {edit ? 'Kaydet' : 'Kanalı ekle'}
+                {edit ? t('common:actions.save') : t('dialog.submit')}
               </Button>
             )}
           </div>
@@ -796,6 +854,7 @@ function TelegramFields({
   run: (key: string, fn: () => Promise<void>) => Promise<void>;
   setOk: (v: string | null) => void;
 }) {
+  const { t } = useTranslation('settings-notifications');
   const hasBot = !!f.botName && (!!f.token || f.botFrom !== null || (!!edit && !f.changeBot));
   const link = () =>
     run('link', async () => {
@@ -806,7 +865,7 @@ function TelegramFields({
       });
       set('chatId', r.chatId);
       set('chatName', r.chatName);
-      setOk(`Bağlandı: ${r.chatName || 'sohbet'}. Sohbete bir onay mesajı gönderildi.`);
+      setOk(t('telegram.linked', { chat: r.chatName || t('telegram.chat') }));
     });
   const checkToken = (e?: FormEvent) => {
     e?.preventDefault();
@@ -836,24 +895,34 @@ function TelegramFields({
                   set('chatId', '');
                 }}
               >
-                @{b.botName} botunu kullan
+                {t('telegram.useBot', { name: b.botName })}
               </Button>
             ))}
           </div>
         )}
         <ol className="list-decimal space-y-1 pl-5 text-sm text-muted">
           <li>
-            Telegram’da{' '}
-            <a className="underline underline-offset-2" href="https://t.me/BotFather" target="_blank" rel="noreferrer">
-              @BotFather
-            </a>
-            ’a <code>/newbot</code> yaz ve bota bir ad ver.
+            <Trans
+              t={t}
+              i18nKey="telegram.step1"
+              components={{
+                a: (
+                  <a
+                    className="underline underline-offset-2"
+                    href="https://t.me/BotFather"
+                    target="_blank"
+                    rel="noreferrer"
+                  />
+                ),
+                code: <code />,
+              }}
+            />
           </li>
-          <li>Verilen token’ı aşağıya yapıştır.</li>
+          <li>{t('telegram.step2')}</li>
         </ol>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
           <div className="min-w-0 flex-1">
-            <Field label="Bot token">
+            <Field label={t('telegram.token')}>
               <SecretInput
                 value={f.token}
                 onChange={(v) => set('token', v.trim())}
@@ -863,7 +932,7 @@ function TelegramFields({
             </Field>
           </div>
           <Button type="button" onClick={() => checkToken()} loading={busy === 'bot'} disabled={!f.token}>
-            Doğrula
+            {t('telegram.verify')}
           </Button>
         </div>
       </div>
@@ -874,8 +943,8 @@ function TelegramFields({
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-inner border border-[var(--line)] px-3.5 py-2.5 text-sm">
         <span className="min-w-0 break-words">
-          Bot: <b>@{f.botName}</b>
-          {linked && <> → {f.chatName || 'sohbet'}</>}
+          <Trans t={t} i18nKey="telegram.bot" values={{ name: f.botName }} components={{ b: <b /> }} />
+          {linked && <> → {f.chatName || t('telegram.chat')}</>}
         </span>
         <Button
           type="button"
@@ -889,17 +958,16 @@ function TelegramFields({
             set('chatId', '');
           }}
         >
-          Botu değiştir
+          {t('telegram.changeBot')}
         </Button>
       </div>
       {!linked && (
         <Notice>
-          Telegram’da <b>@{f.botName}</b> botunu aç ve <b>Start</b>’a bas. Grup için botu gruba ekleyip bir mesaj yaz.
-          Sonra sohbeti bağla.
+          <Trans t={t} i18nKey="telegram.start" values={{ name: f.botName }} components={{ b: <b /> }} />
         </Notice>
       )}
       <Button type="button" variant={linked ? 'secondary' : 'primary'} onClick={link} loading={busy === 'link'}>
-        {linked ? 'Sohbeti yeniden bağla' : 'Sohbeti bağla'}
+        {linked ? t('telegram.relink') : t('telegram.link')}
       </Button>
     </div>
   );
@@ -916,24 +984,26 @@ function EventPicker({
   onChange: (v: string[]) => void;
   type: ChannelType;
 }) {
+  const { t } = useTranslation('settings-notifications');
+  const label = useLabels();
   const has = (k: string) => value.includes(k);
   const toggle = (keys: string[], on: boolean) =>
     onChange(on ? [...new Set([...value, ...keys])] : value.filter((k) => !keys.includes(k)));
-  const quick: { label: string; keys: string[] }[] = [
-    { label: 'Önerilen', keys: s.defaults[type] ?? [] },
-    { label: 'Tümü', keys: s.events.map((e) => e.key) },
-    { label: 'Hiçbiri', keys: [] },
+  const quick: { id: 'recommended' | 'all' | 'none'; keys: string[] }[] = [
+    { id: 'recommended', keys: s.defaults[type] ?? [] },
+    { id: 'all', keys: s.events.map((e) => e.key) },
+    { id: 'none', keys: [] },
   ];
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-muted">Bu kanal hangi olaylarda bildirim alsın?</p>
+        <p className="text-sm text-muted">{t('picker.question')}</p>
         <div className="flex gap-1.5">
           {quick.map((q) => {
             const on = q.keys.length === value.length && q.keys.every(has);
             return (
-              <button key={q.label} type="button" onClick={() => onChange(q.keys)} className={chipClass(on)}>
-                {q.label}
+              <button key={q.id} type="button" onClick={() => onChange(q.keys)} className={chipClass(on)}>
+                {t(`picker.quick.${q.id}`)}
               </button>
             );
           })}
@@ -955,9 +1025,9 @@ function EventPicker({
                   if (el) el.indeterminate = some && !all;
                 }}
                 onChange={(e) => toggle(keys, e.target.checked)}
-                aria-label={`${g}: hepsi`}
+                aria-label={t('picker.groupAll', { group: label.group(s, g) })}
               />
-              {g}
+              {label.group(s, g)}
             </legend>
             {items.map((e) => (
               <label key={e.key} className="flex cursor-pointer items-start gap-2 pl-6 text-sm">
@@ -967,16 +1037,14 @@ function EventPicker({
                   checked={has(e.key)}
                   onChange={(x) => toggle([e.key], x.target.checked)}
                 />
-                <span className={has(e.key) ? '' : 'text-muted'}>{e.label}</span>
+                <span className={has(e.key) ? '' : 'text-muted'}>{label.event(e)}</span>
               </label>
             ))}
           </fieldset>
         );
       })}
       {type !== 'email' && has('weekly_report') && s.channels.some((c) => c.type === 'email' && c.enabled) && (
-        <p className="text-xs text-muted">
-          Haftalık rapor uzun bir mesajdır; e-posta kanalın varsa orada okumak daha rahat.
-        </p>
+        <p className="text-xs text-muted">{t('picker.weeklyHint')}</p>
       )}
     </div>
   );

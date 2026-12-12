@@ -1,1 +1,146 @@
-{}
+{
+  "types": {
+    "telegram": { "label": "Telegram", "hint": "To a chat or group, with your own bot" },
+    "email": { "label": "Email", "hint": "To addresses you choose, through the shared SMTP" },
+    "discord": { "label": "Discord", "hint": "Channel webhook, colored cards" },
+    "slack": { "label": "Slack", "hint": "To a channel with an incoming webhook" },
+    "ntfy": { "label": "ntfy", "hint": "Push notifications to your phone" },
+    "webhook": { "label": "Webhook", "hint": "JSON to your own system (n8n, Zapier…)" }
+  },
+  "groups": {
+    "server": "Server",
+    "deploy": "Deploy",
+    "backup": "Backup",
+    "security": "Security",
+    "update": "Updates",
+    "report": "Report"
+  },
+  "events": {
+    "servers": "Server unreachable / reconnected",
+    "down": "Project or app went down / recovered",
+    "resources": "Disk above 85% / RAM above 90%",
+    "certificate": "Certificate or address problem",
+    "deploy_failed": "Deploy failed",
+    "deploy_ok": "Deploy succeeded",
+    "job_failed": "Scheduled job failed / worker stopped",
+    "app_errors": "Error spike in an app or the Supabase API (5xx / logs)",
+    "backup_failed": "Backup failed, couldn't be verified, or failed a restore drill",
+    "backup_ok": "Backup, verification and drill summary (successful)",
+    "security": "Many failed sign-ins to the panel",
+    "login_new": "Sign-in to the panel from a new device or network",
+    "quota": "A member reached their quota (resource count, memory, CPU, disk)",
+    "upgrade": "Supabase version update",
+    "hangar_update": "Hangar update available",
+    "app_updates": "Base image updates for apps (weekly)",
+    "weekly_report": "Weekly health report (Monday morning)"
+  },
+  "channels": {
+    "title": "Channels",
+    "desc": "Where notifications go. Each channel picks the events it gets.",
+    "descServers": "If the main server can't be reached, joined servers write directly to the channels that get the “Server unreachable” event (except email).",
+    "add": "+ Add channel",
+    "empty": "No channels yet",
+    "emptyHint": "Add a channel for outages, failed deploys and backup problems: Telegram, email, Discord, Slack, ntfy or a webhook.",
+    "allEvents": "All events",
+    "noEvents": "No events selected",
+    "someEvents_one": "{{count}} event · {{groups}}",
+    "someEvents_other": "{{count}} events · {{groups}}",
+    "lastFailed": "Last delivery failed · {{when}}",
+    "lastOk": "Last delivery {{when}}",
+    "neverSent": "Nothing sent yet",
+    "testSent": "Test message sent to {{name}}.",
+    "enabledLabel": "{{name}} on",
+    "menuLabel": "Actions for {{name}}",
+    "deleteTitle": "Delete the channel “{{name}}”?",
+    "deleteBody": "Hangar stops sending notifications to it.",
+    "deleted": "Channel deleted."
+  },
+  "weekly": {
+    "title": "Weekly report",
+    "desc": "Every Monday at {{time}} ({{tz}}): servers, backups, updates and a summary of last week.",
+    "descDefault": "Every Monday morning: servers, backups and a summary of last week.",
+    "recipients": "Sent to:",
+    "none": "No channel gets the weekly report. Add “Weekly health report” to a channel's events.",
+    "send": "Send now",
+    "sent_one": "Report sent to {{count}} channel.",
+    "sent_other": "Report sent to {{count}} channels.",
+    "failed": "Couldn't send to: {{channels}}"
+  },
+  "dialog": {
+    "addTitle": "Add channel",
+    "typeLabel": "Channel type",
+    "steps": {
+      "label": "Steps",
+      "type": "Type",
+      "settings": "Settings",
+      "events": "Events"
+    },
+    "nameHint": "Shown in the list (e.g. #alerts, Team phone).",
+    "keepSaved": "Saved. Leave it empty to keep it.",
+    "willRemove": "Will be removed",
+    "next": "Next",
+    "submit": "Add channel",
+    "testSent": "Test message sent.",
+    "saved": "Channel saved.",
+    "added": "Channel added."
+  },
+  "missing": {
+    "chat": "Link the chat first.",
+    "url": "Enter the webhook URL.",
+    "recipients": "Enter at least one recipient or turn on “All admins”.",
+    "topic": "Enter a topic name."
+  },
+  "email": {
+    "noSmtp": "Emails go out through the shared SMTP, which isn't set up yet. <link>Email settings</link>",
+    "to": "Recipients",
+    "toHint": "Separate with commas (up to 20). Sent as HTML and plain text.",
+    "admins": "All admins",
+    "adminsHint": "Also send to the panel's admins (new admins included)."
+  },
+  "webhook": {
+    "url": "Webhook URL",
+    "discordHint": "Channel settings → Integrations → Webhooks → New Webhook → Copy Webhook URL. <a>How?</a>",
+    "slackHint": "Turn on Incoming Webhooks in a Slack app and add it to the channel. <a>How?</a>",
+    "jsonHint": "Hangar POSTs each notification to this URL as JSON: title, body, severity, event, link, fields, text.",
+    "savedPlaceholder": "Saved ({{target}}). Enter a new URL to change it.",
+    "sampleTitle": "Sample request body",
+    "secret": "Signing secret (optional)",
+    "secretHint": "If set, every request gets X-Hangar-Signature: sha256=HMAC(secret, timestamp.body) and X-Hangar-Timestamp.",
+    "sample": {
+      "title": "Deploy failed: {{name}}",
+      "body": "The build step failed.",
+      "app": "App",
+      "version": "Version"
+    }
+  },
+  "ntfy": {
+    "topic": "Topic",
+    "subscribe": "Install the ntfy app on your phone and subscribe to this topic. Topics on ntfy.sh are public, so pick a name that's hard to guess. <a>How?</a>",
+    "token": "Access token (optional)",
+    "tokenHint": "For a protected topic or your own server."
+  },
+  "telegram": {
+    "chat": "chat",
+    "linked": "Linked to {{chat}}. Hangar sent a confirmation message to the chat.",
+    "useBot": "Use @{{name}}",
+    "step1": "In Telegram, send <code>/newbot</code> to <a>@BotFather</a> and give the bot a name.",
+    "step2": "Paste the token it gives you below.",
+    "token": "Bot token",
+    "verify": "Verify",
+    "bot": "Bot: <b>@{{name}}</b>",
+    "changeBot": "Change bot",
+    "start": "In Telegram, open <b>@{{name}}</b> and tap <b>Start</b>. For a group, add the bot to the group and send a message. Then link the chat.",
+    "link": "Link chat",
+    "relink": "Link chat again"
+  },
+  "picker": {
+    "question": "Which events should this channel get?",
+    "quick": {
+      "recommended": "Recommended",
+      "all": "All",
+      "none": "None"
+    },
+    "groupAll": "{{group}}: all",
+    "weeklyHint": "The weekly report is a long message; if you have an email channel, it's easier to read there."
+  }
+}

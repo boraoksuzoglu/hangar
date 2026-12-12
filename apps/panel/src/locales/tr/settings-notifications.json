@@ -1,1 +1,146 @@
-{}
+{
+  "types": {
+    "telegram": { "label": "Telegram", "hint": "Kendi botunla bir sohbete ya da gruba" },
+    "email": { "label": "E-posta", "hint": "Ortak SMTP ile seçtiğin adreslere" },
+    "discord": { "label": "Discord", "hint": "Kanal webhook’u, renkli kartlar" },
+    "slack": { "label": "Slack", "hint": "Incoming webhook ile bir kanala" },
+    "ntfy": { "label": "ntfy", "hint": "Telefona anlık bildirim" },
+    "webhook": { "label": "Webhook", "hint": "Kendi sistemine JSON (n8n, Zapier…)" }
+  },
+  "groups": {
+    "server": "Sunucu",
+    "deploy": "Deploy",
+    "backup": "Yedek",
+    "security": "Güvenlik",
+    "update": "Güncelleme",
+    "report": "Rapor"
+  },
+  "events": {
+    "servers": "Sunucuya ulaşılamıyor / tekrar bağlandı",
+    "down": "Proje / uygulama çöktü ya da düzeldi",
+    "resources": "Disk %85 / RAM %90 üstünde",
+    "certificate": "Sertifika / adres sorunu",
+    "deploy_failed": "Deploy başarısız",
+    "deploy_ok": "Deploy başarılı",
+    "job_failed": "Zamanlanmış iş başarısız / işçi durdu",
+    "app_errors": "Uygulamada ya da Supabase API'sinde hata artışı (5xx / log)",
+    "backup_failed": "Yedek alınamadı, doğrulanamadı ya da tatbikatta hata",
+    "backup_ok": "Yedek, doğrulama ve tatbikat özeti (başarılı)",
+    "security": "Panelde çok sayıda hatalı giriş",
+    "login_new": "Panele yeni bir cihazdan ya da ağdan giriş",
+    "quota": "Bir üye kotasına ulaştı (kaynak sayısı, bellek, CPU, disk)",
+    "upgrade": "Supabase sürüm güncellemesi",
+    "hangar_update": "Hangar güncellemesi var",
+    "app_updates": "Uygulamaların temel imajında güncelleme (haftalık)",
+    "weekly_report": "Haftalık sağlık raporu (pazartesi sabahı)"
+  },
+  "channels": {
+    "title": "Kanallar",
+    "desc": "Bildirimlerin gideceği yerler. Her kanal hangi olayları alacağını kendisi seçer.",
+    "descServers": "Ana sunucuya ulaşılamazsa bağlı sunucular “Sunucuya ulaşılamıyor” olayını alan kanallara kendileri yazar (e-posta hariç).",
+    "add": "+ Kanal ekle",
+    "empty": "Henüz kanal yok",
+    "emptyHint": "Kesintiler, başarısız deploy'lar ve yedek sorunları için bir kanal ekle: Telegram, e-posta, Discord, Slack, ntfy ya da webhook.",
+    "allEvents": "Tüm olaylar",
+    "noEvents": "Olay seçilmedi",
+    "someEvents_one": "{{count}} olay · {{groups}}",
+    "someEvents_other": "{{count}} olay · {{groups}}",
+    "lastFailed": "Son gönderim başarısız · {{when}}",
+    "lastOk": "Son gönderim {{when}}",
+    "neverSent": "Henüz gönderim yok",
+    "testSent": "Test mesajı gönderildi: {{name}}.",
+    "enabledLabel": "{{name}} açık",
+    "menuLabel": "{{name}} işlemleri",
+    "deleteTitle": "“{{name}}” kanalı silinsin mi?",
+    "deleteBody": "Bu kanala artık bildirim gönderilmez.",
+    "deleted": "Kanal silindi."
+  },
+  "weekly": {
+    "title": "Haftalık rapor",
+    "desc": "Her pazartesi {{time}} ({{tz}}): sunucular, yedekler, güncellemeler ve geçen haftanın özeti.",
+    "descDefault": "Her pazartesi sabahı sunucular, yedekler ve geçen haftanın özeti.",
+    "recipients": "Alan kanallar:",
+    "none": "Haftalık raporu alan bir kanal yok. Bir kanalın olaylarına “Haftalık sağlık raporu”nu ekle.",
+    "send": "Şimdi gönder",
+    "sent_one": "Rapor {{count}} kanala gönderildi.",
+    "sent_other": "Rapor {{count}} kanala gönderildi.",
+    "failed": "Gönderilemedi: {{channels}}"
+  },
+  "dialog": {
+    "addTitle": "Kanal ekle",
+    "typeLabel": "Kanal türü",
+    "steps": {
+      "label": "Adımlar",
+      "type": "Tür",
+      "settings": "Ayarlar",
+      "events": "Olaylar"
+    },
+    "nameHint": "Listede görünür (ör. #alerts, Ekip telefonu).",
+    "keepSaved": "Kayıtlı. Boş bırakırsan değişmez.",
+    "willRemove": "Kaldırılacak",
+    "next": "İleri",
+    "submit": "Kanalı ekle",
+    "testSent": "Test mesajı gönderildi.",
+    "saved": "Kanal kaydedildi.",
+    "added": "Kanal eklendi."
+  },
+  "missing": {
+    "chat": "Önce sohbeti bağla.",
+    "url": "Webhook adresini gir.",
+    "recipients": "En az bir alıcı gir ya da “Tüm yöneticiler”i seç.",
+    "topic": "Konu adı gir."
+  },
+  "email": {
+    "noSmtp": "E-postalar ortak SMTP ile gönderilir ve henüz ayarlı değil. <link>E-posta ayarları</link>",
+    "to": "Alıcılar",
+    "toHint": "Virgülle ayır (en fazla 20). HTML ve düz metin olarak gider.",
+    "admins": "Tüm yöneticiler",
+    "adminsHint": "Panelin yöneticilerine de gönder (yeni yöneticiler dahil)."
+  },
+  "webhook": {
+    "url": "Webhook adresi",
+    "discordHint": "Kanal ayarları → Entegrasyonlar → Webhook’lar → Yeni Webhook → adresi kopyala. <a>Nasıl?</a>",
+    "slackHint": "Bir Slack uygulamasında Incoming Webhooks’u aç ve kanala ekle. <a>Nasıl?</a>",
+    "jsonHint": "Her bildirim bu adrese JSON olarak POST edilir: title, body, severity, event, link, fields, text.",
+    "savedPlaceholder": "Kayıtlı ({{target}}). Değiştirmek için yeni adres gir.",
+    "sampleTitle": "Örnek istek gövdesi",
+    "secret": "İmza anahtarı (isteğe bağlı)",
+    "secretHint": "Doluysa her isteğe X-Hangar-Signature: sha256=HMAC(anahtar, zaman.gövde) ve X-Hangar-Timestamp eklenir.",
+    "sample": {
+      "title": "Deploy başarısız: {{name}}",
+      "body": "Build adımı hata verdi.",
+      "app": "Uygulama",
+      "version": "Sürüm"
+    }
+  },
+  "ntfy": {
+    "topic": "Konu",
+    "subscribe": "Telefona ntfy uygulamasını kur ve bu konuya abone ol. ntfy.sh’de konular herkese açıktır: tahmin edilmesi zor bir ad seç. <a>Nasıl?</a>",
+    "token": "Erişim token’ı (isteğe bağlı)",
+    "tokenHint": "Korumalı bir konu ya da kendi sunucun için."
+  },
+  "telegram": {
+    "chat": "sohbet",
+    "linked": "Bağlandı: {{chat}}. Sohbete bir onay mesajı gönderildi.",
+    "useBot": "@{{name}} botunu kullan",
+    "step1": "Telegram’da <a>@BotFather</a> hesabına <code>/newbot</code> yaz ve bota bir ad ver.",
+    "step2": "Verilen token’ı aşağıya yapıştır.",
+    "token": "Bot token",
+    "verify": "Doğrula",
+    "bot": "Bot: <b>@{{name}}</b>",
+    "changeBot": "Botu değiştir",
+    "start": "Telegram’da <b>@{{name}}</b> botunu aç ve <b>Start</b> düğmesine bas. Grup için botu gruba ekleyip bir mesaj yaz. Sonra sohbeti bağla.",
+    "link": "Sohbeti bağla",
+    "relink": "Sohbeti yeniden bağla"
+  },
+  "picker": {
+    "question": "Bu kanal hangi olaylarda bildirim alsın?",
+    "quick": {
+      "recommended": "Önerilen",
+      "all": "Tümü",
+      "none": "Hiçbiri"
+    },
+    "groupAll": "{{group}}: hepsi",
+    "weeklyHint": "Haftalık rapor uzun bir mesajdır; e-posta kanalın varsa orada okumak daha rahat."
+  }
+}

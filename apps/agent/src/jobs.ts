@@ -161,6 +161,9 @@ async function workerContainers(slug: string) {
       timeoutMs: 30_000,
     },
   );
+  // A failed `docker ps` prints nothing: that is not "no workers" (a move's
+  // write fence reads this list).
+  if (r.code !== 0) throw new AgentError(500, `docker ps failed: ${tail(r.stderr)}`);
   return r.stdout
     .split('\n')
     .filter(Boolean)

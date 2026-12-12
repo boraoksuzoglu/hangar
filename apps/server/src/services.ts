@@ -575,6 +575,8 @@ export async function restoreService(user: User, s: Service, input: { source?: u
       } catch (e) {
         setStatus(s.id, 'error', `Restore failed: ${(e as Error).message}`);
       }
+      // Its address was left out while it was "restoring" (projects.ts syncProxy).
+      if (s.domain) await syncProxy().catch((e) => log.error('services', `proxy sync failed: ${e.message}`));
     })(),
   );
 }

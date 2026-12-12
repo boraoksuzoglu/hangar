@@ -408,6 +408,8 @@ export async function moveService(user: User, s: S.Service, input: { server?: un
           'error',
           `The move failed and the service did not start again on ${label(from)}: start it there. ${msg}${extra}`,
         );
+      // Left out of the proxy while it was "restoring" (projects.ts syncProxy).
+      await syncProxy().catch(() => {});
       end(r, 'failed', msg);
     } finally {
       done();
@@ -500,6 +502,8 @@ export async function moveProject(user: User, p: Project, input: { server?: unkn
           'error',
           `The move failed and the project did not start again on ${label(from)}: start it there. ${msg}`,
         );
+      // Left out of the proxy while it was "restoring" (projects.ts syncProxy).
+      await syncProxy().catch(() => {});
       end(r, 'failed', msg);
     } finally {
       done();

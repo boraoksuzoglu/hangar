@@ -1,3 +1,4 @@
+// i18n-pending: components — strings here are not translated yet; translate them, then delete this line.
 // Live DNS check under every address field: does the name point at this
 // server, and if not, exactly what to add (or let Cloudflare do it).
 

@@ -1,3 +1,4 @@
+// i18n-pending: components — strings here are not translated yet; translate them, then delete this line.
 // The one editor for names and values the panel keeps: an app's environment
 // variables, Edge Function secrets, and any other KEY=value list. Rows are a
 // draft: the page holds them (useState), shows the save bar while

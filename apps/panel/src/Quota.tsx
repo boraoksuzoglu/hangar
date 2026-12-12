@@ -1,3 +1,4 @@
+// i18n-pending: components — strings here are not translated yet; translate them, then delete this line.
 // Sharing a server: a member's quota (server: quotas.ts). Members see their
 // usage ("Kotan"); admins set quotas and defaults on the Users page.
 

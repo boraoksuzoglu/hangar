@@ -1,3 +1,4 @@
+// i18n-pending: settings-backups — strings here are not translated yet; translate them, then delete this line.
 // Ayarlar → Yedekler → "Geri dönüş tatbikatı": start a restore drill (the
 // private key is pasted for this run only, or the key kept for the weekly
 // verification is used), follow it live, read the last report and the

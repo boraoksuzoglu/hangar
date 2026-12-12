@@ -1,3 +1,4 @@
+// i18n-pending: settings-uptime — strings here are not translated yet; translate them, then delete this line.
 import { useState, type FormEvent } from 'react';
 import { api } from '../api.ts';
 import {

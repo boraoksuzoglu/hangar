@@ -1,3 +1,4 @@
+// i18n-pending: apps — strings here are not translated yet; translate them, then delete this line.
 // App links ("Bağlantılar", Ayarlar tab): the Supabase project and the
 // services (databases, caches, queues…: any template with a connection) an
 // app uses. Linking adds their addresses and keys as env vars (build and run

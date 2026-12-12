@@ -1,3 +1,4 @@
+// i18n-pending: settings-backups — strings here are not translated yet; translate them, then delete this line.
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api } from '../api.ts';

@@ -1,3 +1,4 @@
+// i18n-pending: security — strings here are not translated yet; translate them, then delete this line.
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
 import QRCode from 'qrcode';

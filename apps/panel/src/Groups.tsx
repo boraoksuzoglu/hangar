@@ -1,3 +1,4 @@
+// i18n-pending: groups — strings here are not translated yet; translate them, then delete this line.
 // Groups ("Proje grupları"): several resources that make up one product.
 // Tags and a filter for the lists, a picker for resource pages, a small
 // manager (rename / delete, suggested groups) used on the Overview and in a

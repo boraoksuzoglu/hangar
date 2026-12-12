@@ -1,3 +1,4 @@
+// i18n-pending: apps — strings here are not translated yet; translate them, then delete this line.
 // App page extras: secret files (Değişkenler tab) and path routes (Ayarlar tab).
 import { useRef, useState } from 'react';
 import { api, fmtBytes } from '../api.ts';

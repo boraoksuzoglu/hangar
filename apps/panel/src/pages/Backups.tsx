@@ -1,3 +1,4 @@
+// i18n-pending: backups — strings here are not translated yet; translate them, then delete this line.
 import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { api, fmtBytes, type Project } from '../api.ts';

@@ -1,3 +1,4 @@
+// i18n-pending: migrate — strings here are not translated yet; translate them, then delete this line.
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, type Project } from '../api.ts';

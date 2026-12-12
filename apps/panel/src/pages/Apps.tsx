@@ -1,3 +1,4 @@
+// i18n-pending: apps — strings here are not translated yet; translate them, then delete this line.
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, type Project } from '../api.ts';

@@ -1,3 +1,4 @@
+// i18n-pending: settings-email — strings here are not translated yet; translate them, then delete this line.
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { api, type Project } from '../api.ts';
 import { Link } from 'react-router';

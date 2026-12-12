@@ -1,3 +1,4 @@
+// i18n-pending: functions — strings here are not translated yet; translate them, then delete this line.
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { api, fmtBytes, type Project } from '../api.ts';
 import {

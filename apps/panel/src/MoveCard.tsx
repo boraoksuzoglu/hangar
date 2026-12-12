@@ -1,3 +1,4 @@
+// i18n-pending: components — strings here are not translated yet; translate them, then delete this line.
 import { useState } from 'react';
 import { api } from './api.ts';
 import { Button, chipClass, ErrorBox, Field, Notice, SettingsSection, usePoll } from './ui.tsx';

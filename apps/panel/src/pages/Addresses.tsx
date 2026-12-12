@@ -1,3 +1,4 @@
+// i18n-pending: domains — strings here are not translated yet; translate them, then delete this line.
 // Alan adları: every address Hangar serves in one list (one card per host),
 // adding and changing them, and the DNS automation settings. The server
 // decides what an address becomes (apps/server/src/domains.ts); redirects to

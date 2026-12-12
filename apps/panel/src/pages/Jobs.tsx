@@ -1,3 +1,4 @@
+// i18n-pending: jobs — strings here are not translated yet; translate them, then delete this line.
 // App jobs tab: cron jobs and background workers.
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../api.ts';

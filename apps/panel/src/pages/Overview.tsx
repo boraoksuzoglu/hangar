@@ -1,3 +1,4 @@
+// i18n-pending: overview — strings here are not translated yet; translate them, then delete this line.
 // Genel bakış: the Hangar map. The server sits in the middle; Supabase
 // projects, apps, services and the other systems on the server orbit it.
 // Lines show real links (an app -> its Supabase project and databases).

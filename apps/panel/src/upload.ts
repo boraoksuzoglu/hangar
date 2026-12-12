@@ -1,3 +1,4 @@
+// i18n-pending: components — strings here are not translated yet; translate them, then delete this line.
 // Sending an upload app's source from the browser: a picked folder (files
 // in batches, heavy folders left out here already) or one archive. The
 // server applies the same rules again (.gitignore, .env, node_modules…).

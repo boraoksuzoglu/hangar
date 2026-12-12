@@ -1,3 +1,4 @@
+// i18n-pending: components — strings here are not translated yet; translate them, then delete this line.
 // Statistics tab of a project or an app: requests, errors, sizes.
 import { useRef, useState } from 'react';
 import { api, fmtBytes } from '../api.ts';

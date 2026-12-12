@@ -1,3 +1,4 @@
+// i18n-pending: settings-audit — strings here are not translated yet; translate them, then delete this line.
 import { useEffect, useState } from 'react';
 import { api } from '../api.ts';
 import { Button, chipClass, Card, EmptyState, ErrorBox, LoadGate, SettingsSection } from '../ui.tsx';

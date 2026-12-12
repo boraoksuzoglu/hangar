@@ -1,3 +1,4 @@
+// i18n-pending: apps — strings here are not translated yet; translate them, then delete this line.
 // Upload apps: pick a folder or an archive; the Source tab of an app.
 import { useRef, useState } from 'react';
 import { api } from '../api.ts';

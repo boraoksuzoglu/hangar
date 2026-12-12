@@ -1,3 +1,4 @@
+// i18n-pending: groups — strings here are not translated yet; translate them, then delete this line.
 // A group as an architecture canvas (/groups/:slug): one card per member
 // (apps, services with their volumes, Supabase projects; a ready-made web app
 // such as Umami is a service shown as an app) and per worker or

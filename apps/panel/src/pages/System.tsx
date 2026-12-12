@@ -1,3 +1,4 @@
+// i18n-pending: settings-system — strings here are not translated yet; translate them, then delete this line.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, fmtBytes } from '../api.ts';
 import {

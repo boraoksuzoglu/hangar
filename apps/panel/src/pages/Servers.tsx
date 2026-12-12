@@ -1,3 +1,4 @@
+// i18n-pending: settings-servers — strings here are not translated yet; translate them, then delete this line.
 import { useState, type FormEvent } from 'react';
 import { api, fmtBytes } from '../api.ts';
 import {

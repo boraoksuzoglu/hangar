@@ -1,3 +1,4 @@
+// i18n-pending: components — strings here are not translated yet; translate them, then delete this line.
 // Read-only code: commands, config files and snippets, highlighted like the
 // code editor (same --syn-* colours, both themes) with a copy button and an
 // optional file-name bar. The text shows at once; the colours follow when the

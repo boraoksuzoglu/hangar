@@ -1,3 +1,4 @@
+// i18n-pending: projects — strings here are not translated yet; translate them, then delete this line.
 import { useEffect, useState } from 'react';
 import { api, fmtMem, type Project } from '../api.ts';
 import { useAppState } from '../App.tsx';

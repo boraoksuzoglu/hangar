@@ -1,3 +1,4 @@
+// i18n-pending: apps — strings here are not translated yet; translate them, then delete this line.
 import { useEffect, useRef, useState, type FormEvent, type HTMLAttributes, type ReactNode } from 'react';
 import { MoveCard } from '../MoveCard.tsx';
 import { Link, Navigate, Route, Routes, useNavigate, useParams } from 'react-router';

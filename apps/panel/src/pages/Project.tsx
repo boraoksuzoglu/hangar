@@ -1,3 +1,4 @@
+// i18n-pending: projects — strings here are not translated yet; translate them, then delete this line.
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { COMPONENT_INFO, ComponentsPicker, type Components } from '../SupabaseComponents.tsx';
 import { MoveCard } from '../MoveCard.tsx';

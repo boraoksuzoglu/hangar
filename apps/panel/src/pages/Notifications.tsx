@@ -1,3 +1,4 @@
+// i18n-pending: settings-notifications — strings here are not translated yet; translate them, then delete this line.
 // Ayarlar → Bildirimler: the channels alerts go to (Telegram, e-mail,
 // Discord, Slack, ntfy, a JSON webhook), each with the events it takes, and
 // the weekly report. Server side: apps/server/src/notify.ts.

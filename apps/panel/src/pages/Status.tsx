@@ -1,3 +1,4 @@
+// i18n-pending: status — strings here are not translated yet; translate them, then delete this line.
 // Public status page (/status): no sign-in, only the monitors marked public.
 import { useEffect, useState } from 'react';
 import { EmptyState, ErrorState, Loading, Logo } from '../ui.tsx';

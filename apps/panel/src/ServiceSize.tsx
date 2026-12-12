@@ -1,3 +1,4 @@
+// i18n-pending: components — strings here are not translated yet; translate them, then delete this line.
 // Size of a one-click service: presets that set each container's memory
 // limit and the settings inside it (Postgres buffers, MongoDB cache, Redis
 // maxmemory, Node heap, ClickHouse caches). Redis also has a mode.

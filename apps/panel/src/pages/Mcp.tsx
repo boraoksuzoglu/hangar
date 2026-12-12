@@ -1,3 +1,4 @@
+// i18n-pending: settings-ai — strings here are not translated yet; translate them, then delete this line.
 // Ayarlar → AI: connect an AI tool to Hangar's MCP server, and the tokens it
 // uses. The server speaks Streamable HTTP at <panel>/mcp and takes a static
 // "Authorization: Bearer hgr_…" header (no OAuth), so every client below is

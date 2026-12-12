@@ -1,3 +1,4 @@
+// i18n-pending: projects — strings here are not translated yet; translate them, then delete this line.
 // Which Supabase services a project runs. The database and the gateway always
 // run; Studio, the SQL tools (postgres-meta) and Edge Functions start when they
 // are needed. Everything else is a choice: each costs memory.

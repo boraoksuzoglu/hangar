@@ -1,3 +1,4 @@
+// i18n-pending: projects — strings here are not translated yet; translate them, then delete this line.
 import { useEffect, useState, type FormEvent } from 'react';
 import { ComponentsPicker, DEFAULT_COMPONENTS, estimateMb, type Components } from '../SupabaseComponents.tsx';
 import { Link, useNavigate, useSearchParams } from 'react-router';

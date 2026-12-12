@@ -1,3 +1,4 @@
+// i18n-pending: settings-servers — strings here are not translated yet; translate them, then delete this line.
 // Ayarlar → Yedekler → "Kaybolan sunucuyu geri kur": a joined server whose
 // machine is gone. 1) a new join command for the same server (the old token
 // stops working), run on a new machine; 2) once it is connected, everything

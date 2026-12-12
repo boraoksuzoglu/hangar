@@ -1,1 +1,64 @@
-{}
+{
+  "notConfigured": "Backups aren't set up. Configure them in Settings → Backups.",
+  "list": {
+    "desc": "Every night Hangar encrypts the database, files and settings and backs them up to <code>{{bucket}}</code>.",
+    "descNoBucket": "Every night Hangar encrypts the database, files and settings and backs them up to storage.",
+    "backUpNow": "Back up now",
+    "backingUp": "Backing up…",
+    "empty": "No backups yet"
+  },
+  "table": {
+    "date": "Date",
+    "size": "Size",
+    "failed": "Error: {{message}}",
+    "restore": "Restore…"
+  },
+  "trigger": {
+    "nightly": "Nightly",
+    "manual": "Manual",
+    "beforeDelete": "Before delete"
+  },
+  "restore": {
+    "title": "Restore from backup",
+    "notice": "The backup is restored to <b>a new project</b>; the current project doesn't change. <code>{{source}}</code>",
+    "defaultName": "{{name}} (from backup)",
+    "name": "New project name",
+    "serverHint": "Hangar creates the new project on this server.",
+    "keepKeys": "Keep the old keys and settings",
+    "keepKeysHint": "On: apps keep working with the same keys. Off: new keys are generated; for a copy or a test.",
+    "key": "Backup key",
+    "keyHint": "The key that starts with AGE-SECRET-KEY-1…, or the whole file. It isn't stored.",
+    "submit": "Restore"
+  },
+  "pick": {
+    "title": "Choose a backup"
+  },
+  "pitr": {
+    "title": "Point-in-time recovery (PITR)",
+    "desc": "Go back to any moment in the database's past. Changes are archived every 5 minutes; going back creates a new project and leaves the live one as it is.",
+    "enableTitle": "Turn on point-in-time recovery?",
+    "enableBody": "The database restarts for a few seconds.",
+    "enable": "Turn on",
+    "disableTitle": "Turn off point-in-time recovery?",
+    "disableBody": "The existing archive stays in storage; new changes aren't archived. The database restarts for a few seconds.",
+    "disable": "Turn off",
+    "wait": "Wait…",
+    "earliest": "Earliest point to go back to",
+    "latest": "Latest archive",
+    "basesPending": "Base backups / pending",
+    "bases_one": "{{count}} base",
+    "bases_other": "{{count}} bases",
+    "pending_one": "{{count}} file waiting",
+    "pending_other": "{{count}} files waiting",
+    "lastError": "Last error: {{error}}",
+    "createCopy": "Create a copy from a point in time",
+    "offNote": "Off. Nightly backups run either way.",
+    "modalTitle": "{{name}}: copy from a point in time",
+    "time": "Time",
+    "timeHint": "Earliest {{from}}, latest {{to}}.",
+    "slug": "Short name of the new project",
+    "keyHint": "The contents of the hangar-backup.agekey file. It isn't stored.",
+    "copyNotice": "The copy uses the source project's keys. Storage files and Edge Functions are copied from the source as it is now, not from the chosen moment.",
+    "submit": "Create copy"
+  }
+}

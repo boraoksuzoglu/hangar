@@ -1,1 +1,64 @@
-{}
+{
+  "notConfigured": "Yedekleme ayarlanmamış. Ayarlar → Yedekler'den yapılandırılabilir.",
+  "list": {
+    "desc": "Veritabanı, dosyalar ve ayarlar her gece şifrelenip <code>{{bucket}}</code> deposuna yedeklenir.",
+    "descNoBucket": "Veritabanı, dosyalar ve ayarlar her gece şifrelenip depoya yedeklenir.",
+    "backUpNow": "Şimdi yedek al",
+    "backingUp": "Yedek alınıyor…",
+    "empty": "Henüz yedek yok"
+  },
+  "table": {
+    "date": "Tarih",
+    "size": "Boyut",
+    "failed": "Hata: {{message}}",
+    "restore": "Geri yükle…"
+  },
+  "trigger": {
+    "nightly": "Gece",
+    "manual": "Elle",
+    "beforeDelete": "Silmeden önce"
+  },
+  "restore": {
+    "title": "Yedekten geri yükle",
+    "notice": "Yedek <b>yeni bir projeye</b> yüklenir; mevcut proje değişmez. <code>{{source}}</code>",
+    "defaultName": "{{name}} (yedekten)",
+    "name": "Yeni proje adı",
+    "serverHint": "Yeni proje bu sunucuda oluşturulur.",
+    "keepKeys": "Eski anahtarları ve ayarları koru",
+    "keepKeysHint": "Açıksa uygulamalar aynı anahtarlarla çalışmaya devam eder. Kapalıysa yeni anahtarlar üretilir; kopya ya da test için.",
+    "key": "Yedek anahtarı",
+    "keyHint": "AGE-SECRET-KEY-1… ile başlayan anahtar ya da dosyanın tamamı. Kaydedilmez.",
+    "submit": "Geri yükle"
+  },
+  "pick": {
+    "title": "Yedek seç"
+  },
+  "pitr": {
+    "title": "Belirli bir ana dönüş (PITR)",
+    "desc": "Veritabanının geçmişteki herhangi bir anına dön. Değişiklikler 5 dakikada bir arşivlenir; dönüş canlı projeyi değiştirmeden yeni bir proje oluşturur.",
+    "enableTitle": "Belirli bir ana dönüş açılsın mı?",
+    "enableBody": "Veritabanı birkaç saniyeliğine yeniden başlar.",
+    "enable": "Aç",
+    "disableTitle": "Belirli bir ana dönüş kapatılsın mı?",
+    "disableBody": "Mevcut arşiv depoda kalır, yeni değişiklikler arşivlenmez. Veritabanı birkaç saniyeliğine yeniden başlar.",
+    "disable": "Kapat",
+    "wait": "Bekle…",
+    "earliest": "Dönülebilecek en eski an",
+    "latest": "En yeni arşiv",
+    "basesPending": "Taban yedek / bekleyen",
+    "bases_one": "{{count}} taban",
+    "bases_other": "{{count}} taban",
+    "pending_one": "{{count}} dosya bekliyor",
+    "pending_other": "{{count}} dosya bekliyor",
+    "lastError": "Son hata: {{error}}",
+    "createCopy": "Belirli bir andan kopya oluştur",
+    "offNote": "Kapalı. Gece yedekleri bundan bağımsız olarak alınır.",
+    "modalTitle": "{{name}}: belirli bir andan kopya",
+    "time": "Zaman",
+    "timeHint": "En erken {{from}}, en geç {{to}}.",
+    "slug": "Yeni projenin kısa adı",
+    "keyHint": "hangar-backup.agekey dosyasının içeriği. Kaydedilmez.",
+    "copyNotice": "Kopya, kaynak projenin anahtarlarını kullanır. Storage dosyaları ve Edge Functions seçilen andan değil, kaynağın şu anki halinden kopyalanır.",
+    "submit": "Kopyayı oluştur"
+  }
+}

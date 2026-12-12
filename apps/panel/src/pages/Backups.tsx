@@ -1,7 +1,8 @@
-// i18n-pending: backups — strings here are not translated yet; translate them, then delete this line.
 import { useEffect, useState, type FormEvent } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
-import { api, fmtBytes, type Project } from '../api.ts';
+import { api, errorText, fmtBytes, type Project } from '../api.ts';
+import { formatDate } from '../i18n/format.ts';
 import { useAppState } from '../App.tsx';
 import {
   ask,
@@ -32,10 +33,12 @@ export type Backup = {
   message: string;
 };
 
-const fmtDate = (s: string | null) => (s ? new Date(s.replace(' ', 'T') + 'Z').toLocaleString('tr-TR') : '—');
-const TRIGGER = { nightly: 'Gece', manual: 'Elle', 'before-delete': 'Silmeden önce' } as const;
+// What started a backup → its key under backups:trigger.
+const TRIGGER = { nightly: 'nightly', manual: 'manual', 'before-delete': 'beforeDelete' } as const;
+const isTrigger = (s: string): s is keyof typeof TRIGGER => Object.hasOwn(TRIGGER, s);
 
 export function ProjectBackups({ p }: { p: Project }) {
+  const { t } = useTranslation(['backups', 'common']);
   const { data, error, reload } = usePoll(
     () =>
       api<{ status: { configured: boolean; bucket: string | null }; backups: Backup[] }>(`/projects/${p.slug}/backups`),
@@ -50,18 +53,22 @@ export function ProjectBackups({ p }: { p: Project }) {
 
   return (
     <div className="space-y-8">
-      {!data.status.configured && (
-        <Notice tone="warn">Yedekleme ayarlanmamış. Ayarlar → Yedekler'den yapılandırılabilir.</Notice>
-      )}
+      {!data.status.configured && <Notice tone="warn">{t('notConfigured')}</Notice>}
       <SettingsStack>
         <SettingsSection
           wide
-          title="Yedekler"
+          title={t('common:kinds.backups')}
           desc={
-            <>
-              Veritabanı, dosyalar ve ayarlar her gece şifrelenip{' '}
-              {data.status.bucket ? <code>{data.status.bucket}</code> : 'depoya'} yedeklenir.
-            </>
+            data.status.bucket ? (
+              <Trans
+                t={t}
+                i18nKey="list.desc"
+                values={{ bucket: data.status.bucket }}
+                components={{ code: <code /> }}
+              />
+            ) : (
+              t('list.descNoBucket')
+            )
           }
           aside={
             <Button
@@ -75,13 +82,13 @@ export function ProjectBackups({ p }: { p: Project }) {
                   await api(`/projects/${p.slug}/backups`, { method: 'POST' });
                   setTimeout(reload, 800);
                 } catch (e) {
-                  setErr((e as Error).message);
+                  setErr(errorText(e));
                 } finally {
                   setBusy(false);
                 }
               }}
             >
-              {runningNow ? 'Yedek alınıyor…' : 'Şimdi yedek al'}
+              {runningNow ? t('list.backingUp') : t('list.backUpNow')}
             </Button>
           }
         >
@@ -96,23 +103,24 @@ export function ProjectBackups({ p }: { p: Project }) {
 }
 
 function BackupTable({ backups, onRestore }: { backups: Backup[]; onRestore: (prefix: string) => void }) {
-  if (!backups.length) return <EmptyState size="compact" icon="backup" title="Henüz yedek yok" />;
+  const { t } = useTranslation(['backups', 'common']);
+  if (!backups.length) return <EmptyState size="compact" icon="backup" title={t('list.empty')} />;
   return (
     <table className="w-full text-sm">
       <thead className="text-left text-xs text-muted">
         <tr className="border-b border-line">
-          <th className="py-2 font-medium">Tarih</th>
-          <th className="py-2 font-medium">Tür</th>
-          <th className="py-2 font-medium">Boyut</th>
-          <th className="py-2 font-medium">Durum</th>
+          <th className="py-2 font-medium">{t('table.date')}</th>
+          <th className="py-2 font-medium">{t('common:fields.type')}</th>
+          <th className="py-2 font-medium">{t('table.size')}</th>
+          <th className="py-2 font-medium">{t('common:fields.status')}</th>
           <th className="py-2" />
         </tr>
       </thead>
       <tbody>
         {backups.map((b) => (
           <tr key={b.id} className="border-b border-line last:border-0">
-            <td className="py-2">{fmtDate(b.finished_at ?? b.started_at)}</td>
-            <td className="py-2 text-muted">{TRIGGER[b.trigger] ?? b.trigger}</td>
+            <td className="py-2">{formatDate(b.finished_at ?? b.started_at)}</td>
+            <td className="py-2 text-muted">{isTrigger(b.trigger) ? t(`trigger.${TRIGGER[b.trigger]}`) : b.trigger}</td>
             <td className="py-2 tabular-nums">{b.status === 'ok' ? fmtBytes(b.bytes) : '—'}</td>
             <td className="py-2">
               {b.status === 'ok' ? (
@@ -121,14 +129,14 @@ function BackupTable({ backups, onRestore }: { backups: Backup[]; onRestore: (pr
                 <Spinner />
               ) : (
                 <span className="text-[var(--bad)]" title={b.message}>
-                  Hata: {b.message.slice(0, 80)}
+                  {t('table.failed', { message: b.message.slice(0, 80) })}
                 </span>
               )}
             </td>
             <td className="py-2 text-right">
               {b.status === 'ok' && b.prefix && (
                 <Button variant="ghost" onClick={() => onRestore(b.prefix!)}>
-                  Geri yükle…
+                  {t('table.restore')}
                 </Button>
               )}
             </td>
@@ -149,6 +157,7 @@ export function RestoreModal({
   sourceProject?: Project;
   onClose: () => void;
 }) {
+  const { t } = useTranslation(['backups', 'common']);
   const { state } = useAppState();
   const navigate = useNavigate();
   const srcSlug = source?.split('/')[0] ?? '';
@@ -163,14 +172,14 @@ export function RestoreModal({
   useEffect(() => {
     if (!source) return;
     const base = `${srcSlug}-restore`.slice(0, 32);
-    setName(`${sourceProject?.name ?? srcSlug} (yedekten)`);
+    setName(t('restore.defaultName', { name: sourceProject?.name ?? srcSlug }));
     setSlug(base);
     setDomain('');
     setIdentity('');
     // Next to the original by default (main server when it is gone).
     setServer(sourceProject?.serverName ?? '');
     setError(null);
-  }, [source, srcSlug, sourceProject?.name, sourceProject?.serverName]);
+  }, [source, srcSlug, sourceProject?.name, sourceProject?.serverName, t]);
   const suggested = state.domainSuffix && slug ? `${slug}.${state.domainSuffix}` : '';
 
   const submit = async (e: FormEvent) => {
@@ -186,23 +195,28 @@ export function RestoreModal({
       onClose();
       navigate(`/projects/${r.project.slug}`);
     } catch (err) {
-      setError((err as Error).message);
+      setError(errorText(err));
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <Modal open={!!source} onClose={onClose} title="Yedekten geri yükle">
+    <Modal open={!!source} onClose={onClose} title={t('restore.title')}>
       <form className="space-y-4" onSubmit={submit}>
         <Notice>
-          Yedek <b>yeni bir projeye</b> yüklenir; mevcut proje değişmez. <code className="text-xs">{source}</code>
+          <Trans
+            t={t}
+            i18nKey="restore.notice"
+            values={{ source }}
+            components={{ b: <b />, code: <code className="text-xs" /> }}
+          />
         </Notice>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Yeni proje adı">
+          <Field label={t('restore.name')}>
             <input value={name} onChange={(e) => setName(e.target.value)} required />
           </Field>
-          <Field label="Kısa ad">
+          <Field label={t('common:fields.shortName')}>
             <input
               value={slug}
               onChange={(e) => setSlug(e.target.value.toLowerCase())}
@@ -211,21 +225,21 @@ export function RestoreModal({
             />
           </Field>
         </div>
-        <Field label="Alan adı">
+        <Field label={t('common:fields.domain')}>
           <input
             value={domain}
             onChange={(e) => setDomain(e.target.value.toLowerCase().trim())}
             placeholder={suggested || 'api.example.com'}
           />
         </Field>
-        <ServerPicker value={server} onChange={setServer} hint="Yeni proje bu sunucuda oluşturulur." />
+        <ServerPicker value={server} onChange={setServer} hint={t('restore.serverHint')} />
         <Toggle
           checked={keepKeys}
           onChange={setKeepKeys}
-          label="Eski anahtarları ve ayarları koru"
-          hint="Açıksa uygulamalar aynı anahtarlarla çalışmaya devam eder. Kapalıysa yeni anahtarlar üretilir; kopya ya da test için."
+          label={t('restore.keepKeys')}
+          hint={t('restore.keepKeysHint')}
         />
-        <Field label="Yedek anahtarı" hint="AGE-SECRET-KEY-1… ile başlayan anahtar ya da dosyanın tamamı. Kaydedilmez.">
+        <Field label={t('restore.key')} hint={t('restore.keyHint')}>
           <textarea
             value={identity}
             onChange={(e) => setIdentity(e.target.value)}
@@ -249,10 +263,10 @@ export function RestoreModal({
         <ErrorBox error={error} />
         <div className="flex justify-end gap-2">
           <Button type="button" onClick={onClose}>
-            Vazgeç
+            {t('common:actions.cancel')}
           </Button>
           <Button variant="primary" type="submit" loading={busy} disabled={!identity.includes('AGE-SECRET-KEY-1')}>
-            Geri yükle
+            {t('restore.submit')}
           </Button>
         </div>
       </form>
@@ -262,6 +276,7 @@ export function RestoreModal({
 
 // Projects page: restore from any backup, including deleted projects (admin).
 export function RestoreFromBackupButton() {
+  const { t } = useTranslation(['backups', 'common']);
   const [open, setOpen] = useState(false);
   const [slug, setSlug] = useState('');
   const [source, setSource] = useState<string | null>(null);
@@ -276,15 +291,15 @@ export function RestoreFromBackupButton() {
   if (!sources.data?.sources.length) return null;
   return (
     <>
-      <Button onClick={() => setOpen(true)}>Yedekten geri yükle</Button>
-      <Modal open={open} onClose={() => setOpen(false)} title="Yedek seç">
+      <Button onClick={() => setOpen(true)}>{t('restore.title')}</Button>
+      <Modal open={open} onClose={() => setOpen(false)} title={t('pick.title')}>
         <div className="space-y-4">
-          <Field label="Proje">
+          <Field label={t('common:kinds.project')}>
             <select value={slug} onChange={(e) => setSlug(e.target.value)}>
-              <option value="">Seç…</option>
+              <option value="">{t('common:actions.select')}</option>
               {sources.data.sources.map((s) => (
                 <option key={s.slug} value={s.slug}>
-                  {s.slug} ({s.n} yedek)
+                  {s.slug} ({t('common:counts.backup', { count: s.n })})
                 </option>
               ))}
             </select>
@@ -321,6 +336,7 @@ type Pitr = {
 const toLocalInput = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 
 function PitrSection({ p }: { p: Project }) {
+  const { t } = useTranslation(['backups', 'common']);
   const navigate = useNavigate();
   const { state } = useAppState();
   const { data, error, reload } = usePoll(() => api<Pitr>(`/projects/${p.slug}/pitr`), 30_000, [p.slug]);
@@ -330,22 +346,21 @@ function PitrSection({ p }: { p: Project }) {
   const [when, setWhen] = useState(toLocalInput(new Date(Date.now() - 3600_000)));
   const [identity, setIdentity] = useState('');
   const [slug, setSlug] = useState(`${p.slug}-once`.slice(0, 32));
-  const fmt = (s?: string | null) => (s ? new Date(s).toLocaleString('tr-TR') : '—');
   if (!data) return error ? <ErrorBox error={error} /> : null;
   const toggle = async (on: boolean) => {
     if (
       !(await ask(
         on
           ? {
-              title: 'Belirli bir ana dönüş açılsın mı?',
-              body: 'Veritabanı birkaç saniyeliğine yeniden başlar.',
-              confirm: 'Aç',
+              title: t('pitr.enableTitle'),
+              body: t('pitr.enableBody'),
+              confirm: t('pitr.enable'),
               danger: false,
             }
           : {
-              title: 'Belirli bir ana dönüş kapatılsın mı?',
-              body: 'Mevcut arşiv depoda kalır, yeni değişiklikler arşivlenmez. Veritabanı birkaç saniyeliğine yeniden başlar.',
-              confirm: 'Kapat',
+              title: t('pitr.disableTitle'),
+              body: t('pitr.disableBody'),
+              confirm: t('pitr.disable'),
             },
       ))
     )
@@ -356,49 +371,46 @@ function PitrSection({ p }: { p: Project }) {
       await api(`/projects/${p.slug}/pitr`, { method: 'PUT', body: { enabled: on } });
       reload();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setBusy(null);
     }
   };
   return (
-    <SettingsSection
-      title="Belirli bir ana dönüş (PITR)"
-      desc="Veritabanının geçmişteki herhangi bir anına dön. Değişiklikler 5 dakikada bir arşivlenir; dönüş canlı projeyi değiştirmeden yeni bir proje oluşturur."
-    >
+    <SettingsSection title={t('pitr.title')} desc={t('pitr.desc')}>
       <Toggle
         checked={data.enabled}
         onChange={toggle}
-        label={busy === 'toggle' ? 'Bekle…' : data.enabled ? 'Açık' : 'Kapalı'}
+        label={busy === 'toggle' ? t('pitr.wait') : data.enabled ? t('common:values.on') : t('common:values.off')}
       />
       <div className="space-y-3 text-sm">
         {data.enabled ? (
           <>
             <div className="grid gap-3 sm:grid-cols-3">
               <div>
-                <div className="eyebrow">Dönülebilecek en eski an</div>
-                {fmt(data.range.from)}
+                <div className="eyebrow">{t('pitr.earliest')}</div>
+                {formatDate(data.range.from)}
               </div>
               <div>
-                <div className="eyebrow">En yeni arşiv</div>
-                {fmt(data.range.to ?? data.lastShippedAt)}
+                <div className="eyebrow">{t('pitr.latest')}</div>
+                {formatDate(data.range.to ?? data.lastShippedAt)}
               </div>
               <div>
-                <div className="eyebrow">Taban yedek / bekleyen</div>
-                {data.range.bases} taban · {data.pending} dosya bekliyor
+                <div className="eyebrow">{t('pitr.basesPending')}</div>
+                {t('pitr.bases', { count: data.range.bases })} · {t('pitr.pending', { count: data.pending })}
               </div>
             </div>
-            {data.lastError && <Notice tone="warn">Son hata: {data.lastError}</Notice>}
+            {data.lastError && <Notice tone="warn">{t('pitr.lastError', { error: data.lastError })}</Notice>}
             <Button onClick={() => setOpen(true)} disabled={!data.range.from}>
-              Belirli bir andan kopya oluştur
+              {t('pitr.createCopy')}
             </Button>
           </>
         ) : (
-          <p className="text-muted">Kapalı. Gece yedekleri bundan bağımsız olarak alınır.</p>
+          <p className="text-muted">{t('pitr.offNote')}</p>
         )}
         <ErrorBox error={err} />
       </div>
-      <Modal open={open} onClose={() => setOpen(false)} title={`${p.name}: belirli bir andan kopya`}>
+      <Modal open={open} onClose={() => setOpen(false)} title={t('pitr.modalTitle', { name: p.name })}>
         <form
           className="space-y-4"
           onSubmit={async (e: FormEvent) => {
@@ -411,26 +423,29 @@ function PitrSection({ p }: { p: Project }) {
                 body: {
                   time: new Date(when).toISOString(),
                   identity,
-                  name: `${p.name} (${new Date(when).toLocaleString('tr-TR')})`,
+                  name: `${p.name} (${formatDate(new Date(when))})`,
                   slug,
                 },
               });
               setIdentity('');
               navigate(`/projects/${slug}`);
             } catch (e2) {
-              setErr((e2 as Error).message);
+              setErr(errorText(e2));
             } finally {
               setBusy(null);
             }
           }}
         >
-          <Field label="Zaman" hint={`En erken ${fmt(data.range.from)}, en geç ${fmt(data.range.to)}.`}>
+          <Field
+            label={t('pitr.time')}
+            hint={t('pitr.timeHint', { from: formatDate(data.range.from), to: formatDate(data.range.to) })}
+          >
             <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
           </Field>
-          <Field label="Yeni projenin kısa adı" hint={state.domainSuffix ? `${slug}.${state.domainSuffix}` : undefined}>
+          <Field label={t('pitr.slug')} hint={state.domainSuffix ? `${slug}.${state.domainSuffix}` : undefined}>
             <input value={slug} onChange={(e) => setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))} />
           </Field>
-          <Field label="Yedek anahtarı" hint="hangar-backup.agekey dosyasının içeriği. Kaydedilmez.">
+          <Field label={t('restore.key')} hint={t('pitr.keyHint')}>
             <textarea
               rows={2}
               className="font-mono text-xs"
@@ -439,17 +454,14 @@ function PitrSection({ p }: { p: Project }) {
               placeholder="AGE-SECRET-KEY-1…"
             />
           </Field>
-          <Notice>
-            Kopya, kaynak projenin anahtarlarını kullanır. Storage dosyaları ve Edge Functions seçilen andan değil,
-            kaynağın şu anki halinden kopyalanır.
-          </Notice>
+          <Notice>{t('pitr.copyNotice')}</Notice>
           <ErrorBox error={err} />
           <div className="flex justify-end gap-2">
             <Button type="button" onClick={() => setOpen(false)}>
-              Vazgeç
+              {t('common:actions.cancel')}
             </Button>
             <Button variant="primary" type="submit" loading={busy === 'restore'} disabled={!identity || !slug}>
-              Kopyayı oluştur
+              {t('pitr.submit')}
             </Button>
           </div>
         </form>

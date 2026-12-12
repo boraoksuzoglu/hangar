@@ -1,0 +1,26 @@
+{
+  "total": 79,
+  "families": [
+    {
+      "prefix": "hangar_",
+      "count": 9
+    },
+    {
+      "prefix": "supabase_",
+      "count": 39
+    },
+    {
+      "prefix": "app_",
+      "count": 23
+    },
+    {
+      "prefix": "service_",
+      "count": 8
+    }
+  ],
+  "prompts": [
+    "build_app",
+    "move_from_supabase",
+    "move_to_supabase"
+  ]
+}

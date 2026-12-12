@@ -37,6 +37,10 @@ const CONTAINER = agentConfig().caddyContainer;
 const CORE_PORT = agentConfig().corePort;
 
 const statuses: Record<string, { state: string; message: string; at: string; rev?: string }> = {};
+// The domains of the configuration Caddy last loaded from this agent; null
+// while unknown (none loaded since the agent started, or a reload under way
+// or failed, which leaves Caddy on an older one).
+let loaded: Set<string> | null = null;
 
 // RE2 inside backtick-quoted Caddyfile tokens (no escapes there); the paths'
 // character set has no backticks, quotes, braces or backslashes.
@@ -295,7 +299,10 @@ export async function syncCaddy(sites: Site[]) {
     throw new Error(`Caddyfile invalid: ${tail(v.stderr, 6)}`);
   }
   await fs.rename(next, path.join(DIR, 'Caddyfile'));
+  loaded = null;
+  // `caddy reload` returns once Caddy runs the new configuration (its admin API loads it synchronously).
   const r = await caddy(['reload', '--config', '/etc/caddy/Caddyfile', '--adapter', 'caddyfile']);
+  if (r.code === 0) loaded = new Set(sites.map((s) => s.domain));
   const key = ca ? catchAllKey(ca.slug) : '';
   for (const k of Object.keys(statuses)) if (!sites.some((s) => s.domain === k) && k !== key) delete statuses[k];
   const failed = r.code === 0 ? null : { state: 'error', message: `caddy reload failed: ${tail(r.stderr, 3)}`, at };
@@ -322,6 +329,19 @@ export async function syncCaddy(sites: Site[]) {
 
 export function caddyStatus() {
   return statuses;
+}
+
+/**
+ * Confirms that Caddy no longer serves `domains`: the configuration it last
+ * loaded (a reload returns once it runs) has none of them. Unknown (no
+ * reload since the agent started, or the last one failed) throws.
+ */
+export function caddyWithdrawn(domains: string[]) {
+  if (!loaded)
+    throw new Error('Caddy: the last configuration was not loaded (no reload since the agent started, or it failed)');
+  const still = domains.filter((d) => loaded!.has(d));
+  if (still.length) throw new Error(`Caddy: still served: ${still.join(', ')}`);
+  return { confirmed: true };
 }
 
 // ---------------- app proxying and path routes ----------------

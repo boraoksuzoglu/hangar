@@ -16,6 +16,13 @@
 # Hangar requested them (marked in $ROOT/certs). nginx is reloaded only after a
 # successful `nginx -t`, so a bad file never takes the other sites down.
 # Results go to $ROOT/status/<domain> as "state<TAB>time<TAB>message".
+# Removing sites ends with $ROOT/applied, "state<TAB>time<TAB>trigger<TAB>message":
+# ok once nginx reloaded without them (or nothing was left to remove), error
+# when that reload failed (tried again on every run until it succeeds);
+# "trigger" is the first line of $ROOT/trigger this run started from. The
+# agent waits for it before anything replaces a site that went away. A
+# trigger written while this runs (systemd does not start a running unit
+# again) makes it run once more at the end.
 #
 # A site installed from its current rendered file (the agent rewrites a file
 # only when it changes) whose last result was ok is skipped.
@@ -44,6 +51,8 @@ CERTBOT_EMAIL="${HANGAR_CERTBOT_EMAIL:-}"
 mkdir -p "$SITES" "$RENDERED/extra" "$STATUS" "$CERTS" "$EXTERNAL" "$WEBROOT"
 exec 9>"$ROOT/.lock"
 flock 9
+# What this run starts from (the agent writes the lists before the trigger).
+TOKEN="$(head -n 1 "$ROOT/trigger" 2>/dev/null)"
 
 TAB="$(printf '\t')"
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
@@ -116,6 +125,19 @@ reload_if_ok() {
   return 1
 }
 
+# Like reload_if_ok, but the reload itself must succeed too; why not in $reload_err.
+reload_checked() {
+  if ! reload_err="$(nginx -t 2>&1)"; then
+    reload_err="nginx -t failed: $(printf '%s' "$reload_err" | grep -E 'emerg|error' | head -2 | tr '\n\t' '  ')"
+    return 1
+  fi
+  if ! reload_err="$(systemctl reload nginx 2>&1)"; then
+    reload_err="systemctl reload nginx failed: $(printf '%s' "$reload_err" | head -2 | tr '\n\t' '  ')"
+    return 1
+  fi
+  return 0
+}
+
 valid_domain() {
   printf '%s' "$1" | grep -Eq '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$'
 }
@@ -177,7 +199,20 @@ while read -r d; do
 done <<EOF
 $gone
 EOF
-if [ "$changed" = 1 ]; then reload_if_ok || echo "nginx -t failed after removing sites" >&2; fi
+# Removed by an earlier run whose reload failed: nginx may still serve them.
+[ -f "$ROOT/.reload-pending" ] && changed=1
+applied="ok${TAB}$(now)${TAB}${TOKEN}${TAB}nothing to remove"
+if [ "$changed" = 1 ]; then
+  if reload_checked; then
+    rm -f "$ROOT/.reload-pending"
+    applied="ok${TAB}$(now)${TAB}${TOKEN}${TAB}reloaded"
+  else
+    : > "$ROOT/.reload-pending"
+    echo "nginx did not reload after removing sites: $reload_err" >&2
+    applied="error${TAB}$(now)${TAB}${TOKEN}${TAB}nginx did not reload without the removed sites: $reload_err"
+  fi
+fi
+printf '%s\n' "$applied" > "$ROOT/.applied.new" && mv "$ROOT/.applied.new" "$ROOT/applied"
 
 # 1a) results of domains no longer wanted (a failed certificate leaves no
 # site behind, so step 1 does not see it, and the error would be reported
@@ -343,3 +378,6 @@ for src in "$RENDERED"/extra/*.conf; do
   fi
 done
 rm -f "$DUMP"
+
+# Triggered again while this ran: once more, from the newer lists.
+if [ "$(head -n 1 "$ROOT/trigger" 2>/dev/null)" != "$TOKEN" ]; then exec sh "$0"; fi

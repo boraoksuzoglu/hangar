@@ -27,8 +27,8 @@ import {
   projectDir,
 } from './projects.ts';
 import { markOrigin, receiptOf, requireOrigin, requireReceipt, verifyOrigin } from './receipts.ts';
-import { siteStatus, syncSites, type Site } from './proxy-nginx.ts';
-import { caddyStatus, syncCaddy } from './proxy-caddy.ts';
+import { confirmWithdrawn, siteStatus, syncSites, type Site } from './proxy-nginx.ts';
+import { caddyStatus, caddyWithdrawn, syncCaddy } from './proxy-caddy.ts';
 import { executeSql, generateTypes, lints } from './sql.ts';
 import {
   backupConfigFile,
@@ -257,6 +257,14 @@ route('PUT', '/proxy/sites', async (_p, b) => {
   return { skipped: `proxy mode ${PROXY_MODE}` };
 });
 route('GET', '/proxy/status', async () => (PROXY_MODE === 'caddy' ? caddyStatus() : siteStatus()));
+// After a sync without them: returns once the proxy no longer serves these
+// domains (nginx applies a list later, through its host helper), else fails.
+route('POST', '/proxy/withdrawn', async (_p, b) => {
+  const domains = Array.isArray(b?.domains) ? (b.domains as unknown[]).map(String) : [];
+  if (PROXY_MODE === 'nginx') return confirmWithdrawn(domains);
+  if (PROXY_MODE === 'caddy') return caddyWithdrawn(domains);
+  return { confirmed: true, skipped: `proxy mode ${PROXY_MODE}` };
+});
 route('GET', '/backup/status', async () => backupStatus());
 route('GET', '/backup/target', async () => backupTarget());
 route('GET', '/backup/target/file', async () => backupConfigFile());

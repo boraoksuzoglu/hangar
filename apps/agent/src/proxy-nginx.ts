@@ -433,9 +433,77 @@ export async function syncSites(sites: Site[]) {
   for (const f of await fs.readdir(LOGS).catch(() => [] as string[]))
     if (f.endsWith('.log') && !logs.has(f)) await fs.rm(path.join(LOGS, f), { force: true });
   await fs.writeFile(path.join(ROOT, 'domains.list'), [...wanted].join('\n') + '\n');
-  // systemd's path unit watches this file.
-  await fs.writeFile(path.join(ROOT, 'trigger'), new Date().toISOString() + '\n');
+  // systemd's path unit watches this file. Its line names this list: the
+  // helper reports it with the removals it applied (confirmWithdrawn).
+  await fs.writeFile(path.join(ROOT, 'trigger'), triggerToken() + '\n');
   return { requested: [...wanted], revisions };
+}
+
+// A time, always later than the previous one (two lists in the same
+// millisecond are not taken for one).
+let lastTrigger = 0;
+function triggerToken() {
+  lastTrigger = Math.max(Date.now(), lastTrigger + 1);
+  return new Date(lastTrigger).toISOString();
+}
+
+/** How long confirmWithdrawn waits (the helper may be busy with certificates first). */
+export const WITHDRAW_WAIT_MS = 5 * 60_000;
+
+/**
+ * Waits until nginx no longer serves `domains`: none is in the newest site
+ * list, the helper ran from that list (or a newer one) and reported that
+ * nginx reloaded without them ($ROOT/applied), and no site file of theirs is
+ * left. syncSites only writes the lists and the trigger; the helper removes
+ * the files and reloads later (or fails to), so a sync that returned is not
+ * a withdrawal. A failed reload, or no confirmation in time, throws: what is
+ * to replace those sites must not start.
+ */
+export async function confirmWithdrawn(domains: string[], timeoutMs = WITHDRAW_WAIT_MS, everyMs = 1000) {
+  for (const d of domains) if (!validDomain(d)) throw new Error(`invalid domain: ${d}`);
+  const read = (f: string) => fs.readFile(path.join(ROOT, f), 'utf8').catch(() => '');
+  const listed = new Set((await read('domains.list')).split('\n').map((l) => l.trim()));
+  const still = domains.filter((d) => listed.has(d));
+  if (still.length) throw new Error(`nginx: still in this server's site list: ${still.join(', ')}`);
+  // The newest list's trigger (a run from a newer one saw these lists too).
+  const want = (await read('trigger')).split('\n')[0].trim();
+  if (!want) throw new Error('nginx: no site list was sent to this server yet');
+  const installed = async () => {
+    const left: string[] = [];
+    for (const d of domains) {
+      const files = [`${d}.conf`, `${d}.acme.conf`].map((f) => path.join(ROOT, 'sites', f));
+      for (const f of files)
+        if (
+          await fs.access(f).then(
+            () => true,
+            () => false,
+          )
+        ) {
+          left.push(d);
+          break;
+        }
+    }
+    return left;
+  };
+  let last =
+    'the host helper (hangar-nginx-sync) did not run from it; check that it is installed and its path unit runs';
+  const until = Date.now() + timeoutMs;
+  for (;;) {
+    const [state, at, token = '', message = ''] = (await read('applied')).trim().split('\t');
+    if (token && token >= want) {
+      if (state === 'error') throw new Error(`nginx: ${message || 'the reload without the removed sites failed'}`);
+      if (state === 'ok') {
+        const left = await installed();
+        if (!left.length) return { confirmed: true, at };
+        last = `the helper reported a reload, but these sites are still installed: ${left.join(', ')}`;
+      }
+    } else if (token) last = `the host helper last ran from an older site list (${token}, waiting for ${want})`;
+    if (Date.now() >= until) break;
+    await new Promise((r) => setTimeout(r, everyMs));
+  }
+  throw new Error(
+    `nginx did not confirm within ${Math.round(timeoutMs / 1000)} s that it no longer serves ${domains.join(', ')}: ${last}`,
+  );
 }
 
 async function writeIfChanged(file: string, text: string) {

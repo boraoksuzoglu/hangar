@@ -1,1 +1,38 @@
-{}
+{
+  "title": "Durum",
+  "overall": {
+    "ok": "Tüm sistemler çalışıyor",
+    "checking": "Kontrol ediliyor…",
+    "partial": "Bazı sistemlerde sorun var",
+    "down": "Sistemler erişilemiyor"
+  },
+  "closed": {
+    "title": "Bu sayfada gösterilen bir sistem yok",
+    "descAdmin": "Ayarlar → Uptime’da bir izlemenin “Durum sayfasında göster” anahtarını aç; burada hemen görünür.",
+    "desc": "Durum sayfası henüz yayında değil.",
+    "action": "Uptime ayarları"
+  },
+  "error": {
+    "title": "Durum bilgisi alınamadı",
+    "body": "Bağlantını kontrol edip tekrar dene."
+  },
+  "empty": "Henüz izlenen sistem yok",
+  "uptime90": "{{percent}} · 90 gün",
+  "state": {
+    "up": "Çalışıyor",
+    "down": "Erişilemiyor",
+    "unknown": "Bekleniyor"
+  },
+  "legend": {
+    "start": "90 gün önce",
+    "ok": "kesintisiz",
+    "partial": "kısa kesinti",
+    "down": "kesinti",
+    "end": "bugün"
+  },
+  "bar": {
+    "uptime": "{{date}}: {{percent}} çalıştı",
+    "noData": "{{date}}: veri yok"
+  },
+  "updated": "Son güncelleme {{time}} · dakikada bir yenilenir"
+}

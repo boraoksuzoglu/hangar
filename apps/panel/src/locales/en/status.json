@@ -1,1 +1,38 @@
-{}
+{
+  "title": "Status",
+  "overall": {
+    "ok": "All systems operational",
+    "checking": "Checking…",
+    "partial": "Some systems have problems",
+    "down": "Systems are unreachable"
+  },
+  "closed": {
+    "title": "No systems are shown on this page",
+    "descAdmin": "In Settings → Uptime, turn on “Show on status page” for a monitor; it appears here right away.",
+    "desc": "The status page isn't published yet.",
+    "action": "Uptime settings"
+  },
+  "error": {
+    "title": "Couldn't load the status",
+    "body": "Check your connection and try again."
+  },
+  "empty": "No systems monitored yet",
+  "uptime90": "{{percent}} · 90 days",
+  "state": {
+    "up": "Operational",
+    "down": "Unreachable",
+    "unknown": "Pending"
+  },
+  "legend": {
+    "start": "90 days ago",
+    "ok": "no downtime",
+    "partial": "brief outage",
+    "down": "outage",
+    "end": "today"
+  },
+  "bar": {
+    "uptime": "{{date}}: {{percent}} up",
+    "noData": "{{date}}: no data"
+  },
+  "updated": "Last updated {{time}} · refreshes every minute"
+}

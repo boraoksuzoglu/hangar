@@ -1,9 +1,10 @@
-// i18n-pending: status — strings here are not translated yet; translate them, then delete this line.
 // Public status page (/status): no sign-in, only the monitors marked public.
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { EmptyState, ErrorState, Loading, Logo } from '../ui.tsx';
 import { useAppState } from '../App.tsx';
 import { useSystemTheme } from '../theme.tsx';
+import { formatDate, formatPercent } from '../i18n/format.ts';
 
 type Day = { day: string; uptime: number };
 type Item = {
@@ -20,6 +21,7 @@ export const dayColor = (u: number | undefined) =>
   u === undefined ? 'var(--surface-3)' : u >= 0.999 ? 'var(--ok)' : u >= 0.98 ? 'var(--warn)' : 'var(--bad)';
 
 export function UptimeBars({ days, count = 90 }: { days: Day[]; count?: number }) {
+  const { t } = useTranslation('status');
   const byDay = new Map(days.map((d) => [d.day, d.uptime]));
   const list = Array.from({ length: count }, (_, i) => {
     const d = new Date(Date.now() - (count - 1 - i) * 86400_000).toISOString().slice(0, 10);
@@ -32,7 +34,11 @@ export function UptimeBars({ days, count = 90 }: { days: Day[]; count?: number }
           key={d.day}
           className="flex-1 rounded-[3px] transition hover:opacity-70"
           style={{ background: dayColor(d.uptime) }}
-          title={`${new Date(d.day).toLocaleDateString('tr-TR')}: ${d.uptime === undefined ? 'veri yok' : `%${(d.uptime * 100).toFixed(2)} çalıştı`}`}
+          title={
+            d.uptime === undefined
+              ? t('bar.noData', { date: formatDate(d.day, 'date') })
+              : t('bar.uptime', { date: formatDate(d.day, 'date'), percent: formatPercent(d.uptime, 2) })
+          }
         />
       ))}
     </div>
@@ -40,6 +46,7 @@ export function UptimeBars({ days, count = 90 }: { days: Day[]; count?: number }
 }
 
 export function StatusPage() {
+  const { t } = useTranslation('status');
   const [s, setS] = useState<Status | null>(null);
   const [err, setErr] = useState(false);
   const [closed, setClosed] = useState(false);
@@ -70,36 +77,28 @@ export function StatusPage() {
   const head = !s
     ? null
     : s.overall === 'ok'
-      ? { text: 'Tüm sistemler çalışıyor', color: 'var(--ok)' }
+      ? { text: t('overall.ok'), color: 'var(--ok)' }
       : s.overall === 'checking'
-        ? { text: 'Kontrol ediliyor…', color: 'var(--muted)' }
+        ? { text: t('overall.checking'), color: 'var(--muted)' }
         : s.overall === 'partial'
-          ? { text: 'Bazı sistemlerde sorun var', color: 'var(--warn)' }
-          : { text: 'Sistemler erişilemiyor', color: 'var(--bad)' };
+          ? { text: t('overall.partial'), color: 'var(--warn)' }
+          : { text: t('overall.down'), color: 'var(--bad)' };
   return (
     <div className="mx-auto w-full max-w-3xl space-y-8 px-5 py-12">
       <div className="flex items-center gap-3">
         <Logo />
-        <span className="text-lg font-medium">{s?.title ?? 'Durum'}</span>
+        <span className="text-lg font-medium">{s?.title ?? t('title')}</span>
       </div>
       {closed && (
         <EmptyState
           icon="shield"
-          title="Bu sayfada gösterilen bir sistem yok"
-          description={
-            state.user?.role === 'admin'
-              ? 'Ayarlar → Uptime’da bir izlemenin “Durum sayfasında göster” anahtarını aç; burada hemen görünür.'
-              : 'Durum sayfası henüz yayında değil.'
-          }
-          action={state.user?.role === 'admin' ? { label: 'Uptime ayarları', to: '/settings/uptime' } : undefined}
+          title={t('closed.title')}
+          description={state.user?.role === 'admin' ? t('closed.descAdmin') : t('closed.desc')}
+          action={state.user?.role === 'admin' ? { label: t('closed.action'), to: '/settings/uptime' } : undefined}
         />
       )}
       {err && !s && !closed && (
-        <ErrorState
-          title="Durum bilgisi alınamadı"
-          error="Bağlantını kontrol edip tekrar dene."
-          onRetry={() => location.reload()}
-        />
+        <ErrorState title={t('error.title')} error={t('error.body')} onRetry={() => location.reload()} />
       )}
       {!s && !err && !closed && <Loading />}
       {head && (
@@ -116,19 +115,21 @@ export function StatusPage() {
       )}
       {s && (
         <div className="glass space-y-6 rounded-card p-6">
-          {s.items.length === 0 && <EmptyState size="compact" icon="clock" title="Henüz izlenen sistem yok" />}
+          {s.items.length === 0 && <EmptyState size="compact" icon="clock" title={t('empty')} />}
           {s.items.map((i) => (
             <div key={i.name} className="space-y-2">
               <div className="flex items-center justify-between gap-3 text-sm">
                 <span className="font-medium">{i.name}</span>
                 <span className="flex items-center gap-2 text-xs text-muted">
-                  {i.uptime90 !== null && <span className="num">%{(i.uptime90 * 100).toFixed(2)} · 90 gün</span>}
+                  {i.uptime90 !== null && (
+                    <span className="num">{t('uptime90', { percent: formatPercent(i.uptime90, 2) })}</span>
+                  )}
                   <span
                     style={{
                       color: i.state === 'up' ? 'var(--accent-text)' : i.state === 'down' ? 'var(--bad)' : undefined,
                     }}
                   >
-                    {i.state === 'up' ? '● Çalışıyor' : i.state === 'down' ? '● Erişilemiyor' : '○ Bekleniyor'}
+                    {i.state === 'unknown' ? '○' : '●'} {t(`state.${i.state}`)}
                   </span>
                 </span>
               </div>
@@ -136,29 +137,27 @@ export function StatusPage() {
             </div>
           ))}
           <div className="flex flex-wrap justify-between gap-2 text-xs text-muted">
-            <span>90 gün önce</span>
+            <span>{t('legend.start')}</span>
             <span className="flex gap-3">
               <span>
                 <i className="mr-1 inline-block size-2 rounded-sm" style={{ background: 'var(--ok)' }} />
-                kesintisiz
+                {t('legend.ok')}
               </span>
               <span>
                 <i className="mr-1 inline-block size-2 rounded-sm" style={{ background: 'var(--warn)' }} />
-                kısa kesinti
+                {t('legend.partial')}
               </span>
               <span>
                 <i className="mr-1 inline-block size-2 rounded-sm" style={{ background: 'var(--bad)' }} />
-                kesinti
+                {t('legend.down')}
               </span>
             </span>
-            <span>bugün</span>
+            <span>{t('legend.end')}</span>
           </div>
         </div>
       )}
       {s && (
-        <div className="text-center text-xs text-muted">
-          Son güncelleme {new Date(s.updatedAt).toLocaleTimeString('tr-TR')} · dakikada bir yenilenir
-        </div>
+        <div className="text-center text-xs text-muted">{t('updated', { time: formatDate(s.updatedAt, 'time') })}</div>
       )}
     </div>
   );

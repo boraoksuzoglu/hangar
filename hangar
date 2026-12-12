@@ -11,9 +11,12 @@
 #   ./hangar logs [core|agent]
 #   ./hangar setup-link    show the one-time link for the first admin
 #   ./hangar reset-2fa <email>   turn off 2-step login for a user (lost phone)
-#   ./hangar restore-all [--at <YYYY-MM-DD/HHMMSSZ>] [--force]
+#   ./hangar restore-all [--at <YYYY-MM-DD/HHMMSSZ>] [--force] [--rehearsal]
 #                          new server after a disaster: everything back from
-#                          the backup bucket (asks for the bucket and the key)
+#                          the backup bucket (asks for the bucket and the key);
+#                          --rehearsal (or HANGAR_REHEARSAL=1): a practice copy
+#                          that sends nothing, backs up nothing and changes no
+#                          DNS until rehearsal mode is ended in the panel
 #
 # HANGAR_HOME (default /opt/hangar) must contain hangar.env (see install.sh).
 set -eu
@@ -127,9 +130,22 @@ case "${1:-}" in
     ;;
   restore-all)
     shift
+    at=""; rehearsal="${HANGAR_REHEARSAL:-}"; prev=""
+    for a in "$@"; do
+      [ "$prev" = --at ] && at="$a"
+      [ "$a" = --rehearsal ] && rehearsal=1
+      prev="$a"
+    done
+    [ "$rehearsal" = 1 ] || rehearsal=""
     W="$HANGAR_HOME/restore"
     mkdir -p "$W" && chmod 700 "$W"
-    cleanup() { rm -f "$W/identity" "$W/target.env"; }
+    # Until install ran, nothing staged is kept (a declined or failed run
+    # changes nothing on this server).
+    installed=0
+    cleanup() {
+      rm -f "$W/identity" "$W/target.env"
+      [ "$installed" = 1 ] || rm -rf "$W/hangar" "$W/backup.env.staged"
+    }
     trap cleanup EXIT INT TERM
     umask 077
     # Where the backups are: a file (HANGAR_RESTORE_TARGET, BACKUP_S3_* lines)
@@ -155,21 +171,24 @@ case "${1:-}" in
     umask 022
     wait_core >/dev/null || { echo "Hangar is not running; start it first: ./hangar up" >&2; exit 1; }
 
-    echo "Reading the newest Hangar backup…"
+    if [ -n "$at" ]; then echo "Reading the Hangar backup taken at $at…"; else echo "Reading the newest Hangar backup…"; fi
     docker exec hangar-agent-1 node --disable-warning=ExperimentalWarning apps/agent/src/dr.ts stage "$@"
+    [ "$rehearsal" = 1 ] && echo "REHEARSAL: the restored Hangar will send no notifications, take no scheduled backups, change no DNS and run no uptime or update checks until you end rehearsal mode in the panel."
     if [ "${HANGAR_YES:-}" != 1 ]; then
       printf 'Bring all of this back on this server now? [y/N] '; read -r yn
-      case "$yn" in y|Y|e|E) ;; *) echo "Stopped; nothing changed except config/backup.env."; exit 1 ;; esac
+      case "$yn" in y|Y|e|E) ;; *) echo "Stopped; nothing changed on this server."; exit 1 ;; esac
     fi
     dc stop core
-    docker exec hangar-agent-1 node --disable-warning=ExperimentalWarning apps/agent/src/dr.ts install
+    docker exec hangar-agent-1 node --disable-warning=ExperimentalWarning apps/agent/src/dr.ts install ${rehearsal:+--rehearsal}
+    installed=1
     dc start core
     wait_core
     echo "Restoring projects, services and apps (this can take a while)…"
     rc=0
-    docker exec -i hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts dr apply < "$W/identity" || rc=$?
+    docker exec -i hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts dr apply ${at:+--at "$at"} < "$W/identity" || rc=$?
     rm -rf "$W/hangar"
     echo
+    [ "$rehearsal" = 1 ] && echo "Rehearsal mode is on: end it in the panel (the banner at the top) only if this server is to take over."
     echo "Sign in with your old account. The old server's hangar.env is at $HANGAR_HOME/hangar.env.from-backup for comparison."
     [ -d "$W/servers" ] && echo "Joined servers keep their projects, services and apps; the env files they are missing are put back when they connect (kept in $W/servers until then)."
     exit $rc

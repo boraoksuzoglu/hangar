@@ -164,8 +164,9 @@ let backupConfigured = false;
 // The agent's /backup/status does not answer; services whose backup fails.
 let backupStatusDown = false;
 const serviceBackupFails = new Set<string>();
-// Services the fake bucket has no backups of.
+// Services the fake bucket has no backups of, or these (newest first).
 const noServiceBackups = new Set<string>();
+const serviceBackupTimes = new Map<string, string[]>();
 const drillResult = (level: 'ok' | 'error', extra: Record<string, unknown> = {}) => ({
   level,
   checks: [
@@ -531,6 +532,12 @@ before(async () => {
       });
     }
     if ((m = /^\/service-backups\/([^/]+)$/.exec(url)) && noServiceBackups.has(m[1])) return send({ backups: [] });
+    if ((m = /^\/service-backups\/([^/]+)$/.exec(url)) && serviceBackupTimes.has(m[1]))
+      return send({
+        backups: serviceBackupTimes
+          .get(m[1])!
+          .map((t) => ({ prefix: `_services/${m![1]}/${t}`, complete: true, objects: {} })),
+      });
     if ((m = /^\/service-backups\/([^/]+)$/.exec(url)))
       return send({ backups: [{ prefix: `_services/${m[1]}/2026-12-09/010000Z`, complete: true, objects: {} }] });
     if (url === '/backup/status' && backupStatusDown) return send({ error: 'agent restarting' }, 503);
@@ -668,6 +675,9 @@ before(async () => {
     if (/\/functions-secrets\/values$/.test(url)) return send(Object.fromEntries(fakeSecrets));
     if ((m = /^\/apps\/([^/]+)\/deploy$/.exec(url))) {
       appDeploys.push(body);
+      // A pinned commit that the repository no longer has.
+      if (body.commit && body.repoUrl.includes('gonecommit'))
+        return send({ error: `git checkout ${body.commit.slice(0, 12)} failed: reference is not a tree` }, 422);
       if (body.source !== 'upload' && body.repoUrl.includes('broken'))
         return send({ error: 'build failed (see the build log)' }, 422);
       // A static build behind the proxy: files on disk, no container.
@@ -686,7 +696,7 @@ before(async () => {
       return send({
         image: `hangar-app/${m[1]}:${body.deployId}`,
         container: `hangar-app-${m[1]}-${body.deployId}`,
-        commit: 'abc123',
+        commit: body.commit ?? 'abc123',
         commitMessage: 'init',
         kind: 'node',
         containerPort: 3000,
@@ -2782,6 +2792,70 @@ test('restore-all: a service without a backup is created empty but not counted a
       await call(`/api/services/${slug}`, { method: 'DELETE', cookie: member, body: { confirm: slug } });
       await waitFor(() => !fakeServices.has(slug));
     }
+  }
+});
+
+test('restore-all --at: every service from its backup at or before that moment; apps from the commit that was live', async () => {
+  const LIVE = 'c'.repeat(40);
+  const GONE = 'd'.repeat(40);
+  assert.equal(
+    (await call('/api/services', { method: 'POST', cookie: member, body: { template: 'redis', slug: 'drat' } })).status,
+    201,
+  );
+  await waitFor(async () => (await call('/api/services/drat', { cookie: member })).json.service?.status === 'running');
+  for (const [slug, repoUrl] of [
+    ['drapp', 'acme/drapp'],
+    ['drgone', 'acme/gonecommit'],
+  ]) {
+    const c = await call('/api/apps', { method: 'POST', cookie: member, body: { name: slug, slug, repoUrl, domain: `${slug}.example.com` } });
+    assert.equal(c.status, 201, c.text);
+    await waitApp(slug, member, (j) => j.app.status === 'live');
+  }
+  // As in the restored registry: the live deployments' commits, everything "restoring".
+  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'));
+  for (const [slug, sha] of [
+    ['drapp', LIVE],
+    ['drgone', GONE],
+  ])
+    rdb
+      .prepare(
+        `UPDATE deployments SET commit_sha = ? WHERE status = 'live' AND app_id = (SELECT id FROM apps WHERE slug = ?)`,
+      )
+      .run(sha, slug);
+  rdb.prepare(`UPDATE services SET status = 'restoring' WHERE slug = 'drat'`).run();
+  rdb
+    .prepare(
+      `UPDATE apps SET status = 'restoring', active_port = NULL, live_deployment_id = NULL WHERE slug IN ('drapp', 'drgone')`,
+    )
+    .run();
+  rdb.close();
+  serviceBackupTimes.set('drat', ['2026-12-11/003000Z', '2026-12-10/003000Z', '2026-12-09/003000Z']);
+  const deploys = appDeploys.length;
+  try {
+    assert.equal((await cli(['dr', 'apply', '--at', 'nonsense'], 'AGE-SECRET-KEY-1DRTEST\n')).code, 1);
+    const r = await cli(['dr', 'apply', '--at', '2026-12-10/003012Z'], 'AGE-SECRET-KEY-1DRTEST\n');
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /point in time: 2026-12-10\/003012Z/);
+    assert.match(r.out, /service drat: ok from _services\/drat\/2026-12-10\/003000Z/, 'not the newer one of the 11th');
+    const mine = appDeploys.slice(deploys);
+    const drapp = mine.filter((d) => d.repoUrl.endsWith('/drapp'));
+    assert.equal(drapp.length, 1);
+    assert.equal((drapp[0] as any).commit, LIVE);
+    assert.match((drapp[0] as any).notes[0], /disaster recovery: building the commit that was live/);
+    assert.match(r.out, /app drapp: live \(commit cccccccccccc\)/);
+    // The live commit is gone from the repository: the branch is built, and the log says so.
+    const gone = mine.filter((d) => d.repoUrl.includes('gonecommit'));
+    assert.deepEqual(
+      gone.map((d) => (d as any).commit),
+      [GONE, undefined],
+    );
+    assert.match(r.out, /app drgone: the live commit dddddddddddd is gone from the repository; building main instead/);
+  } finally {
+    serviceBackupTimes.clear();
+    await call('/api/services/drat', { method: 'DELETE', cookie: member, body: { confirm: 'drat' } });
+    await waitFor(() => !fakeServices.has('drat'));
+    for (const slug of ['drapp', 'drgone'])
+      await call(`/api/apps/${slug}`, { method: 'DELETE', cookie: member, body: { confirm: slug } });
   }
 });
 

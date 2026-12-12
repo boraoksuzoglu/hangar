@@ -33,6 +33,7 @@ import {
   uploadPlain,
   withIdentity,
   withStaging,
+  type S3,
 } from './backup.ts';
 import { composeVolumes, type ComposeVolume } from './compose-volumes.ts';
 import { isSize, renderSize, sizeForMemory, sizingOf, type ServiceSizing, type SizeId } from './service-sizes.ts';
@@ -611,8 +612,7 @@ export async function backupService(slug: string) {
   });
 }
 
-export async function listServiceBackups(slug: string) {
-  const { s3 } = requireConfig();
+export async function listServiceBackups(slug: string, s3: S3 = requireConfig().s3) {
   if (!SERVICE_SLUG_RE.test(slug)) throw new AgentError(400, 'invalid slug');
   const listed = await listObjects(s3, `_services/${slug}`, ['--max-depth', '3']);
   if (!listed) return { backups: [] };

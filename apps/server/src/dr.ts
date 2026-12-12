@@ -19,18 +19,25 @@ type Listed = { backups: { prefix: string; complete: boolean; objects: Record<st
 // Rows of one server only (a rebuilt joined server), or every "restoring" one.
 const on = (server?: number) => (server ? ` AND server_id = ${Number(server)}` : '');
 
-async function restoreProjects(identity: string, log: Log, server?: number) {
+// `restore-all --at <date/time>`: the registry is the one taken then, and
+// every project and service comes from its newest complete backup taken at or
+// before that moment (never a newer one), so they belong to the same point
+// in time. Prefixes end in <YYYY-MM-DD>/<HHMMSS>Z, which sorts as time.
+export const AT_RE = /^\d{4}-\d{2}-\d{2}\/\d{6}Z$/;
+export function pickBackup<B extends { prefix: string; complete: boolean }>(list: B[], at?: string): B | undefined {
+  return list.find((b) => b.complete && (!at || b.prefix.split('/').slice(-2).join('/') <= at));
+}
+
+async function restoreProjects(identity: string, log: Log, server?: number, at?: string) {
   const rows = db
     .prepare(`SELECT * FROM projects WHERE status = 'restoring'${on(server)} ORDER BY id`)
     .all() as Project[];
   let ok = 0;
   for (const p of rows) {
-    const latest = (await agent<Listed>('GET', `/backups/${p.slug}`, undefined, 120_000)).backups.find(
-      (b) => b.complete,
-    );
+    const latest = pickBackup((await agent<Listed>('GET', `/backups/${p.slug}`, undefined, 120_000)).backups, at);
     if (!latest) {
-      setStatus(p.id, 'error', 'Disaster recovery: this project has no backup.');
-      log(`project ${p.slug}: NO BACKUP`);
+      setStatus(p.id, 'error', `Disaster recovery: this project has no backup${at ? ` from ${at} or before` : ''}.`);
+      log(`project ${p.slug}: NO BACKUP${at ? ` at or before ${at}` : ''}`);
       continue;
     }
     const t = Date.now();
@@ -59,7 +66,7 @@ async function restoreProjects(identity: string, log: Log, server?: number) {
   return { ok, total: rows.length };
 }
 
-async function restoreServices(identity: string, log: Log, server?: number) {
+async function restoreServices(identity: string, log: Log, server?: number, at?: string) {
   const rows = db
     .prepare(`SELECT * FROM services WHERE status = 'restoring'${on(server)} ORDER BY id`)
     .all() as Service[];
@@ -80,8 +87,9 @@ async function restoreServices(identity: string, log: Log, server?: number) {
         },
         30 * 60_000,
       );
-      const latest = (await agent<Listed>('GET', `/service-backups/${s.slug}`, undefined, 120_000)).backups.find(
-        (b) => b.complete,
+      const latest = pickBackup(
+        (await agent<Listed>('GET', `/service-backups/${s.slug}`, undefined, 120_000)).backups,
+        at,
       );
       if (latest) {
         await agent('POST', `/services/${s.slug}/restore`, { source: latest.prefix, identity }, 6 * 3600_000);
@@ -109,30 +117,58 @@ async function restoreServices(identity: string, log: Log, server?: number) {
   return { ok, total: rows.length, empty };
 }
 
+// Each app is built again from the commit that was live (its last live
+// deployment in the registry), not from whatever its branch points at now.
+// If that commit cannot be checked out any more (force-pushed away), the
+// branch's latest is built instead and the log says so.
 async function redeployApps(log: Log, server?: number) {
   const rows = db.prepare(`SELECT * FROM apps WHERE status = 'restoring'${on(server)} ORDER BY id`).all() as App[];
   let ok = 0;
-  for (const a of rows) {
-    db.prepare(`UPDATE apps SET status = 'new' WHERE id = ?`).run(a.id);
-    const d = enqueueDeploy(getApp(a.slug)!, 'manual', null);
+  const wait = async (id: number) => {
     for (let i = 0; i < 3600; i++) {
-      const row = db.prepare('SELECT status, error FROM deployments WHERE id = ?').get(d.id) as {
+      const row = db.prepare('SELECT status, error FROM deployments WHERE id = ?').get(id) as {
         status: string;
         error: string | null;
       };
-      if (!['queued', 'building'].includes(row.status)) {
-        log(`app ${a.slug}: ${row.status}${row.error ? ` (${row.error.slice(0, 200)})` : ''}`);
-        if (row.status === 'live') ok++;
-        break;
-      }
+      if (!['queued', 'building'].includes(row.status)) return row;
       await new Promise((r) => setTimeout(r, 1000));
     }
+    return { status: 'timeout', error: 'still building after an hour' };
+  };
+  for (const a of rows) {
+    db.prepare(`UPDATE apps SET status = 'new' WHERE id = ?`).run(a.id);
+    const live = a.repo_url
+      ? (
+          db
+            .prepare(
+              `SELECT commit_sha FROM deployments WHERE app_id = ? AND status = 'live' AND length(commit_sha) = 40 ORDER BY id DESC LIMIT 1`,
+            )
+            .get(a.id) as { commit_sha: string } | undefined
+        )?.commit_sha
+      : undefined;
+    const pin = live
+      ? { commit: live, note: `[hangar] disaster recovery: building the commit that was live (${live.slice(0, 12)})` }
+      : undefined;
+    let row = await wait(enqueueDeploy(getApp(a.slug)!, 'manual', null, undefined, { pin }).id);
+    if (pin && row.status !== 'live' && /git checkout \S+ failed/.test(row.error ?? '')) {
+      log(
+        `app ${a.slug}: the live commit ${live!.slice(0, 12)} is gone from the repository; building ${a.branch} instead`,
+      );
+      row = await wait(enqueueDeploy(getApp(a.slug)!, 'manual', null).id);
+    }
+    log(
+      `app ${a.slug}: ${row.status}${pin ? ` (commit ${live!.slice(0, 12)})` : ''}${row.error ? ` (${row.error.slice(0, 200)})` : ''}`,
+    );
+    if (row.status === 'live') ok++;
   }
   return { ok, total: rows.length };
 }
 
-export async function restoreAll(identity: string, log: Log) {
+export async function restoreAll(identity: string, log: Log, opts: { at?: string } = {}) {
   if (!identity.includes('AGE-SECRET-KEY-1')) throw new Error('the private key (AGE-SECRET-KEY-1…) is required');
+  if (opts.at !== undefined && !AT_RE.test(opts.at)) throw new Error('--at must look like 2026-12-10/003012Z');
+  const at = opts.at;
+  if (at) log(`point in time: ${at} (projects and services from their newest backup at or before it)`);
   const t = Date.now();
   audit(null, 'hangar.restore_all', '', 'started');
   // Joined servers keep running theirs and reconnect by themselves (this
@@ -145,8 +181,8 @@ export async function restoreAll(identity: string, log: Log) {
     for (const r of rows)
       log(`${t.slice(0, -1)} ${r.slug}: on server ${r.name}, left there (it comes back when that server connects)`);
   }
-  const projects = await restoreProjects(identity, log);
-  const services = await restoreServices(identity, log);
+  const projects = await restoreProjects(identity, log, undefined, at);
+  const services = await restoreServices(identity, log, undefined, at);
   // Apps after services and projects: they connect to them on start.
   const apps = await redeployApps(log);
   await syncProxy().catch((e) => log(`proxy sync: ${(e as Error).message}`));

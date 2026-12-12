@@ -24,7 +24,7 @@
 //   backup verify <user>          (age private key on stdin; checks the newest backups, waits)
 //   pitr enable|disable|status <user> <slug>
 //   pitr restore <user> <slug> <ISO-time> <new-name> <new-slug>   (age private key on stdin; waits)
-//   dr apply                       (used by ./hangar restore-all; age private key on stdin)
+//   dr apply [--at <date/time>]    (used by ./hangar restore-all; age private key on stdin)
 //   user reset-2fa <user-email>    (removes TOTP, passkeys, recovery codes; signs the user out)
 
 import fs from 'node:fs';
@@ -87,7 +87,10 @@ async function main() {
     let identity = '';
     for await (const chunk of process.stdin) identity += chunk;
     const { restoreAll } = await import('./dr.ts');
-    const r = await restoreAll(identity, (l) => console.log(`[restore-all] ${l}`));
+    // dr apply [--at <YYYY-MM-DD/HHMMSSZ>]
+    const argv = process.argv.slice(4);
+    const at = argv[0] === '--at' ? argv[1] : undefined;
+    const r = await restoreAll(identity, (l) => console.log(`[restore-all] ${l}`), { at });
     if (r.failed) process.exitCode = 1;
     return;
   }

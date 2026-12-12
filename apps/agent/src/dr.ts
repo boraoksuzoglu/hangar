@@ -3,15 +3,21 @@
 //
 //   node apps/agent/src/dr.ts stage [--force] [--at <YYYY-MM-DD/HHMMSSZ>]
 //       Reads $HANGAR_HOME/restore/target.env (BACKUP_S3_*) and
-//       $HANGAR_HOME/restore/identity (age private key), writes
-//       config/backup.env, downloads the newest Hangar backup (_hangar/…)
-//       and unpacks it into $HANGAR_HOME/restore/hangar. Prints a summary.
-//   node apps/agent/src/dr.ts install
-//       With the core stopped: puts the registry, GitHub App, notification
-//       settings, the 2FA/SMTP encryption key and the apps' env files in
-//       place (and upload apps' code), and marks every project and
-//       service "restoring". The old hangar.env is kept next to the new
-//       one for comparison.
+//       $HANGAR_HOME/restore/identity (age private key), downloads the
+//       newest Hangar backup (_hangar/…, or the one taken at --at) and
+//       unpacks it into $HANGAR_HOME/restore/hangar. Prints a summary and,
+//       with --at, which backup each project and service would come from.
+//       Changes nothing else: the storage settings wait in
+//       restore/backup.env.staged until install.
+//   node apps/agent/src/dr.ts install [--rehearsal]
+//       After the operator confirmed, with the core stopped: the storage
+//       settings, the registry, GitHub App, notification settings, the
+//       2FA/SMTP encryption key and the apps' env files are put in place
+//       (and upload apps' code), and every project and service is marked
+//       "restoring". The old hangar.env is kept next to the new one for
+//       comparison. --rehearsal: the restored Hangar starts in rehearsal
+//       mode (server/rehearsal.ts): no notifications, scheduled backups,
+//       DNS changes, uptime checks or update checks until it is ended.
 //
 // Joined servers: their projects, services and apps are not touched (the
 // joined server usually survives and keeps running them; it reconnects to
@@ -30,11 +36,19 @@ import { DatabaseSync } from 'node:sqlite';
 import { run } from './exec.ts';
 import { parseEnv, SLUG_RE } from './project-env.ts';
 import { HANGAR_HOME } from './projects.ts';
-import { download, listBackups, rcloneEnv, REMOTE, spawnLogged, withIdentity, type S3 } from './backup.ts';
+import { download, listBackups, listObjects, rcloneEnv, REMOTE, spawnLogged, withIdentity, type S3 } from './backup.ts';
+import { listServiceBackups } from './services.ts';
 import { sourceMarkers } from './drill-plan.ts';
 
 const W = path.join(HANGAR_HOME, 'restore');
 const STAGED = path.join(W, 'hangar');
+const STAGED_TARGET = path.join(W, 'backup.env.staged');
+const AT_RE = /^\d{4}-\d{2}-\d{2}\/\d{6}Z$/;
+
+// The backup a project or service comes back from: the newest complete one,
+// at or before `at` when given (same rule as the core's dr.ts pickBackup).
+const pickAt = <B extends { prefix: string; complete: boolean }>(list: B[], at: string | null) =>
+  list.find((b) => b.complete && (!at || b.prefix.split('/').slice(-2).join('/') <= at)) ?? null;
 
 // The staged tree comes out of a backup tarball: only real files and
 // folders (no symlinks out of it) under names Hangar itself uses.
@@ -87,6 +101,7 @@ async function stage(force: boolean, at: string | null) {
     secretAccessKey: get('SECRET_ACCESS_KEY'),
   };
   if (!s3.endpoint || !s3.bucket || !s3.accessKeyId || !s3.secretAccessKey) throw new Error('target.env is incomplete');
+  if (at !== null && !AT_RE.test(at)) throw new Error('--at must look like 2026-12-10/003012Z');
 
   // This server must be empty, unless --force.
   const current = path.join(HANGAR_HOME, 'data', 'hangar.db');
@@ -109,9 +124,10 @@ async function stage(force: boolean, at: string | null) {
   const rec = await withIdentity(identity, (f) => run('age-keygen', ['-y', f]));
   const recipient = rec.stdout.trim();
   if (rec.code !== 0 || !recipient.startsWith('age1')) throw new Error('the private key is not valid');
-  await fs.mkdir(path.join(HANGAR_HOME, 'config'), { recursive: true, mode: 0o700 });
+  // Not the active settings yet: install puts them in place once confirmed.
+  await fs.rm(STAGED_TARGET, { force: true });
   await fs.writeFile(
-    path.join(HANGAR_HOME, 'config', 'backup.env'),
+    STAGED_TARGET,
     [
       `BACKUP_S3_ENDPOINT=${s3.endpoint}`,
       `BACKUP_S3_REGION=${s3.region}`,
@@ -124,7 +140,7 @@ async function stage(force: boolean, at: string | null) {
     { mode: 0o600 },
   );
 
-  const list = (await listBackups('_hangar')).backups.filter((b) => 'hangar.tar.age' in b.objects);
+  const list = (await listBackups('_hangar', s3)).backups.filter((b) => 'hangar.tar.age' in b.objects);
   const pick = at ? list.find((b) => b.prefix === `_hangar/${at}`) : list[0];
   if (!pick)
     throw new Error(
@@ -141,10 +157,14 @@ async function stage(force: boolean, at: string | null) {
   if (!existsSync(reg)) throw new Error('the Hangar backup has no registry');
   const c = counts(reg);
 
-  // Which of them have backups to come back from.
-  const missing: string[] = [];
+  // Which backup each of them comes back from (none: missing).
+  const plan = { projects: {} as Record<string, string | null>, services: {} as Record<string, string | null> };
   for (const p of c.projects.filter((x) => !c.joined.projects.includes(x)))
-    if (!(await listBackups(p)).backups.some((b) => b.complete)) missing.push(p);
+    plan.projects[p] = pickAt((await listBackups(p, s3)).backups, at)?.prefix ?? null;
+  for (const sv of c.services.filter((x) => !c.joined.services.includes(x)))
+    plan.services[sv] = pickAt((await listServiceBackups(sv, s3)).backups, at)?.prefix ?? null;
+  const missing = Object.keys(plan.projects).filter((p) => !plan.projects[p]);
+  const missingServices = Object.keys(plan.services).filter((x) => !plan.services[x]);
   // Env files of joined servers' apps and services in this backup.
   const serverEnv: Record<string, { apps: number; services: number }> = {};
   for (const name of await fs.readdir(path.join(STAGED, 'servers')).catch(() => [] as string[])) {
@@ -155,13 +175,9 @@ async function stage(force: boolean, at: string | null) {
   // Joined servers' uploaded code, next to the tarball (a lost joined server
   // gets it back when it is rebuilt: server/dr.ts startRebuild).
   const sources: Record<string, number> = {};
-  const lsSrc = await run(
-    'rclone',
-    ['lsjson', '--recursive', '--files-only', `${REMOTE}:${s3.bucket}/${pick.prefix}`],
-    { timeoutMs: 120_000, env: rcloneEnv(s3) },
-  );
-  if (lsSrc.code === 0)
-    for (const m of sourceMarkers((JSON.parse(lsSrc.stdout || '[]') as { Path: string }[]).map((o) => o.Path))) {
+  const lsSrc = await listObjects(s3, pick.prefix).catch(() => null);
+  if (lsSrc)
+    for (const m of sourceMarkers(lsSrc.map((o) => o.Path))) {
       const name = m.split('/')[1];
       sources[name] = (sources[name] ?? 0) + 1;
     }
@@ -174,6 +190,9 @@ async function stage(force: boolean, at: string | null) {
         services: c.services,
         apps: c.apps,
         projectsWithoutBackup: missing,
+        servicesWithoutBackup: missingServices,
+        // With --at: what comes back from which backup (never one newer than --at).
+        ...(at ? { pointInTime: at, plan } : {}),
         // Left on their joined servers (they come back when those connect).
         onJoinedServers: c.joined,
         joinedServerEnvFiles: serverEnv,
@@ -186,9 +205,14 @@ async function stage(force: boolean, at: string | null) {
   );
 }
 
-async function install() {
-  if (!(await isFile(path.join(STAGED, 'data', 'registry-backup.db'))))
+async function install(rehearsal: boolean) {
+  if (!(await isFile(path.join(STAGED, 'data', 'registry-backup.db'))) || !(await isFile(STAGED_TARGET)))
     throw new Error('nothing staged; run stage first');
+  // The storage settings, now that the operator confirmed.
+  await fs.mkdir(path.join(HANGAR_HOME, 'config'), { recursive: true, mode: 0o700 });
+  await fs.copyFile(STAGED_TARGET, path.join(HANGAR_HOME, 'config', 'backup.env'));
+  await fs.chmod(path.join(HANGAR_HOME, 'config', 'backup.env'), 0o600);
+  await fs.rm(STAGED_TARGET, { force: true });
   const data = path.join(HANGAR_HOME, 'data');
   await fs.mkdir(data, { recursive: true });
   for (const f of ['hangar.db', 'hangar.db-wal', 'hangar.db-shm']) await fs.rm(path.join(data, f), { force: true });
@@ -248,6 +272,12 @@ async function install() {
     db.prepare(`UPDATE deployments SET status = 'cancelled' WHERE status IN ('queued', 'building')`).run();
     // Sessions and Studio tickets of the old server mean nothing here.
     db.prepare(`DELETE FROM sessions`).run();
+    // A rehearsal: the copy must not act on the world until it is ended.
+    if (rehearsal)
+      db.prepare(
+        `INSERT INTO kv (key, value) VALUES ('rehearsal', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      ).run(JSON.stringify({ since: new Date().toISOString() }));
+    else db.prepare(`DELETE FROM kv WHERE key = 'rehearsal'`).run();
   } finally {
     db.close();
   }
@@ -259,8 +289,8 @@ const [cmd, ...args] = process.argv.slice(2);
 const atIdx = args.indexOf('--at');
 try {
   if (cmd === 'stage') await stage(args.includes('--force'), atIdx >= 0 ? args[atIdx + 1] : null);
-  else if (cmd === 'install') await install();
-  else throw new Error('usage: dr.ts stage [--force] [--at <date/time>] | install');
+  else if (cmd === 'install') await install(args.includes('--rehearsal'));
+  else throw new Error('usage: dr.ts stage [--force] [--at <date/time>] | install [--rehearsal]');
 } catch (e) {
   console.error(`restore-all: ${(e as Error).message}`);
   process.exit(1);

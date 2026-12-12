@@ -673,12 +673,17 @@ export const SUPABASE_ENV_NAMES = [
 const queue: number[] = [];
 let current: { appId: number; deploymentId: number } | null = null;
 
+// Deployments that build one given commit instead of the branch's latest
+// (disaster recovery: the commit that was live). In memory: the deploy runs
+// in the process that queued it.
+const pins = new Map<number, { commit: string; notes: string[] }>();
+
 export function enqueueDeploy(
   a: App,
   trigger: Deployment['trigger'],
   userId: number | null,
   rollbackOf?: number,
-  opts: { skipQuota?: boolean } = {},
+  opts: { skipQuota?: boolean; pin?: { commit: string; note: string } } = {},
 ): Deployment {
   // New builds need disk: the owner's soft disk limit (rollbacks reuse an image).
   if (!opts.skipQuota && trigger !== 'rollback') quota.checkDisk(userId ? ({ id: userId } as User) : null, a.owner_id);
@@ -702,6 +707,8 @@ export function enqueueDeploy(
       .prepare('INSERT INTO deployments (app_id, status, trigger, rollback_of, created_by) VALUES (?, ?, ?, ?, ?)')
       .run(a.id, 'queued', trigger, rollbackOf ?? null, userId).lastInsertRowid,
   );
+  if (opts.pin && /^[0-9a-f]{40}$/.test(opts.pin.commit))
+    pins.set(id, { commit: opts.pin.commit, notes: [opts.pin.note] });
   queue.push(id);
   void pump();
   return db.prepare('SELECT * FROM deployments WHERE id = ?').get(id) as Deployment;
@@ -843,7 +850,8 @@ async function runDeployment(d: Deployment) {
     } else {
       const gitToken = await githubTokenFor(a);
       // A push that waited for its checks builds exactly that commit, not a newer one on the branch.
-      const gated = d.checks ? (await import('./app-checks.ts')).buildPin(d) : null;
+      const gated = pins.get(d.id) ?? (d.checks ? (await import('./app-checks.ts')).buildPin(d) : null);
+      pins.delete(d.id);
       r = await agent(
         'POST',
         `/apps/${a.slug}/deploy`,

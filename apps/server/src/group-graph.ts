@@ -19,7 +19,8 @@ import { linkedServices, liveFramework, liveSite, queueState, type App } from '.
 import { type Job } from './jobs.ts';
 import * as G from './groups.ts';
 import * as nodes from './nodes.ts';
-import { HttpError, componentsOf, liveStatus } from './projects.ts';
+import { componentsOf, liveStatus } from './projects.ts';
+import { HttpError } from './errors.ts';
 import { templates, type Service } from './services.ts';
 import type { Project } from './db.ts';
 
@@ -319,10 +320,9 @@ export async function saveLayout(user: User, ref: unknown, input: { positions?: 
     for (const id of visible) delete stored[id];
   } else {
     const p = input.positions;
-    if (!p || typeof p !== 'object' || Array.isArray(p))
-      throw new HttpError(400, 'positions: {"app:web": [x, y]} ya da null.');
+    if (!p || typeof p !== 'object' || Array.isArray(p)) throw new HttpError(400, 'GROUP_POSITIONS_INVALID');
     const entries = Object.entries(p as Record<string, unknown>);
-    if (entries.length > 500) throw new HttpError(400, 'En fazla 500 konum.');
+    if (entries.length > 500) throw new HttpError(400, 'GROUP_POSITIONS_TOO_MANY', { max: 500 });
     for (const [id, v] of entries) {
       if (!visible.has(id)) continue;
       if (
@@ -330,7 +330,7 @@ export async function saveLayout(user: User, ref: unknown, input: { positions?: 
         v.length !== 2 ||
         !v.every((x) => typeof x === 'number' && Number.isFinite(x) && Math.abs(x) <= LIMIT)
       )
-        throw new HttpError(400, `Geçersiz konum: ${id.slice(0, 80)}`);
+        throw new HttpError(400, 'GROUP_POSITION_INVALID', { id: id.slice(0, 80) });
       stored[id] = [Math.round(v[0]), Math.round(v[1])];
     }
   }

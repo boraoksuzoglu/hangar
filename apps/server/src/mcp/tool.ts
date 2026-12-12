@@ -4,7 +4,7 @@
 // app_* (apps), service_* (one-click templates: services and ready-made web apps), hangar_* (Hangar itself).
 
 import type { User } from '../db.ts';
-import { HttpError } from '../projects.ts';
+import { HttpError } from '../errors.ts';
 
 export type Ctx = {
   user: User;
@@ -40,7 +40,7 @@ export const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 
 export function need(args: Record<string, any>, key: string): string {
   const v = str(args[key]);
-  if (!v) throw new HttpError(400, `${key} is required`);
+  if (!v) throw new HttpError(400, 'MCP_ARGUMENT_REQUIRED', { argument: key });
   return v;
 }
 

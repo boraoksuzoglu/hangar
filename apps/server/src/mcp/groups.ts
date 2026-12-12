@@ -5,7 +5,7 @@
 
 import * as G from '../groups.ts';
 import { describeGraph, groupGraph } from '../group-graph.ts';
-import { HttpError } from '../projects.ts';
+import { HttpError } from '../errors.ts';
 import { type Tool, need, str } from './tool.ts';
 
 const memberList = (g: G.GroupView) =>
@@ -49,8 +49,7 @@ export function groupTools(): Tool[] {
       readOnlyOk: true,
       run: async (a, ctx) => {
         const act = need(a, 'action');
-        if (act !== 'list' && act !== 'get' && ctx.readOnly)
-          throw new HttpError(403, 'read-only token: only actions "list" and "get"');
+        if (act !== 'list' && act !== 'get' && ctx.readOnly) throw new HttpError(403, 'MCP_GROUPS_READ_ONLY');
         if (act === 'list')
           return {
             groups: G.listGroups(ctx.user).map((g) => ({ slug: g.slug, name: g.name, members: memberList(g) })),
@@ -78,7 +77,7 @@ export function groupTools(): Tool[] {
           const r = G.setResourceGroup(ctx.user, need(a, 'type'), need(a, 'slug'), { group: str(a.group) || null });
           return { type: str(a.type), slug: str(a.slug), group: r.group };
         }
-        throw new HttpError(400, 'action: list, get, create, rename, delete or set');
+        throw new HttpError(400, 'MCP_GROUPS_ACTION_INVALID');
       },
     },
   ];

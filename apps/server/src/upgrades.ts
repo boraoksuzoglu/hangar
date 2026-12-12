@@ -6,7 +6,8 @@ import { agent } from './agent.ts';
 import { audit, type Project, type User } from './db.ts';
 import { esc, notify } from './notify.ts';
 import { config } from './config.ts';
-import { HttpError, getProject, jobRunning, setStatus, trackJob } from './projects.ts';
+import { getProject, jobRunning, setStatus, trackJob } from './projects.ts';
+import { HttpError } from './errors.ts';
 
 export type Version = { version: string | null; commit: string; date: string };
 export type UpgradeNote = { version: string; breaking: boolean; requires: string[]; guide: string | null };
@@ -58,13 +59,13 @@ const label = (v: Version | null) =>
   v ? (v.version ? `v${v.version}` : `${v.date} (${v.commit.slice(0, 7)})`) : 'eski sürüm';
 
 export async function startUpgrade(user: User, p: Project, options: { skipBackup?: boolean } = {}) {
-  if (jobRunning(p.slug)) throw new HttpError(409, 'Bu proje üzerinde bir işlem sürüyor.');
+  if (jobRunning(p.slug)) throw new HttpError(409, 'PROJECT_BUSY');
   const plan = await upgradePlan(p);
   // A failed start leaves the project in "error"; the upgrade can be retried.
   if (p.status !== 'running' && !(p.status === 'error' && plan.incomplete))
-    throw new HttpError(409, 'Güncelleme için proje çalışıyor olmalı.');
-  if (plan.blocked) throw new HttpError(409, plan.blocked);
-  if (plan.upToDate) throw new HttpError(400, 'Proje zaten güncel.');
+    throw new HttpError(409, 'PROJECT_UPGRADE_NOT_RUNNING');
+  if (plan.blocked) throw new HttpError(409, 'PROJECT_UPGRADE_BLOCKED', { detail: plan.blocked });
+  if (plan.upToDate) throw new HttpError(400, 'PROJECT_UP_TO_DATE');
   cache = null;
   audit(user.id, 'project.upgrade.start', p.slug, `${label(plan.current)} -> ${label(plan.available)}`);
   setStatus(p.id, 'upgrading', options.skipBackup ? 'Güncelleniyor…' : 'Güncellemeden önce yedek alınıyor…');

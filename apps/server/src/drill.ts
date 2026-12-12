@@ -24,7 +24,7 @@
 import crypto from 'node:crypto';
 import { config } from './config.ts';
 import { audit, db, kvGet, kvSet, type User } from './db.ts';
-import { HttpError } from './projects.ts';
+import { HttpError } from './errors.ts';
 import { notify } from './notify.ts';
 import { isKey, storedIdentity, verifyRunning } from './verify.ts';
 import { backupSettings, backupStatus, freqOf } from './backups.ts';
@@ -252,11 +252,7 @@ export function drillReport(id: string) {
 export function setDrillSettings(user: User, input: { monthly?: unknown }) {
   const s = load();
   if (input.monthly !== undefined) {
-    if (input.monthly === true && storedIdentity() === null)
-      throw new HttpError(
-        400,
-        'Aylık tatbikat için yedek anahtarı sunucuda kayıtlı olmalı: Yedek doğrulama → "Her cumartesi otomatik doğrula".',
-      );
+    if (input.monthly === true && storedIdentity() === null) throw new HttpError(400, 'DRILL_MONTHLY_KEY_REQUIRED');
     s.monthly = input.monthly === true;
   }
   save(s);
@@ -267,18 +263,14 @@ export function setDrillSettings(user: User, input: { monthly?: unknown }) {
 // ---------------- run ----------------
 
 export async function startDrill(user: User | null, input: { identity?: unknown }, trigger: Trigger = 'manual') {
-  if (running) throw new HttpError(409, 'Bir tatbikat zaten sürüyor.');
-  if (verifyRunning()) throw new HttpError(409, 'Yedek doğrulaması sürüyor; bitince başlat.');
+  if (running) throw new HttpError(409, 'DRILL_ALREADY_RUNNING');
+  if (verifyRunning()) throw new HttpError(409, 'DRILL_VERIFY_RUNNING');
   const pasted = isKey(input.identity);
   const identity = pasted ? (input.identity as string) : storedIdentity();
-  if (!identity)
-    throw new HttpError(
-      400,
-      'AGE-SECRET-KEY-1… ile başlayan yedek anahtarı gerekli (ya da haftalık doğrulama için kayıtlı anahtar).',
-    );
-  if (!(await backupStatus()).configured) throw new HttpError(400, 'Yedekleme ayarlı değil.');
+  if (!identity) throw new HttpError(400, 'DRILL_KEY_REQUIRED');
+  if (!(await backupStatus()).configured) throw new HttpError(400, 'BACKUPS_NOT_CONFIGURED');
   const items = plan();
-  if (!items.some((i) => i.source)) throw new HttpError(400, 'Açılacak yedek yok: önce yedek al.');
+  if (!items.some((i) => i.source)) throw new HttpError(400, 'DRILL_NO_BACKUPS');
   const id = crypto.randomBytes(4).toString('hex');
 
   // Disk space and images, on every server that opens something.
@@ -311,17 +303,17 @@ export async function startDrill(user: User | null, input: { identity?: unknown 
         reserve: r.reserve,
         missingImages: r.missingImages ?? [],
       });
-      if (r.busy) problems.push(`${name}: başka bir tatbikat sürüyor`);
-      else if (r.docker === false) problems.push(`${name}: Docker'a ulaşılamıyor`);
+      if (r.busy) problems.push(`${name}: another drill is running`);
+      else if (r.docker === false) problems.push(`${name}: Docker is unreachable`);
       else if (!r.ok)
         problems.push(
-          `${name}: diskte ${P.fmtBytes(r.free)} boş; en büyük yedek için ~${P.fmtBytes(r.needed)} gerekli, ${P.fmtBytes(r.reserve)} da boş kalmalı`,
+          `${name}: ${P.fmtBytes(r.free)} free on disk; the largest backup needs ~${P.fmtBytes(r.needed)} and ${P.fmtBytes(r.reserve)} must stay free`,
         );
     } catch (e) {
       problems.push(`${name}: ${(e as Error).message.slice(0, 200)}`);
     }
   }
-  if (problems.length) throw new HttpError(409, `Tatbikat başlamadı. ${problems.join('; ')}`);
+  if (problems.length) throw new HttpError(409, 'DRILL_PREFLIGHT_FAILED', { detail: problems.join('; ') });
   const servers = [...per.keys()];
   const begun: (number | null)[] = [];
   try {
@@ -331,7 +323,7 @@ export async function startDrill(user: User | null, input: { identity?: unknown 
     }
   } catch (e) {
     for (const s of begun) await nodes.agentOn(s, 'POST', '/drill/end', { id }, 60_000).catch(() => {});
-    throw new HttpError(409, `Tatbikat başlamadı: ${(e as Error).message.slice(0, 200)}`);
+    throw new HttpError(409, 'DRILL_START_FAILED', { detail: (e as Error).message.slice(0, 200) });
   }
 
   const by = user?.email ?? null;
@@ -588,7 +580,7 @@ async function finish(r: NonNullable<typeof running>) {
 }
 
 export async function cancelDrill(user: User | null) {
-  if (!running) throw new HttpError(409, 'Süren bir tatbikat yok.');
+  if (!running) throw new HttpError(409, 'DRILL_NOT_RUNNING');
   running.cancelled = true;
   audit(user?.id ?? null, 'backup.drill.cancel', running.report.id);
   // The item in progress stops at once (its processes and containers go).

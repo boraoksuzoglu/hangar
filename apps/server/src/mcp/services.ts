@@ -1,13 +1,14 @@
 // service_* tools (one-click templates: services the apps use behind the
 // scenes, such as Postgres, MongoDB and Redis, and ready-made web apps, such
 // as Umami, Plausible and Uptime Kuma, which the panel lists under
-// Uygulamalar) and hangar_* tools (Hangar itself: servers, DNS, URLs, the
+// Apps) and hangar_* tools (Hangar itself: servers, DNS, URLs, the
 // restore drill).
 
 import * as nodes from '../nodes.ts';
 import { BlockedUrlError, guardedFetch } from '../../../agent/src/net-guard.ts';
 import * as S from '../services.ts';
-import { HttpError, listProjects } from '../projects.ts';
+import { HttpError } from '../errors.ts';
+import { listProjects } from '../projects.ts';
 import { listApps } from '../apps.ts';
 import { config } from '../config.ts';
 import { checkDns } from '../dns.ts';
@@ -68,7 +69,7 @@ export function serviceTools(): Tool[] {
       name: 'service_list_types',
       title: 'Service types',
       description:
-        'The one-click templates Hangar can create with service_create (on any of its servers). Two kinds, by category: services the apps use behind the scenes (category "database" today: Postgres, MongoDB, Redis; more kinds such as queues or caches may come; linkable: apps link them with app_update services), and ready-made web apps (category "app": Umami, Plausible analytics, Uptime Kuma; they get their own address and the panel lists them under Uygulamalar, next to the user\'s own apps). app_create is only for the user\'s own code.',
+        'The one-click templates Hangar can create with service_create (on any of its servers). Two kinds, by category: services the apps use behind the scenes (category "database" today: Postgres, MongoDB, Redis; more kinds such as queues or caches may come; linkable: apps link them with app_update services), and ready-made web apps (category "app": Umami, Plausible analytics, Uptime Kuma; they get their own address and the panel lists them under Apps, next to the user\'s own apps). app_create is only for the user\'s own code.',
       input: { type: 'object', properties: {} },
       read: true,
       run: async () =>
@@ -123,7 +124,7 @@ export function serviceTools(): Tool[] {
       name: 'service_create',
       title: 'Create service',
       description:
-        'Creates a service or a ready-made web app from a template (type from service_list_types). Services (databases…) are reachable only from their own server (link them to apps with app_update services: the app gets DATABASE_URL / REDIS_URL / MONGODB_URI). Ready-made web apps (umami, plausible, uptime-kuma) get an address and show up under Uygulamalar in the panel. Waits up to 60 s.',
+        'Creates a service or a ready-made web app from a template (type from service_list_types). Services (databases…) are reachable only from their own server (link them to apps with app_update services: the app gets DATABASE_URL / REDIS_URL / MONGODB_URI). Ready-made web apps (umami, plausible, uptime-kuma) get an address and show up under Apps in the panel. Waits up to 60 s.',
       input: {
         type: 'object',
         properties: {
@@ -222,7 +223,7 @@ export function serviceTools(): Tool[] {
           s = await S.updateService(ctx.user, s, { name: a.name, domain: a.domain });
         if (a.size !== undefined || a.mode !== undefined || a.cpus !== undefined) {
           const cur = a.size === undefined ? await S.sizeOf(s) : null;
-          if (cur && !cur.size) throw new HttpError(400, 'pick a size too (this service was made before sizes)');
+          if (cur && !cur.size) throw new HttpError(400, 'MCP_SERVICE_SIZE_REQUIRED');
           await S.setSize(ctx.user, s, {
             size: a.size ?? cur!.size,
             mode: a.mode,
@@ -232,7 +233,7 @@ export function serviceTools(): Tool[] {
           s = S.getService(s.slug)!;
         }
         if (a.public_port !== undefined) {
-          if (ctx.user.role !== 'admin') throw new HttpError(403, 'only admins open ports');
+          if (ctx.user.role !== 'admin') throw new HttpError(403, 'MCP_SERVICE_PORTS_ADMIN_ONLY');
           await S.setPublic(ctx.user, s, a.public_port === true);
         }
         return serviceInfo(S.getService(s.slug)!);
@@ -270,7 +271,7 @@ export function serviceTools(): Tool[] {
       run: async (a, ctx) => {
         const s = S.serviceForUser(ctx.user, need(a, 'service'));
         if (need(a, 'action') === 'list') return S.serviceBackupHistory(s.slug, 20);
-        if (ctx.readOnly) throw new HttpError(403, 'read-only token');
+        if (ctx.readOnly) throw new HttpError(403, 'TOKEN_READ_ONLY');
         return S.backupService(s.slug, 'manual', ctx.user.id);
       },
     },
@@ -417,12 +418,11 @@ export function hangarTools(): Tool[] {
       run: async (a, ctx) => {
         const url = need(a, 'url');
         const method = (str(a.method) || 'GET').toUpperCase();
-        if (!['GET', 'HEAD', 'POST'].includes(method)) throw new HttpError(400, 'method must be GET, HEAD or POST');
+        if (!['GET', 'HEAD', 'POST'].includes(method)) throw new HttpError(400, 'MCP_CHECK_URL_METHOD_INVALID');
         // A read-only token only reads: no POST (with a body) to other sites from this server.
-        if (method === 'POST' && ctx.readOnly)
-          throw new HttpError(403, 'POST needs a token that is not read-only; read-only tokens can GET and HEAD');
+        if (method === 'POST' && ctx.readOnly) throw new HttpError(403, 'MCP_CHECK_URL_POST_READ_ONLY');
         if (method !== 'POST' && a.body !== undefined && a.body !== '')
-          throw new HttpError(400, 'a body is only sent with POST');
+          throw new HttpError(400, 'MCP_CHECK_URL_BODY_WITHOUT_POST');
         const t = Date.now();
         try {
           // Every hop (up to 5 redirects) is checked again and connects to the checked address.
@@ -449,8 +449,7 @@ export function hangarTools(): Tool[] {
             ...(truncated ? { body_truncated: true } : {}),
           };
         } catch (e) {
-          if (e instanceof BlockedUrlError)
-            throw new HttpError(400, `${e.message}: only public addresses can be checked`);
+          if (e instanceof BlockedUrlError) throw new HttpError(400, 'MCP_CHECK_URL_BLOCKED', { detail: e.message });
           return {
             error: ((e as Error & { cause?: { code?: string } }).cause?.code ?? (e as Error).message).slice(0, 200),
             ms: Date.now() - t,
@@ -494,7 +493,7 @@ export function hangarTools(): Tool[] {
       name: 'hangar_notifications',
       title: 'Notification channels (admin)',
       description:
-        'Admin only. Where Hangar sends alerts: channels (telegram, email, discord, slack, ntfy, webhook), each with the event categories it receives, its on/off state and the last delivery (last_ok_at, last_error). Actions: list (channels and the event categories), test {channel: id or name} (sends a test message to that channel; without channel: to every enabled channel). Channels are added and edited in the panel (Ayarlar → Bildirimler); secrets are never returned.',
+        'Admin only. Where Hangar sends alerts: channels (telegram, email, discord, slack, ntfy, webhook), each with the event categories it receives, its on/off state and the last delivery (last_ok_at, last_error). Actions: list (channels and the event categories), test {channel: id or name} (sends a test message to that channel; without channel: to every enabled channel). Channels are added and edited in the panel (Settings → Notifications); secrets are never returned.',
       input: {
         type: 'object',
         properties: {
@@ -525,15 +524,16 @@ export function hangarTools(): Tool[] {
           };
         };
         if (act === 'list') return view();
-        if (act !== 'test') throw new HttpError(400, 'unknown action');
-        if (ctx.readOnly) throw new HttpError(403, 'read-only token');
+        if (act !== 'test') throw new HttpError(400, 'UNKNOWN_ACTION');
+        if (ctx.readOnly) throw new HttpError(403, 'TOKEN_READ_ONLY');
         const all = N.channels();
         const want = a.channel === undefined || a.channel === null || a.channel === '' ? null : String(a.channel);
         const list =
           want === null
             ? all.filter((c) => c.enabled)
             : all.filter((c) => String(c.id) === want || c.name.toLowerCase() === want.toLowerCase());
-        if (!list.length) throw new HttpError(404, want === null ? 'no enabled channel' : 'channel not found');
+        if (!list.length)
+          throw new HttpError(404, want === null ? 'NOTIFY_NO_ENABLED_CHANNEL' : 'NOTIFY_CHANNEL_NOT_FOUND');
         const results = [];
         for (const c of list) {
           try {
@@ -550,7 +550,7 @@ export function hangarTools(): Tool[] {
       name: 'hangar_restore_drill',
       title: 'Restore drill (admin)',
       description:
-        'Admin only. The restore drill ("Geri dönüş tatbikatı") opens the newest backup of everything (the Hangar registry, every Supabase project, every service) in throwaway containers on the server it belongs to, compares it with the live data, checks that every app can be deployed again from the registry backup, removes everything and estimates the total recovery time per server. Nothing live is touched. Actions: report (default: the last report, a running drill\'s progress, the history; report_id for an older report), start (only with the backup key the admin keeps on the server for the weekly verification; without it the user starts the drill in the panel, Ayarlar → Yedekler, and pastes the key there: never ask for the private key), cancel. A drill can take long: poll report. Runbook: docs/DISASTER-RECOVERY.md.',
+        "Admin only. The restore drill opens the newest backup of everything (the Hangar registry, every Supabase project, every service) in throwaway containers on the server it belongs to, compares it with the live data, checks that every app can be deployed again from the registry backup, removes everything and estimates the total recovery time per server. Nothing live is touched. Actions: report (default: the last report, a running drill's progress, the history; report_id for an older report), start (only with the backup key the admin keeps on the server for the weekly verification; without it the user starts the drill in the panel, Settings → Backups, and pastes the key there: never ask for the private key), cancel. A drill can take long: poll report. Runbook: docs/DISASTER-RECOVERY.md.",
       input: {
         type: 'object',
         properties: {
@@ -566,18 +566,14 @@ export function hangarTools(): Tool[] {
         if (act === 'report') {
           if (!str(a.report_id)) return D.drillView();
           const r = D.drillReport(str(a.report_id));
-          if (!r) throw new HttpError(404, 'report not found');
+          if (!r) throw new HttpError(404, 'DRILL_REPORT_NOT_FOUND');
           return { report: r };
         }
-        if (ctx.readOnly) throw new HttpError(403, 'read-only token');
+        if (ctx.readOnly) throw new HttpError(403, 'TOKEN_READ_ONLY');
         if (act === 'cancel') return D.cancelDrill(ctx.user);
-        if (act !== 'start') throw new HttpError(400, 'unknown action');
+        if (act !== 'start') throw new HttpError(400, 'UNKNOWN_ACTION');
         const { storedIdentity } = await import('../verify.ts');
-        if (storedIdentity() === null)
-          throw new HttpError(
-            400,
-            'No backup key is kept on the server: the user starts the drill in the panel (Ayarlar → Yedekler → Geri dönüş tatbikatı) and pastes the key there. Do not ask for the private key.',
-          );
+        if (storedIdentity() === null) throw new HttpError(400, 'MCP_DRILL_KEY_NOT_STORED');
         return D.startDrill(ctx.user, {}, 'mcp');
       },
     },
@@ -607,7 +603,7 @@ export function hangarTools(): Tool[] {
         const member = () => {
           const u = db.prepare('SELECT id, email, role FROM users WHERE email = ?').get(need(a, 'user')) as
             { id: number; email: string; role: string } | undefined;
-          if (!u) throw new HttpError(404, 'user not found');
+          if (!u) throw new HttpError(404, 'USER_NOT_FOUND');
           return u;
         };
         const view = async (u: { id: number; email: string; role: string }) => {
@@ -633,7 +629,7 @@ export function hangarTools(): Tool[] {
           };
         if (act === 'get') return view(member());
         if (act === 'defaults') return { defaults: Q.quotaDefaults() ?? 'none: new members are unlimited' };
-        if (ctx.readOnly) throw new HttpError(403, 'read-only token');
+        if (ctx.readOnly) throw new HttpError(403, 'TOKEN_READ_ONLY');
         if (act === 'set') {
           const u = member();
           Q.setQuota(ctx.user, u.id, a.quota ?? null);
@@ -641,7 +637,7 @@ export function hangarTools(): Tool[] {
         }
         if (act === 'set_defaults')
           return { defaults: Q.setQuotaDefaults(ctx.user, a.quota ?? null) ?? 'none: new members are unlimited' };
-        throw new HttpError(400, 'unknown action');
+        throw new HttpError(400, 'UNKNOWN_ACTION');
       },
     },
   ];

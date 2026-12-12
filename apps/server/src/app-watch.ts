@@ -3,7 +3,7 @@
 // apps). Default: the app's root folder; no root folder = the whole repo.
 // Manual deploys always build.
 
-import { HttpError } from './projects.ts';
+import { HttpError } from './errors.ts';
 import type { App } from './apps.ts';
 
 export const MAX_WATCH_PATHS = 20;
@@ -19,25 +19,22 @@ export function parseWatchPaths(raw: unknown): string[] {
       try {
         list = JSON.parse(t);
       } catch {
-        throw new HttpError(400, 'İzlenen yollar bir liste olmalı.');
+        throw new HttpError(400, 'APP_WATCH_PATHS_NOT_LIST');
       }
     } else list = t ? t.split(/[\n,]+/) : [];
   }
-  if (!Array.isArray(list)) throw new HttpError(400, 'İzlenen yollar bir liste olmalı.');
+  if (!Array.isArray(list)) throw new HttpError(400, 'APP_WATCH_PATHS_NOT_LIST');
   const out: string[] = [];
   for (const x of list) {
-    if (typeof x !== 'string') throw new HttpError(400, 'İzlenen yollar metin olmalı.');
+    if (typeof x !== 'string') throw new HttpError(400, 'APP_WATCH_PATHS_NOT_TEXT');
     const p = x.trim().replace(/^\.?\/+|\/+$/g, '');
     if (!p) continue;
     const segs = p.split('/');
     if (p.length > 200 || segs.some((s) => !SEG.test(s) || s.trim() !== s || s === '.' || s === '..'))
-      throw new HttpError(
-        400,
-        `Geçersiz izlenen yol "${x.trim()}". Repo köküne göre bir klasör ya da dosya yaz, ör. backend ya da packages/shared.`,
-      );
+      throw new HttpError(400, 'APP_WATCH_PATH_INVALID', { path: x.trim() });
     if (!out.includes(p)) out.push(p);
   }
-  if (out.length > MAX_WATCH_PATHS) throw new HttpError(400, `En fazla ${MAX_WATCH_PATHS} izlenen yol olabilir.`);
+  if (out.length > MAX_WATCH_PATHS) throw new HttpError(400, 'APP_WATCH_PATHS_TOO_MANY', { max: MAX_WATCH_PATHS });
   return out;
 }
 

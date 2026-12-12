@@ -13,7 +13,7 @@ import { agent } from './agent.ts';
 import { audit, db, kvDelete, kvGet, kvSet, type User } from './db.ts';
 import { esc, notify } from './notify.ts';
 import { config } from './config.ts';
-import { HttpError } from './projects.ts';
+import { HttpError } from './errors.ts';
 import {
   compareSemver,
   groupCommits,
@@ -102,16 +102,12 @@ async function ghGet<T>(p: string, tok: string | undefined): Promise<T> {
   });
   const text = await res.text();
   if (!res.ok) {
-    if (res.status === 404 && !tok)
-      throw new HttpError(
-        502,
-        'GitHub repoyu bulamadı. Private bir repo için GitHub App bağlı olmalı (Uygulamalar → GitHub).',
-      );
+    if (res.status === 404 && !tok) throw new HttpError(502, 'UPDATE_GITHUB_REPO_NOT_FOUND');
     let msg = text.slice(0, 200);
     try {
       msg = JSON.parse(text).message;
     } catch {}
-    throw new HttpError(502, `GitHub ${res.status}: ${msg}`);
+    throw new HttpError(502, 'GITHUB_API_ERROR', { status: res.status, detail: msg });
   }
   return JSON.parse(text) as T;
 }
@@ -177,7 +173,7 @@ export function updateChannel(): Channel {
 }
 
 export function setUpdateChannel(user: User, channel: unknown) {
-  if (channel !== 'main' && channel !== 'stable') throw new HttpError(400, 'Kanal "stable" ya da "main" olmalı.');
+  if (channel !== 'main' && channel !== 'stable') throw new HttpError(400, 'UPDATE_CHANNEL_INVALID');
   const before = updateChannel();
   kvSet('update_channel', channel);
   // The last check was made for the other channel.
@@ -225,11 +221,7 @@ export function version() {
 
 export async function checkForUpdates(): Promise<UpdateCheck> {
   const v = await version();
-  if (!v.git)
-    throw new HttpError(
-      409,
-      `${v.src} bir Git kopyası değil. Panelden güncelleme için Hangar git clone ile kurulmuş olmalı.`,
-    );
+  if (!v.git) throw new HttpError(409, 'UPDATE_NOT_GIT_CHECKOUT', { path: v.src });
   const channel = updateChannel();
   const tok = await token(v.githubRepo);
   const current = { version: runningVersion(), commit: runningCommit() ?? v.commit ?? null };
@@ -247,11 +239,7 @@ export async function checkForUpdates(): Promise<UpdateCheck> {
   };
   let result: UpdateCheck;
   if (channel === 'stable') {
-    if (!v.githubRepo)
-      throw new HttpError(
-        409,
-        'Kararlı sürüm kanalı için Hangar GitHub\'daki bir repodan kurulmuş olmalı. "En son (main)" kanalını kullan.',
-      );
+    if (!v.githubRepo) throw new HttpError(409, 'UPDATE_STABLE_NEEDS_GITHUB');
     const releases = stableReleases(await listTags(v.githubRepo, tok));
     const newest = releases[0];
     if (!newest || compareSemver(newest.version, current.version) <= 0) {
@@ -404,7 +392,7 @@ export async function runCleanup(
   }
   // Registry housekeeping: a year of audit log is plenty.
   db.prepare(`DELETE FROM audit WHERE at < datetime('now', '-365 days')`).run();
-  if (!total) throw new Error('no server could be cleaned');
+  if (!total) throw new HttpError(500, 'CLEANUP_NO_SERVER');
   return total;
 }
 

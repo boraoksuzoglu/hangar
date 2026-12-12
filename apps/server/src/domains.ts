@@ -35,7 +35,7 @@ import * as R from './app-routes.ts';
 import * as quota from './quotas.ts';
 import { checkDns, dnsStatus } from './dns.ts';
 import * as X from './redirects.ts';
-import { HttpError } from './projects.ts';
+import { HttpError } from './errors.ts';
 
 const DOMAIN_RE = /^(?=.{3,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
@@ -53,12 +53,10 @@ export function parseAddress(raw: unknown): Address {
   const i = s.indexOf('/');
   let host = (i < 0 ? s : s.slice(0, i)).toLowerCase().replace(/\.$/, '');
   const rest = i < 0 ? '' : s.slice(i);
-  if (/[?#]/.test(rest))
-    throw new HttpError(400, 'Adreste ? ya da # olamaz; yalnızca alan adı ve yol (example.com/api).');
-  if (host.includes(':')) throw new HttpError(400, 'Adreste port olamaz.');
+  if (/[?#]/.test(rest)) throw new HttpError(400, 'ADDRESS_QUERY_NOT_ALLOWED');
+  if (host.includes(':')) throw new HttpError(400, 'ADDRESS_PORT_NOT_ALLOWED');
   if (host && !host.includes('.') && config.domainSuffix) host = `${host}.${config.domainSuffix}`;
-  if (!DOMAIN_RE.test(host))
-    throw new HttpError(400, 'Geçersiz adres. Örnek: example.com, www.example.com ya da example.com/api');
+  if (!DOMAIN_RE.test(host)) throw new HttpError(400, 'ADDRESS_INVALID');
   const path = rest.replace(/\/+$/, '');
   return { host, path: path ? R.checkPrefix(path) : null };
 }
@@ -413,7 +411,7 @@ type Placement =
   | { type: 'url'; redirect: X.RedirectRow }
   | { type: 'path-host' };
 
-const notFound = (a: Address) => new HttpError(404, `${addressText(a)} Hangar'da tanımlı değil.`);
+const notFound = (a: Address) => new HttpError(404, 'ADDRESS_NOT_FOUND', { address: addressText(a) });
 
 /** What serves this address, if the user may see it (else 404). */
 function placementOf(user: User, a: Address): Placement {
@@ -492,11 +490,11 @@ function resolveTarget(
   type: string,
   slug: string,
 ): { kind: Kind; app?: A.App; project?: Project; service?: S.Service } {
-  if (!slug) throw new HttpError(400, 'Hedef seç: uygulama, servis ya da Supabase projesi.');
+  if (!slug) throw new HttpError(400, 'ADDRESS_TARGET_REQUIRED');
   if (type === 'app') return { kind: 'app', app: A.appForUser(user, slug) };
   if (type === 'project' || type === 'supabase') return { kind: 'project', project: P.projectForUser(user, slug) };
   if (type === 'service') return { kind: 'service', service: S.serviceForUser(user, slug) };
-  throw new HttpError(400, 'Hedef türü: app, service, project ya da redirect.');
+  throw new HttpError(400, 'ADDRESS_TARGET_TYPE_INVALID');
 }
 
 /** The resource whose main domain is `to` (a redirect target). */
@@ -509,10 +507,7 @@ function mainOwner(user: User, to: string): { app?: A.App; project?: Project; se
   if (p && mine(p.owner_id)) return { project: p };
   const s = db.prepare('SELECT * FROM services WHERE domain = ?').get(to) as S.Service | undefined;
   if (s && mine(s.owner_id)) return { service: s };
-  throw new HttpError(
-    400,
-    `${to} bir uygulamanın, servisin ya da Supabase projesinin ana adresi değil. Yönlendirme bir ana adrese yapılır.`,
-  );
+  throw new HttpError(400, 'REDIRECT_TARGET_NOT_PRIMARY', { domain: to });
 }
 
 async function addResourceRedirect(user: User, host: string, t: { project?: Project; service?: S.Service }) {
@@ -549,10 +544,10 @@ export async function addAddress(user: User, input: AddInput): Promise<AddResult
     return done('redirect', r.message, r.row.path_prefix ? (hostServer(a.host) ?? r.row.server_id) : r.row.server_id);
   }
   if (type === 'redirect') {
-    if (a.path) throw new HttpError(400, 'Yönlendirme yalnızca alan adının tamamı için olur; yol eklenemez.');
+    if (a.path) throw new HttpError(400, 'REDIRECT_WHOLE_DOMAIN_ONLY');
     const to = parseAddress(input.to);
-    if (to.path) throw new HttpError(400, 'Yönlendirme hedefi bir ana adres olmalı (yolsuz).');
-    if (to.host === a.host) throw new HttpError(400, 'Adres kendisine yönlendirilemez.');
+    if (to.path) throw new HttpError(400, 'REDIRECT_TARGET_HAS_PATH');
+    if (to.host === a.host) throw new HttpError(400, 'REDIRECT_TO_SELF');
     const o = mainOwner(user, to.host);
     if (o.app) {
       await A.updateApp(user, o.app, { redirectDomains: [...A.redirectDomains(o.app), a.host] });
@@ -567,11 +562,7 @@ export async function addAddress(user: User, input: AddInput): Promise<AddResult
   }
   const t = resolveTarget(user, type, str(input.slug));
   if (a.path) {
-    if (!t.app)
-      throw new HttpError(
-        400,
-        'Yol yalnızca bir uygulamaya verilebilir; Supabase projeleri ve servisler alan adının tamamında çalışır.',
-      );
+    if (!t.app) throw new HttpError(400, 'ADDRESS_PATH_APP_ONLY_DETAIL');
     const r = await R.addRoute(user, t.app, {
       domain: a.host,
       pathPrefix: a.path,
@@ -626,7 +617,7 @@ export async function addAddress(user: User, input: AddInput): Promise<AddResult
     );
   }
   const s = t.service!;
-  if (!s.domain) throw new HttpError(400, 'Bu servisin web arayüzü yok; adres verilemez.');
+  if (!s.domain) throw new HttpError(400, 'SERVICE_NO_WEB_UI');
   if (makeMain) {
     const old = s.domain;
     await S.updateService(user, s, { domain: a.host });
@@ -659,7 +650,7 @@ export async function removeAddress(user: User, raw: unknown): Promise<{ address
       await R.removeRoute(user, pl.route);
       return { address: text, message: `${text} kaldırıldı.` };
     case 'path-host':
-      throw new HttpError(400, `${a.host} yalnızca yollardan oluşuyor; yollarını kaldırınca adres de kalkar.`);
+      throw new HttpError(400, 'ADDRESS_PATH_ONLY_HOST', { host: a.host });
     case 'url':
       return { address: text, message: await X.removeRedirect(user, pl.redirect) };
     case 'redirect':
@@ -672,21 +663,16 @@ export async function removeAddress(user: User, raw: unknown): Promise<{ address
       await sync();
       return { address: text, message: `${text} yönlendirmesi kaldırıldı.` };
     case 'supabase':
-      if (pl.primary)
-        throw new HttpError(400, 'Supabase projesinin ana adresi kaldırılamaz. Önce başka bir adresini ana adres yap.');
+      if (pl.primary) throw new HttpError(400, 'PROJECT_PRIMARY_ADDRESS_REMOVE');
       await P.removeDomain(user, pl.project, a.host);
       return { address: text, message: `${text} kaldırıldı.` };
     case 'service':
-      throw new HttpError(400, 'Servisin adresi kaldırılamaz; başka bir adres ekleyip ana adres yap.');
+      throw new HttpError(400, 'SERVICE_ADDRESS_REMOVE');
     case 'main': {
       const app = pl.app;
-      if (app.catch_all === 1)
-        throw new HttpError(400, 'Tanımsız alan adları bu uygulamaya yönlendirilirken ana alan adı kaldırılamaz.');
+      if (app.catch_all === 1) throw new HttpError(400, 'APP_CATCH_ALL_DOMAIN_LOCKED');
       if (A.redirectDomains(app).length)
-        throw new HttpError(
-          400,
-          `"${app.slug}" uygulamasının yönlendirmeleri ${a.host} adresine gidiyor. Önce onları kaldır ya da birini ana adres yap.`,
-        );
+        throw new HttpError(400, 'APP_DOMAIN_HAS_REDIRECTS', { app: app.slug, host: a.host });
       // Other apps' paths on it keep working: the host stays as a path-only one.
       const kept = R.keepAsRouteHost(a.host, app);
       try {
@@ -735,11 +721,10 @@ export async function updateAddress(user: User, input: UpdateInput): Promise<{ a
         keepPath: input.keepPath,
       }),
     };
-  if (pl.type === 'url' && input.makeMain === true)
-    throw new HttpError(400, 'Başka bir adrese yönlendiren adres ana adres yapılamaz.');
+  if (pl.type === 'url' && input.makeMain === true) throw new HttpError(400, 'ADDRESS_REDIRECT_CANNOT_BE_PRIMARY');
   if (pl.type === 'path' && type !== 'redirect' && type !== 'url') {
     const app = slug && slug !== pl.app.slug ? A.appForUser(user, slug) : pl.app;
-    if (type && type !== 'app') throw new HttpError(400, 'Yol yalnızca bir uygulamaya verilebilir.');
+    if (type && type !== 'app') throw new HttpError(400, 'ADDRESS_PATH_APP_ONLY');
     await R.updateRoute(user, pl.route, app, { stripPrefix: input.stripPrefix, timeoutS: input.timeoutS });
     return {
       address: text,
@@ -801,7 +786,7 @@ export async function updateAddress(user: User, input: UpdateInput): Promise<{ a
         return { address: text, message: `${a.host} zaten ana adres.` };
     }
   }
-  if (!type && !slug && !to && !hasUrl) throw new HttpError(400, 'Değişecek bir şey yok.');
+  if (!type && !slug && !to && !hasUrl) throw new HttpError(400, 'NOTHING_TO_CHANGE');
   // Another target: remove, then add there; on failure put the old one back.
   const back = restoreInput(pl, a);
   await removeAddress(user, text);

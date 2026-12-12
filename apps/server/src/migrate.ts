@@ -20,7 +20,8 @@ function gatewayUrl(p: Project) {
   return `https://${p.domain}`;
 }
 import { decrypt, encrypt } from './security.ts';
-import { HttpError, createProject, getProject, projectKeys, publicUrl, waitForJob, writeSettings } from './projects.ts';
+import { createProject, getProject, projectKeys, publicUrl, waitForJob, writeSettings } from './projects.ts';
+import { HttpError } from './errors.ts';
 import * as fns from './functions.ts';
 
 const API = process.env.HANGAR_SUPABASE_API ?? 'https://api.supabase.com';
@@ -34,7 +35,7 @@ export function hasToken() {
 
 function token(): string {
   const v = kvGet('supabase_token');
-  if (!v) throw new HttpError(400, 'supabase.com erişim anahtarı kayıtlı değil. Taşıma sayfasından ekle.');
+  if (!v) throw new HttpError(400, 'SUPABASE_TOKEN_MISSING');
   return decrypt(v);
 }
 
@@ -46,16 +47,20 @@ async function sb<T = any>(method: string, path: string, body?: unknown, tok = t
     signal: AbortSignal.timeout(60_000),
   });
   const text = await res.text();
-  if (res.status === 401) throw new HttpError(400, 'supabase.com erişim anahtarı geçersiz ya da süresi dolmuş.');
+  if (res.status === 401) throw new HttpError(400, 'SUPABASE_TOKEN_INVALID');
   if (!res.ok)
-    throw new HttpError(502, `supabase.com ${method} ${path.split('?')[0]}: ${res.status} ${text.slice(0, 300)}`);
+    throw new HttpError(502, 'SUPABASE_API_ERROR', {
+      method,
+      path: path.split('?')[0],
+      status: res.status,
+      detail: text.slice(0, 300),
+    });
   return (text ? JSON.parse(text) : null) as T;
 }
 
 export async function saveToken(user: User, raw: unknown) {
   const tok = typeof raw === 'string' ? raw.trim() : '';
-  if (!/^sbp_[A-Za-z0-9_]{20,}$/.test(tok))
-    throw new HttpError(400, 'Anahtar "sbp_" ile başlamalı (supabase.com → Account → Access Tokens).');
+  if (!/^sbp_[A-Za-z0-9_]{20,}$/.test(tok)) throw new HttpError(400, 'SUPABASE_TOKEN_FORMAT');
   const projects = await sb<unknown[]>('GET', '/projects', undefined, tok);
   kvSet('supabase_token', encrypt(tok));
   audit(user.id, 'migration.token', '', 'saved');
@@ -89,8 +94,7 @@ export async function cloudProjects(): Promise<CloudProject[]> {
 }
 
 function checkRef(ref: unknown): string {
-  if (typeof ref !== 'string' || !REF_RE.test(ref))
-    throw new HttpError(400, 'supabase.com proje kimliği (ref) geçersiz; 20 küçük harf olmalı.');
+  if (typeof ref !== 'string' || !REF_RE.test(ref)) throw new HttpError(400, 'SUPABASE_REF_INVALID');
   return ref;
 }
 
@@ -132,13 +136,12 @@ export function listJobs(): Job[] {
 
 export function getJob(id: string): Job {
   const j = jobs.get(id) ?? listJobs().find((x) => x.id === id);
-  if (!j) throw new HttpError(404, 'Taşıma işi bulunamadı.');
+  if (!j) throw new HttpError(404, 'MIGRATION_JOB_NOT_FOUND');
   return j;
 }
 
 function assertIdle() {
-  for (const j of jobs.values())
-    if (j.status === 'running') throw new HttpError(409, 'Başka bir taşıma sürüyor; bitmesini bekle.');
+  for (const j of jobs.values()) if (j.status === 'running') throw new HttpError(409, 'MIGRATION_RUNNING');
 }
 
 function startJob(
@@ -189,7 +192,7 @@ function startJob(
 type Remote = { host: string; port: number; user: string; password: string; database: string };
 
 async function cloudDb(ref: string, password: string): Promise<Remote> {
-  if (!password) throw new HttpError(400, 'supabase.com veritabanı şifresi gerekli (Project Settings → Database).');
+  if (!password) throw new HttpError(400, 'SUPABASE_DB_PASSWORD_REQUIRED');
   // Session-mode pooler: reachable over IPv4 (the direct host is IPv6 only).
   const pooler = await sb<any[]>('GET', `/projects/${ref}/config/database/pooler`).catch(() => []);
   const p = pooler.find((x) => x.database_type === 'PRIMARY') ?? pooler[0];
@@ -211,7 +214,7 @@ async function cloudKeys(ref: string) {
   );
   const service =
     keys.find((k) => k.type === 'secret')?.api_key ?? keys.find((k) => k.name === 'service_role')?.api_key;
-  if (!service) throw new HttpError(502, 'supabase.com projesinin service anahtarı alınamadı.');
+  if (!service) throw new HttpError(502, 'SUPABASE_SERVICE_KEY_UNAVAILABLE');
   return { url: `https://${ref}.supabase.co`, service };
 }
 
@@ -333,15 +336,14 @@ export async function startImport(
   const ref = checkRef(input.ref);
   const password = typeof input.dbPassword === 'string' ? input.dbPassword : '';
   const cloud = (await cloudProjects()).find((p) => p.ref === ref);
-  if (!cloud) throw new HttpError(404, 'Bu erişim anahtarıyla bu supabase.com projesi görünmüyor.');
-  if (cloud.status !== 'ACTIVE_HEALTHY')
-    throw new HttpError(409, `supabase.com projesi çalışmıyor (${cloud.status}). Önce supabase.com'da Restore et.`);
+  if (!cloud) throw new HttpError(404, 'SUPABASE_PROJECT_NOT_VISIBLE');
+  if (cloud.status !== 'ACTIVE_HEALTHY') throw new HttpError(409, 'SUPABASE_PROJECT_PAUSED', { status: cloud.status });
   const remote = await cloudDb(ref, password);
   // The new project's server does the dump/load, so it is the one that has to reach supabase.com.
   const nodes = await import('./nodes.ts');
   const server = nodes.resolveServer(input.server);
   await nodes.agentOn(server, 'POST', '/migrations/check', { endpoint: remote }, 180_000).catch((e) => {
-    throw new HttpError(400, `supabase.com veritabanına bağlanılamadı: ${(e as Error).message}`);
+    throw new HttpError(400, 'SUPABASE_DB_CONNECT_FAILED', { detail: (e as Error).message });
   });
   const name = typeof input.name === 'string' && input.name.trim() ? input.name : cloud.name;
   const slug =
@@ -472,11 +474,12 @@ export async function startExport(
   assertIdle();
   const ref = checkRef(input.ref);
   const p = typeof input.project === 'string' ? getProject(input.project) : undefined;
-  if (!p) throw new HttpError(404, 'Hangar projesi bulunamadı.');
-  if (p.status !== 'running') throw new HttpError(409, 'Hangar projesi çalışmıyor.');
+  if (!p) throw new HttpError(404, 'PROJECT_NOT_FOUND');
+  if (p.status !== 'running') throw new HttpError(409, 'PROJECT_NOT_RUNNING');
   const cloud = (await cloudProjects()).find((x) => x.ref === ref);
-  if (!cloud) throw new HttpError(404, 'Bu erişim anahtarıyla bu supabase.com projesi görünmüyor.');
-  if (cloud.status !== 'ACTIVE_HEALTHY') throw new HttpError(409, `supabase.com projesi çalışmıyor (${cloud.status}).`);
+  if (!cloud) throw new HttpError(404, 'SUPABASE_PROJECT_NOT_VISIBLE');
+  if (cloud.status !== 'ACTIVE_HEALTHY')
+    throw new HttpError(409, 'SUPABASE_PROJECT_NOT_ACTIVE', { status: cloud.status });
   const remote = await cloudDb(ref, typeof input.dbPassword === 'string' ? input.dbPassword : '');
   // Checked from the project's server: that one does the dump/load.
   await (
@@ -484,7 +487,7 @@ export async function startExport(
   )
     .agentOn(p.server_id ?? null, 'POST', '/migrations/check', { endpoint: remote }, 180_000)
     .catch((e) => {
-      throw new HttpError(400, `supabase.com veritabanına bağlanılamadı: ${(e as Error).message}`);
+      throw new HttpError(400, 'SUPABASE_DB_CONNECT_FAILED', { detail: (e as Error).message });
     });
   // The target must be empty: the load adds rows, it does not replace them.
   const [used] = await sb<{ users: number; tables: number; objects: number }[]>(
@@ -496,10 +499,11 @@ export async function startExport(
     },
   );
   if ((used.users || used.tables || used.objects) && input.force !== true)
-    throw new HttpError(
-      409,
-      `supabase.com projesi boş değil (${used.users} kullanıcı, public şemada ${used.tables} tablo, ${used.objects} dosya). Taşıma için yeni ve boş bir proje kullan.`,
-    );
+    throw new HttpError(409, 'SUPABASE_PROJECT_NOT_EMPTY', {
+      users: used.users,
+      tables: used.tables,
+      objects: used.objects,
+    });
   audit(user.id, 'migration.export', p.slug, ref);
 
   return startJob('export', ref, p.slug, async (log, job) => {

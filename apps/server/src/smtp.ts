@@ -5,7 +5,8 @@
 import nodemailer from 'nodemailer';
 import { audit, db, kvGet, kvSet, type Project, type User } from './db.ts';
 import { decrypt, encrypt } from './security.ts';
-import { HttpError, getProject, writeSettings } from './projects.ts';
+import { getProject, writeSettings } from './projects.ts';
+import { HttpError } from './errors.ts';
 
 type Stored = {
   host: string;
@@ -49,17 +50,15 @@ function validated(input: Record<string, unknown>): Stored {
   const pass = typeof input.pass === 'string' ? input.pass : '';
   const from = str(input.from);
   const senderName = str(input.senderName) || 'Hangar';
-  if (!/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(host))
-    throw new HttpError(400, 'Sunucu adresi geçersiz (ör. smtp.resend.com).');
-  if (!Number.isInteger(port) || port < 1 || port > 65535)
-    throw new HttpError(400, 'Port geçersiz (genelde 587 ya da 465).');
-  if (!/^[^\s@'"]+@[^\s@'"]+\.[^\s@'"]+$/.test(from)) throw new HttpError(400, 'Gönderen adresi geçersiz.');
+  if (!/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(host)) throw new HttpError(400, 'SMTP_HOST_INVALID');
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new HttpError(400, 'SMTP_PORT_INVALID');
+  if (!/^[^\s@'"]+@[^\s@'"]+\.[^\s@'"]+$/.test(from)) throw new HttpError(400, 'SMTP_FROM_INVALID');
   for (const [k, v] of [
-    ['Kullanıcı', user],
-    ['Şifre', pass],
-    ['Gönderen adı', senderName],
+    ['SMTP_USER_BAD_CHARS', user],
+    ['SMTP_PASSWORD_BAD_CHARS', pass],
+    ['SMTP_SENDER_NAME_BAD_CHARS', senderName],
   ] as const)
-    if (/['\r\n]/.test(v)) throw new HttpError(400, `${k} tek tırnak ya da satır sonu içeremez.`);
+    if (/['\r\n]/.test(v)) throw new HttpError(400, k);
   // The stored password stays only while it goes to the same server and
   // account: a new host, port or user needs the password typed again.
   const sameAccount = !!cur && cur.host.toLowerCase() === host.toLowerCase() && cur.port === port && cur.user === user;
@@ -90,7 +89,7 @@ function transport(s: Stored) {
 
 export async function testSmtp(user: User, input: Record<string, unknown>, to: string) {
   const s = validated(input);
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) throw new HttpError(400, 'Alıcı adresi geçersiz.');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) throw new HttpError(400, 'SMTP_TO_INVALID');
   try {
     await transport(s).sendMail({
       from: { name: s.senderName, address: s.from },
@@ -99,7 +98,7 @@ export async function testSmtp(user: User, input: Record<string, unknown>, to: s
       text: 'Bu e-postayı aldıysan Hangar SMTP ayarı çalışıyor.',
     });
   } catch (e) {
-    throw new HttpError(400, `Gönderilemedi: ${(e as Error).message}`);
+    throw new HttpError(400, 'SEND_FAILED', { detail: (e as Error).message });
   }
   audit(user.id, 'smtp.test', s.host, to);
   return { ok: true };
@@ -121,7 +120,7 @@ export function removeSmtp(user: User) {
 // e-mail can then be switched on.
 export function projectValues(): Record<string, string> {
   const s = load();
-  if (!s) throw new HttpError(400, 'Ortak SMTP ayarlı değil.');
+  if (!s) throw new HttpError(400, 'SMTP_NOT_CONFIGURED');
   return {
     SMTP_HOST: s.host,
     SMTP_PORT: String(s.port),
@@ -133,7 +132,7 @@ export function projectValues(): Record<string, string> {
 }
 
 export async function applyToProject(user: User, p: Project) {
-  if (p.status !== 'running') throw new HttpError(409, `${p.name} çalışmıyor.`);
+  if (p.status !== 'running') throw new HttpError(409, 'PROJECT_NAMED_NOT_RUNNING', { name: p.name });
   await writeSettings(user, p, projectValues());
   audit(user.id, 'smtp.apply', p.slug);
 }
@@ -177,8 +176,8 @@ export function adminEmails() {
 
 export async function sendMail(to: string[], mail: { subject: string; text: string; html?: string }) {
   const s = load();
-  if (!s?.host) throw new HttpError(400, 'Ortak SMTP ayarlı değil (Ayarlar → E-posta).');
-  if (!to.length) throw new HttpError(400, 'Alıcı yok.');
+  if (!s?.host) throw new HttpError(400, 'SMTP_NOT_CONFIGURED_HINT');
+  if (!to.length) throw new HttpError(400, 'SMTP_NO_RECIPIENT');
   await transport(s).sendMail({
     from: { name: s.senderName, address: s.from },
     to,

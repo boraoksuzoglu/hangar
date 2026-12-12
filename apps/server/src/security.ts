@@ -20,7 +20,7 @@ import {
 import { config } from './config.ts';
 import { audit, db, kvGet, kvSet, type User } from './db.ts';
 import { newToken, sha256 } from './auth.ts';
-import { HttpError } from './projects.ts';
+import { HttpError } from './errors.ts';
 import { esc, notify } from './notify.ts';
 
 const FRESH_MS = 10 * 60_000;
@@ -50,16 +50,14 @@ export function saveSecuritySettings(user: User, input: { require?: unknown; tru
   const cur = securitySettings();
   const next = { ...cur };
   if (input.require !== undefined) {
-    if (!['admins', 'all', 'none'].includes(String(input.require))) throw new HttpError(400, 'Geçersiz seçim.');
+    if (!['admins', 'all', 'none'].includes(String(input.require))) throw new HttpError(400, 'SELECTION_INVALID');
     next.require = input.require as SecuritySettings['require'];
   }
   if (input.trustedIps !== undefined) {
-    if (!Array.isArray(input.trustedIps)) throw new HttpError(400, 'Geçersiz liste.');
+    if (!Array.isArray(input.trustedIps)) throw new HttpError(400, 'LIST_INVALID');
     const list = input.trustedIps.map((x) => String(x).trim()).filter(Boolean);
-    for (const x of list)
-      if (!parseCidr(x))
-        throw new HttpError(400, `Geçersiz IP ya da aralık: ${x}. En geniş /16, IPv6 için /48 olabilir.`);
-    if (list.length > 20) throw new HttpError(400, 'En fazla 20 adres.');
+    for (const x of list) if (!parseCidr(x)) throw new HttpError(400, 'TRUSTED_IP_INVALID', { value: String(x) });
+    if (list.length > 20) throw new HttpError(400, 'TRUSTED_IPS_TOO_MANY');
     next.trustedIps = list;
   }
   kvSet('security', JSON.stringify(next));
@@ -195,7 +193,7 @@ function ensureRecovery(userId: number): string[] | null {
 }
 
 export function regenerateRecovery(user: User) {
-  if (!hasSecondFactor(user.id)) throw new HttpError(400, 'Önce bir doğrulama yöntemi ekle.');
+  if (!hasSecondFactor(user.id)) throw new HttpError(400, 'TWO_FACTOR_METHOD_REQUIRED');
   audit(user.id, '2fa.recovery.regenerate');
   return makeRecoveryCodes(user.id);
 }
@@ -206,8 +204,7 @@ type Attempt = { count: number; until: number };
 const attempts = new Map<number, Attempt>();
 function guardAttempts(userId: number) {
   const a = attempts.get(userId);
-  if (a && a.count >= 5 && a.until > Date.now())
-    throw new HttpError(429, 'Çok fazla hatalı kod. 15 dakika sonra tekrar dene.');
+  if (a && a.count >= 5 && a.until > Date.now()) throw new HttpError(429, 'TWO_FACTOR_RATE_LIMITED');
 }
 function failed(userId: number, ip: string) {
   const a = attempts.get(userId);
@@ -275,11 +272,11 @@ export function startTotp(user: User) {
 
 export function confirmTotp(user: User, code: unknown) {
   const p = pendingTotp.get(user.id);
-  if (!p || p.exp < Date.now()) throw new HttpError(400, 'Kurulumun süresi doldu. Baştan başla.');
+  if (!p || p.exp < Date.now()) throw new HttpError(400, 'TOTP_SETUP_EXPIRED');
   const c = typeof code === 'string' ? code.trim() : '';
   const now = totpStep();
   const step = [now - 1, now, now + 1].find((s) => hotp(p.secret, s) === c);
-  if (step === undefined) throw new HttpError(400, 'Kod hatalı. Telefonunun saatinin doğru olduğundan emin ol.');
+  if (step === undefined) throw new HttpError(400, 'TOTP_CODE_INVALID');
   pendingTotp.delete(user.id);
   upsert(user.id, { totp_secret_enc: encrypt(p.secret), totp_last_step: step });
   audit(user.id, '2fa.totp.enabled');
@@ -289,8 +286,7 @@ export function confirmTotp(user: User, code: unknown) {
 function assertNotLast(user: User, removing: 'totp' | 'passkey') {
   const m = methods(user.id);
   const remaining = (m.totp && removing !== 'totp' ? 1 : 0) + (removing === 'passkey' ? m.passkeys - 1 : m.passkeys);
-  if (remaining <= 0 && requires2fa(user))
-    throw new HttpError(400, 'Hesabın için iki adımlı doğrulama zorunlu. Önce başka bir yöntem ekle.');
+  if (remaining <= 0 && requires2fa(user)) throw new HttpError(400, 'TWO_FACTOR_REQUIRED_KEEP_ONE');
 }
 
 export function disableTotp(user: User) {
@@ -311,7 +307,7 @@ function keepChallenge(challenge: string, userId: number | null) {
 function takeChallenge(id: unknown) {
   const c = typeof id === 'string' ? challenges.get(id) : undefined;
   if (typeof id === 'string') challenges.delete(id);
-  if (!c || c.exp < Date.now()) throw new HttpError(400, 'Süre doldu. Tekrar dene.');
+  if (!c || c.exp < Date.now()) throw new HttpError(400, 'PASSKEY_CHALLENGE_EXPIRED');
   return c;
 }
 
@@ -358,16 +354,16 @@ export async function passkeyRegistrationOptions(user: User) {
 
 export async function passkeyRegister(user: User, challengeId: unknown, response: any, name: unknown) {
   const c = takeChallenge(challengeId);
-  if (c.userId !== user.id) throw new HttpError(400, 'Geçersiz istek.');
+  if (c.userId !== user.id) throw new HttpError(400, 'REQUEST_INVALID');
   const v = await verifyRegistrationResponse({
     response,
     expectedChallenge: c.challenge,
     expectedOrigin: config.panelUrl,
     expectedRPID: RP_ID,
   }).catch((e) => {
-    throw new HttpError(400, `Passkey doğrulanamadı: ${(e as Error).message}`);
+    throw new HttpError(400, 'PASSKEY_VERIFY_FAILED_DETAIL', { detail: (e as Error).message });
   });
-  if (!v.verified) throw new HttpError(400, 'Passkey doğrulanamadı.');
+  if (!v.verified) throw new HttpError(400, 'PASSKEY_VERIFY_FAILED');
   const cred = v.registrationInfo.credential;
   const label = (typeof name === 'string' && name.trim() ? name.trim() : 'Passkey').slice(0, 60);
   db.prepare('INSERT INTO passkeys (id, user_id, public_key, counter, transports, name) VALUES (?, ?, ?, ?, ?, ?)').run(
@@ -385,7 +381,7 @@ export async function passkeyRegister(user: User, challengeId: unknown, response
 export function deletePasskey(user: User, id: string) {
   assertNotLast(user, 'passkey');
   const r = db.prepare('DELETE FROM passkeys WHERE id = ? AND user_id = ?').run(id, user.id);
-  if (!r.changes) throw new HttpError(404, 'Passkey bulunamadı.');
+  if (!r.changes) throw new HttpError(404, 'PASSKEY_NOT_FOUND');
   audit(user.id, '2fa.passkey.removed');
 }
 
@@ -402,7 +398,7 @@ export async function passkeyAuthOptions(userId: number | null) {
         transports: JSON.parse(c.transports),
       }))
     : undefined;
-  if (userId && !allow?.length) throw new HttpError(400, 'Kayıtlı passkey yok.');
+  if (userId && !allow?.length) throw new HttpError(400, 'PASSKEY_NONE');
   const options = await generateAuthenticationOptions({
     rpID: RP_ID,
     userVerification: 'preferred',
@@ -418,7 +414,7 @@ export async function passkeyVerify(challengeId: unknown, response: any, ip: str
   const p = db.prepare('SELECT * FROM passkeys WHERE id = ?').get(id) as PasskeyRow | undefined;
   if (!p || (c.userId !== null && p.user_id !== c.userId)) {
     if (c.userId) failed(c.userId, ip);
-    throw new HttpError(400, 'Bu passkey bu hesaba ait değil.');
+    throw new HttpError(400, 'PASSKEY_WRONG_ACCOUNT');
   }
   guardAttempts(p.user_id);
   const v = await verifyAuthenticationResponse({
@@ -436,11 +432,11 @@ export async function passkeyVerify(challengeId: unknown, response: any, ip: str
     requireUserVerification: opts.passwordless,
   }).catch((e) => {
     failed(p.user_id, ip);
-    throw new HttpError(400, `Passkey doğrulanamadı: ${(e as Error).message}`);
+    throw new HttpError(400, 'PASSKEY_VERIFY_FAILED_DETAIL', { detail: (e as Error).message });
   });
   if (!v.verified) {
     failed(p.user_id, ip);
-    throw new HttpError(400, 'Passkey doğrulanamadı.');
+    throw new HttpError(400, 'PASSKEY_VERIFY_FAILED');
   }
   db.prepare(`UPDATE passkeys SET counter = ?, last_used_at = datetime('now') WHERE id = ?`).run(
     v.authenticationInfo.newCounter,
@@ -506,7 +502,7 @@ export function sessionMfaAt(sessionToken: string | undefined): number {
 export function requireFresh(user: User, sessionToken: string | undefined, ip: string) {
   if (isTrustedIp(ip) || !hasSecondFactor(user.id)) return;
   if (Date.now() - sessionMfaAt(sessionToken) < FRESH_MS) return;
-  throw Object.assign(new HttpError(403, 'Bu işlem için kimliğini yeniden doğrula.'), { code: 'reauth' });
+  throw new HttpError(403, 'REAUTH_REQUIRED');
 }
 
 export function resetTwoFactor(byUserId: number | null, target: User) {

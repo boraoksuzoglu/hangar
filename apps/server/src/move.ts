@@ -16,14 +16,8 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { audit, db, type Project, type User } from './db.ts';
 import { config } from './config.ts';
-import {
-  HttpError,
-  allocatePort,
-  publicUrl,
-  setStatus as setProjectStatus,
-  syncProxy,
-  getProject,
-} from './projects.ts';
+import { HttpError } from './errors.ts';
+import { allocatePort, publicUrl, setStatus as setProjectStatus, syncProxy, getProject } from './projects.ts';
 import * as A from './apps.ts';
 import * as S from './services.ts';
 import * as nodes from './nodes.ts';
@@ -34,14 +28,14 @@ const moving = new Set<string>();
 
 function target(input: unknown, current: number | null) {
   const t = nodes.resolveServer(input);
-  if ((t ?? null) === (current ?? null)) throw new HttpError(400, 'Zaten o sunucuda.');
+  if ((t ?? null) === (current ?? null)) throw new HttpError(400, 'MOVE_SAME_SERVER');
   if (current && !nodes.isOnline(current))
-    throw new HttpError(409, `"${label(current)}" sunucusu bağlı değil. Taşımak için sunucunun bağlı olması gerekir.`);
+    throw new HttpError(409, 'MOVE_SOURCE_SERVER_OFFLINE', { server: label(current) });
   return t;
 }
 
 function once(key: string) {
-  if (moving.has(key)) throw new HttpError(409, 'Bu taşıma zaten sürüyor.');
+  if (moving.has(key)) throw new HttpError(409, 'MOVE_IN_PROGRESS');
   moving.add(key);
   return () => moving.delete(key);
 }
@@ -57,15 +51,11 @@ export async function moveApp(user: User, a: A.App, input: { server?: unknown })
   for (const slug of JSON.parse(a.services || '[]') as string[]) {
     const s = S.getService(slug);
     if (s && (s.server_id ?? null) !== to)
-      throw new HttpError(
-        400,
-        `Bu uygulama ${label(s.server_id ?? null)} sunucusundaki "${slug}" servisini kullanıyor. Servisi taşı; uygulama onunla birlikte taşınır.`,
-      );
+      throw new HttpError(400, 'MOVE_APP_SERVICE_ELSEWHERE', { service: slug, server: label(s.server_id ?? null) });
   }
   if (to && a.supabase_project) {
     const p = getProject(a.supabase_project);
-    if (p && !p.domain && (p.server_id ?? null) !== to)
-      throw new HttpError(400, 'Bağlı Supabase projesinin alan adı yok; uygulama projeyle aynı sunucuda kalmalı.');
+    if (p && !p.domain && (p.server_id ?? null) !== to) throw new HttpError(400, 'MOVE_APP_PROJECT_NO_DOMAIN');
   }
   // A catch-all app needs a target server without one.
   catchAllFree(a, to);
@@ -121,7 +111,7 @@ function followRouteHosts(appId: number, to: number | null) {
 function catchAllFree(a: A.App, to: number | null) {
   if (a.catch_all !== 1) return;
   const h = A.catchAllHolder(to, a.id);
-  if (h) throw new HttpError(409, `"${a.slug}" tanımsız alan adlarını karşılıyor. ${A.catchAllTakenMessage(h)}`);
+  if (h) throw new HttpError(409, 'MOVE_APP_CATCH_ALL_TAKEN', { app: a.slug, holderName: h.name, holderSlug: h.slug });
 }
 
 async function copySource(slug: string, from: number | null, to: number | null) {
@@ -154,14 +144,13 @@ async function waitDeploy(id: number) {
 
 function identityOf(input: { identity?: unknown }) {
   if (typeof input.identity !== 'string' || !input.identity.includes('AGE-SECRET-KEY-1'))
-    throw new HttpError(400, 'Taşıma için AGE-SECRET-KEY-1… ile başlayan yedek anahtarı gerekli.');
+    throw new HttpError(400, 'MOVE_BACKUP_KEY_REQUIRED');
   return input.identity;
 }
 
 async function backupsOn() {
   const { backupStatus } = await import('./backups.ts');
-  if (!(await backupStatus()).configured)
-    throw new HttpError(409, 'Taşıma yedekler üzerinden yapılır. Önce yedeklemeyi ayarla: Ayarlar → Yedekler.');
+  if (!(await backupStatus()).configured) throw new HttpError(409, 'MOVE_BACKUPS_REQUIRED');
 }
 
 export async function moveService(user: User, s: S.Service, input: { server?: unknown; identity?: unknown }) {
@@ -170,9 +159,9 @@ export async function moveService(user: User, s: S.Service, input: { server?: un
   await quota.enforce(user, s.owner_id, { kind: 'service', slug: s.slug, server: to });
   const identity = identityOf(input);
   await backupsOn();
-  if (s.status !== 'running') throw new HttpError(409, 'Servis çalışır durumda olmalı.');
+  if (s.status !== 'running') throw new HttpError(409, 'MOVE_SERVICE_NOT_RUNNING');
   const t = (await S.templates()).find((x) => x.id === s.template);
-  if (!t) throw new HttpError(400, 'Bilinmeyen servis türü.');
+  if (!t) throw new HttpError(400, 'UNKNOWN_SERVICE_TYPE');
   const apps = (db.prepare('SELECT * FROM apps').all() as A.App[]).filter((a) =>
     (JSON.parse(a.services || '[]') as string[]).includes(s.slug),
   );
@@ -239,8 +228,8 @@ export async function moveProject(user: User, p: Project, input: { server?: unkn
   await quota.enforce(user, p.owner_id, { kind: 'project', slug: p.slug, server: to });
   const identity = identityOf(input);
   await backupsOn();
-  if (p.status !== 'running') throw new HttpError(409, 'Proje çalışır durumda olmalı.');
-  if (!p.domain) throw new HttpError(400, 'Alan adı olmayan bir proje taşınamaz.');
+  if (p.status !== 'running') throw new HttpError(409, 'MOVE_PROJECT_NOT_RUNNING');
+  if (!p.domain) throw new HttpError(400, 'MOVE_PROJECT_NO_DOMAIN');
   const done = once(`project:${p.slug}`);
   audit(user.id, 'project.move', p.slug, `${label(from)} → ${label(to)}`);
   setProjectStatus(p.id, 'restoring', `${label(to)} sunucusuna taşınıyor…`);

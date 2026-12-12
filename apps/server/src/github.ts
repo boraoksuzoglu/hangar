@@ -19,7 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.ts';
 import { audit, db, kvDelete, kvGet, kvSet, type User } from './db.ts';
-import { HttpError } from './projects.ts';
+import { HttpError, errorBody } from './errors.ts';
 import { changedFiles, pushTouches } from './app-watch.ts';
 import {
   enqueueDeploy,
@@ -74,23 +74,25 @@ async function gh<T = any>(method: string, p: string, auth: string, body?: unkno
   });
   const text = await res.text();
   if (!res.ok)
-    throw new HttpError(
-      502,
-      `GitHub ${res.status}: ${(() => {
-        try {
-          return JSON.parse(text).message;
-        } catch {
-          return text.slice(0, 200);
-        }
-      })()}`,
-    );
+    throw new HttpError(502, 'GITHUB_API_ERROR', {
+      status: res.status,
+      detail: String(
+        (() => {
+          try {
+            return JSON.parse(text).message;
+          } catch {
+            return text.slice(0, 200);
+          }
+        })() ?? '',
+      ),
+    });
   return (text ? JSON.parse(text) : {}) as T;
 }
 
 // ---------------- manifest flow ----------------
 
 export function manifestFor(user: User, org: string) {
-  if (org && !/^[A-Za-z0-9-]{1,39}$/.test(org)) throw new HttpError(400, 'Geçersiz organizasyon adı.');
+  if (org && !/^[A-Za-z0-9-]{1,39}$/.test(org)) throw new HttpError(400, 'GITHUB_ORG_INVALID');
   const state = crypto.randomBytes(16).toString('hex');
   kvSet('github_manifest_state', JSON.stringify({ state, userId: user.id, exp: Date.now() + 15 * 60_000 }));
   const name = `Hangar ${config.panelHost}`.slice(0, 34);
@@ -119,8 +121,8 @@ export async function manifestCallback(user: User, code: string | undefined, sta
     exp: number;
   } | null;
   if (!saved || !state || saved.state !== state || saved.exp < Date.now() || saved.userId !== user.id)
-    throw new HttpError(400, 'GitHub bağlantısının süresi doldu ya da bağlantı geçersiz. Panelden tekrar dene.');
-  if (!code || !/^[A-Za-z0-9_-]{8,100}$/.test(code)) throw new HttpError(400, 'Geçersiz kod.');
+    throw new HttpError(400, 'GITHUB_SETUP_EXPIRED');
+  if (!code || !/^[A-Za-z0-9_-]{8,100}$/.test(code)) throw new HttpError(400, 'GITHUB_CODE_INVALID');
   kvDelete('github_manifest_state');
   const r = await gh<any>('POST', `/app-manifests/${code}/conversions`, '');
   const c: AppCreds = {
@@ -150,7 +152,7 @@ const tokens = new Map<number, { token: string; exp: number }>();
 
 export async function installationToken(installationId: number): Promise<string> {
   const c = creds();
-  if (!c) throw new HttpError(400, 'GitHub bağlı değil.');
+  if (!c) throw new HttpError(400, 'GITHUB_NOT_CONNECTED');
   const t = tokens.get(installationId);
   if (t && t.exp - Date.now() > 5 * 60_000) return t.token;
   const r = await gh<{ token: string; expires_at: string }>(
@@ -221,7 +223,7 @@ export async function status() {
 
 export async function repos() {
   const c = creds();
-  if (!c) throw new HttpError(400, 'GitHub bağlı değil.');
+  if (!c) throw new HttpError(400, 'GITHUB_NOT_CONNECTED');
   const st = { installations: await listInstallations(c) };
   const out: { fullName: string; private: boolean; defaultBranch: string; installationId: number; pushedAt: string }[] =
     [];
@@ -248,7 +250,7 @@ export async function repos() {
 }
 
 export async function branches(installationId: number, fullName: string) {
-  if (!/^[\w.-]+\/[\w.-]+$/.test(fullName)) throw new HttpError(400, 'Geçersiz repo.');
+  if (!/^[\w.-]+\/[\w.-]+$/.test(fullName)) throw new HttpError(400, 'GITHUB_REPO_INVALID');
   const token = await installationToken(installationId);
   const r = await gh<any[]>('GET', `/repos/${fullName}/branches?per_page=100`, `token ${token}`);
   return r.map((b) => b.name as string);
@@ -279,13 +281,14 @@ export function verifySignature(secret: string, body: string, header: string | u
 
 export function handleWebhook(event: string | undefined, signature: string | undefined, body: string) {
   const c = creds();
-  if (!c) return { status: 404, result: { error: 'not connected' } };
-  if (!verifySignature(c.webhook_secret, body, signature)) return { status: 401, result: { error: 'bad signature' } };
+  if (!c) return { status: 404, result: errorBody('GITHUB_NOT_CONNECTED') };
+  if (!verifySignature(c.webhook_secret, body, signature))
+    return { status: 401, result: errorBody('GITHUB_WEBHOOK_SIGNATURE_INVALID') };
   let p: any;
   try {
     p = JSON.parse(body);
   } catch {
-    return { status: 400, result: { error: 'bad json' } };
+    return { status: 400, result: errorBody('REQUEST_JSON_INVALID') };
   }
   if (event === 'ping') return { status: 200, result: { ok: true } };
   // Checks of a commit changed: apps waiting for them look again (Hangar's own are ignored).

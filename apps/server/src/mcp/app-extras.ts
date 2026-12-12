@@ -3,7 +3,7 @@
 
 import { audit } from '../db.ts';
 import * as A from '../apps.ts';
-import { HttpError } from '../projects.ts';
+import { HttpError } from '../errors.ts';
 import {
   deleteSecretFile,
   listSecretFiles,
@@ -44,7 +44,7 @@ export function appExtraTools(): Tool[] {
         const x = A.appForUser(ctx.user, need(a, 'app'));
         const action = str(a.action);
         if (action === 'list') return { files: listSecretFiles(x), pending_redeploy: secretFilesPending(x) };
-        if (ctx.readOnly) throw new HttpError(403, 'read-only token');
+        if (ctx.readOnly) throw new HttpError(403, 'TOKEN_READ_ONLY');
         if (action === 'set') {
           const r = setSecretFile(ctx.user, x, { path: a.path, content: a.content, encoding: a.encoding });
           audit(ctx.user.id, 'mcp.app.secret_file', x.slug, String(a.path));
@@ -60,7 +60,7 @@ export function appExtraTools(): Tool[] {
           audit(ctx.user.id, 'mcp.app.secret_file', x.slug, `delete ${String(a.path)}`);
           return { ...r, next: 'Redeploy with app_deploy to apply.' };
         }
-        throw new HttpError(400, 'action: list, set or delete');
+        throw new HttpError(400, 'MCP_ACTION_LIST_SET_DELETE');
       },
     },
     {
@@ -123,8 +123,8 @@ export function appExtraTools(): Tool[] {
               state: r.state,
             })),
           };
-        if (ctx.readOnly) throw new HttpError(403, 'read-only token');
-        if (action !== 'set') throw new HttpError(400, 'action: list or set');
+        if (ctx.readOnly) throw new HttpError(403, 'TOKEN_READ_ONLY');
+        if (action !== 'set') throw new HttpError(400, 'MCP_ACTION_LIST_SET');
         const r = await setRoutes(ctx.user, x, a.routes ?? []);
         audit(ctx.user.id, 'mcp.app.routes', x.slug);
         return { routes: view(r), next: 'Live at once (no deploy needed). Check with hangar_check_url.' };

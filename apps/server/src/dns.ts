@@ -10,7 +10,7 @@
 import { Resolver } from 'node:dns/promises';
 import { audit, db, kvGet, kvSet, type User } from './db.ts';
 import { decrypt, encrypt } from './security.ts';
-import { HttpError } from './projects.ts';
+import { HttpError } from './errors.ts';
 import { config } from './config.ts';
 
 const CF_API = process.env.HANGAR_CLOUDFLARE_API ?? 'https://api.cloudflare.com';
@@ -125,7 +125,7 @@ const stored = (): Stored | null => {
 
 async function cf<T = any>(method: string, path: string, body?: unknown, token?: string): Promise<T> {
   const tok = token ?? (stored() ? decrypt(stored()!.tokenEnc) : '');
-  if (!tok) throw new HttpError(400, 'Cloudflare anahtarı kayıtlı değil.');
+  if (!tok) throw new HttpError(400, 'CLOUDFLARE_TOKEN_NOT_SAVED');
   const res = await fetch(`${CF_API}/client/v4${path}`, {
     method,
     headers: { Authorization: `Bearer ${tok}`, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
@@ -140,7 +140,7 @@ async function cf<T = any>(method: string, path: string, body?: unknown, token?:
   };
   if (!res.ok || j.success === false) {
     const msg = j.errors?.map((e) => e.message).join('; ') || `HTTP ${res.status}`;
-    throw new HttpError(res.status === 401 || res.status === 403 ? 400 : 502, `Cloudflare: ${msg}`);
+    throw new HttpError(res.status === 401 || res.status === 403 ? 400 : 502, 'CLOUDFLARE_API_ERROR', { detail: msg });
   }
   return (path.startsWith('/zones?') ? { list: j.result, pages: j.result_info?.total_pages ?? 1 } : j.result) as T;
 }
@@ -187,17 +187,12 @@ export async function saveCloudflare(user: User, input: { token?: unknown; proxi
   const cur = stored();
   const token = typeof input.token === 'string' ? input.token.trim() : '';
   const proxied = input.proxied !== false;
-  if (!token && !cur) throw new HttpError(400, 'Cloudflare API anahtarı gerekli.');
-  if (token && !/^[A-Za-z0-9_-]{30,}$/.test(token))
-    throw new HttpError(400, 'Bu bir Cloudflare API anahtarına benzemiyor.');
+  if (!token && !cur) throw new HttpError(400, 'CLOUDFLARE_TOKEN_REQUIRED');
+  if (token && !/^[A-Za-z0-9_-]{30,}$/.test(token)) throw new HttpError(400, 'CLOUDFLARE_TOKEN_FORMAT');
   let found: Zone[] | null = null;
   if (token) {
     found = await listZones(token);
-    if (!found.length)
-      throw new HttpError(
-        400,
-        'Bu anahtar hiçbir alan adını göremiyor. "Zone: Read" ve "DNS: Edit" izinleri ve "All zones" seçili olmalı.',
-      );
+    if (!found.length) throw new HttpError(400, 'CLOUDFLARE_TOKEN_NO_ZONES');
   }
   kvSet('cloudflare', JSON.stringify({ tokenEnc: token ? encrypt(token) : cur!.tokenEnc, proxied } satisfies Stored));
   zoneCache = found ? { zones: found, at: Date.now() } : null;
@@ -266,7 +261,7 @@ const DOMAIN_RE = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,
 // default the main one.
 export async function checkDns(raw: unknown, server?: unknown): Promise<DnsCheck> {
   const domain = typeof raw === 'string' ? raw.trim().toLowerCase().replace(/\.$/, '') : '';
-  if (!DOMAIN_RE.test(domain)) throw new HttpError(400, 'Geçersiz alan adı.');
+  if (!DOMAIN_RE.test(domain)) throw new HttpError(400, 'DOMAIN_INVALID');
   const nodes = await import('./nodes.ts');
   const id = server ? nodes.resolveServer(server) : null;
   const [ips, found, z] = await Promise.all([

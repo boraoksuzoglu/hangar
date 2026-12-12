@@ -1069,12 +1069,12 @@ test('2-step login: admin must enrol, TOTP, recovery codes, trusted IP', async (
   );
   const blocked = await call('/api/projects', { cookie: admin });
   assert.equal(blocked.status, 403);
-  assert.equal(blocked.json.code, '2fa_setup');
+  assert.equal(blocked.json.code, 'TWO_FACTOR_SETUP_REQUIRED');
   assert.equal((await call('/api/state', { cookie: admin })).json.twoFactor.setupRequired, true);
   // The archive upload (registered before the session middleware) has the same gate.
   const upload = await call('/api/apps/anything/source/archive', { method: 'PUT', cookie: admin, body: 'x' });
   assert.equal(upload.status, 403);
-  assert.equal(upload.json.code, '2fa_setup');
+  assert.equal(upload.json.code, 'TWO_FACTOR_SETUP_REQUIRED');
 
   const start = (await call('/api/me/2fa/totp/start', { method: 'POST', cookie: admin })).json;
   assert.match(start.otpauthUrl, /^otpauth:\/\/totp\/Hangar%3Aadmin%40example\.com\?secret=[A-Z2-7]+&issuer=Hangar/);
@@ -2103,17 +2103,20 @@ test('apps: secret files, path routes, proxy timeout', async () => {
       400,
       String(timeoutS),
     );
-  assert.match(
-    (await routes([{ domain: 'demo.example.com', pathPrefix: '/api/' }])).json.error,
-    /ana alan adı değil/,
+  assert.equal(
+    (await routes([{ domain: 'demo.example.com', pathPrefix: '/api/' }])).json.code,
+    'ROUTE_DOMAIN_NOT_APP_MAIN',
     'a Supabase project',
   );
-  assert.match(
-    (await routes([{ domain: 'www.rootsite.example.com', pathPrefix: '/api/' }])).json.error,
-    /ana alan adı değil/,
+  assert.equal(
+    (await routes([{ domain: 'www.rootsite.example.com', pathPrefix: '/api/' }])).json.code,
+    'ROUTE_DOMAIN_NOT_APP_MAIN',
     'a redirect domain',
   );
-  assert.match((await routes([{ domain: 'pushsvc.example.com', pathPrefix: '/api/' }])).json.error, /kendi alan adı/);
+  assert.equal(
+    (await routes([{ domain: 'pushsvc.example.com', pathPrefix: '/api/' }])).json.code,
+    'ROUTE_DOMAIN_IS_OWN',
+  );
   assert.equal(
     (
       await routes([
@@ -2147,7 +2150,8 @@ test('apps: secret files, path routes, proxy timeout', async () => {
   await waitApp('pushtwo', member, (j) => j.app.status === 'live');
   const taken = await routes([{ domain: 'rootsite.example.com', pathPrefix: '/api/' }], 'pushtwo');
   assert.equal(taken.status, 409);
-  assert.match(taken.json.error, /pushsvc/);
+  assert.equal(taken.json.code, 'ROUTE_TAKEN');
+  assert.equal(taken.json.params.app, 'pushsvc');
   assert.equal(
     (await routes([{ domain: 'rootsite.example.com', pathPrefix: '/api/v2/' }], 'pushtwo')).status,
     200,
@@ -2165,13 +2169,13 @@ test('apps: secret files, path routes, proxy timeout', async () => {
     201,
   );
   await waitApp('admsite', admin, (j) => j.app.status === 'live');
-  assert.match(
-    (await routes([{ domain: 'admsite.example.com', pathPrefix: '/api/' }])).json.error,
-    /ana alan adı değil/,
+  assert.equal(
+    (await routes([{ domain: 'admsite.example.com', pathPrefix: '/api/' }])).json.code,
+    'ROUTE_DOMAIN_NOT_APP_MAIN',
   );
-  assert.match(
-    (await routes([{ domain: 'pushsvc.example.com', pathPrefix: '/docs/' }], 'rootsite')).json.error,
-    /Statik site/,
+  assert.equal(
+    (await routes([{ domain: 'pushsvc.example.com', pathPrefix: '/docs/' }], 'rootsite')).json.code,
+    'ROUTE_STATIC_SITE',
   );
   // The owner's page lists them (read-only).
   const inc = (await call('/api/apps/rootsite/routes', { cookie: member })).json;
@@ -2352,7 +2356,7 @@ test('mcp: app tools', async () => {
     cookie: admin,
     body: { name: 'Adm', slug: 'admapp', repoUrl: 'acme/web', domain: 'admapp.example.com' },
   });
-  assert.match((await tool('app_get', { app: 'admapp' })).text, /bulunamadı/);
+  assert.match((await tool('app_get', { app: 'admapp' })).text, /\[APP_NOT_FOUND\]/);
   assert.equal(
     (await tool('app_list', {})).json.some((a: { slug: string }) => a.slug === 'admapp'),
     false,
@@ -2949,7 +2953,7 @@ test("github: deploy only after the commit's checks pass", async () => {
       },
     });
     assert.equal(r.status, 400, JSON.stringify(requiredChecks).slice(0, 30));
-    assert.match(r.json.error, /kontrol/i);
+    assert.match(r.json.code, /^APP_REQUIRED_CHECK/);
   }
   const c = await call('/api/apps', {
     method: 'POST',
@@ -3280,23 +3284,23 @@ test('overview and notification channels', async () => {
   const add = (body: object) => call('/api/notifications/channels', { method: 'POST', cookie: admin, body });
   const H = `http://127.0.0.1:${GITHUB_PORT}/hooks`;
   for (const [body, re] of [
-    [{ type: 'discord', config: { url: 'https://discord.com/not-a-webhook' } }, /api\/webhooks/],
-    [{ type: 'discord', config: { url: 'http://discord.com/api/webhooks/1/abc' } }, /https/],
-    [{ type: 'slack', config: { url: 'https://example.com/hook' } }, /hooks\.slack\.com/],
-    [{ type: 'webhook', config: { url: 'https://10.0.0.5/hook' } }, /özel ağ/],
-    [{ type: 'webhook', config: { url: 'https://localhost:8080/hook' } }, /özel ağ/],
-    [{ type: 'webhook', config: { url: 'https://169.254.169.254/latest/meta-data' } }, /özel ağ/],
-    [{ type: 'webhook', config: { url: 'http://192.168.1.2/hook' } }, /https/],
-    [{ type: 'webhook', config: { url: `${H}/x`, secret: 'short' } }, /İmza/],
-    [{ type: 'ntfy', config: { topic: 'bad topic!' } }, /Konu/],
-    [{ type: 'email', config: { to: 'not-an-address' } }, /geçersiz/],
-    [{ type: 'email', config: { to: [] } }, /alıcı/],
-    [{ type: 'pager', config: {} }, /türü/],
-    [{ type: 'webhook', config: { url: `${H}/x` }, events: ['nope'] }, /Bilinmeyen olay/],
+    [{ type: 'discord', config: { url: 'https://discord.com/not-a-webhook' } }, 'NOTIFY_DISCORD_URL_FORMAT'],
+    [{ type: 'discord', config: { url: 'http://discord.com/api/webhooks/1/abc' } }, 'NOTIFY_URL_HTTPS_REQUIRED'],
+    [{ type: 'slack', config: { url: 'https://example.com/hook' } }, 'NOTIFY_SLACK_URL_FORMAT'],
+    [{ type: 'webhook', config: { url: 'https://10.0.0.5/hook' } }, 'NOTIFY_URL_LOCAL_BLOCKED'],
+    [{ type: 'webhook', config: { url: 'https://localhost:8080/hook' } }, 'NOTIFY_URL_LOCAL_BLOCKED'],
+    [{ type: 'webhook', config: { url: 'https://169.254.169.254/latest/meta-data' } }, 'NOTIFY_URL_LOCAL_BLOCKED'],
+    [{ type: 'webhook', config: { url: 'http://192.168.1.2/hook' } }, 'NOTIFY_URL_HTTPS_REQUIRED'],
+    [{ type: 'webhook', config: { url: `${H}/x`, secret: 'short' } }, 'NOTIFY_WEBHOOK_SECRET_INVALID'],
+    [{ type: 'ntfy', config: { topic: 'bad topic!' } }, 'NOTIFY_NTFY_TOPIC_INVALID'],
+    [{ type: 'email', config: { to: 'not-an-address' } }, 'NOTIFY_EMAIL_INVALID'],
+    [{ type: 'email', config: { to: [] } }, 'NOTIFY_EMAIL_NO_RECIPIENT'],
+    [{ type: 'pager', config: {} }, 'NOTIFY_CHANNEL_TYPE_INVALID'],
+    [{ type: 'webhook', config: { url: `${H}/x` }, events: ['nope'] }, 'NOTIFY_EVENT_UNKNOWN'],
   ] as const) {
     const r = await add(body);
     assert.equal(r.status, 400, `${JSON.stringify(body)}: ${r.text}`);
-    assert.match(r.json.error, re, JSON.stringify(body));
+    assert.equal(r.json.code, re, JSON.stringify(body));
   }
 
   // One channel of each kind (the fakes run locally, allowed for the tests).
@@ -3381,9 +3385,11 @@ test('overview and notification channels', async () => {
   );
   const bad = await call(`/api/notifications/channels/${made.broken.id}/test`, { method: 'POST', cookie: admin });
   assert.equal(bad.status, 400);
-  assert.match(bad.json.error, /HTTP 404: Unknown Webhook/);
+  assert.equal(bad.json.code, 'SEND_FAILED');
+  assert.match(bad.json.params.detail, /HTTP 404: Unknown Webhook/);
   const mail = await call(`/api/notifications/channels/${made.email.id}/test`, { method: 'POST', cookie: admin });
-  assert.match(mail.json.error, /SMTP ayarlı değil/);
+  assert.equal(mail.json.code, 'SEND_FAILED');
+  assert.match(mail.json.params.detail, /SMTP is not configured/);
 
   // A failed deploy: every channel that takes it, each on its own; the
   // broken and the slow one do not hold up the others.
@@ -3990,7 +3996,7 @@ test('uptime, limits, app jobs (cron + workers), stats, backup verify settings',
   ]) {
     const r = await call('/api/uptime', { method: 'POST', cookie: admin, body: { url } });
     assert.equal(r.status, 400, url);
-    assert.match(r.json.error, /özel ağ|port/, url);
+    assert.match(r.json.code, /^UPTIME_URL_(LOCAL_BLOCKED|PORT_NOT_ALLOWED)$/, url);
   }
   const mon = await call('/api/uptime', {
     method: 'POST',
@@ -4216,7 +4222,7 @@ test('restore drill: guards, key handling, report, cancel, history, monthly sche
   assert.equal((await run({})).status, 400);
   const nc = await run({ identity: KEY });
   assert.equal(nc.status, 400);
-  assert.match(nc.json.error, /Yedekleme ayarlı değil/);
+  assert.equal(nc.json.code, 'BACKUPS_NOT_CONFIGURED');
 
   // Backups of everything there is, an app added after the registry backup,
   // and a channel for the backup events.
@@ -4258,7 +4264,8 @@ test('restore drill: guards, key handling, report, cancel, history, monthly sche
   drillCalls.length = 0;
   const full = await run({ identity: KEY });
   assert.equal(full.status, 409);
-  assert.match(full.json.error, /diskte .* boş/);
+  assert.equal(full.json.code, 'DRILL_PREFLIGHT_FAILED');
+  assert.match(full.json.params.detail, /free on disk/);
   assert.ok(drillCalls.some((c) => c.url === '/drill/preflight'));
   assert.ok(!drillCalls.some((c) => c.url === '/drill/begin'));
   assert.equal((await view()).running, null);
@@ -4276,10 +4283,10 @@ test('restore drill: guards, key handling, report, cancel, history, monthly sche
   // One drill at a time, and no verification alongside it.
   const twice = await run({ identity: KEY });
   assert.equal(twice.status, 409);
-  assert.match(twice.json.error, /zaten sürüyor/);
+  assert.equal(twice.json.code, 'DRILL_ALREADY_RUNNING');
   const vr = await call('/api/backup-verify/run', { method: 'POST', cookie: admin, body: { identity: KEY } });
   assert.equal(vr.status, 409);
-  assert.match(vr.json.error, /tatbikat/);
+  assert.equal(vr.json.code, 'VERIFY_DRILL_RUNNING');
   await waitFor(() => drillCalls.some((c) => c.url === '/drill/registry'));
   const reg = drillCalls.find((c) => c.url === '/drill/registry')!.body;
   // The key goes to the agent for this run only.
@@ -4857,7 +4864,8 @@ test('catch-all: unknown host names go to one app per server; the customer-domai
     body: { name: 'Other', slug: 'saas2', repoUrl: 'acme/web', domain: 'saas2.example.com', catchAll: true },
   });
   assert.equal(c2.status, 409, c2.text);
-  assert.match(c2.json.error, /"SaaS" \(saas\) uygulamasına gidiyor/);
+  assert.equal(c2.json.code, 'APP_CATCH_ALL_TAKEN');
+  assert.deepEqual(c2.json.params, { holderName: 'SaaS', holderSlug: 'saas' });
   assert.equal(
     (
       await call('/api/apps', {
@@ -4871,7 +4879,8 @@ test('catch-all: unknown host names go to one app per server; the customer-domai
   await waitApp('saas2', admin, (j) => j.app.status === 'live');
   const taken = await call('/api/apps/saas2', { method: 'PATCH', cookie: admin, body: { catchAll: true } });
   assert.equal(taken.status, 409);
-  assert.match(taken.json.error, /"SaaS" \(saas\) uygulamasına gidiyor/);
+  assert.equal(taken.json.code, 'APP_CATCH_ALL_TAKEN');
+  assert.deepEqual(taken.json.params, { holderName: 'SaaS', holderSlug: 'saas' });
   const tok = (await call('/api/mcp/tokens', { method: 'POST', cookie: admin, body: { name: 'ca' } })).json.token;
   const mu = (await mcp(tok, 'tools/call', { name: 'app_update', arguments: { app: 'saas2', catch_all: 'true' } })).json
     .result;
@@ -4889,7 +4898,7 @@ test('catch-all: unknown host names go to one app per server; the customer-domai
   // The catch-all answers with the main domain's certificate: the domain stays while it is on.
   const rm = await call('/api/apps/saas', { method: 'PATCH', cookie: member, body: { domain: '' } });
   assert.equal(rm.status, 400);
-  assert.match(rm.json.error, /ana alan adı kaldırılamaz/);
+  assert.equal(rm.json.code, 'APP_CATCH_ALL_DOMAIN_LOCKED');
 
   // The customer-domain API, its keys and tables are gone.
   const v1 = await fetch(`http://127.0.0.1:${CORE_PORT}/api/v1/apps/saas/custom-domains`, {
@@ -5278,7 +5287,7 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
     body: { routes: [{ domain: 'far.example.com', pathPrefix: '/api/' }] },
   });
   assert.equal(farRoute.status, 400);
-  assert.match(farRoute.json.error, /başka bir sunucuda/);
+  assert.equal(farRoute.json.code, 'ROUTE_OWNER_OTHER_SERVER');
   assert.equal(
     (
       await call('/api/apps/nearapi/routes', {
@@ -5531,7 +5540,7 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
     body: { name: 'Near', slug: 'nearapp', domain: 'near.example.com', supabaseProject: 'farproj' },
   });
   assert.equal(nearProj.status, 400, nearProj.text);
-  assert.match(nearProj.json.error, /aynı sunucudaki/);
+  assert.equal(nearProj.json.code, 'APP_PROJECT_OTHER_SERVER');
   pdb.prepare(`UPDATE projects SET domain = 'farproj.example.com' WHERE slug = 'farproj'`).run();
   pdb.close();
   // Renaming: the main server and a joined one; names are what "server" takes.
@@ -6430,11 +6439,12 @@ test('quotas: counts, memory, CPU ceiling, allowed servers and domains, soft dis
   const appBody = { name: 'F1', slug: 'fapp1', repoUrl: 'acme/web' };
   r = await call('/api/apps', { method: 'POST', cookie: friend, body: { ...appBody, domain: 'fapp1.example.com' } });
   assert.equal(r.status, 403, r.text);
-  assert.equal(r.json.code, 'quota');
-  assert.match(
-    r.json.error,
-    /^Kotan dolu: fapp1\.example\.com alan adını kullanma iznin yok\. İzin verilenler: \*\.friends\.example\.com/,
-  );
+  assert.equal(r.json.code, 'QUOTA_DOMAIN_NOT_ALLOWED');
+  assert.deepEqual(r.json.params, {
+    owner: 'friend@example.com',
+    domain: 'fapp1.example.com',
+    allowed: '*.friends.example.com',
+  });
   r = await call('/api/apps', {
     method: 'POST',
     cookie: friend,
@@ -6470,10 +6480,11 @@ test('quotas: counts, memory, CPU ceiling, allowed servers and domains, soft dis
   // CPU: at most the ceiling, never without a limit.
   r = await call('/api/apps/fapp1', { method: 'PATCH', cookie: friend, body: { cpus: 2 } });
   assert.equal(r.status, 403);
-  assert.match(r.json.error, /kaynak başına en fazla 1 çekirdek/);
-  assert.match(
-    (await call('/api/apps/fapp1', { method: 'PATCH', cookie: friend, body: { cpus: null } })).json.error,
-    /CPU sınırı boş bırakılamaz/,
+  assert.equal(r.json.code, 'QUOTA_CPU_PER_RESOURCE');
+  assert.equal(r.json.params.max, 1);
+  assert.equal(
+    (await call('/api/apps/fapp1', { method: 'PATCH', cookie: friend, body: { cpus: null } })).json.code,
+    'QUOTA_CPU_LIMIT_REQUIRED',
   );
   assert.equal((await call('/api/apps/fapp1', { method: 'PATCH', cookie: friend, body: { cpus: '0,5' } })).status, 200);
   assert.equal(
@@ -6483,7 +6494,8 @@ test('quotas: counts, memory, CPU ceiling, allowed servers and domains, soft dis
   // Memory: the total of the running resources.
   r = await call('/api/apps/fapp1', { method: 'PATCH', cookie: friend, body: { memory: '2g' } });
   assert.equal(r.status, 403);
-  assert.match(r.json.error, /toplam bellek en fazla 1 GB\. Şu an 0 MB kullanılıyor, bu işlem 2 GB istiyor/);
+  assert.equal(r.json.code, 'QUOTA_MEMORY_LIMIT');
+  assert.deepEqual(r.json.params, { owner: 'friend@example.com', limit: '1 GB', used: '0 MB', requested: '2 GB' });
   assert.equal(
     (await call('/api/apps/fapp1', { method: 'PATCH', cookie: friend, body: { memory: '512m', name: 'F1 again' } }))
       .status,
@@ -6512,43 +6524,44 @@ test('quotas: counts, memory, CPU ceiling, allowed servers and domains, soft dis
     body: { name: 'F3', slug: 'fapp3', repoUrl: 'acme/web', domain: 'fapp3.friends.example.com', memory: '64m' },
   });
   assert.equal(r.status, 403);
-  assert.match(r.json.error, /en fazla 2 uygulama/);
+  assert.equal(r.json.code, 'QUOTA_APPS_LIMIT');
+  assert.equal(r.json.params.max, 2);
 
   // Services: no unlimited size with a memory quota; size within the memory left.
-  assert.match(
+  assert.equal(
     (
       await call('/api/services', {
         method: 'POST',
         cookie: friend,
         body: { template: 'postgres', slug: 'fcache', size: 'unlimited' },
       })
-    ).json.error,
-    /Sınırsız/,
+    ).json.code,
+    'QUOTA_UNLIMITED_SIZE_NOT_ALLOWED',
   );
-  assert.match(
+  assert.equal(
     (
       await call('/api/services', {
         method: 'POST',
         cookie: friend,
         body: { template: 'redis', slug: 'fcache', size: 'large' },
       })
-    ).json.error,
-    /toplam bellek en fazla 1 GB/,
+    ).json.code,
+    'QUOTA_MEMORY_LIMIT',
   );
   r = await call('/api/services', { method: 'POST', cookie: friend, body: { template: 'redis', slug: 'fcache' } });
   assert.equal(r.status, 201, r.text);
   assert.equal(r.json.service.cpus, 0.5, 'what is left of the CPU total (2): 0.5 + 1 used');
   await waitFor(() => fakeServices.get('fcache')?.cpus === '0.5');
   await waitFor(async () => (await call('/api/services/fcache', { cookie: friend })).json.service.status === 'running');
-  assert.match(
-    (await call('/api/services/fcache/size', { method: 'PUT', cookie: friend, body: { size: 'large' } })).json.error,
-    /toplam bellek/,
+  assert.equal(
+    (await call('/api/services/fcache/size', { method: 'PUT', cookie: friend, body: { size: 'large' } })).json.code,
+    'QUOTA_MEMORY_LIMIT',
   );
-  assert.match(
-    (await call('/api/services/fcache/size', { method: 'PUT', cookie: friend, body: { size: 'small', cpus: 1 } })).json
-      .error,
-    /toplam CPU en fazla 2 çekirdek/,
-  );
+  const cpuTotal = (
+    await call('/api/services/fcache/size', { method: 'PUT', cookie: friend, body: { size: 'small', cpus: 1 } })
+  ).json;
+  assert.equal(cpuTotal.code, 'QUOTA_CPU_TOTAL_LIMIT');
+  assert.equal(cpuTotal.params.total, 2);
   // Supabase project: its estimate (370 MB with the default components) does not fit next to 512 + 256 + 128 MB...
   r = await call('/api/projects', {
     method: 'POST',
@@ -6556,7 +6569,8 @@ test('quotas: counts, memory, CPU ceiling, allowed servers and domains, soft dis
     body: { name: 'FP', slug: 'fproj', domain: 'fproj.friends.example.com' },
   });
   assert.equal(r.status, 403);
-  assert.match(r.json.error, /toplam bellek en fazla 1 GB\. Şu an 896 MB kullanılıyor, bu işlem 370 MB istiyor/);
+  assert.equal(r.json.code, 'QUOTA_MEMORY_LIMIT');
+  assert.deepEqual(r.json.params, { owner: 'friend@example.com', limit: '1 GB', used: '896 MB', requested: '370 MB' });
   // ...until an app stops (stopped resources take no memory).
   assert.equal((await call('/api/apps/fapp2/actions/stop', { method: 'POST', cookie: friend })).status, 200);
   r = await call('/api/projects', {
@@ -6568,40 +6582,39 @@ test('quotas: counts, memory, CPU ceiling, allowed servers and domains, soft dis
   await waitFor(() => projectBodies.some((x) => x.slug === 'fproj'));
   assert.equal(projectBodies.find((x) => x.slug === 'fproj')!.body.cpus, '1', 'the CPU cap goes to the agent');
   await waitFor(async () => (await call('/api/projects/fproj', { cookie: friend })).json.project.status === 'running');
-  assert.match(
-    (await call('/api/apps/fapp2/actions/start', { method: 'POST', cookie: friend })).json.error,
-    /toplam bellek/,
+  assert.equal(
+    (await call('/api/apps/fapp2/actions/start', { method: 'POST', cookie: friend })).json.code,
+    'QUOTA_MEMORY_LIMIT',
   );
-  assert.match(
+  assert.equal(
     (
       await call('/api/projects', {
         method: 'POST',
         cookie: friend,
         body: { name: 'FP2', slug: 'fproj2', domain: 'fproj2.friends.example.com', components: {} },
       })
-    ).json.error,
-    /en fazla 1 Supabase projesi/,
+    ).json.code,
+    'QUOTA_PROJECTS_LIMIT',
   );
-  assert.match(
+  assert.equal(
     (
       await call('/api/projects/fproj/clone', {
         method: 'POST',
         cookie: friend,
         body: { name: 'FPc', slug: 'fprojc', domain: 'fprojc.friends.example.com' },
       })
-    ).json.error,
-    /en fazla 1 Supabase projesi/,
+    ).json.code,
+    'QUOTA_PROJECTS_LIMIT',
   );
-  assert.match(
-    (
-      await call('/api/projects/fproj/domains', {
-        method: 'POST',
-        cookie: friend,
-        body: { domain: 'fproj.example.net' },
-      })
-    ).json.error,
-    /fproj\.example\.net alan adını kullanma iznin yok/,
-  );
+  const notAllowed = (
+    await call('/api/projects/fproj/domains', {
+      method: 'POST',
+      cookie: friend,
+      body: { domain: 'fproj.example.net' },
+    })
+  ).json;
+  assert.equal(notAllowed.code, 'QUOTA_DOMAIN_NOT_ALLOWED');
+  assert.equal(notAllowed.params.domain, 'fproj.example.net');
   assert.equal(
     (
       await call('/api/projects/fproj/domains', {
@@ -6612,10 +6625,9 @@ test('quotas: counts, memory, CPU ceiling, allowed servers and domains, soft dis
     ).status,
     201,
   );
-  assert.match(
-    (await call('/api/projects/fproj/features', { method: 'PUT', cookie: friend, body: { realtime: true } })).json
-      .error,
-    /toplam bellek/,
+  assert.equal(
+    (await call('/api/projects/fproj/features', { method: 'PUT', cookie: friend, body: { realtime: true } })).json.code,
+    'QUOTA_MEMORY_LIMIT',
     'more components, more memory',
   );
   mine = (await call('/api/me/quota', { cookie: friend })).json;
@@ -6627,7 +6639,8 @@ test('quotas: counts, memory, CPU ceiling, allowed servers and domains, soft dis
   // The quota is the owner's: an admin changing the member's app stays inside it...
   r = await call('/api/apps/fapp1', { method: 'PATCH', cookie: admin, body: { memory: '2g' } });
   assert.equal(r.status, 403);
-  assert.match(r.json.error, /^friend@example\.com kullanıcısının kotası dolu: toplam bellek/);
+  assert.equal(r.json.code, 'QUOTA_MEMORY_LIMIT');
+  assert.equal(r.json.params.owner, 'friend@example.com');
   // ...while the admin's own resources are unlimited (any domain, CPU, size).
   r = await call('/api/services', {
     method: 'POST',
@@ -6671,11 +6684,12 @@ test('quotas: counts, memory, CPU ceiling, allowed servers and domains, soft dis
   assert.equal(mine.usage.diskBytes, 51e9);
   r = await call('/api/apps/fapp1/deploy', { method: 'POST', cookie: friend });
   assert.equal(r.status, 403);
-  assert.match(r.json.error, /^Kotan dolu: disk 51 GB \/ 40 GB kullanılıyor/);
-  assert.match(
+  assert.equal(r.json.code, 'QUOTA_DISK_LIMIT');
+  assert.deepEqual(r.json.params, { owner: 'friend@example.com', used: 51, limit: 40 });
+  assert.equal(
     (await call('/api/services', { method: 'POST', cookie: friend, body: { template: 'postgres', slug: 'fpg' } })).json
-      .error,
-    /disk 51 GB/,
+      .code,
+    'QUOTA_DISK_LIMIT',
   );
   const firstLive = (await call('/api/apps/fapp1', { cookie: friend })).json.deployments.find(
     (d: { status: string }) => d.status === 'live',
@@ -6765,7 +6779,8 @@ test('quotas: counts, memory, CPU ceiling, allowed servers and domains, soft dis
     body: { template: 'redis', slug: 'fq1', server: 'main' },
   });
   assert.equal(r.status, 403);
-  assert.match(r.json.error, /bu sunucuyu \(Ana sunucu\) kullanma iznin yok\. İzinli sunucular: qnode/);
+  assert.equal(r.json.code, 'QUOTA_SERVER_NOT_ALLOWED');
+  assert.equal(r.json.params.allowed, 'qnode');
   r = await call('/api/services', { method: 'POST', cookie: friend, body: { template: 'redis', slug: 'fq1' } });
   assert.equal(r.status, 201, r.text);
   assert.equal(r.json.service.serverName, 'qnode', 'no choice: the first allowed server');
@@ -6786,7 +6801,8 @@ test('quotas: counts, memory, CPU ceiling, allowed servers and domains, soft dis
   );
   r = await call('/api/apps/fapp2/move', { method: 'POST', cookie: admin, body: { server: 'qnode' } });
   assert.equal(r.status, 403, r.text);
-  assert.match(r.json.error, /bu sunucuyu \(qnode\) kullanma iznin yok/);
+  assert.equal(r.json.code, 'QUOTA_SERVER_NOT_ALLOWED');
+  assert.equal(r.json.params.server, 'qnode');
 
   // MCP: the member's quota in hangar_status, tools refused over it; admins read and set quotas.
   const ftok = (await call('/api/mcp/tokens', { method: 'POST', cookie: friend, body: { name: 'quota' } })).json.token;
@@ -6803,16 +6819,16 @@ test('quotas: counts, memory, CPU ceiling, allowed servers and domains, soft dis
     })
   ).json.result;
   assert.equal(res.isError, true);
-  assert.match(res.content[0].text, /Kotan dolu: fmcp\.example\.com alan adını kullanma iznin yok/);
+  assert.match(res.content[0].text, /\[QUOTA_DOMAIN_NOT_ALLOWED\].*fmcp\.example\.com is not allowed/);
   res = (await mcp(ftok, 'tools/call', { name: 'app_update', arguments: { app: 'fapp2', cpus: 3 } })).json.result;
-  assert.match(res.content[0].text, /kaynak başına en fazla 2 çekirdek/);
+  assert.match(res.content[0].text, /\[QUOTA_CPU_PER_RESOURCE\].*at most 2 CPU cores per resource/);
   res = (
     await mcp(ftok, 'tools/call', {
       name: 'service_create',
       arguments: { type: 'redis', slug: 'fmcpsvc', server: 'qnode' },
     })
   ).json.result;
-  assert.match(res.content[0].text, /bu sunucuyu \(qnode\) kullanma iznin yok/);
+  assert.match(res.content[0].text, /\[QUOTA_SERVER_NOT_ALLOWED\].*the server qnode is not allowed/);
   const ftools = (await mcp(ftok, 'tools/list')).json.result.tools.map((t: { name: string }) => t.name);
   assert.ok(!ftools.includes('hangar_user_quota'), 'admin only');
   const atok = (await call('/api/mcp/tokens', { method: 'POST', cookie: admin, body: { name: 'quota-admin' } })).json
@@ -7007,17 +7023,17 @@ test('addresses: one list grouped by host, add (main, redirect, path, path-only 
     ['patio.example.com/api/', 'patio.example.com/socket.io/', 'plapi.example.com'],
   );
   // Refusals: a path on a project, a path for a project, a taken path, a static site serving a path.
-  assert.match(
-    (await add(member, { address: 'demo.example.com/api', type: 'app', slug: 'plapi' })).json.error,
-    /ana alan adı değil/,
+  assert.equal(
+    (await add(member, { address: 'demo.example.com/api', type: 'app', slug: 'plapi' })).json.code,
+    'ROUTE_DOMAIN_NOT_APP_MAIN',
   );
-  assert.match(
-    (await add(member, { address: 'patio.example.com/x', type: 'project', slug: 'demo' })).json.error,
-    /yalnızca bir uygulamaya/,
+  assert.equal(
+    (await add(member, { address: 'patio.example.com/x', type: 'project', slug: 'demo' })).json.code,
+    'ADDRESS_PATH_APP_ONLY_DETAIL',
   );
-  assert.match(
-    (await add(member, { address: 'plapi.example.com/docs', type: 'app', slug: 'plweb' })).json.error,
-    /Statik site/,
+  assert.equal(
+    (await add(member, { address: 'plapi.example.com/docs', type: 'app', slug: 'plweb' })).json.code,
+    'ROUTE_STATIC_SITE',
   );
   assert.equal(
     (await add(member, { address: 'pl2.example.com', type: 'redirect', to: 'nope.example.com' })).status,
@@ -7057,7 +7073,7 @@ test('addresses: one list grouped by host, add (main, redirect, path, path-only 
     409,
     'not a project address',
   );
-  assert.match((await remove(member, 'hooks.example.com')).json.error, /yalnızca yollardan/);
+  assert.equal((await remove(member, 'hooks.example.com')).json.code, 'ADDRESS_PATH_ONLY_HOST');
   // The app's own routes API takes an existing path-only host, but makes no new one.
   const own2 = (await call('/api/apps/plapi/routes', { cookie: member })).json.routes.map((x: any) => ({
     domain: x.domain,
@@ -7065,15 +7081,15 @@ test('addresses: one list grouped by host, add (main, redirect, path, path-only 
     stripPrefix: x.stripPrefix,
     timeoutS: x.timeoutS,
   }));
-  assert.match(
+  assert.equal(
     (
       await call('/api/apps/plapi/routes', {
         method: 'PUT',
         cookie: member,
         body: { routes: [...own2, { domain: 'fresh.example.com', pathPrefix: '/x/' }] },
       })
-    ).json.error,
-    /henüz kullanılmıyor/,
+    ).json.code,
+    'ROUTE_HOST_UNUSED',
   );
   assert.equal(
     (await call('/api/apps/plapi/routes', { method: 'PUT', cookie: member, body: { routes: own2 } })).status,
@@ -7142,7 +7158,7 @@ test('addresses: one list grouped by host, add (main, redirect, path, path-only 
   assert.deepEqual(sitesOf('hooks.example.com'), []);
   assert.equal(count(`SELECT COUNT(*) AS n FROM route_hosts`), 0);
   // An app's main address cannot go while its redirects point at it, nor with the catch-all.
-  assert.match((await remove(member, 'patio.example.com')).json.error, /yönlendirmeleri/);
+  assert.equal((await remove(member, 'patio.example.com')).json.code, 'APP_DOMAIN_HAS_REDIRECTS');
   // Make a redirect the main address: the old main redirects to it, the paths on it stop (and say so).
   r = await edit(member, { address: 'pl.example.com', makeMain: true });
   assert.equal(r.status, 200, r.text);
@@ -7222,7 +7238,7 @@ test('addresses: one list grouped by host, add (main, redirect, path, path-only 
   assert.equal(domainCalls.at(-1)?.publicUrl, 'https://demo2.example.com');
   assert.equal((await edit(member, { address: 'demo.example.com', makeMain: true })).status, 200);
   assert.equal(domainCalls.at(-1)?.publicUrl, 'https://demo.example.com');
-  assert.match((await remove(member, 'demo.example.com')).json.error, /ana adresi kaldırılamaz/);
+  assert.equal((await remove(member, 'demo.example.com')).json.code, 'PROJECT_PRIMARY_ADDRESS_REMOVE');
   assert.equal((await remove(member, 'demo2.example.com')).status, 200);
   r = await add(member, { address: 'go.example.com', type: 'redirect', to: 'demo.example.com' });
   assert.equal(r.status, 201, r.text);
@@ -7256,7 +7272,7 @@ test('addresses: one list grouped by host, add (main, redirect, path, path-only 
     { domain: 'plstats.example.com', kind: 'redirect', target: 'st.example.com' },
   ]);
   assert.equal(group(await list(member), 'st.example.com').rows[0].type, 'service');
-  assert.match((await remove(member, 'st.example.com')).json.error, /Servisin adresi kaldırılamaz/);
+  assert.equal((await remove(member, 'st.example.com')).json.code, 'SERVICE_ADDRESS_REMOVE');
 
   // Access: admins see everything, members only their own; someone else's app is not a host for paths.
   assert.ok(group(await list(admin), 'adm.example.com'), 'admin sees the admin project');
@@ -7273,9 +7289,9 @@ test('addresses: one list grouped by host, add (main, redirect, path, path-only 
     201,
   );
   await waitApp('admweb2', admin, (x) => x.app.status === 'live');
-  assert.match(
-    (await add(member, { address: 'admweb2.example.com/api', type: 'app', slug: 'plapi' })).json.error,
-    /ana alan adı değil/,
+  assert.equal(
+    (await add(member, { address: 'admweb2.example.com/api', type: 'app', slug: 'plapi' })).json.code,
+    'ROUTE_DOMAIN_NOT_APP_MAIN',
   );
   assert.equal((await remove(member, 'admweb2.example.com')).status, 404);
   assert.equal(
@@ -7320,7 +7336,7 @@ test('addresses: one list grouped by host, add (main, redirect, path, path-only 
   await waitApp('fraddr', addr, (x) => x.app.status === 'live');
   r = await add(addr, { address: 'elsewhere.example.com/api', type: 'app', slug: 'fraddr' });
   assert.equal(r.status, 403, r.text);
-  assert.equal(r.json.code, 'quota');
+  assert.equal(r.json.code, 'QUOTA_DOMAIN_NOT_ALLOWED');
   assert.equal(
     (
       await call('/api/apps', {
@@ -7337,9 +7353,9 @@ test('addresses: one list grouped by host, add (main, redirect, path, path-only 
     ['api.friends.example.com', 'fraddr.friends.example.com'],
   );
   // Another member cannot use that path-only host.
-  assert.match(
-    (await add(member, { address: 'api.friends.example.com/x', type: 'app', slug: 'plapi' })).json.error,
-    /ana alan adı değil/,
+  assert.equal(
+    (await add(member, { address: 'api.friends.example.com/x', type: 'app', slug: 'plapi' })).json.code,
+    'ROUTE_DOMAIN_NOT_APP_MAIN',
   );
   assert.equal((await remove(member, 'api.friends.example.com/v1/')).status, 404);
 
@@ -7491,18 +7507,18 @@ test('addresses: redirects to any URL (host and path), validation, keep_path, 30
       400,
       JSON.stringify(url),
     );
-  assert.match(
-    (await add(member, { address: 'bad.example.com', url: 'https://x.example.org/?a=1', keepPath: true })).json.error,
-    /sorgu/,
+  assert.equal(
+    (await add(member, { address: 'bad.example.com', url: 'https://x.example.org/?a=1', keepPath: true })).json.code,
+    'REDIRECT_TARGET_QUERY_WITH_KEEP_PATH',
   );
   // Loops.
-  assert.match(
-    (await add(member, { address: 'loop.example.com', url: 'https://loop.example.com/x' })).json.error,
-    /kendisine/,
+  assert.equal(
+    (await add(member, { address: 'loop.example.com', url: 'https://loop.example.com/x' })).json.code,
+    'REDIRECT_LOOP',
   );
-  assert.match(
-    (await add(member, { address: 'rd.example.com/old', url: 'https://rd.example.com/old/new' })).json.error,
-    /kendisine/,
+  assert.equal(
+    (await add(member, { address: 'rd.example.com/old', url: 'https://rd.example.com/old/new' })).json.code,
+    'REDIRECT_LOOP',
   );
   assert.equal(count('SELECT COUNT(*) AS n FROM redirects'), 0);
 
@@ -7561,9 +7577,9 @@ test('addresses: redirects to any URL (host and path), validation, keep_path, 30
     { prefix: '/api/', strip: true, port, timeout: 60, slug: 'rdapi' },
   ]);
   // Not on a Supabase project's address.
-  assert.match(
-    (await add(member, { address: 'demo.example.com/x', url: 'https://x.example.org' })).json.error,
-    /yol yönlendirmesi eklenemez/,
+  assert.equal(
+    (await add(member, { address: 'demo.example.com/x', url: 'https://x.example.org' })).json.code,
+    'REDIRECT_PATH_HOST_NOT_ALLOWED',
   );
 
   // One list: the root, the route and the redirect under one host.
@@ -7737,9 +7753,9 @@ test('addresses: redirects to any URL (host and path), validation, keep_path, 30
   ).id;
   assert.equal(group(await list(rq), 'rd.example.com'), undefined);
   assert.equal((await remove(rq, 'rd.example.com/eski-sayfa/')).status, 404);
-  assert.match(
-    (await add(rq, { address: 'rd.example.com/x', url: 'https://x.example.org' })).json.error,
-    /yol yönlendirmesi eklenemez/,
+  assert.equal(
+    (await add(rq, { address: 'rd.example.com/x', url: 'https://x.example.org' })).json.code,
+    'REDIRECT_PATH_HOST_NOT_ALLOWED',
   );
   // Quotas: the member's domain patterns hold for the host; any target is fine.
   assert.equal(
@@ -7754,7 +7770,7 @@ test('addresses: redirects to any URL (host and path), validation, keep_path, 30
   );
   r = await add(rq, { address: 'elsewhere2.example.com', url: 'https://anything.example.net' });
   assert.equal(r.status, 403, r.text);
-  assert.equal(r.json.code, 'quota');
+  assert.equal(r.json.code, 'QUOTA_DOMAIN_NOT_ALLOWED');
   assert.equal((await add(rq, { address: 'other2.example.com/x', url: 'https://anything.example.net' })).status, 403);
   assert.equal(
     (await add(rq, { address: 'r.friends.example.com', url: 'https://anything.example.net/x' })).status,
@@ -7770,9 +7786,9 @@ test('addresses: redirects to any URL (host and path), validation, keep_path, 30
   );
   assert.equal(group(await list(member), 'r.friends.example.com'), undefined);
   assert.equal((await remove(member, 'r.friends.example.com')).status, 404);
-  assert.match(
-    (await add(member, { address: 'r.friends.example.com/y', url: 'https://x.example.org' })).json.error,
-    /yol yönlendirmesi eklenemez/,
+  assert.equal(
+    (await add(member, { address: 'r.friends.example.com/y', url: 'https://x.example.org' })).json.code,
+    'REDIRECT_PATH_HOST_NOT_ALLOWED',
   );
   assert.equal((await remove(rq, 'r.friends.example.com')).status, 200);
   assert.equal((await remove(rq, 'p.friends.example.com/x')).status, 200);

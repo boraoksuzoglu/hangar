@@ -12,6 +12,7 @@
 
 import { db, kvGet, kvSet, type Project, type User, audit } from './db.ts';
 import { config } from './config.ts';
+import { HttpError } from './errors.ts';
 import { componentsOf, getProject, type Components } from './projects.ts';
 
 export const GRACE_DAYS = Number(process.env.HANGAR_SAVINGS_GRACE_DAYS) || 14;
@@ -111,8 +112,8 @@ export function allSavings() {
 
 export function dismissSaving(user: User, slug: string, component: unknown) {
   if (typeof component !== 'string' || !(component in COMPONENT_MB))
-    throw Object.assign(new Error('Bilinmeyen bileşen.'), { status: 400 });
-  if (!getProject(slug)) throw Object.assign(new Error('Proje bulunamadı.'), { status: 404 });
+    throw new HttpError(400, 'SAVINGS_COMPONENT_UNKNOWN');
+  if (!getProject(slug)) throw new HttpError(404, 'PROJECT_NOT_FOUND');
   const d = dismissed();
   d[`${slug}:${component}`] = new Date().toISOString();
   kvSet('savings.dismissed', JSON.stringify(d));

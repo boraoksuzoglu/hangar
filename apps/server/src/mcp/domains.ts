@@ -5,7 +5,7 @@
 
 import * as D from '../domains.ts';
 import { proxyStatus } from '../projects.ts';
-import { HttpError } from '../projects.ts';
+import { HttpError } from '../errors.ts';
 import { type Tool, need, str } from './tool.ts';
 
 const target = (a: Record<string, any>) => ({
@@ -119,7 +119,7 @@ export function domainTools(): Tool[] {
             catch_all: (await D.catchAllList(ctx.user)).map((x) => ({ app: x.app, server: x.serverName })),
           };
         }
-        if (ctx.readOnly) throw new HttpError(403, 'read-only token: only action "list"');
+        if (ctx.readOnly) throw new HttpError(403, 'MCP_DOMAINS_READ_ONLY');
         if (act === 'add') {
           const r = await D.addAddress(ctx.user, { address: need(a, 'address'), ...target(a) });
           return {
@@ -129,7 +129,7 @@ export function domainTools(): Tool[] {
         }
         if (act === 'update') return D.updateAddress(ctx.user, { address: need(a, 'address'), ...target(a) });
         if (act === 'remove') return D.removeAddress(ctx.user, need(a, 'address'));
-        throw new HttpError(400, 'action: list, add, update or remove');
+        throw new HttpError(400, 'MCP_DOMAINS_ACTION_INVALID');
       },
     },
   ];

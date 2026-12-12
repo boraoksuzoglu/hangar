@@ -4,7 +4,7 @@
 
 import { agent } from './agent.ts';
 import { audit, db, type User } from './db.ts';
-import { HttpError } from './projects.ts';
+import { HttpError } from './errors.ts';
 import { notify } from './notify.ts';
 import { linkedServices, liveSite, supabaseEnv, type App } from './apps.ts';
 import { serviceEnvFor } from './services.ts';
@@ -136,31 +136,26 @@ export function listJobs(a: App): Job[] {
 
 function getJob(a: App, id: number) {
   const j = db.prepare('SELECT * FROM app_jobs WHERE id = ? AND app_id = ?').get(id, a.id) as Job | undefined;
-  if (!j) throw new HttpError(404, 'İş bulunamadı.');
+  if (!j) throw new HttpError(404, 'JOB_NOT_FOUND');
   return j;
 }
 
 function validated(input: Record<string, unknown>, cur?: Job) {
   const kind = (cur?.kind ?? str(input.kind)) as Job['kind'];
-  if (!['cron', 'worker'].includes(kind)) throw new HttpError(400, 'Tür: cron ya da worker.');
+  if (!['cron', 'worker'].includes(kind)) throw new HttpError(400, 'JOB_KIND_INVALID');
   const name = cur?.name ?? str(input.name).toLowerCase();
-  if (!/^[a-z0-9][a-z0-9-]{0,29}$/.test(name))
-    throw new HttpError(400, 'Ad en fazla 30 karakter olmalı; yalnızca küçük harf, rakam ve tire kullanılabilir.');
+  if (!/^[a-z0-9][a-z0-9-]{0,29}$/.test(name)) throw new HttpError(400, 'JOB_NAME_INVALID');
   const command = input.command !== undefined ? str(input.command) : (cur?.command ?? '');
-  if (!command || command.length > 4000) throw new HttpError(400, 'Komut gerekli (ör. npm run cleanup).');
+  if (!command || command.length > 4000) throw new HttpError(400, 'JOB_COMMAND_REQUIRED');
   const memory = input.memory !== undefined ? str(input.memory).toLowerCase() : (cur?.memory ?? '256m');
-  if (!/^\d{2,5}m$|^\d{1,2}g$/.test(memory)) throw new HttpError(400, 'Bellek "256m" ya da "1g" gibi olmalı.');
+  if (!/^\d{2,5}m$|^\d{1,2}g$/.test(memory)) throw new HttpError(400, 'JOB_MEMORY_FORMAT_INVALID');
   let schedule = '';
   let tz = 'UTC';
   if (kind === 'cron') {
     schedule = input.schedule !== undefined ? str(input.schedule) : (cur?.schedule ?? '');
-    if (!parseCron(schedule))
-      throw new HttpError(
-        400,
-        'Zamanlama geçersiz. Örnek: "0 3 * * *" (her gün 03:00), "*/15 * * * *" (15 dakikada bir).',
-      );
+    if (!parseCron(schedule)) throw new HttpError(400, 'JOB_SCHEDULE_INVALID');
     tz = input.tz !== undefined ? str(input.tz) : (cur?.tz ?? 'UTC');
-    if (!validTz(tz)) throw new HttpError(400, 'Saat dilimi geçersiz.');
+    if (!validTz(tz)) throw new HttpError(400, 'JOB_TIMEZONE_INVALID');
   }
   const enabled = input.enabled !== undefined ? input.enabled === true : cur ? !!cur.enabled : true;
   return { kind, name, command, memory, schedule, tz, enabled };
@@ -168,7 +163,7 @@ function validated(input: Record<string, unknown>, cur?: Job) {
 
 // A static site served by the proxy has no runtime to run commands in.
 function noStatic(a: App) {
-  if (liveSite(a).static) throw new HttpError(400, 'Statik sitede iş ve işçi çalışmaz: çalışan bir sunucu yok.');
+  if (liveSite(a).static) throw new HttpError(400, 'JOB_STATIC_SITE');
 }
 
 // A worker runs all the time: its memory counts toward the owner's quota.
@@ -186,7 +181,7 @@ export async function createJob(user: User, a: App, input: Record<string, unknow
   noStatic(a);
   const v = validated(input);
   if (db.prepare('SELECT 1 FROM app_jobs WHERE app_id = ? AND name = ?').get(a.id, v.name))
-    throw new HttpError(409, 'Bu adda bir iş var.');
+    throw new HttpError(409, 'JOB_NAME_TAKEN');
   await checkWorker(user, a, 0, v);
   const id = Number(
     db
@@ -246,11 +241,11 @@ const runningJobs = new Set<number>();
 
 export async function runJobNow(user: User | null, a: App, id: number) {
   const j = getJob(a, id);
-  if (j.kind !== 'cron') throw new HttpError(400, 'Yalnızca zamanlanmış işler elle çalıştırılabilir.');
+  if (j.kind !== 'cron') throw new HttpError(400, 'JOB_RUN_CRON_ONLY');
   noStatic(a);
-  if (runningJobs.has(j.id)) throw new HttpError(409, 'Bu iş şu an çalışıyor.');
+  if (runningJobs.has(j.id)) throw new HttpError(409, 'JOB_RUNNING');
   const ctx = await liveContext(a);
-  if (!ctx) throw new HttpError(409, 'Uygulamanın yayında bir sürümü yok. Önce deploy et.');
+  if (!ctx) throw new HttpError(409, 'APP_NOT_LIVE');
   if (user) audit(user.id, 'app.job.run', a.slug, j.name);
   runningJobs.add(j.id);
   db.prepare(`UPDATE app_jobs SET last_run = datetime('now'), last_status = 'running' WHERE id = ?`).run(j.id);

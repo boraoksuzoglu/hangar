@@ -6,6 +6,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { config } from './config.ts';
 import { db, kvDelete, kvGet, kvSet, type User } from './db.ts';
+import type { ErrorCode, ErrorParams } from './errors.ts';
 
 const scrypt = promisify(crypto.scrypt) as (
   pw: string,
@@ -34,10 +35,11 @@ export async function verifyPassword(pw: string, stored: string): Promise<boolea
   return crypto.timingSafeEqual(expected, got);
 }
 
-export function passwordProblem(pw: unknown): string | null {
-  if (typeof pw !== 'string') return 'Şifre gerekli.';
-  if (pw.length < MIN_PASSWORD) return `Şifre en az ${MIN_PASSWORD} karakter olmalı.`;
-  if (pw.length > 200) return 'Şifre çok uzun.';
+/** Why a new password cannot be used (an error code and params), or null. */
+export function passwordProblem(pw: unknown): { code: ErrorCode; params?: ErrorParams } | null {
+  if (typeof pw !== 'string') return { code: 'PASSWORD_REQUIRED' };
+  if (pw.length < MIN_PASSWORD) return { code: 'PASSWORD_TOO_SHORT', params: { min: MIN_PASSWORD } };
+  if (pw.length > 200) return { code: 'PASSWORD_TOO_LONG' };
   return null;
 }
 

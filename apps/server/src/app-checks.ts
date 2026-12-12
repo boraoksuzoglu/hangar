@@ -23,7 +23,7 @@
 import { db } from './db.ts';
 import { config } from './config.ts';
 import { notify } from './notify.ts';
-import { HttpError } from './projects.ts';
+import { HttpError } from './errors.ts';
 import { releaseWaiting, type App, type Deployment } from './apps.ts';
 import { githubApi, githubAppId } from './github.ts';
 
@@ -63,23 +63,23 @@ export function parseRequiredChecks(raw: unknown): string[] {
       try {
         list = JSON.parse(t);
       } catch {
-        throw new HttpError(400, 'Gerekli kontroller bir liste olmalı.');
+        throw new HttpError(400, 'APP_REQUIRED_CHECKS_NOT_LIST');
       }
     } else list = t ? t.split(/[\n,]+/) : [];
   }
-  if (!Array.isArray(list)) throw new HttpError(400, 'Gerekli kontroller bir liste olmalı.');
+  if (!Array.isArray(list)) throw new HttpError(400, 'APP_REQUIRED_CHECKS_NOT_LIST');
   const out: string[] = [];
   for (const x of list) {
-    if (typeof x !== 'string') throw new HttpError(400, 'Gerekli kontroller metin olmalı.');
+    if (typeof x !== 'string') throw new HttpError(400, 'APP_REQUIRED_CHECKS_NOT_TEXT');
     const n = x.trim();
     if (!n) continue;
     // eslint-disable-next-line no-control-regex -- rejects control characters
     if (n.length > 200 || /[\u0000-\u001f\u007f]/.test(n))
-      throw new HttpError(400, `Geçersiz kontrol adı "${n.slice(0, 40)}".`);
+      throw new HttpError(400, 'APP_REQUIRED_CHECK_NAME_INVALID', { name: n.slice(0, 40) });
     if (!out.some((o) => o.toLowerCase() === n.toLowerCase())) out.push(n);
   }
   if (out.length > MAX_REQUIRED_CHECKS)
-    throw new HttpError(400, `En fazla ${MAX_REQUIRED_CHECKS} gerekli kontrol olabilir.`);
+    throw new HttpError(400, 'APP_REQUIRED_CHECKS_TOO_MANY', { max: MAX_REQUIRED_CHECKS });
   return out;
 }
 
@@ -178,7 +178,7 @@ async function pages(installationId: number, p: string, key: string): Promise<an
 
 async function readChecks(a: App, sha: string, allChecks: boolean): Promise<Pick<ChecksState, 'items' | 'busySuites'>> {
   const inst = a.github_installation_id;
-  if (!inst || !a.github_repo) throw new HttpError(400, 'Uygulamanın GitHub App kurulumu bulunamadı.');
+  if (!inst || !a.github_repo) throw new HttpError(400, 'APP_GITHUB_INSTALLATION_NOT_FOUND');
   const own = githubAppId();
   const base = `/repos/${a.github_repo}/commits/${sha}`;
   const [runs, statuses, suites] = await Promise.all([

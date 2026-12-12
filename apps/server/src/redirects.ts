@@ -21,7 +21,8 @@
 // a strict character set are accepted (the agent checks again).
 
 import { audit, db, type User } from './db.ts';
-import { HttpError, checkDomain, domainTaken, type ProxySite } from './projects.ts';
+import { checkDomain, domainTaken, type ProxySite } from './projects.ts';
+import { HttpError } from './errors.ts';
 import { canAccessApp, type App } from './apps.ts';
 import * as R from './app-routes.ts';
 import * as quota from './quotas.ts';
@@ -54,29 +55,19 @@ const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
  */
 export function parseUrl(raw: unknown, keepPath: boolean): string {
   let s = str(raw);
-  if (!s) throw new HttpError(400, 'Hedef adresi yaz (ör. https://example.com).');
-  if (s.length > MAX_URL) throw new HttpError(400, `Hedef adres en fazla ${MAX_URL} karakter olabilir.`);
-  if (BAD_CHARS.test(s))
-    throw new HttpError(
-      400,
-      'Hedef adreste boşluk, tırnak, süslü parantez, < > \\ ; $ # ^ | ya da kontrol karakteri olamaz.',
-    );
+  if (!s) throw new HttpError(400, 'REDIRECT_TARGET_REQUIRED');
+  if (s.length > MAX_URL) throw new HttpError(400, 'REDIRECT_TARGET_TOO_LONG', { max: MAX_URL });
+  if (BAD_CHARS.test(s)) throw new HttpError(400, 'REDIRECT_TARGET_BAD_CHARS');
   const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(s);
-  if (scheme && !/^https?:\/\//i.test(s) && !/^[^/]*:\d/.test(s))
-    throw new HttpError(400, 'Yalnızca http:// ya da https:// adresine yönlendirilebilir.');
+  if (scheme && !/^https?:\/\//i.test(s) && !/^[^/]*:\d/.test(s)) throw new HttpError(400, 'REDIRECT_TARGET_SCHEME');
   if (!/^https?:\/\//i.test(s)) s = `https://${s}`;
   // Scheme and host in lower case; the path as written.
   const m = /^(https?:\/\/)([^/?]*)(.*)$/i.exec(s)!;
   s = `${m[1].toLowerCase()}${m[2].toLowerCase()}${m[3]}`;
-  if (!URL_RE.test(s))
-    throw new HttpError(
-      400,
-      'Geçersiz hedef adres. Örnek: https://example.com/sayfa (Türkçe karakterleri %-kodlu yaz).',
-    );
+  if (!URL_RE.test(s)) throw new HttpError(400, 'REDIRECT_TARGET_INVALID');
   const port = /:(\d+)/.exec(m[2])?.[1];
-  if (port && (Number(port) < 1 || Number(port) > 65535)) throw new HttpError(400, 'Geçersiz port.');
-  if (keepPath && s.includes('?'))
-    throw new HttpError(400, 'Yolun geri kalanı korunurken hedef adreste ? (sorgu) olamaz.');
+  if (port && (Number(port) < 1 || Number(port) > 65535)) throw new HttpError(400, 'PORT_INVALID');
+  if (keepPath && s.includes('?')) throw new HttpError(400, 'REDIRECT_TARGET_QUERY_WITH_KEEP_PATH');
   return s;
 }
 
@@ -113,11 +104,7 @@ export function hostIsUsers(user: User, host: string): boolean {
 export const canSee = (user: User, r: RedirectRow) =>
   user.role === 'admin' || r.owner_id === user.id || hostIsUsers(user, r.host);
 
-const notHere = (host: string) =>
-  new HttpError(
-    400,
-    `${host} adresine yol yönlendirmesi eklenemez: yalnızca bir uygulamanın ana adresine, yalnızca yollardan oluşan bir adrese ya da yönlendirilen bir adrese eklenebilir.`,
-  );
+const notHere = (host: string) => new HttpError(400, 'REDIRECT_PATH_HOST_NOT_ALLOWED', { host });
 
 /** Where a path redirect on this host is served; newHost: nothing uses the host yet. */
 function pathHost(user: User, host: string): { server: number | null; newHost: boolean } {
@@ -178,7 +165,7 @@ export async function addRedirect(
   const keep = input.keepPath === undefined || input.keepPath === null ? !prefix : input.keepPath === true;
   const url = parseUrl(input.url, keep);
   const status = input.permanent === false ? 302 : 301;
-  if (loops(host, prefix ?? '', url)) throw new HttpError(400, 'Adres kendisine yönlendirilemez (sonsuz döngü olur).');
+  if (loops(host, prefix ?? '', url)) throw new HttpError(400, 'REDIRECT_LOOP');
   const text = `${host}${prefix ?? ''}`;
   let server: number | null;
   if (!prefix) {
@@ -189,13 +176,13 @@ export async function addRedirect(
     const route = R.findRoute(host, prefix);
     if (route) {
       const a = db.prepare('SELECT slug FROM apps WHERE id = ?').get(route.app_id) as { slug: string } | undefined;
-      throw new HttpError(409, `${text} yolunu zaten "${a?.slug ?? '?'}" uygulaması karşılıyor.`);
+      throw new HttpError(409, 'ROUTE_PATH_TAKEN', { path: text, app: a?.slug ?? '?' });
     }
-    if (findRedirect(host, prefix)) throw new HttpError(409, `${text} zaten bir yönlendirme.`);
+    if (findRedirect(host, prefix)) throw new HttpError(409, 'REDIRECT_PATH_EXISTS', { path: text });
     const n = (
       db.prepare(`SELECT COUNT(*) AS n FROM redirects WHERE host = ? AND path_prefix != ''`).get(host) as { n: number }
     ).n;
-    if (n >= MAX_PER_HOST) throw new HttpError(400, `Bir adreste en fazla ${MAX_PER_HOST} yol yönlendirmesi olabilir.`);
+    if (n >= MAX_PER_HOST) throw new HttpError(400, 'REDIRECT_PATH_LIMIT', { max: MAX_PER_HOST });
     const h = pathHost(user, host);
     server = h.server;
     if (h.newHost) {
@@ -246,8 +233,7 @@ export async function updateRedirect(user: User, r: RedirectRow, input: Redirect
   );
   const status =
     input.permanent === undefined || input.permanent === null ? r.status : input.permanent === false ? 302 : 301;
-  if (loops(r.host, r.path_prefix, url))
-    throw new HttpError(400, 'Adres kendisine yönlendirilemez (sonsuz döngü olur).');
+  if (loops(r.host, r.path_prefix, url)) throw new HttpError(400, 'REDIRECT_LOOP');
   db.prepare('UPDATE redirects SET target_url = ?, status = ?, keep_path = ? WHERE id = ?').run(
     url,
     status,

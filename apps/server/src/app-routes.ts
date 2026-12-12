@@ -17,7 +17,8 @@
 // it (the routes then belong to that app's site).
 
 import { audit, db, type User } from './db.ts';
-import { HttpError, checkDomain, domainTaken, type ProxySite } from './projects.ts';
+import { HttpError } from './errors.ts';
+import { checkDomain, domainTaken, type ProxySite } from './projects.ts';
 import { canAccessApp, getApp, liveSite, type App } from './apps.ts';
 import * as quota from './quotas.ts';
 
@@ -45,7 +46,7 @@ export function parseTimeout(raw: unknown, def: number | null): number | null {
   if (raw === undefined || raw === '' || raw === null) return def;
   const n = Number(raw);
   if (!Number.isInteger(n) || n < MIN_TIMEOUT || n > MAX_TIMEOUT)
-    throw new HttpError(400, `Zaman aşımı ${MIN_TIMEOUT} ile ${MAX_TIMEOUT} saniye arasında bir tam sayı olmalı.`);
+    throw new HttpError(400, 'ROUTE_TIMEOUT_RANGE', { min: MIN_TIMEOUT, max: MAX_TIMEOUT });
   return n;
 }
 
@@ -53,12 +54,9 @@ export function checkPrefix(raw: unknown): string {
   let p = str(raw);
   if (p && !p.endsWith('/')) p += '/';
   if (p && !p.startsWith('/')) p = `/${p}`;
-  if (p === '/') throw new HttpError(400, 'Yol "/" olamaz: sitenin tamamı için alan adını o uygulamaya ver.');
+  if (p === '/') throw new HttpError(400, 'ROUTE_PREFIX_ROOT');
   if (!p || p.length > 100 || !PREFIX_RE.test(p) || p.split('/').some((s) => s === '.' || s === '..'))
-    throw new HttpError(
-      400,
-      `Geçersiz yol "${str(raw)}". Örnek: /api/ — yalnızca harf, rakam ve . _ ~ - kullanılabilir.`,
-    );
+    throw new HttpError(400, 'ROUTE_PREFIX_INVALID', { path: str(raw) });
   return p;
 }
 
@@ -157,10 +155,10 @@ function parseList(raw: unknown): unknown[] {
     try {
       raw = JSON.parse(raw);
     } catch {
-      throw new HttpError(400, 'Yollar bir liste olmalı.');
+      throw new HttpError(400, 'ROUTES_NOT_LIST');
     }
   }
-  if (!Array.isArray(raw)) throw new HttpError(400, 'Yollar bir liste olmalı.');
+  if (!Array.isArray(raw)) throw new HttpError(400, 'ROUTES_NOT_LIST');
   return raw;
 }
 
@@ -192,52 +190,36 @@ export function checkRoute(
   const prefix = checkPrefix(x.pathPrefix ?? x.path_prefix ?? x.path);
   const strip = (x.stripPrefix ?? x.strip_prefix ?? x.strip) === true;
   const timeout = parseTimeout(x.timeoutS ?? x.timeout_s ?? x.timeout, 60)!;
-  if (!domain) throw new HttpError(400, 'Her yol için bir alan adı gerekli.');
-  if (domain === a.domain)
-    throw new HttpError(400, `${domain} bu uygulamanın kendi alan adı; yol başka bir uygulamanın alan adına eklenir.`);
+  if (!domain) throw new HttpError(400, 'ROUTE_DOMAIN_REQUIRED');
+  if (domain === a.domain) throw new HttpError(400, 'ROUTE_DOMAIN_IS_OWN', { domain });
   let owner: number | null = null;
   let newHost = false;
   const o = db.prepare('SELECT * FROM apps WHERE domain = ?').get(domain) as App | undefined;
   const host = o ? undefined : routeHost(domain);
   if (o && canAccessApp(user, o)) {
     if ((o.server_id ?? null) !== (a.server_id ?? null))
-      throw new HttpError(
-        400,
-        `${domain} adresinin sahibi "${o.slug}" başka bir sunucuda. Yol yalnızca aynı sunucudaki bir uygulamanın alan adına eklenebilir.`,
-      );
-    if (!ownerLive(o))
-      throw new HttpError(400, `${domain} adresinin sahibi "${o.slug}" henüz yayında değil. Önce onu deploy et.`);
+      throw new HttpError(400, 'ROUTE_OWNER_OTHER_SERVER', { domain, owner: o.slug });
+    if (!ownerLive(o)) throw new HttpError(400, 'ROUTE_OWNER_NOT_LIVE', { domain, owner: o.slug });
     owner = o.id;
   } else if (host && canUseRouteHost(user, host)) {
     if ((host.server_id ?? null) !== (a.server_id ?? null))
-      throw new HttpError(
-        400,
-        `${domain} başka bir sunucuda sunuluyor. Yol yalnızca aynı sunucudaki bir adrese eklenebilir.`,
-      );
+      throw new HttpError(400, 'ROUTE_HOST_OTHER_SERVER', { domain });
   } else if (!o && !host && !domainTaken(domain)) {
-    if (!opts.allowNewHost)
-      throw new HttpError(
-        400,
-        `${domain} henüz kullanılmıyor. Yalnızca yollardan oluşan bir adres için Alan adları sayfasından (ya da hangar_domains ile) ekle.`,
-      );
+    if (!opts.allowNewHost) throw new HttpError(400, 'ROUTE_HOST_UNUSED', { domain });
     checkDomain(domain);
     newHost = true;
   } else {
     // Someone else's app or host, a redirect, a project, a service: as if it were not there.
-    throw new HttpError(
-      400,
-      `${domain} bir uygulamanın ana alan adı değil. Yol yalnızca bir uygulamanın ana alan adına ya da yalnızca yollardan oluşan bir adrese eklenebilir.`,
-    );
+    throw new HttpError(400, 'ROUTE_DOMAIN_NOT_APP_MAIN', { domain });
   }
   const taken = db
     .prepare(
       'SELECT r.id, x.slug FROM app_routes r JOIN apps x ON x.id = r.app_id WHERE r.domain = ? AND r.path_prefix = ? AND r.app_id != ?',
     )
     .get(domain, prefix, a.id) as { id: number; slug: string } | undefined;
-  if (taken && taken.id !== opts.except)
-    throw new HttpError(409, `${domain}${prefix} yolunu zaten "${taken.slug}" uygulaması karşılıyor.`);
+  if (taken && taken.id !== opts.except) throw new HttpError(409, 'ROUTE_TAKEN', { domain, prefix, app: taken.slug });
   if (db.prepare('SELECT 1 FROM redirects WHERE host = ? AND path_prefix = ?').get(domain, prefix))
-    throw new HttpError(409, `${domain}${prefix} bir yönlendirme; önce onu kaldır.`);
+    throw new HttpError(409, 'ROUTE_IS_REDIRECT', { domain, prefix });
   return { domain, prefix, strip, timeout, owner, newHost };
 }
 
@@ -272,21 +254,17 @@ async function sync() {
   await syncProxy().catch((e) => console.error(`proxy sync failed: ${(e as Error).message}`));
 }
 
-const staticRefused = () =>
-  new HttpError(
-    400,
-    'Statik site başka bir adreste yol olarak sunulamaz; yolu çalışan bir uygulama (container) karşılamalı.',
-  );
+const staticRefused = () => new HttpError(400, 'ROUTE_STATIC_SITE');
 
 /** Replace the app's routes. Each must point at the main domain of another live app on the same server (or a path-only host there). */
 export async function setRoutes(user: User, a: App, raw: unknown) {
   const list = parseList(raw);
-  if (list.length > MAX_ROUTES) throw new HttpError(400, `Bir uygulama en fazla ${MAX_ROUTES} yol ekleyebilir.`);
+  if (list.length > MAX_ROUTES) throw new HttpError(400, 'ROUTES_TOO_MANY', { max: MAX_ROUTES });
   const out: RouteItem[] = [];
   for (const item of list) {
     const r = checkRoute(user, a, item);
     if (out.some((o) => o.domain === r.domain && o.prefix === r.prefix))
-      throw new HttpError(400, `${r.domain}${r.prefix} listede iki kez var.`);
+      throw new HttpError(400, 'ROUTE_DUPLICATE', { domain: r.domain, prefix: r.prefix });
     out.push(r);
   }
   if (out.length && liveSite(a).static) throw staticRefused();
@@ -302,8 +280,7 @@ export async function addRoute(
   a: App,
   item: { domain: string; pathPrefix: string; stripPrefix?: boolean; timeoutS?: unknown },
 ) {
-  if (routesOf(a).length >= MAX_ROUTES)
-    throw new HttpError(400, `Bir uygulama en fazla ${MAX_ROUTES} yol ekleyebilir.`);
+  if (routesOf(a).length >= MAX_ROUTES) throw new HttpError(400, 'ROUTES_TOO_MANY', { max: MAX_ROUTES });
   const r = checkRoute(user, a, item, { allowNewHost: true });
   if (liveSite(a).static) throw staticRefused();
   if (r.newHost) await quota.enforce(user, a.owner_id, { kind: 'app', slug: a.slug, domains: [r.domain] });
@@ -336,8 +313,7 @@ export async function updateRoute(
     input.stripPrefix === undefined || input.stripPrefix === null ? r.strip_prefix === 1 : input.stripPrefix === true;
   const timeout = input.timeoutS === undefined ? r.timeout_s : parseTimeout(input.timeoutS, 60)!;
   if (to.id !== r.app_id) {
-    if (routesOf(to).length >= MAX_ROUTES)
-      throw new HttpError(400, `Bir uygulama en fazla ${MAX_ROUTES} yol ekleyebilir.`);
+    if (routesOf(to).length >= MAX_ROUTES) throw new HttpError(400, 'ROUTES_TOO_MANY', { max: MAX_ROUTES });
     const item = checkRoute(
       user,
       to,
@@ -363,12 +339,9 @@ export function adoptable(user: User, host: string, a: { id: number; server_id: 
   const h = routeHost(host);
   if (!h || !canUseRouteHost(user, h)) return false;
   if ((h.server_id ?? null) !== (a.server_id ?? null))
-    throw new HttpError(
-      400,
-      `${host} başka bir sunucuda (yalnızca yollar); ana adres olarak yalnızca o sunucudaki bir uygulamaya verilebilir.`,
-    );
+    throw new HttpError(400, 'ROUTE_HOST_ADOPT_OTHER_SERVER', { host });
   if (a.id && db.prepare('SELECT 1 FROM app_routes WHERE app_id = ? AND domain = ?').get(a.id, host))
-    throw new HttpError(400, `Bu uygulama ${host} adresinde yollar karşılıyor; önce o yolları kaldır.`);
+    throw new HttpError(400, 'ROUTE_HOST_ADOPT_OWN_ROUTES', { host });
   return true;
 }
 

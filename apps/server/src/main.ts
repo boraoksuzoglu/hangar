@@ -12,6 +12,7 @@ import { config } from './config.ts';
 import { clientIp } from './client-ip.ts';
 import { HSTS, panelCsp } from './security-headers.ts';
 import { audit, db, type User } from './db.ts';
+import { HttpError, errorBody, toErrorResponse, type ErrorCode, type ErrorParams } from './errors.ts';
 import { startUpgrade, upgradePlan, upgradesAvailable } from './upgrades.ts';
 import * as svc from './services.ts';
 import * as maint from './maintenance.ts';
@@ -60,7 +61,6 @@ import {
   verifyPassword,
 } from './auth.ts';
 import {
-  HttpError,
   getProject,
   createProject,
   deleteProject,
@@ -162,18 +162,14 @@ const ipOf = (c: Context) =>
   );
 
 app.onError((err, c) => {
-  if (err instanceof HttpError)
-    return c.json(
-      { error: err.message, ...((err as { code?: string }).code ? { code: (err as { code?: string }).code } : {}) },
-      err.status as 400,
-    );
-  const status = (err as { status?: number }).status;
-  const code = (err as { code?: unknown }).code;
-  if (status && status >= 400 && status < 600)
-    return c.json({ error: err.message, ...(typeof code === 'string' ? { code } : {}) }, status as 400);
-  console.error(err);
-  return c.json({ error: 'Beklenmeyen hata.' }, 500);
+  const r = toErrorResponse(err);
+  if (r.internal) console.error(err);
+  return c.json(r.body, r.status as 400);
 });
+
+// An error answer from a route or middleware (same shape as thrown errors).
+const fail = (c: Context, status: number, code: ErrorCode, params?: ErrorParams) =>
+  c.json(errorBody(code, params), status as 400);
 
 // ---------------- Studio gate (requests on project domains) ----------------
 
@@ -264,9 +260,9 @@ api.use('*', async (c, next) => {
   // Bearer tokens (scripts, curl) are not sent by browsers on their own.
   const bearer = /^Bearer\s/i.test(c.req.header('authorization') ?? '');
   if (c.req.method !== 'GET' && c.req.method !== 'HEAD' && !bearer) {
-    if (c.req.header('x-hangar') !== '1') return c.json({ error: 'missing X-Hangar header' }, 403);
+    if (c.req.header('x-hangar') !== '1') return fail(c, 403, 'CSRF_HEADER_MISSING');
     const origin = c.req.header('origin');
-    if (origin && origin !== config.panelUrl) return c.json({ error: 'bad origin' }, 403);
+    if (origin && origin !== config.panelUrl) return fail(c, 403, 'CSRF_ORIGIN_MISMATCH');
   }
   c.header('Cache-Control', 'no-store');
   await next();
@@ -315,7 +311,7 @@ const BOOT_ID = Math.random().toString(36).slice(2, 10);
 // that was just marked public. The data is small and cheap to build.
 api.get('/public/status', (c) => {
   const s = uptime.publicStatus();
-  return s ? c.json(s) : c.json({ error: 'not found' }, 404);
+  return s ? c.json(s) : fail(c, 404, 'NOT_FOUND');
 });
 
 api.get('/state', (c) => {
@@ -343,12 +339,12 @@ api.get('/state', (c) => {
 
 api.post('/setup', async (c) => {
   const b = await body(c);
-  if (userCount() > 0) throw new HttpError(409, 'Kurulum zaten tamamlanmış.');
-  if (!checkSetupToken(b.token)) throw new HttpError(403, 'Kurulum bağlantısı geçersiz.');
+  if (userCount() > 0) throw new HttpError(409, 'SETUP_ALREADY_DONE');
+  if (!checkSetupToken(b.token)) throw new HttpError(403, 'SETUP_LINK_INVALID');
   const email = String(b.email ?? '').trim();
-  if (!/^\S+@\S+\.\S+$/.test(email)) throw new HttpError(400, 'Geçerli bir e-posta gir.');
+  if (!/^\S+@\S+\.\S+$/.test(email)) throw new HttpError(400, 'EMAIL_INVALID');
   const problem = passwordProblem(b.password);
-  if (problem) throw new HttpError(400, problem);
+  if (problem) throw new HttpError(400, problem.code, problem.params);
   const res = db
     .prepare(`INSERT INTO users (email, password_hash, role) VALUES (?, ?, 'admin')`)
     .run(email, await hashPassword(b.password));
@@ -376,7 +372,7 @@ api.post('/login', async (c) => {
       },
       { key: ip, everyMs: 3600_000 },
     );
-    throw new HttpError(429, 'Çok fazla hatalı deneme. 15 dakika sonra tekrar dene.');
+    throw new HttpError(429, 'LOGIN_RATE_LIMITED');
   }
   const row = db.prepare('SELECT id, password_hash FROM users WHERE email = ?').get(email) as
     { id: number; password_hash: string } | undefined;
@@ -385,7 +381,7 @@ api.post('/login', async (c) => {
   if (!row || !ok) {
     loginFailed(ip, email);
     audit(null, 'login.failed', email, ip);
-    throw new HttpError(401, 'E-posta veya şifre hatalı.');
+    throw new HttpError(401, 'LOGIN_INVALID');
   }
   loginSucceeded(email);
   if (sec.isTrustedIp(ip)) {
@@ -426,9 +422,9 @@ function finishPending(c: Context, userId: number, remember: boolean, how: strin
 api.post('/login/2fa', async (c) => {
   const b = await body(c);
   const p = sec.getPending(getCookie(c, PENDING_COOKIE));
-  if (!p) throw new HttpError(401, 'Süre doldu; e-posta ve şifreyle tekrar giriş yap.');
+  if (!p) throw new HttpError(401, 'LOGIN_EXPIRED');
   const method = String(b.method ?? '');
-  if (!sec.verifyCode(p.userId, method, b.code, ipOf(c))) throw new HttpError(401, 'Kod hatalı.');
+  if (!sec.verifyCode(p.userId, method, b.code, ipOf(c))) throw new HttpError(401, 'CODE_INVALID');
   finishPending(c, p.userId, p.remember || b.remember === true, `2fa_${method}`);
   return c.json({ ok: true });
 });
@@ -442,7 +438,7 @@ api.post('/login/passkey/verify', async (c) => {
   const b = await body(c);
   const p = sec.getPending(getCookie(c, PENDING_COOKIE));
   const userId = await sec.passkeyVerify(b.challengeId, b.response, ipOf(c), { passwordless: !p });
-  if (p && p.userId !== userId) throw new HttpError(400, 'Bu passkey bu hesaba ait değil.');
+  if (p && p.userId !== userId) throw new HttpError(400, 'PASSKEY_WRONG_ACCOUNT');
   finishPending(c, userId, (p?.remember ?? false) || b.remember === true, p ? '2fa_passkey' : 'passkey');
   return c.json({ ok: true });
 });
@@ -450,11 +446,10 @@ api.post('/login/passkey/verify', async (c) => {
 api.post('/invites/accept', async (c) => {
   const b = await body(c);
   const inv = typeof b.token === 'string' ? takeInvite(b.token) : null;
-  if (!inv) throw new HttpError(400, 'Davet bağlantısı geçersiz ya da süresi dolmuş.');
+  if (!inv) throw new HttpError(400, 'INVITE_INVALID');
   const problem = passwordProblem(b.password);
-  if (problem) throw new HttpError(400, problem);
-  if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(inv.email))
-    throw new HttpError(409, 'Bu e-posta ile zaten bir hesap var.');
+  if (problem) throw new HttpError(400, problem.code, problem.params);
+  if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(inv.email)) throw new HttpError(409, 'EMAIL_TAKEN');
   const res = db
     .prepare('INSERT INTO users (email, password_hash, role) VALUES (?, ?, ?)')
     .run(inv.email, await hashPassword(b.password), inv.role);
@@ -468,7 +463,7 @@ api.post('/invites/accept', async (c) => {
 
 api.get('/invites/:token', (c) => {
   const inv = takeInvite(c.req.param('token'));
-  if (!inv) throw new HttpError(404, 'Davet bağlantısı geçersiz ya da süresi dolmuş.');
+  if (!inv) throw new HttpError(404, 'INVITE_INVALID');
   return c.json({ email: inv.email });
 });
 
@@ -482,18 +477,18 @@ api.get('/nodes/install.sh', (c) =>
 // Files a joined server fetches from the panel (an uploaded source archive).
 api.get('/nodes/files', async (c) => {
   const m = /^Bearer\s+(\S+)$/i.exec(c.req.header('authorization') ?? '');
-  if (!m || !nodes.serverForToken(m[1])) return c.json({ error: 'unauthorized' }, 401);
+  if (!m || !nodes.serverForToken(m[1])) return fail(c, 401, 'TOKEN_INVALID');
   const name = c.req.query('name') ?? '';
-  if (!/^uploads\/[a-z0-9-]+\.(tgz|zip)$/.test(name)) return c.json({ error: 'invalid file' }, 400);
+  if (!/^uploads\/[a-z0-9-]+\.(tgz|zip)$/.test(name)) return fail(c, 400, 'FILE_INVALID');
   const file = path.join(config.dataDir, name);
-  if (!fs.existsSync(file)) return c.json({ error: 'not found' }, 404);
+  if (!fs.existsSync(file)) return fail(c, 404, 'NOT_FOUND');
   return new Response(fs.readFileSync(file), {
     headers: { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' },
   });
 });
 api.get('/nodes/source.tgz', async (c) => {
   const m = /^Bearer\s+(\S+)$/i.exec(c.req.header('authorization') ?? '');
-  if (!m || !nodes.serverForToken(m[1])) return c.json({ error: 'unauthorized' }, 401);
+  if (!m || !nodes.serverForToken(m[1])) return fail(c, 401, 'TOKEN_INVALID');
   const r = await agent<{ file: string; commit: string }>('POST', '/hangar/source-bundle', {}, 5 * 60_000);
   const data = fs.readFileSync(path.join(config.dataDir, r.file));
   return new Response(data, {
@@ -512,33 +507,26 @@ api.put('/apps/:slug/source/archive', async (c) => {
   const m = /^Bearer\s+(\S+)$/i.exec(c.req.header('authorization') ?? '');
   let user = sessionUser(getCookie(c, SESSION_COOKIE));
   // A session gets the same 2FA-setup gate as every other session route (below); tokens follow /mcp's rules.
-  if (user && needs2faSetup(c, user))
-    return c.json({ error: 'Önce iki adımlı doğrulamayı kur.', code: '2fa_setup' }, 403);
+  if (user && needs2faSetup(c, user)) return fail(c, 403, 'TWO_FACTOR_SETUP_REQUIRED');
   if (!user && m) {
     const t = tokenUser(m[1]);
-    if (t && (t.t.read_only || t.t.project_slug))
-      return c.json({ error: 'this token is read-only or limited to one Supabase project' }, 403);
+    if (t && (t.t.read_only || t.t.project_slug)) return fail(c, 403, 'TOKEN_SCOPE_FORBIDDEN');
     user = t?.user ?? null;
   }
-  if (!user) return c.json({ error: 'Oturum ya da token gerekli.' }, 401);
+  if (!user) return fail(c, 401, 'SESSION_OR_TOKEN_REQUIRED');
   const a = appForUser(user, c.req.param('slug'));
-  if (a.repo_url)
-    throw new HttpError(
-      409,
-      'Bu uygulama Git reposundan build ediliyor. Kod yüklemek için ayarlardan Git reposunu kaldır.',
-    );
+  if (a.repo_url) throw new HttpError(409, 'APP_SOURCE_FROM_GIT_UPLOAD');
   fs.mkdirSync(path.join(config.dataDir, 'uploads'), { recursive: true });
   const id = randomBytes(8).toString('hex');
   const file = path.join(config.dataDir, 'uploads', `${id}.part`);
   const body = c.req.raw.body;
-  if (!body) throw new HttpError(400, 'Arşiv gerekli.');
+  if (!body) throw new HttpError(400, 'ARCHIVE_REQUIRED');
   let size = 0;
   const out = fs.createWriteStream(file, { mode: 0o644 });
   try {
     for await (const chunk of body as unknown as AsyncIterable<Uint8Array>) {
       size += chunk.length;
-      if (size > 200 * 1024 * 1024)
-        throw new HttpError(413, "Arşiv 200 MB'tan büyük. node_modules ve build klasörlerini dışarıda bırak.");
+      if (size > 200 * 1024 * 1024) throw new HttpError(413, 'ARCHIVE_TOO_LARGE');
       if (!out.write(chunk)) await new Promise<void>((r) => out.once('drain', () => r()));
     }
   } catch (e) {
@@ -570,18 +558,18 @@ api.put('/apps/:slug/source/archive', async (c) => {
 // Everything below needs a session.
 api.use('*', async (c, next) => {
   const user = sessionUser(getCookie(c, SESSION_COOKIE));
-  if (!user) return c.json({ error: 'Oturum gerekli.' }, 401);
+  if (!user) return fail(c, 401, 'SESSION_REQUIRED');
   c.set('user', user);
   // Accounts that must use 2-step login can only set it up until they do.
   if (needs2faSetup(c, user) && !/^\/api\/(me|logout)(\/|$)/.test(c.req.path))
-    return c.json({ error: 'Önce iki adımlı doğrulamayı kur.', code: '2fa_setup' }, 403);
+    return fail(c, 403, 'TWO_FACTOR_SETUP_REQUIRED');
   await next();
 });
 
 const fresh = (c: Context<Env>) => sec.requireFresh(c.get('user'), getCookie(c, SESSION_COOKIE), ipOf(c));
 
 const adminOnly = async (c: Context<Env>, next: () => Promise<void>) => {
-  if (c.get('user').role !== 'admin') return c.json({ error: 'Bu işlem için yönetici yetkisi gerekli.' }, 403);
+  if (c.get('user').role !== 'admin') return fail(c, 403, 'ADMIN_REQUIRED');
   await next();
 };
 
@@ -596,9 +584,9 @@ api.post('/me/password', async (c) => {
   const user = c.get('user');
   const row = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(user.id) as { password_hash: string };
   if (!(await verifyPassword(String(b.current ?? ''), row.password_hash)))
-    throw new HttpError(400, 'Mevcut şifre hatalı.');
+    throw new HttpError(400, 'PASSWORD_CURRENT_INVALID');
   const problem = passwordProblem(b.password);
-  if (problem) throw new HttpError(400, problem);
+  if (problem) throw new HttpError(400, problem.code, problem.params);
   db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(await hashPassword(b.password), user.id);
   deleteUserSessions(user.id, getCookie(c, SESSION_COOKIE));
   sec.forgetDevices(user.id);
@@ -653,7 +641,7 @@ api.delete('/me/passkeys/:id', (c) => {
 api.post('/me/reauth', async (c) => {
   const b = await body(c);
   if (!sec.verifyCode(c.get('user').id, String(b.method ?? ''), b.code, ipOf(c)))
-    throw new HttpError(401, 'Kod hatalı.');
+    throw new HttpError(401, 'CODE_INVALID');
   sec.markFresh(getCookie(c, SESSION_COOKIE)!);
   return c.json({ ok: true });
 });
@@ -681,9 +669,9 @@ api.put('/security', adminOnly, async (c) => {
 api.post('/users/:id/reset-2fa', adminOnly, (c) => {
   fresh(c);
   const id = Number(c.req.param('id'));
-  if (id === c.get('user').id) throw new HttpError(400, 'Kendi doğrulamanı buradan sıfırlayamazsın.');
+  if (id === c.get('user').id) throw new HttpError(400, 'TWO_FACTOR_RESET_SELF');
   const u = db.prepare('SELECT id, email, role FROM users WHERE id = ?').get(id) as User | undefined;
-  if (!u) throw new HttpError(404, 'Kullanıcı bulunamadı.');
+  if (!u) throw new HttpError(404, 'USER_NOT_FOUND');
   sec.resetTwoFactor(c.get('user').id, u);
   return c.json({ ok: true });
 });
@@ -780,9 +768,8 @@ api.post('/users/invite', adminOnly, async (c) => {
   const b = await body(c);
   const email = String(b.email ?? '').trim();
   const role = b.role === 'admin' ? 'admin' : 'member';
-  if (!/^\S+@\S+\.\S+$/.test(email)) throw new HttpError(400, 'Geçerli bir e-posta gir.');
-  if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(email))
-    throw new HttpError(409, 'Bu e-posta ile zaten bir hesap var.');
+  if (!/^\S+@\S+\.\S+$/.test(email)) throw new HttpError(400, 'EMAIL_INVALID');
+  if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) throw new HttpError(409, 'EMAIL_TAKEN');
   const token = createInvite(email, role, c.get('user').id);
   audit(c.get('user').id, 'invite.create', email, role);
   return c.json({ url: `${config.panelUrl}/invite#token=${token}`, expiresInDays: 7 });
@@ -792,8 +779,8 @@ api.patch('/users/:id', adminOnly, async (c) => {
   fresh(c);
   const id = Number(c.req.param('id'));
   const b = await body(c);
-  if (b.role !== 'admin' && b.role !== 'member') throw new HttpError(400, 'Geçersiz rol.');
-  if (id === c.get('user').id) throw new HttpError(400, 'Kendi rolünü değiştiremezsin.');
+  if (b.role !== 'admin' && b.role !== 'member') throw new HttpError(400, 'ROLE_INVALID');
+  if (id === c.get('user').id) throw new HttpError(400, 'ROLE_CHANGE_SELF');
   db.prepare('UPDATE users SET role = ? WHERE id = ?').run(b.role, id);
   // A new member (formerly an admin) gets the default quota unless they have one.
   if (b.role === 'member') quota.applyDefaults(id);
@@ -804,9 +791,9 @@ api.patch('/users/:id', adminOnly, async (c) => {
 api.delete('/users/:id', adminOnly, (c) => {
   fresh(c);
   const id = Number(c.req.param('id'));
-  if (id === c.get('user').id) throw new HttpError(400, 'Kendini silemezsin.');
+  if (id === c.get('user').id) throw new HttpError(400, 'USER_DELETE_SELF');
   const owned = (db.prepare('SELECT count(*) AS n FROM projects WHERE owner_id = ?').get(id) as { n: number }).n;
-  if (owned) throw new HttpError(409, 'Kullanıcının projeleri var. Önce projeleri başka birine aktar.');
+  if (owned) throw new HttpError(409, 'USER_HAS_PROJECTS');
   db.prepare('DELETE FROM users WHERE id = ?').run(id);
   audit(c.get('user').id, 'user.delete', String(id));
   return c.json({ ok: true });
@@ -940,7 +927,7 @@ api.get('/apps/:slug/source', async (c) =>
 );
 api.put('/apps/:slug/source', async (c) => {
   const a = appOf(c);
-  if (a.repo_url) throw new HttpError(409, 'Bu uygulama Git reposundan build ediliyor.');
+  if (a.repo_url) throw new HttpError(409, 'APP_SOURCE_FROM_GIT');
   const b = await body(c);
   const r = await agent<{ count: number }>(
     'PUT',
@@ -1019,7 +1006,7 @@ api.get('/projects/:slug/limits', async (c) =>
 );
 api.put('/projects/:slug/limits', adminOnly, async (c) => {
   const p = projectForUser(c.get('user'), c.req.param('slug') ?? '');
-  if (p.status !== 'running') throw new HttpError(409, 'Proje çalışmıyor.');
+  if (p.status !== 'running') throw new HttpError(409, 'PROJECT_NOT_RUNNING');
   const b = await body(c);
   return c.json(await setLimits(c.get('user'), p, { memory: b.memory, cpus: b.cpus }));
 });
@@ -1042,8 +1029,7 @@ api.post('/projects/:slug/schema-diff', async (c) => {
   const target = projectForUser(c.get('user'), c.req.param('slug') ?? '');
   const b = await body(c);
   const source = projectForUser(c.get('user'), typeof b.source === 'string' ? b.source : '');
-  if ((source.server_id ?? null) !== (target.server_id ?? null))
-    throw new HttpError(400, 'Kaynak ve hedef proje aynı sunucuda olmalı.');
+  if ((source.server_id ?? null) !== (target.server_id ?? null)) throw new HttpError(400, 'PROJECTS_DIFFERENT_SERVERS');
   const plan = await agent<{ id: string }>(
     'POST',
     `/projects/${target.slug}/schema-diff`,
@@ -1058,12 +1044,11 @@ api.post('/projects/:slug/schema-diff/:id/apply', async (c) => {
   const user = c.get('user');
   const target = projectForUser(user, c.req.param('slug') ?? '');
   const b = await body(c);
-  if (b.confirm !== target.slug) throw new HttpError(400, 'Onaylamak için projenin kısa adını yaz.');
+  if (b.confirm !== target.slug) throw new HttpError(400, 'CONFIRM_SLUG_MISMATCH');
   let backup = null;
   if ((await agent<{ configured: boolean }>('GET', '/backup/status')).configured) {
     const r = await backupProject(target.slug, 'manual', user.id);
-    if (r.status !== 'ok')
-      throw new HttpError(500, `Önce alınan yedek başarısız oldu, değişiklik uygulanmadı: ${r.message}`);
+    if (r.status !== 'ok') throw new HttpError(500, 'PRE_CHANGE_BACKUP_FAILED', { detail: String(r.message ?? '') });
     backup = r.prefix;
   }
   const r = await agent(
@@ -1153,7 +1138,7 @@ api.post('/apps/:slug/move', adminOnly, async (c) => {
 api.post('/services/:slug/move', adminOnly, async (c) => {
   fresh(c);
   const s = svc.getService(c.req.param('slug') ?? '');
-  if (!s) throw new HttpError(404, 'Servis bulunamadı.');
+  if (!s) throw new HttpError(404, 'SERVICE_NOT_FOUND');
   return c.json(await (await import('./move.ts')).moveService(c.get('user'), s, await body(c)), 202);
 });
 
@@ -1199,8 +1184,8 @@ api.get('/projects/:slug/logs/:service', async (c) => {
 
 api.post('/projects/:slug/studio', async (c) => {
   const p = projectForUser(c.get('user'), c.req.param('slug'));
-  if (!p.domain) throw new HttpError(400, 'Studio için projenin bir alan adı olmalı.');
-  if (p.status !== 'running') throw new HttpError(409, 'Proje çalışmıyor.');
+  if (!p.domain) throw new HttpError(400, 'STUDIO_DOMAIN_REQUIRED');
+  if (p.status !== 'running') throw new HttpError(409, 'PROJECT_NOT_RUNNING');
   await ensureStudio(p);
   audit(c.get('user').id, 'studio.open', p.slug);
   return c.json({ url: issueTicket(c.get('user'), p) });
@@ -1212,7 +1197,7 @@ api.patch('/projects/:slug/owner', adminOnly, async (c) => {
   const b = await body(c);
   const target = db.prepare('SELECT id FROM users WHERE email = ?').get(String(b.email ?? '')) as
     { id: number } | undefined;
-  if (!target) throw new HttpError(404, 'Kullanıcı bulunamadı.');
+  if (!target) throw new HttpError(404, 'USER_NOT_FOUND');
   // The new owner's quota: one more project, its memory, server and domain.
   if (target.id !== p.owner_id)
     await quota.enforce(c.get('user'), target.id, {
@@ -1332,14 +1317,14 @@ api.post('/apps/:slug/rollback/:id', async (c) => {
   const a = appForUser(c.get('user'), c.req.param('slug'));
   const id = Number(c.req.param('id'));
   const d = deployments(a, 200).find((x) => x.id === id);
-  if (!d?.image || !['live', 'superseded'].includes(d.status)) throw new HttpError(400, 'Bu sürüme dönülemez.');
+  if (!d?.image || !['live', 'superseded'].includes(d.status)) throw new HttpError(400, 'DEPLOYMENT_NOT_ROLLBACKABLE');
   return c.json({ deployment: enqueueDeploy(a, 'rollback', c.get('user').id, id) }, 202);
 });
 
 api.get('/apps/:slug/deployments/:id/log', async (c) => {
   const a = appForUser(c.get('user'), c.req.param('slug'));
   const id = Number(c.req.param('id'));
-  if (!deployments(a, 500).some((d) => d.id === id)) throw new HttpError(404, 'Deploy bulunamadı.');
+  if (!deployments(a, 500).some((d) => d.id === id)) throw new HttpError(404, 'DEPLOYMENT_NOT_FOUND');
   return c.json(await agent('GET', `/apps/${a.slug}/builds/${id}/log?offset=${Number(c.req.query('offset') ?? 0)}`));
 });
 
@@ -1416,7 +1401,7 @@ api.put('/apps/:slug/routes', async (c) => {
 api.post('/apps/:slug/actions/:act', async (c) => {
   const a = appForUser(c.get('user'), c.req.param('slug'));
   const act = c.req.param('act');
-  if (act !== 'stop' && act !== 'start' && act !== 'restart') throw new HttpError(400, 'Bilinmeyen işlem.');
+  if (act !== 'stop' && act !== 'start' && act !== 'restart') throw new HttpError(400, 'UNKNOWN_ACTION');
   await appAction(c.get('user'), a, act);
   return c.json({ ok: true });
 });
@@ -1650,7 +1635,7 @@ api.get('/services/:slug/backups', async (c) => {
 
 api.post('/services/:slug/backups', async (c) => {
   const s = svc.serviceForUser(c.get('user'), c.req.param('slug'));
-  if (s.status !== 'running') throw new HttpError(409, 'Yedek için servis çalışıyor olmalı.');
+  if (s.status !== 'running') throw new HttpError(409, 'SERVICE_BACKUP_NOT_RUNNING');
   return c.json({ backup: await svc.backupService(s.slug, 'manual', c.get('user').id) });
 });
 
@@ -1730,7 +1715,7 @@ api.get('/servers/:id/rebuild', adminOnly, async (c) => {
 });
 api.post('/servers/:id/update', adminOnly, async (c) => {
   const id = Number(c.req.param('id'));
-  if (!nodes.serverExists(id)) throw new HttpError(404, 'Sunucu bulunamadı.');
+  if (!nodes.serverExists(id)) throw new HttpError(404, 'SERVER_NOT_FOUND');
   const r = await nodes.agentOn(id, 'POST', '/hangar/node-update', {}, 120_000);
   audit(c.get('user').id, 'server.update', String(id));
   return c.json(r);
@@ -1920,8 +1905,7 @@ api.get('/github/repos', async (c) => {
 api.get('/github/branches', async (c) => {
   const u = c.get('user');
   const repo = String(c.req.query('repo') ?? '');
-  if (u.role !== 'admin' && !memberRepos(u).has(repo.toLowerCase()))
-    return c.json({ error: 'Bu repo için yönetici izni gerekli.' }, 403);
+  if (u.role !== 'admin' && !memberRepos(u).has(repo.toLowerCase())) return fail(c, 403, 'GITHUB_REPO_ADMIN_REQUIRED');
   return c.json({ branches: await github.branches(Number(c.req.query('installation')), repo) });
 });
 
@@ -1997,7 +1981,7 @@ api.get('/backups/sources', (c) => c.json({ sources: backupSources(c.get('user')
 
 api.get('/backups/source/:slug', (c) => {
   const slug = c.req.param('slug') ?? '';
-  if (!backupSources(c.get('user')).some((s) => s.slug === slug)) throw new HttpError(404, 'Yedek bulunamadı.');
+  if (!backupSources(c.get('user')).some((s) => s.slug === slug)) throw new HttpError(404, 'BACKUP_NOT_FOUND');
   return c.json({ backups: backupHistory(slug).filter((b) => b.status === 'ok') });
 });
 
@@ -2008,7 +1992,7 @@ api.get('/projects/:slug/backups', async (c) => {
 
 api.post('/projects/:slug/backups', async (c) => {
   const p = projectForUser(c.get('user'), c.req.param('slug'));
-  if (!(await backupStatus()).configured) throw new HttpError(400, 'Yedekleme ayarlı değil.');
+  if (!(await backupStatus()).configured) throw new HttpError(400, 'BACKUPS_NOT_CONFIGURED');
   backupProject(p.slug, 'manual', c.get('user').id).catch((e) => console.error(`backup ${p.slug}: ${e.message}`));
   return c.json({ ok: true }, 202);
 });
@@ -2057,7 +2041,7 @@ api.put('/backup-verify/settings', adminOnly, async (c) => {
 api.get('/restore-drill', adminOnly, (c) => c.json(drill.drillView()));
 api.get('/restore-drill/reports/:id', adminOnly, (c) => {
   const r = drill.drillReport(c.req.param('id') ?? '');
-  if (!r) throw new HttpError(404, 'Rapor bulunamadı.');
+  if (!r) throw new HttpError(404, 'REPORT_NOT_FOUND');
   return c.json({ report: r });
 });
 api.post('/restore-drill/run', adminOnly, async (c) => {
@@ -2267,7 +2251,7 @@ api.delete('/mcp/tokens/:id', (c) => {
 });
 
 // Unknown API paths answer 404 in JSON (not the panel page).
-api.all('*', (c) => c.json({ error: 'Bulunamadı.' }, 404));
+api.all('*', (c) => fail(c, 404, 'NOT_FOUND'));
 app.route('/api', api);
 
 // ---------------- panel UI (static SPA) ----------------

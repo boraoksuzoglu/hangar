@@ -5,7 +5,8 @@ import { agent } from './agent.ts';
 import { config } from './config.ts';
 import { audit, db, type User } from './db.ts';
 import { notify } from './notify.ts';
-import { HttpError, allocatePort, checkDomain, slugTaken, syncProxy, SLUG_RE } from './projects.ts';
+import { allocatePort, checkDomain, slugTaken, syncProxy, SLUG_RE } from './projects.ts';
+import { HttpError, QuotaError } from './errors.ts';
 import * as quota from './quotas.ts';
 
 export type Service = {
@@ -59,23 +60,17 @@ export function pickSize(t: Template, input: { size?: unknown; mode?: unknown },
   const raw = str(input.size);
   if (raw) {
     if (!t.sizes?.some((p) => p.id === raw))
-      throw new HttpError(
-        400,
-        t.sizes
-          ? `Boyut şunlardan biri olmalı: ${t.sizes.map((p) => p.id).join(', ')}.`
-          : `${t.name} için boyut seçilemez.`,
-      );
+      throw t.sizes
+        ? new HttpError(400, 'SERVICE_SIZE_INVALID', { sizes: t.sizes.map((p) => p.id).join(', ') })
+        : new HttpError(400, 'SERVICE_SIZE_NOT_SUPPORTED', { type: t.name });
     size = raw;
-  } else if (required) throw new HttpError(400, 'Boyut gerekli.');
+  } else if (required) throw new HttpError(400, 'SERVICE_SIZE_REQUIRED');
   const m = str(input.mode);
   if (m) {
     if (!t.modes?.some((x) => x.id === m))
-      throw new HttpError(
-        400,
-        t.modes
-          ? `Kullanım şunlardan biri olmalı: ${t.modes.map((x) => x.id).join(', ')}.`
-          : `${t.name} için kullanım seçilemez.`,
-      );
+      throw t.modes
+        ? new HttpError(400, 'SERVICE_MODE_INVALID', { modes: t.modes.map((x) => x.id).join(', ') })
+        : new HttpError(400, 'SERVICE_MODE_NOT_SUPPORTED', { type: t.name });
     mode = m;
   }
   return { size, mode };
@@ -111,7 +106,7 @@ export function getService(slug: string) {
 
 export function serviceForUser(user: User, slug: string): Service {
   const s = getService(slug);
-  if (!s || !canAccessService(user, s)) throw new HttpError(404, 'Servis bulunamadı.');
+  if (!s || !canAccessService(user, s)) throw new HttpError(404, 'SERVICE_NOT_FOUND');
   return s;
 }
 
@@ -174,23 +169,19 @@ export async function createService(
   },
 ) {
   const t = (await templates()).find((x) => x.id === str(input.template));
-  if (!t) throw new HttpError(400, 'Bilinmeyen servis türü.');
+  if (!t) throw new HttpError(400, 'UNKNOWN_SERVICE_TYPE');
   const slug = str(input.slug).toLowerCase();
-  if (!SLUG_RE.test(slug))
-    throw new HttpError(
-      400,
-      'Kısa ad 3-32 karakter olmalı ve harfle başlamalı; yalnızca küçük harf, rakam ve tire kullanılabilir.',
-    );
-  if (slugTaken(slug)) throw new HttpError(409, 'Bu kısa ad kullanılıyor.');
+  if (!SLUG_RE.test(slug)) throw new HttpError(400, 'SLUG_INVALID');
+  if (slugTaken(slug)) throw new HttpError(409, 'SLUG_TAKEN');
   const name = str(input.name) || t.name;
-  if (name.length > 60) throw new HttpError(400, 'Ad en fazla 60 karakter.');
+  if (name.length > 60) throw new HttpError(400, 'NAME_TOO_LONG', { max: 60 });
   // Sized templates take a preset (default: the template's); a raw memory
   // limit only for templates without presets.
   const picked = pickSize(t, input);
   let size = picked.size ?? t.defaultSize;
   const mode = picked.mode ?? t.defaultMode;
   let memory = str(input.memory);
-  if (memory && !/^\d+[mg]$/.test(memory)) throw new HttpError(400, 'Bellek "512m" ya da "1g" gibi olmalı.');
+  if (memory && !/^\d+[mg]$/.test(memory)) throw new HttpError(400, 'MEMORY_FORMAT_INVALID');
   // A memory limit without a size (older API callers): the preset that gives at least that much.
   if (memory && t.sizes && !picked.size)
     size = (t.sizes.find((p) => (p.containers[t.main] ?? 0) >= mb(memory)) ?? t.sizes[t.sizes.length - 1]).id;
@@ -201,13 +192,13 @@ export async function createService(
     let d = str(input.domain).toLowerCase().replace(/\.$/, '');
     if (!d && config.domainSuffix) d = `${slug}.${config.domainSuffix}`;
     if (d && !d.includes('.') && config.domainSuffix) d = `${d}.${config.domainSuffix}`;
-    if (!d) throw new HttpError(400, 'Alan adı gerekli.');
+    if (!d) throw new HttpError(400, 'DOMAIN_REQUIRED');
     domain = checkDomain(d);
   }
   const server = quota.serverFor(user.id, input.server);
   // The member's quota (a memory quota rules out the unlimited size).
   if (size === 'unlimited' && quota.quotaOf(user.id)?.memoryMb != null)
-    throw new quota.QuotaError('Kotanda bellek sınırı var: "Sınırsız" boyut seçilemez.');
+    throw new QuotaError('QUOTA_UNLIMITED_SIZE_NOT_ALLOWED');
   const { cpus } = await quota.enforce(user, user.id, {
     kind: 'service',
     slug,
@@ -257,8 +248,8 @@ export async function createService(
 }
 
 export async function serviceAction(user: User, s: Service, act: string) {
-  if (!['start', 'stop', 'restart'].includes(act)) throw new HttpError(400, 'Bilinmeyen işlem.');
-  if (jobs.has(s.slug)) throw new HttpError(409, 'Bu servis üzerinde bir işlem sürüyor.');
+  if (!['start', 'stop', 'restart'].includes(act)) throw new HttpError(400, 'UNKNOWN_ACTION');
+  if (jobs.has(s.slug)) throw new HttpError(409, 'SERVICE_BUSY');
   // Starting a stopped service takes memory again (the owner's quota).
   if (act === 'start' && s.status === 'stopped')
     await quota.enforce(user, s.owner_id, {
@@ -286,13 +277,13 @@ export async function updateService(user: User, s: Service, input: { name?: unkn
   const t = (await templates()).find((x) => x.id === s.template);
   if (input.name !== undefined) {
     const name = str(input.name);
-    if (!name || name.length > 60) throw new HttpError(400, 'Ad 1-60 karakter olmalı.');
+    if (!name || name.length > 60) throw new HttpError(400, 'NAME_LENGTH');
     db.prepare('UPDATE services SET name = ? WHERE id = ?').run(name, s.id);
   }
   if (input.domain !== undefined && t?.web) {
     let d = str(input.domain).toLowerCase().replace(/\.$/, '');
     if (d && !d.includes('.') && config.domainSuffix) d = `${d}.${config.domainSuffix}`;
-    if (!d) throw new HttpError(400, 'Adres boş olamaz.');
+    if (!d) throw new HttpError(400, 'SERVICE_ADDRESS_EMPTY');
     if (d !== s.domain) {
       const domain = checkDomain(d);
       await quota.enforce(user, s.owner_id, { kind: 'service', slug: s.slug, domains: [domain] });
@@ -310,15 +301,14 @@ export async function updateService(user: User, s: Service, input: { name?: unkn
 // the new limits and settings; data stays. A stopped service stays stopped.
 export async function setSize(user: User, s: Service, input: { size?: unknown; mode?: unknown; cpus?: unknown }) {
   const t = (await templates()).find((x) => x.id === s.template);
-  if (!t?.sizes) throw new HttpError(400, 'Bu servisin boyutu değiştirilemez.');
+  if (!t?.sizes) throw new HttpError(400, 'SERVICE_SIZE_NOT_CHANGEABLE');
   const { size, mode } = pickSize(t, input, true);
-  if (jobs.has(s.slug)) throw new HttpError(409, 'Bu servis üzerinde bir işlem sürüyor.');
+  if (jobs.has(s.slug)) throw new HttpError(409, 'SERVICE_BUSY');
   // error too: a failed size change can be retried (or undone).
-  if (!['running', 'stopped', 'error'].includes(s.status))
-    throw new HttpError(409, 'Bu servis üzerinde bir işlem sürüyor.');
+  if (!['running', 'stopped', 'error'].includes(s.status)) throw new HttpError(409, 'SERVICE_BUSY');
   // The owner's quota: memory of the new size, the CPU limit.
   if (size === 'unlimited' && quota.quotaOf(s.owner_id)?.memoryMb != null)
-    throw new quota.QuotaError('Kotada bellek sınırı var: "Sınırsız" boyut seçilemez.');
+    throw new QuotaError('QUOTA_UNLIMITED_SIZE_NOT_ALLOWED');
   const cpus = input.cpus === undefined ? undefined : quota.parseCpus(input.cpus);
   await quota.enforce(user, s.owner_id, {
     kind: 'service',
@@ -359,8 +349,8 @@ export async function setSize(user: User, s: Service, input: { size?: unknown; m
 
 export async function setPublic(user: User, s: Service, open: boolean) {
   const t = (await templates()).find((x) => x.id === s.template);
-  if (!t?.tcp) throw new HttpError(400, 'Sadece veritabanları dışarıya açılabilir.');
-  if (jobs.has(s.slug)) throw new HttpError(409, 'Bu servis üzerinde bir işlem sürüyor.');
+  if (!t?.tcp) throw new HttpError(400, 'SERVICE_EXPOSE_DATABASES_ONLY');
+  if (jobs.has(s.slug)) throw new HttpError(409, 'SERVICE_BUSY');
   await agent('PUT', `/services/${s.slug}/public`, { public: open }, 20 * 60_000);
   db.prepare('UPDATE services SET public = ? WHERE id = ?').run(open ? 1 : 0, s.id);
   audit(user.id, 'service.update', s.slug, open ? 'public' : 'private');
@@ -368,11 +358,10 @@ export async function setPublic(user: User, s: Service, open: boolean) {
 }
 
 export async function deleteService(user: User, s: Service, confirm: unknown, options: { skipBackup?: boolean } = {}) {
-  if (confirm !== s.slug) throw new HttpError(400, 'Onaylamak için servisin kısa adını yaz.');
-  if (jobs.has(s.slug)) throw new HttpError(409, 'Bu servis üzerinde bir işlem sürüyor.');
+  if (confirm !== s.slug) throw new HttpError(400, 'SERVICE_CONFIRM_SLUG_MISMATCH');
+  if (jobs.has(s.slug)) throw new HttpError(409, 'SERVICE_BUSY');
   const apps = linkedApps(s.slug);
-  if (apps.length)
-    throw new HttpError(409, `Önce şu uygulamalarla bağlantısını kaldır: ${apps.map((a) => a.name).join(', ')}`);
+  if (apps.length) throw new HttpError(409, 'SERVICE_LINKED_TO_APPS', { apps: apps.map((a) => a.name).join(', ') });
   audit(user.id, 'service.delete', s.slug);
   setStatus(s.id, 'deleting');
   track(
@@ -467,17 +456,17 @@ export async function serviceEnvSources(slugs: string[]): Promise<{ slug: string
 
 // Validate the "services" setting of an app: linkable services the user can access.
 export async function validateLinks(user: User, raw: unknown): Promise<string[]> {
-  if (!Array.isArray(raw)) throw new HttpError(400, 'Servis listesi geçersiz.');
+  if (!Array.isArray(raw)) throw new HttpError(400, 'SERVICE_LIST_INVALID');
   const ts = await templates();
   const out: string[] = [];
   for (const v of raw) {
     const s = typeof v === 'string' ? getService(v) : undefined;
-    if (!s || !canAccessService(user, s)) throw new HttpError(400, `Servis bulunamadı: ${String(v)}`);
+    if (!s || !canAccessService(user, s)) throw new HttpError(400, 'SERVICE_NOT_FOUND_NAMED', { service: String(v) });
     if (!ts.find((t) => t.id === s.template)?.connection)
-      throw new HttpError(400, `${s.name} bir uygulamaya bağlanamaz.`);
+      throw new HttpError(400, 'SERVICE_NOT_LINKABLE', { service: s.name });
     if (!out.includes(s.slug)) out.push(s.slug);
   }
-  if (out.length > 10) throw new HttpError(400, 'En fazla 10 servis bağlanabilir.');
+  if (out.length > 10) throw new HttpError(400, 'SERVICE_LINKS_TOO_MANY', { max: 10 });
   return out;
 }
 
@@ -550,13 +539,13 @@ export function serviceBackupHistory(slug: string, limit = 60) {
 export async function restoreService(user: User, s: Service, input: { source?: unknown; identity?: unknown }) {
   const source = str(input.source);
   if (!/^_services\/[a-z][a-z0-9-]{1,30}[a-z0-9]\/\d{4}-\d{2}-\d{2}\/\d{6}Z$/.test(source))
-    throw new HttpError(400, 'Geçersiz yedek.');
+    throw new HttpError(400, 'BACKUP_INVALID');
   // Only backups this person may see: their own services' (admins: all).
   const owner = getService(source.split('/')[1]);
-  if (user.role !== 'admin' && !(owner && canAccessService(user, owner))) throw new HttpError(404, 'Yedek bulunamadı.');
+  if (user.role !== 'admin' && !(owner && canAccessService(user, owner))) throw new HttpError(404, 'BACKUP_NOT_FOUND');
   if (typeof input.identity !== 'string' || !input.identity.includes('AGE-SECRET-KEY-1'))
-    throw new HttpError(400, 'AGE-SECRET-KEY-1… ile başlayan yedek anahtarı gerekli.');
-  if (jobs.has(s.slug)) throw new HttpError(409, 'Bu servis üzerinde bir işlem sürüyor.');
+    throw new HttpError(400, 'BACKUP_KEY_REQUIRED');
+  if (jobs.has(s.slug)) throw new HttpError(409, 'SERVICE_BUSY');
   audit(user.id, 'service.restore', s.slug, source);
   setStatus(s.id, 'restoring', `Geri yükleniyor: ${source}`);
   const identity = input.identity;

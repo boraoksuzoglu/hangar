@@ -10,7 +10,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { audit, db, kvGet, kvSet, type User } from './db.ts';
 import { localAgent, setRemote, AgentRequestError } from './agent.ts';
-import { HttpError } from './projects.ts';
+import { HttpError } from './errors.ts';
 import { config } from './config.ts';
 import { clientIp } from './client-ip.ts';
 
@@ -63,12 +63,10 @@ export function addServer(user: User, input: { name?: unknown }) {
   const name = String(input.name ?? '')
     .trim()
     .toLowerCase();
-  if (!NAME.test(name))
-    throw new HttpError(400, 'Ad en fazla 31 karakter olmalı; yalnızca küçük harf, rakam ve tire kullanılabilir.');
-  if (name === 'ana' || name === 'main' || name === 'local')
-    throw new HttpError(400, 'Bu ad ana sunucu için ayrılmış.');
+  if (!NAME.test(name)) throw new HttpError(400, 'SERVER_NAME_INVALID');
+  if (name === 'ana' || name === 'main' || name === 'local') throw new HttpError(400, 'SERVER_NAME_RESERVED');
   if (db.prepare('SELECT 1 FROM servers WHERE name = ?').get(name) || name === mainName())
-    throw new HttpError(409, 'Bu adda bir sunucu var.');
+    throw new HttpError(409, 'SERVER_NAME_TAKEN');
   const token = `hgn_${randomBytes(32).toString('base64url')}`;
   const r = db
     .prepare('INSERT INTO servers (name, token_hash, created_by) VALUES (?, ?, ?)')
@@ -87,7 +85,7 @@ export function joinCommand(token: string) {
 // token stops working at once.
 export function rejoinServer(user: User, id: number) {
   const r = db.prepare('SELECT name FROM servers WHERE id = ?').get(id) as { name: string } | undefined;
-  if (!r) throw new HttpError(404, 'Sunucu bulunamadı.');
+  if (!r) throw new HttpError(404, 'SERVER_NOT_FOUND');
   const token = `hgn_${randomBytes(32).toString('base64url')}`;
   db.prepare('UPDATE servers SET token_hash = ? WHERE id = ?').run(sha(token), id);
   conns.get(id)?.ws.close(4401, 'token replaced');
@@ -98,12 +96,11 @@ export function rejoinServer(user: User, id: number) {
 
 export function removeServer(user: User, id: number) {
   const r = db.prepare('SELECT name FROM servers WHERE id = ?').get(id) as { name: string } | undefined;
-  if (!r) throw new HttpError(404, 'Sunucu bulunamadı.');
+  if (!r) throw new HttpError(404, 'SERVER_NOT_FOUND');
   const n = (t: string) =>
     (db.prepare(`SELECT count(*) AS n FROM ${t} WHERE server_id = ?`).get(id) as { n: number }).n;
   const used = n('apps') + n('services') + n('projects');
-  if (used)
-    throw new HttpError(409, `Bu sunucuda ${used} proje, uygulama ya da servis var. Önce bunları taşı ya da sil.`);
+  if (used) throw new HttpError(409, 'SERVER_IN_USE', { count: used });
   db.prepare('DELETE FROM servers WHERE id = ?').run(id);
   conns.get(id)?.ws.close(4401, 'removed');
   conns.delete(id);
@@ -137,19 +134,19 @@ export function agentOn<T = any>(
 ): Promise<T> {
   if (!server) return localAgent<T>(method, path, body, timeoutMs);
   const c = conns.get(server);
-  if (!c) return Promise.reject(new AgentRequestError(503, 'Sunucu şu an bağlı değil.'));
+  if (!c) return Promise.reject(new AgentRequestError(503, 'SERVER_NOT_CONNECTED'));
   const id = ++c.seq;
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
       c.pending.delete(id);
-      reject(new AgentRequestError(504, 'agent timeout'));
+      reject(new AgentRequestError(504, 'AGENT_TIMEOUT'));
     }, timeoutMs);
     c.pending.set(id, { resolve, reject, timer });
     c.ws.send(JSON.stringify({ t: 'req', id, method, path, body }), (e) => {
       if (!e) return;
       clearTimeout(timer);
       c.pending.delete(id);
-      reject(new AgentRequestError(502, `Sunucuya gönderilemedi: ${e.message}`));
+      reject(new AgentRequestError(502, 'SERVER_SEND_FAILED', { detail: e.message }));
     });
   });
 }
@@ -175,16 +172,15 @@ export function renameServer(user: User, id: number, input: { name?: unknown }) 
   const name = String(input.name ?? '')
     .trim()
     .toLowerCase();
-  if (!NAME.test(name))
-    throw new HttpError(400, 'Ad en fazla 31 karakter olmalı; yalnızca küçük harf, rakam ve tire kullanılabilir.');
+  if (!NAME.test(name)) throw new HttpError(400, 'SERVER_NAME_INVALID');
   const taken = (db.prepare('SELECT id FROM servers WHERE name = ?').get(name) as { id: number } | undefined)?.id;
-  if ((taken && taken !== id) || (id !== 0 && name === mainName())) throw new HttpError(409, 'Bu adda bir sunucu var.');
-  if (id !== 0 && ['main', 'ana', 'local'].includes(name)) throw new HttpError(400, 'Bu ad ana sunucu için ayrılmış.');
+  if ((taken && taken !== id) || (id !== 0 && name === mainName())) throw new HttpError(409, 'SERVER_NAME_TAKEN');
+  if (id !== 0 && ['main', 'ana', 'local'].includes(name)) throw new HttpError(400, 'SERVER_NAME_RESERVED');
   if (id === 0) {
     kvSet('server.main.name', name === 'main' ? '' : name);
   } else {
     const r = db.prepare('UPDATE servers SET name = ? WHERE id = ?').run(name, id);
-    if (!r.changes) throw new HttpError(404, 'Sunucu bulunamadı.');
+    if (!r.changes) throw new HttpError(404, 'SERVER_NOT_FOUND');
   }
   audit(user.id, 'server.rename', String(id), name);
   return { id, name };
@@ -204,11 +200,11 @@ export function resolveServer(input: unknown): number | null {
       : db.prepare('SELECT id, name FROM servers WHERE name = ?').get(String(input).trim().toLowerCase())
   ) as { id: number; name: string } | undefined;
   if (!r)
-    throw new HttpError(
-      400,
-      `Bilinmeyen sunucu: ${String(input)}. Sunucular: ${[mainName() || 'main', ...listServers().map((s) => s.name)].join(', ')}`,
-    );
-  if (!conns.has(r.id)) throw new HttpError(409, `"${r.name}" sunucusu şu an bağlı değil.`);
+    throw new HttpError(400, 'SERVER_UNKNOWN', {
+      server: String(input),
+      servers: [mainName() || 'main', ...listServers().map((s) => s.name)].join(', '),
+    });
+  if (!conns.has(r.id)) throw new HttpError(409, 'SERVER_OFFLINE', { server: r.name });
   return r.id;
 }
 
@@ -307,7 +303,7 @@ function drop(id: number, c: Conn) {
   if (conns.get(id) === c) conns.delete(id);
   for (const p of c.pending.values()) {
     clearTimeout(p.timer);
-    p.reject(new AgentRequestError(502, 'Sunucu bağlantısı koptu.'));
+    p.reject(new AgentRequestError(502, 'SERVER_CONNECTION_LOST'));
   }
   c.pending.clear();
 }
@@ -351,7 +347,7 @@ function accept(ws: WebSocket, ip: string) {
       if (!p) return;
       conn.pending.delete(m.id);
       clearTimeout(p.timer);
-      if (m.status >= 400) p.reject(new AgentRequestError(m.status, m.body?.error ?? 'agent error'));
+      if (m.status >= 400) p.reject(AgentRequestError.fromBody(m.status, m.body ?? {}));
       else p.resolve(m.body);
     }
   });

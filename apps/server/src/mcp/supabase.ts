@@ -14,23 +14,22 @@ import { startUpgrade, upgradePlan } from '../upgrades.ts';
 import { pitrStatus, setPitr } from '../pitr.ts';
 import { projectStats } from '../stats.ts';
 import * as mig from '../migrate.ts';
+import { HttpError } from '../errors.ts';
 import { type Ctx, type Tool, confirmArg, need, projectArg, str, waitFor } from './tool.ts';
-
-const { HttpError } = P;
 
 // The project a call is about: the token's project if it is limited to one.
 export function projectOf(args: Record<string, any>, ctx: Ctx): Project {
   const slug = str(args.project) || ctx.projectSlug || '';
-  if (!slug) throw new HttpError(400, 'project is required (a slug from supabase_list_projects)');
+  if (!slug) throw new HttpError(400, 'MCP_PROJECT_REQUIRED');
   if (ctx.projectSlug && slug !== ctx.projectSlug)
-    throw new HttpError(403, `this token is limited to the project ${ctx.projectSlug}`);
+    throw new HttpError(403, 'MCP_TOKEN_LIMITED_TO_PROJECT', { project: ctx.projectSlug });
   return P.projectForUser(ctx.user, slug);
 }
 
 function running(args: Record<string, any>, ctx: Ctx) {
   const p = projectOf(args, ctx);
   if (p.status !== 'running')
-    throw new HttpError(409, `Project ${p.slug} is ${p.status}; start it with supabase_manage_project first.`);
+    throw new HttpError(409, 'MCP_PROJECT_NOT_RUNNING', { project: p.slug, status: p.status });
   return p;
 }
 
@@ -244,7 +243,7 @@ export function supabaseTools(): Tool[] {
       run: async (a, ctx) => {
         const p = projectOf(a, ctx);
         if (a.action === 'components' || a.action === 'realtime_on' || a.action === 'realtime_off') {
-          if (ctx.readOnly) throw new HttpError(403, 'read-only token');
+          if (ctx.readOnly) throw new HttpError(403, 'TOKEN_READ_ONLY');
           const want = a.action === 'components' ? a.components : { realtime: a.action === 'realtime_on' };
           const r = await P.setComponents(ctx.user, p, want);
           return { ...projectInfo(P.getProject(p.slug)!), components: r };
@@ -353,7 +352,7 @@ export function supabaseTools(): Tool[] {
           .replace(/[^A-Za-z0-9_\- ]/g, '_')
           .slice(0, 100);
         const tag = `$hangar_${newToken(9).replace(/[^A-Za-z0-9]/g, '')}$`;
-        if (query.includes(tag)) throw new HttpError(400, 'migration contains a reserved marker');
+        if (query.includes(tag)) throw new HttpError(400, 'MIGRATION_RESERVED_MARKER');
         await sql(
           p.slug,
           `create schema if not exists supabase_migrations;
@@ -506,7 +505,7 @@ commit;`,
           functions: 'functions',
           rest: 'rest',
         }[need(a, 'service')];
-        if (!svc) throw new HttpError(400, 'unknown service');
+        if (!svc) throw new HttpError(400, 'MCP_LOG_SERVICE_UNKNOWN');
         const since = new Date(
           Date.now() - Math.min(Math.max(Number(a.minutes) || 60, 1), 1440) * 60_000,
         ).toISOString();
@@ -596,7 +595,7 @@ commit;`,
         }
         if (a.providers && typeof a.providers === 'object')
           for (const [name, cfg] of Object.entries(a.providers as Record<string, any>)) {
-            if (!PROVIDERS.includes(name)) throw new HttpError(400, `unknown provider ${name}`);
+            if (!PROVIDERS.includes(name)) throw new HttpError(400, 'AUTH_PROVIDER_UNKNOWN', { provider: name });
             const K = name.toUpperCase();
             if (cfg?.enabled !== undefined) v[`${K}_ENABLED`] = !!cfg.enabled;
             if (cfg?.client_id !== undefined) v[`${K}_CLIENT_ID`] = String(cfg.client_id);
@@ -744,8 +743,7 @@ commit;`,
       run: async (a, ctx) => {
         const p = running(a, ctx);
         const id = need(a, 'id');
-        if (!/^[a-z0-9][a-z0-9._-]{0,62}$/.test(id))
-          throw new HttpError(400, 'bucket name: lowercase letters, digits, dot, dash, underscore');
+        if (!/^[a-z0-9][a-z0-9._-]{0,62}$/.test(id)) throw new HttpError(400, 'BUCKET_NAME_INVALID');
         await sql(
           p.slug,
           `insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types) values ($1, $1, $2, $3, $4)`,
@@ -777,7 +775,7 @@ commit;`,
           true,
           [id],
         );
-        if (n) throw new HttpError(409, `the bucket has ${n} files; delete them first`);
+        if (n) throw new HttpError(409, 'BUCKET_NOT_EMPTY', { count: n });
         await sql(p.slug, 'delete from storage.buckets where id = $1', false, [id]);
         return { deleted: id };
       },
@@ -803,7 +801,7 @@ commit;`,
       run: async (a, ctx) => {
         const p = projectOf(a, ctx);
         const act = need(a, 'action');
-        if (act !== 'list' && ctx.readOnly) throw new HttpError(403, 'read-only token');
+        if (act !== 'list' && ctx.readOnly) throw new HttpError(403, 'TOKEN_READ_ONLY');
         if (act === 'add') await P.addDomain(ctx.user, p, a.domain);
         if (act === 'remove') await P.removeDomain(ctx.user, p, need(a, 'domain'));
         if (act === 'set_primary') await P.setPrimaryDomain(ctx.user, p, a.domain, true);
@@ -827,7 +825,7 @@ commit;`,
         const p = projectOf(a, ctx);
         if (need(a, 'action') === 'list')
           return { configured: (await backupStatus()).configured, backups: backupHistory(p.slug, 20) };
-        if (ctx.readOnly) throw new HttpError(403, 'read-only token');
+        if (ctx.readOnly) throw new HttpError(403, 'TOKEN_READ_ONLY');
         return backupProject(p.slug, 'manual', ctx.user.id);
       },
     },
@@ -847,7 +845,7 @@ commit;`,
         const p = projectOf(a, ctx);
         const act = need(a, 'action');
         if (act === 'status') return pitrStatus(p);
-        if (ctx.readOnly) throw new HttpError(403, 'read-only token');
+        if (ctx.readOnly) throw new HttpError(403, 'TOKEN_READ_ONLY');
         return setPitr(ctx.user, p, act === 'enable');
       },
     },
@@ -866,7 +864,7 @@ commit;`,
       run: async (a, ctx) => {
         const p = projectOf(a, ctx);
         if (need(a, 'action') === 'plan') return upgradePlan(p);
-        if (ctx.readOnly) throw new HttpError(403, 'read-only token');
+        if (ctx.readOnly) throw new HttpError(403, 'TOKEN_READ_ONLY');
         await startUpgrade(ctx.user, p);
         return { started: true, next: 'Call supabase_get_project until status is running again.' };
       },
@@ -917,7 +915,7 @@ commit;`,
       run: async (a, ctx) => {
         const p = projectOf(a, ctx);
         if (need(a, 'action') === 'get') return agent('GET', `/projects/${p.slug}/limits`);
-        if (ctx.user.role !== 'admin' || ctx.readOnly) throw new HttpError(403, 'only admins change limits');
+        if (ctx.user.role !== 'admin' || ctx.readOnly) throw new HttpError(403, 'MCP_LIMITS_ADMIN_ONLY');
         return P.setLimits(ctx.user, p, { memory: a.memory, cpus: a.cpus });
       },
     },
@@ -939,7 +937,7 @@ commit;`,
         const target = running(a, ctx);
         const source = P.projectForUser(ctx.user, need(a, 'source'));
         if ((source.server_id ?? null) !== (target.server_id ?? null))
-          throw new HttpError(400, 'source and target must be on the same server');
+          throw new HttpError(400, 'PROJECTS_DIFFERENT_SERVERS');
         const plan = await agent<{ id: string }>(
           'POST',
           `/projects/${target.slug}/schema-diff`,
@@ -968,12 +966,11 @@ commit;`,
       destructive: true,
       run: async (a, ctx) => {
         const p = running(a, ctx);
-        if (a.confirm !== p.slug) throw new HttpError(400, 'confirm must be the project slug');
+        if (a.confirm !== p.slug) throw new HttpError(400, 'MCP_CONFIRM_SLUG_MISMATCH');
         let backup = null;
         if ((await backupStatus()).configured) {
           const r = await backupProject(p.slug, 'manual', ctx.user.id);
-          if (r.status !== 'ok')
-            throw new HttpError(500, `the backup before the change failed, nothing applied: ${r.message}`);
+          if (r.status !== 'ok') throw new HttpError(500, 'MCP_PRE_CHANGE_BACKUP_FAILED', { detail: r.message });
           backup = r.prefix;
         }
         const r = await agent(
@@ -1031,11 +1028,7 @@ commit;`,
       admin: true,
       external: true,
       run: async () => {
-        if (!mig.hasToken())
-          throw new HttpError(
-            400,
-            'No supabase.com access token is saved in Hangar; the user adds it in the panel (Supabase → Taşı). Do not ask for it in chat.',
-          );
+        if (!mig.hasToken()) throw new HttpError(400, 'MCP_SUPABASE_TOKEN_MISSING');
         return mig.cloudProjects();
       },
     },

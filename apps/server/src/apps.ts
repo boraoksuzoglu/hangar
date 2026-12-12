@@ -15,8 +15,8 @@ import { config } from './config.ts';
 import { audit, db, type User } from './db.ts';
 import { esc, notify } from './notify.ts';
 import { serviceEnvFor, validateLinks } from './services.ts';
+import { HttpError } from './errors.ts';
 import {
-  HttpError,
   allocatePort,
   canAccess,
   checkDomain,
@@ -117,7 +117,7 @@ export function getApp(slug: string): App | undefined {
 
 export function appForUser(user: User, slug: string): App {
   const a = getApp(slug);
-  if (!a || !canAccessApp(user, a)) throw new HttpError(404, 'Uygulama bulunamadı.');
+  if (!a || !canAccessApp(user, a)) throw new HttpError(404, 'APP_NOT_FOUND');
   return a;
 }
 
@@ -184,7 +184,7 @@ async function validateSettings(
   if (input.services !== undefined) out.services = JSON.stringify(await validateLinks(user, input.services));
   if (input.name !== undefined) {
     const name = str(input.name);
-    if (!name || name.length > 60) throw new HttpError(400, 'Ad 1-60 karakter olmalı.');
+    if (!name || name.length > 60) throw new HttpError(400, 'NAME_LENGTH');
     out.name = name;
   }
   if (input.repoUrl !== undefined && !str(input.repoUrl)) {
@@ -194,8 +194,7 @@ async function validateSettings(
   } else if (input.repoUrl !== undefined) {
     let url = str(input.repoUrl).replace(/\/+$/, '');
     if (/^[\w.-]+\/[\w.-]+$/.test(url)) url = `https://github.com/${url}`;
-    if (!/^https:\/\/[^\s'"@]+$/.test(url))
-      throw new HttpError(400, 'Repo adresi https:// ile başlamalı ya da "kullanici/repo" biçiminde olmalı.');
+    if (!/^https:\/\/[^\s'"@]+$/.test(url)) throw new HttpError(400, 'APP_REPO_URL_INVALID');
     url = url.replace(/\.git$/, '');
     out.repo_url = url;
     // GitHub repos: push webhooks and (for private repos) installation tokens.
@@ -204,7 +203,7 @@ async function validateSettings(
   }
   if (input.branch !== undefined) {
     const b = str(input.branch) || 'main';
-    if (!/^[A-Za-z0-9._/-]{1,200}$/.test(b) || b.startsWith('-')) throw new HttpError(400, 'Geçersiz branch.');
+    if (!/^[A-Za-z0-9._/-]{1,200}$/.test(b) || b.startsWith('-')) throw new HttpError(400, 'APP_BRANCH_INVALID');
     out.branch = b;
   }
   for (const [k, col] of [
@@ -214,37 +213,37 @@ async function validateSettings(
     if (input[k] === undefined) continue;
     const d = str(input[k]).replace(/^\/+|\/+$/g, '');
     if (d && (!/^[A-Za-z0-9._/-]+$/.test(d) || d.split('/').includes('..')))
-      throw new HttpError(400, 'Geçersiz klasör.');
+      throw new HttpError(400, 'APP_DIRECTORY_INVALID');
     out[col] = d;
   }
   if (input.buildType !== undefined) {
     const t = str(input.buildType) || 'auto';
-    if (!BUILD_TYPES.includes(t)) throw new HttpError(400, 'Geçersiz build türü.');
+    if (!BUILD_TYPES.includes(t)) throw new HttpError(400, 'APP_BUILD_TYPE_INVALID');
     out.build_type = t as App['build_type'];
   }
   if (input.containerPort !== undefined) {
     const v = input.containerPort === null || input.containerPort === '' ? null : Number(input.containerPort);
-    if (v !== null && (!Number.isInteger(v) || v < 1 || v > 65535)) throw new HttpError(400, 'Geçersiz port.');
+    if (v !== null && (!Number.isInteger(v) || v < 1 || v > 65535)) throw new HttpError(400, 'PORT_INVALID');
     out.container_port = v;
   }
   if (input.memory !== undefined) {
     const m = str(input.memory) || '512m';
-    if (!/^\d+[mg]$/.test(m)) throw new HttpError(400, 'Bellek "512m" ya da "1g" gibi olmalı.');
+    if (!/^\d+[mg]$/.test(m)) throw new HttpError(400, 'MEMORY_FORMAT_INVALID');
     const mb = m.endsWith('g') ? Number(m.slice(0, -1)) * 1024 : Number(m.slice(0, -1));
-    if (mb < 64 || mb > 8192) throw new HttpError(400, 'Bellek 64m ile 8g arası olmalı.');
+    if (mb < 64 || mb > 8192) throw new HttpError(400, 'APP_MEMORY_RANGE');
     out.memory = m;
   }
   if (input.cpus !== undefined) out.cpus = quota.parseCpus(input.cpus);
   if (input.healthPath !== undefined) {
     const h = str(input.healthPath) || '/';
-    if (!/^\/[^\s]*$/.test(h)) throw new HttpError(400, 'Sağlık kontrolü yolu "/" ile başlamalı.');
+    if (!/^\/[^\s]*$/.test(h)) throw new HttpError(400, 'APP_HEALTH_PATH_INVALID');
     out.health_path = h;
   }
   if (input.supabaseProject !== undefined) {
     const s = str(input.supabaseProject);
     if (s) {
       const p = getProject(s);
-      if (!p || !canAccess(user, p)) throw new HttpError(400, 'Supabase projesi bulunamadı.');
+      if (!p || !canAccess(user, p)) throw new HttpError(400, 'APP_SUPABASE_PROJECT_NOT_FOUND');
     }
     out.supabase_project = s || null;
   }
@@ -252,7 +251,7 @@ async function validateSettings(
   if (input.cleanUrls !== undefined) out.clean_urls = input.cleanUrls === false ? 0 : 1;
   if (input.spa !== undefined) {
     const v = input.spa === true ? 'on' : input.spa === false ? 'off' : str(input.spa) || 'auto';
-    if (!['auto', 'on', 'off'].includes(v)) throw new HttpError(400, 'SPA modu: auto, on ya da off.');
+    if (!['auto', 'on', 'off'].includes(v)) throw new HttpError(400, 'APP_SPA_MODE_INVALID');
     out.spa = v as App['spa'];
   }
   if (input.autoDeploy !== undefined) out.auto_deploy = input.autoDeploy === false ? 0 : 1;
@@ -262,14 +261,14 @@ async function validateSettings(
     out.proxy_timeout_s = (await import('./app-routes.ts')).parseTimeout(input.proxyTimeout, null);
   if (input.deployStrategy !== undefined) {
     if (input.deployStrategy !== 'overlap' && input.deployStrategy !== 'single')
-      throw new HttpError(400, 'Dağıtım yöntemi: overlap ya da single.');
+      throw new HttpError(400, 'APP_DEPLOY_STRATEGY_INVALID');
     out.deploy_strategy = input.deployStrategy;
   }
   if (input.deployAfterChecks !== undefined) out.deploy_after_checks = input.deployAfterChecks === true ? 1 : 0;
   if (input.requiredChecks !== undefined)
     out.required_checks = JSON.stringify((await import('./app-checks.ts')).parseRequiredChecks(input.requiredChecks));
   if (input.catchAll !== undefined) {
-    if (typeof input.catchAll !== 'boolean') throw new HttpError(400, 'catchAll: true ya da false.');
+    if (typeof input.catchAll !== 'boolean') throw new HttpError(400, 'APP_CATCH_ALL_INVALID');
     out.catch_all = input.catchAll ? 1 : 0;
   }
   if (input.domain !== undefined) {
@@ -289,12 +288,7 @@ async function validateSettings(
   // The catch-all answers with the main domain's certificate: it needs one.
   const catchAll = out.catch_all ?? current?.catch_all ?? 0;
   if (catchAll === 1 && !('domain' in out ? out.domain : current?.domain))
-    throw new HttpError(
-      400,
-      current?.catch_all === 1
-        ? 'Tanımsız alan adları bu uygulamaya yönlendirilirken ana alan adı kaldırılamaz.'
-        : 'Tanımsız alan adlarını yönlendirmek için uygulamanın bir alan adı olmalı.',
-    );
+    throw new HttpError(400, current?.catch_all === 1 ? 'APP_CATCH_ALL_DOMAIN_LOCKED' : 'APP_CATCH_ALL_NEEDS_DOMAIN');
   return out;
 }
 
@@ -310,13 +304,14 @@ export function catchAllHolder(
     .get(server ?? 0, exceptAppId ?? 0) as Pick<App, 'id' | 'slug' | 'name'> | undefined;
 }
 
-export function catchAllTakenMessage(h: Pick<App, 'slug' | 'name'>) {
-  return `Bu sunucuda tanımsız alan adları zaten "${h.name}" (${h.slug}) uygulamasına gidiyor. Önce orada kapat.`;
+/** The 409 for a server whose catch-all another app already holds. */
+export function catchAllTakenError(h: Pick<App, 'slug' | 'name'>) {
+  return new HttpError(409, 'APP_CATCH_ALL_TAKEN', { holderName: h.name, holderSlug: h.slug });
 }
 
 function checkCatchAllFree(server: number | null, exceptAppId?: number) {
   const h = catchAllHolder(server, exceptAppId);
-  if (h) throw new HttpError(409, catchAllTakenMessage(h));
+  if (h) throw catchAllTakenError(h);
 }
 
 // ---------------- redirect domains ----------------
@@ -334,7 +329,7 @@ export function redirectDomains(a: Pick<App, 'id'>): string[] {
 
 function checkDomainFormat(d: string) {
   if (!/^(?=.{3,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(d))
-    throw new HttpError(400, 'Geçersiz alan adı.');
+    throw new HttpError(400, 'DOMAIN_INVALID');
   return d;
 }
 
@@ -348,18 +343,18 @@ function parseRedirectDomains(raw: unknown, main: string | null, current?: App):
       try {
         list = JSON.parse(t);
       } catch {
-        throw new HttpError(400, 'Yönlendirme alan adları bir liste olmalı.');
+        throw new HttpError(400, 'APP_REDIRECT_DOMAINS_NOT_LIST');
       }
     } else list = t ? t.split(/[\s,]+/) : [];
   }
-  if (!Array.isArray(list)) throw new HttpError(400, 'Yönlendirme alan adları bir liste olmalı.');
+  if (!Array.isArray(list)) throw new HttpError(400, 'APP_REDIRECT_DOMAINS_NOT_LIST');
   const own = current ? redirectDomains(current) : [];
   const out: string[] = [];
   for (const x of list) {
     let d = str(x).toLowerCase().replace(/\.$/, '');
     if (!d) continue;
     if (!d.includes('.') && config.domainSuffix) d = `${d}.${config.domainSuffix}`;
-    if (d === main) throw new HttpError(400, 'Ana alan adı yönlendirme listesinde olamaz.');
+    if (d === main) throw new HttpError(400, 'APP_REDIRECT_DOMAIN_IS_MAIN');
     if (out.includes(d)) continue;
     // Its own names (the current main one too, when they are swapped) are free.
     if (own.includes(d) || d === current?.domain) checkDomainFormat(d);
@@ -367,8 +362,8 @@ function parseRedirectDomains(raw: unknown, main: string | null, current?: App):
     out.push(d);
   }
   if (out.length > MAX_REDIRECT_DOMAINS)
-    throw new HttpError(400, `En fazla ${MAX_REDIRECT_DOMAINS} yönlendirme alan adı eklenebilir.`);
-  if (out.length && !main) throw new HttpError(400, 'Yönlendirme için önce uygulamaya bir alan adı ver.');
+    throw new HttpError(400, 'APP_REDIRECT_DOMAINS_TOO_MANY', { max: MAX_REDIRECT_DOMAINS });
+  if (out.length && !main) throw new HttpError(400, 'APP_REDIRECT_NEEDS_DOMAIN');
   return out;
 }
 
@@ -405,12 +400,8 @@ export function liveSite(a: Pick<App, 'live_deployment_id'>): { static: boolean;
 
 export async function createApp(user: User, input: AppInput) {
   const slug = str(input.slug).toLowerCase();
-  if (!SLUG_RE.test(slug))
-    throw new HttpError(
-      400,
-      'Kısa ad 3-32 karakter olmalı ve harfle başlamalı; yalnızca küçük harf, rakam ve tire kullanılabilir.',
-    );
-  if (slugTaken(slug)) throw new HttpError(409, 'Bu kısa ad kullanılıyor.');
+  if (!SLUG_RE.test(slug)) throw new HttpError(400, 'SLUG_INVALID');
+  if (slugTaken(slug)) throw new HttpError(409, 'SLUG_TAKEN');
   const upload = !str(input.repoUrl);
   // An address with a path (example.com/api): no main domain, a path route
   // on that host instead (domains.ts). `address` is an alias of `domain`.
@@ -424,7 +415,7 @@ export async function createApp(user: User, input: AppInput) {
       input.domain = '';
       const rdRaw = input.redirectDomains;
       if (Array.isArray(rdRaw) ? rdRaw.length : !['', '[]'].includes(str(rdRaw)))
-        throw new HttpError(400, 'Yol adresiyle oluşturulan uygulamanın ana adresi yok; yönlendirme eklenemez.');
+        throw new HttpError(400, 'APP_PATH_ADDRESS_NO_REDIRECTS');
       // No server chosen: the host's.
       if (input.server === undefined || input.server === null || input.server === '')
         input.server = hostServer(a.host) ?? undefined;
@@ -432,7 +423,7 @@ export async function createApp(user: User, input: AppInput) {
   }
   if (!route && (input.domain === undefined || !str(input.domain)))
     input.domain = config.domainSuffix ? `${slug}.${config.domainSuffix}` : '';
-  if (config.proxyMode !== 'none' && !str(input.domain) && !route) throw new HttpError(400, 'Alan adı gerekli.');
+  if (config.proxyMode !== 'none' && !str(input.domain) && !route) throw new HttpError(400, 'DOMAIN_REQUIRED');
   const server = quota.serverFor(user.id, input.server);
   const adopt = { host: null as string | null };
   const v = await validateSettings(
@@ -538,17 +529,12 @@ function checkPlacement(server: number | null, project: string | null, servicesJ
     // Without a domain the project is only reachable on its own server (127.0.0.1).
     const p = db.prepare('SELECT domain, server_id FROM projects WHERE slug = ?').get(project) as
       { domain: string | null; server_id: number | null } | undefined;
-    if (p && !p.domain && (p.server_id ?? null) !== server)
-      throw new HttpError(
-        400,
-        'Alan adı olmayan bir Supabase projesine yalnızca aynı sunucudaki uygulamalar bağlanabilir.',
-      );
+    if (p && !p.domain && (p.server_id ?? null) !== server) throw new HttpError(400, 'APP_PROJECT_OTHER_SERVER');
   }
   for (const slug of JSON.parse(servicesJson || '[]') as string[]) {
     const s = db.prepare('SELECT server_id FROM services WHERE slug = ?').get(slug) as
       { server_id: number | null } | undefined;
-    if (s && (s.server_id ?? null) !== server)
-      throw new HttpError(400, `"${slug}" servisi başka bir sunucuda; uygulama ile servis aynı sunucuda olmalı.`);
+    if (s && (s.server_id ?? null) !== server) throw new HttpError(400, 'APP_SERVICE_OTHER_SERVER', { service: slug });
   }
 }
 
@@ -594,7 +580,7 @@ export async function updateApp(user: User, a: App, input: AppInput) {
     } catch (e) {
       // Another app of this server took the catch-all in the meantime (unique index).
       const h = v.catch_all === 1 ? catchAllHolder(a.server_id ?? null, a.id) : undefined;
-      if (h) throw new HttpError(409, catchAllTakenMessage(h));
+      if (h) throw catchAllTakenError(h);
       throw e;
     }
   }
@@ -613,8 +599,8 @@ export async function updateApp(user: User, a: App, input: AppInput) {
 }
 
 export async function deleteApp(user: User, a: App, confirm: unknown) {
-  if (confirm !== a.slug) throw new HttpError(400, 'Onaylamak için uygulamanın kısa adını yaz.');
-  if (current?.appId === a.id) throw new HttpError(409, 'Bu uygulamanın deploy işlemi sürüyor.');
+  if (confirm !== a.slug) throw new HttpError(400, 'APP_CONFIRM_SLUG_MISMATCH');
+  if (current?.appId === a.id) throw new HttpError(409, 'APP_DEPLOY_RUNNING');
   audit(user.id, 'app.delete', a.slug);
   await agent('DELETE', `/apps/${a.slug}`);
   db.prepare('DELETE FROM apps WHERE id = ?').run(a.id);
@@ -629,10 +615,10 @@ export async function readEnv(a: App): Promise<Record<string, string>> {
 }
 
 export async function writeEnv(user: User, a: App, values: unknown) {
-  if (!values || typeof values !== 'object' || Array.isArray(values)) throw new HttpError(400, 'Geçersiz değişkenler.');
+  if (!values || typeof values !== 'object' || Array.isArray(values)) throw new HttpError(400, 'APP_ENV_INVALID');
   for (const [k, v] of Object.entries(values)) {
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) throw new HttpError(400, `Geçersiz değişken adı: ${k}`);
-    if (typeof v !== 'string' || /[\r\n]/.test(v)) throw new HttpError(400, `${k}: değer tek satır olmalı.`);
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) throw new HttpError(400, 'APP_ENV_NAME_INVALID', { name: k });
+    if (typeof v !== 'string' || /[\r\n]/.test(v)) throw new HttpError(400, 'APP_ENV_VALUE_MULTILINE', { name: k });
   }
   await agent('PUT', `/apps/${a.slug}/env`, { values });
   audit(user.id, 'app.env', a.slug, Object.keys(values).join(','));
@@ -992,7 +978,7 @@ export async function appAction(user: User, a: App, act: 'stop' | 'start' | 'res
     ? (db.prepare('SELECT container FROM deployments WHERE id = ?').get(a.live_deployment_id) as
         { container: string } | undefined)
     : undefined;
-  if (!live?.container) throw new HttpError(409, 'Çalışan bir sürüm yok. Önce deploy et.');
+  if (!live?.container) throw new HttpError(409, 'APP_NO_RUNNING_VERSION');
   // Starting a stopped app takes memory again (the owner's quota).
   if (act === 'start' && a.status === 'stopped')
     await quota.enforce(user, a.owner_id, {

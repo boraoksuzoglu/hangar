@@ -13,6 +13,7 @@ import { coerceArgs } from './mcp-args.ts';
 import { audit, db, type User } from './db.ts';
 import { newToken, sha256 } from './auth.ts';
 import { canAccess, getProject } from './projects.ts';
+import { HttpError, errorBody, toErrorResponse, type ErrorCode } from './errors.ts';
 import type { Ctx, Tool } from './mcp/tool.ts';
 import { supabaseTools } from './mcp/supabase.ts';
 import { appTools } from './mcp/apps.ts';
@@ -45,12 +46,11 @@ export function createToken(
   const slug = typeof input.projectSlug === 'string' && input.projectSlug ? input.projectSlug : null;
   if (slug) {
     const p = getProject(slug);
-    if (!p || !canAccess(user, p)) throw Object.assign(new Error('Proje bulunamadı.'), { status: 404 });
+    if (!p || !canAccess(user, p)) throw new HttpError(404, 'PROJECT_NOT_FOUND');
   }
   const token = `hgr_${newToken(32)}`;
   const days = Number(input.expiresDays ?? 0);
-  if (!Number.isInteger(days) || days < 0 || days > 3650)
-    throw Object.assign(new Error('Süre 0-3650 gün olmalı.'), { status: 400 });
+  if (!Number.isInteger(days) || days < 0 || days > 3650) throw new HttpError(400, 'TOKEN_EXPIRY_INVALID');
   const expires = days ? new Date(Date.now() + days * 86400_000).toISOString().replace('T', ' ').slice(0, 19) : null;
   db.prepare(
     'INSERT INTO mcp_tokens (user_id, name, token_hash, project_slug, read_only, expires_at, no_destructive) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -127,7 +127,7 @@ function buildServer(ctx: Ctx) {
     { name: 'hangar', version: '1.0.0', title: 'Hangar' },
     {
       capabilities: { tools: {}, ...(ctx.readOnly ? {} : { prompts: {} }) },
-      instructions: `Hangar runs Supabase projects, apps (websites and servers: Next.js, Node, static, Dockerfile) and one-click templates on the user's own server(s): services the apps use (Postgres, Redis, MongoDB) and ready-made web apps (Umami, Plausible, Uptime Kuma; the panel lists these under Uygulamalar, but they are created and managed with the service_* tools, type = template id). Start with hangar_status (it lists the servers; create tools take an optional server). Supabase tools take a project slug; app tools an app slug. To build and ship an app with a Supabase backend: supabase_create_project, supabase_apply_migration (RLS on every table), app_create linked to the project (supabase_project), send the source with app_write_files, follow app_get_deployment, then check it with hangar_check_url. Ask the user before anything destructive (tools that need "confirm").`,
+      instructions: `Hangar runs Supabase projects, apps (websites and servers: Next.js, Node, static, Dockerfile) and one-click templates on the user's own server(s): services the apps use (Postgres, Redis, MongoDB) and ready-made web apps (Umami, Plausible, Uptime Kuma; the panel lists these under Apps, but they are created and managed with the service_* tools, type = template id). Start with hangar_status (it lists the servers; create tools take an optional server). Supabase tools take a project slug; app tools an app slug. To build and ship an app with a Supabase backend: supabase_create_project, supabase_apply_migration (RLS on every table), app_create linked to the project (supabase_project), send the source with app_write_files, follow app_get_deployment, then check it with hangar_check_url. Ask the user before anything destructive (tools that need "confirm").`,
     },
   );
   const tools = toolsFor(ctx);
@@ -157,7 +157,11 @@ function buildServer(ctx: Ctx) {
         content: [{ type: 'text', text: typeof out === 'string' ? out : JSON.stringify(out ?? { ok: true }, null, 2) }],
       };
     } catch (e) {
-      return { content: [{ type: 'text', text: `Error: ${(e as Error).message}` }], isError: true };
+      // Same contract as the REST API: a stable code and an English message;
+      // anything unexpected is logged and answered as INTERNAL_ERROR.
+      const r = toErrorResponse(e);
+      if (r.internal) console.error(`mcp ${t.name}:`, e);
+      return { content: [{ type: 'text', text: `Error [${r.body.code}]: ${r.body.message}` }], isError: true };
     }
   });
   if (!ctx.readOnly) {
@@ -193,23 +197,22 @@ export async function handleMcp(request: Request): Promise<Response> {
   const auth = request.headers.get('authorization') ?? '';
   const m = /^Bearer\s+(\S+)$/i.exec(auth);
   const found = m ? tokenUser(m[1]) : null;
-  const json = (status: number, error: string) =>
-    new Response(JSON.stringify({ error }), {
+  const json = (status: number, code: ErrorCode) =>
+    new Response(JSON.stringify(errorBody(code)), {
       status,
       headers: {
         'content-type': 'application/json',
         ...(status === 401 ? { 'www-authenticate': 'Bearer realm="hangar"' } : {}),
       },
     });
-  if (!found) return json(401, 'missing or invalid token');
+  if (!found) return json(401, 'TOKEN_INVALID');
   const url = new URL(request.url);
   const requested = url.searchParams.get('project_ref') ?? url.searchParams.get('project');
-  if (found.t.project_slug && requested && requested !== found.t.project_slug)
-    return json(403, 'this token is limited to another project');
+  if (found.t.project_slug && requested && requested !== found.t.project_slug) return json(403, 'TOKEN_OTHER_PROJECT');
   const projectSlug = found.t.project_slug ?? requested ?? null;
   if (projectSlug) {
     const p = getProject(projectSlug);
-    if (!p || !canAccess(found.user, p)) return json(404, 'project not found');
+    if (!p || !canAccess(found.user, p)) return json(404, 'PROJECT_NOT_FOUND');
   }
   const ctx: Ctx = {
     user: found.user,

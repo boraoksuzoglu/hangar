@@ -2,6 +2,7 @@
 
 import { agent } from './agent.ts';
 import { config } from './config.ts';
+import { HttpError } from './errors.ts';
 import { audit, db, type Project, type User } from './db.ts';
 import * as quota from './quotas.ts';
 
@@ -9,13 +10,8 @@ export const SLUG_RE = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
 const DOMAIN_RE = /^(?=.{3,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const RESERVED_SLUGS = new Set(['new', 'api', 'admin', 'settings', 'users', 'setup', 'login']);
 
-export class HttpError extends Error {
-  status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
+// HttpError lives in errors.ts; re-exported here for the modules that import it from this one.
+export { HttpError } from './errors.ts';
 
 export function canAccess(user: User, p: Project) {
   return user.role === 'admin' || p.owner_id === user.id;
@@ -27,7 +23,7 @@ export function getProject(slug: string): Project | undefined {
 
 export function projectForUser(user: User, slug: string): Project {
   const p = getProject(slug);
-  if (!p || !canAccess(user, p)) throw new HttpError(404, 'Proje bulunamadı.');
+  if (!p || !canAccess(user, p)) throw new HttpError(404, 'PROJECT_NOT_FOUND');
   return p;
 }
 
@@ -76,7 +72,7 @@ export async function allocatePort(alsoTaken: number[] = [], server: number | nu
       : await agent<{ free: boolean }>('GET', `/ports/${port}`);
     if (free) return port;
   }
-  throw new HttpError(409, 'Boş port kalmadı. HANGAR_PORT_RANGE aralığını genişlet.');
+  throw new HttpError(409, 'PORTS_EXHAUSTED');
 }
 
 // Tell the proxy which domains exist (BYO nginx mode).
@@ -260,21 +256,16 @@ export function validateNew(input: { name?: unknown; slug?: unknown; domain?: un
   const name = typeof input.name === 'string' ? input.name.trim() : '';
   const slug = typeof input.slug === 'string' ? input.slug.trim().toLowerCase() : '';
   let domain = typeof input.domain === 'string' ? input.domain.trim().toLowerCase().replace(/\.$/, '') : '';
-  if (!name || name.length > 60) throw new HttpError(400, 'Proje adı 1-60 karakter olmalı.');
-  if (!SLUG_RE.test(slug) || RESERVED_SLUGS.has(slug))
-    throw new HttpError(
-      400,
-      'Kısa ad 3-32 karakter olmalı ve harfle başlamalı; yalnızca küçük harf, rakam ve tire kullanılabilir.',
-    );
+  if (!name || name.length > 60) throw new HttpError(400, 'PROJECT_NAME_LENGTH');
+  if (!SLUG_RE.test(slug) || RESERVED_SLUGS.has(slug)) throw new HttpError(400, 'SLUG_INVALID');
   if (!domain && config.domainSuffix) domain = `${slug}.${config.domainSuffix}`;
   if (domain && !domain.includes('.') && config.domainSuffix) domain = `${domain}.${config.domainSuffix}`;
-  if (config.proxyMode !== 'none' && !domain) throw new HttpError(400, 'Alan adı gerekli.');
-  if (domain && !DOMAIN_RE.test(domain)) throw new HttpError(400, 'Geçersiz alan adı.');
-  if (domain === config.panelHost) throw new HttpError(400, 'Bu alan adını panel kullanıyor.');
-  if (domain && config.domainBlocklist.has(domain))
-    throw new HttpError(400, 'Bu alan adının başka bir yeri gösteren DNS kaydı var. Başka bir ad seç.');
-  if (slugTaken(slug)) throw new HttpError(409, 'Bu kısa ad kullanılıyor.');
-  if (domain && domainTaken(domain)) throw new HttpError(409, 'Bu alan adı başka bir projede kullanılıyor.');
+  if (config.proxyMode !== 'none' && !domain) throw new HttpError(400, 'DOMAIN_REQUIRED');
+  if (domain && !DOMAIN_RE.test(domain)) throw new HttpError(400, 'DOMAIN_INVALID');
+  if (domain === config.panelHost) throw new HttpError(400, 'DOMAIN_USED_BY_PANEL');
+  if (domain && config.domainBlocklist.has(domain)) throw new HttpError(400, 'DOMAIN_HAS_OTHER_DNS_RECORD');
+  if (slugTaken(slug)) throw new HttpError(409, 'SLUG_TAKEN');
+  if (domain && domainTaken(domain)) throw new HttpError(409, 'PROJECT_DOMAIN_TAKEN');
   return { name, slug, domain: domain || null };
 }
 
@@ -318,13 +309,14 @@ export function parseComponents(input: unknown, base: Components = DEFAULT_COMPO
     try {
       input = JSON.parse(input);
     } catch {
-      throw new HttpError(400, 'Bileşen listesi geçersiz.');
+      throw new HttpError(400, 'PROJECT_COMPONENTS_INVALID');
     }
   }
   if (input && typeof input === 'object')
     for (const k of COMPONENTS) {
       const v = (input as Record<string, unknown>)[k];
-      if (v !== undefined && typeof v !== 'boolean') throw new HttpError(400, `${k}: true ya da false`);
+      if (v !== undefined && typeof v !== 'boolean')
+        throw new HttpError(400, 'PROJECT_COMPONENT_NOT_BOOLEAN', { component: k });
       if (typeof v === 'boolean') out[k] = v;
     }
   if (!out.storage) out.imgproxy = false;
@@ -411,9 +403,8 @@ export async function cloneProject(
   src: Project,
   input: { name?: unknown; slug?: unknown; domain?: unknown },
 ) {
-  if (jobs.has(src.slug)) throw new HttpError(409, 'Kaynak projede bir işlem sürüyor.');
-  if (!['running', 'stopped'].includes(src.status))
-    throw new HttpError(409, 'Kaynak proje çalışıyor ya da durdurulmuş olmalı.');
+  if (jobs.has(src.slug)) throw new HttpError(409, 'PROJECT_CLONE_SOURCE_BUSY');
+  if (!['running', 'stopped'].includes(src.status)) throw new HttpError(409, 'PROJECT_CLONE_SOURCE_STATE');
   const v = validateNew(input);
   // The copy is made next to the original, on the same server.
   const { cpus } = await quota.enforce(user, user.id, {
@@ -487,8 +478,8 @@ export async function setLimits(user: User, p: Project, input: { memory?: unknow
 }
 
 export async function projectAction(user: User, p: Project, act: string) {
-  if (!['start', 'stop', 'restart'].includes(act)) throw new HttpError(400, 'Bilinmeyen işlem.');
-  if (jobs.has(p.slug)) throw new HttpError(409, 'Bu proje üzerinde bir işlem sürüyor.');
+  if (!['start', 'stop', 'restart'].includes(act)) throw new HttpError(400, 'UNKNOWN_ACTION');
+  if (jobs.has(p.slug)) throw new HttpError(409, 'PROJECT_BUSY');
   // Starting a stopped project takes memory again (the owner's quota).
   if (act === 'start' && p.status === 'stopped')
     await quota.enforce(user, p.owner_id, {
@@ -512,8 +503,8 @@ export async function projectAction(user: User, p: Project, act: string) {
 }
 
 export async function deleteProject(user: User, p: Project, confirm: unknown, options: { skipBackup?: boolean } = {}) {
-  if (confirm !== p.slug) throw new HttpError(400, 'Onaylamak için projenin kısa adını yaz.');
-  if (jobs.has(p.slug)) throw new HttpError(409, 'Bu proje üzerinde bir işlem sürüyor.');
+  if (confirm !== p.slug) throw new HttpError(400, 'CONFIRM_SLUG_MISMATCH');
+  if (jobs.has(p.slug)) throw new HttpError(409, 'PROJECT_BUSY');
   audit(user.id, 'project.delete', p.slug);
   setStatus(p.id, 'deleting');
   const job = (async () => {
@@ -612,11 +603,11 @@ export async function readSettings(p: Project) {
 export async function writeSettings(user: User, p: Project, input: Record<string, unknown>) {
   const values: Record<string, string> = {};
   for (const [k, v] of Object.entries(input)) {
-    if (!SETTINGS_KEYS.includes(k)) throw new HttpError(400, `${k} değiştirilemez.`);
+    if (!SETTINGS_KEYS.includes(k)) throw new HttpError(400, 'PROJECT_SETTING_NOT_EDITABLE', { key: k });
     if (typeof v === 'boolean') values[k] = String(v);
     else if (typeof v === 'string') values[k] = v.trim();
     else if (typeof v === 'number') values[k] = String(v);
-    else throw new HttpError(400, `${k}: geçersiz değer.`);
+    else throw new HttpError(400, 'PROJECT_SETTING_VALUE_INVALID', { key: k });
   }
   // Empty write-only fields mean "keep the current value".
   for (const k of WRITE_ONLY) if (k in values && values[k] === '') delete values[k];
@@ -629,7 +620,7 @@ export async function writeSettings(user: User, p: Project, input: Record<string
   }
   if (!Object.keys(values).length) return readSettings(p);
   audit(user.id, 'project.settings', p.slug, Object.keys(values).join(','));
-  if (jobs.has(p.slug)) throw new HttpError(409, 'Bu proje üzerinde bir işlem sürüyor.');
+  if (jobs.has(p.slug)) throw new HttpError(409, 'PROJECT_BUSY');
   const job = agent('PATCH', `/projects/${p.slug}/settings`, { values }).then(() => {});
   jobs.set(p.slug, job);
   try {
@@ -684,11 +675,10 @@ export function domainTaken(domain: string) {
 
 export function checkDomain(raw: unknown): string {
   const domain = typeof raw === 'string' ? raw.trim().toLowerCase().replace(/\.$/, '') : '';
-  if (!DOMAIN_RE.test(domain)) throw new HttpError(400, 'Geçersiz alan adı.');
-  if (domain === config.panelHost) throw new HttpError(400, 'Bu alan adını panel kullanıyor.');
-  if (config.domainBlocklist.has(domain))
-    throw new HttpError(400, 'Bu alan adının başka bir yeri gösteren DNS kaydı var. Başka bir ad seç.');
-  if (domainTaken(domain)) throw new HttpError(409, 'Bu alan adı zaten kullanılıyor.');
+  if (!DOMAIN_RE.test(domain)) throw new HttpError(400, 'DOMAIN_INVALID');
+  if (domain === config.panelHost) throw new HttpError(400, 'DOMAIN_USED_BY_PANEL');
+  if (config.domainBlocklist.has(domain)) throw new HttpError(400, 'DOMAIN_HAS_OTHER_DNS_RECORD');
+  if (domainTaken(domain)) throw new HttpError(409, 'DOMAIN_TAKEN');
   return domain;
 }
 
@@ -707,8 +697,8 @@ async function applyDomains(p: Project) {
 }
 
 function guard(p: Project) {
-  if (jobs.has(p.slug)) throw new HttpError(409, 'Bu proje üzerinde bir işlem sürüyor.');
-  if (p.status !== 'running' && p.status !== 'stopped') throw new HttpError(409, 'Proje şu an meşgul.');
+  if (jobs.has(p.slug)) throw new HttpError(409, 'PROJECT_BUSY');
+  if (p.status !== 'running' && p.status !== 'stopped') throw new HttpError(409, 'PROJECT_NOT_READY');
 }
 
 export async function addDomain(user: User, p: Project, raw: unknown) {
@@ -728,7 +718,7 @@ export async function addDomain(user: User, p: Project, raw: unknown) {
 export async function removeDomain(user: User, p: Project, domain: string) {
   guard(p);
   const r = db.prepare('DELETE FROM project_domains WHERE domain = ? AND project_id = ?').run(domain, p.id);
-  if (!r.changes) throw new HttpError(404, 'Bu alan adı projede yok.');
+  if (!r.changes) throw new HttpError(404, 'PROJECT_DOMAIN_NOT_FOUND');
   audit(user.id, 'domain.remove', p.slug, domain);
   await applyDomains(p);
 }

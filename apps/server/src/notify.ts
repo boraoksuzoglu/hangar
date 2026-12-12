@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.ts';
 import { audit, db, kvGet, kvSet, type User } from './db.ts';
-import { HttpError } from './projects.ts';
+import { HttpError } from './errors.ts';
 import { decrypt, encrypt } from './security.ts';
 import { adminEmails, legacyNotifyOn, sendMail, smtpConfigured } from './smtp.ts';
 import {
@@ -28,13 +28,13 @@ import {
   esc,
   fromHtml,
   parseAllow,
-  resolveProblem,
   telegramCall,
   urlProblem,
   type ChannelType,
   type Message,
   type Target,
 } from '../../agent/src/notify-format.ts';
+import { BlockedUrlError, checkUrl as guardUrl, resolveChecked } from '../../agent/src/net-guard.ts';
 
 export { esc, type Message };
 
@@ -258,7 +258,7 @@ export function channels(): Channel[] {
 function channel(id: number) {
   migrateLegacy();
   const r = db.prepare('SELECT * FROM notify_channels WHERE id = ?').get(id) as Row | undefined;
-  if (!r) throw new HttpError(404, 'Kanal bulunamadı.');
+  if (!r) throw new HttpError(404, 'NOTIFY_CHANNEL_NOT_FOUND');
   return fromRow(r);
 }
 
@@ -367,12 +367,14 @@ export function notify(event: EventName, msg: string | Message, opts: { key?: st
 /** "Şimdi gönder" (weekly report): to every enabled channel that takes the category. */
 export async function sendNow(event: EventName, msg: string | Message) {
   const list = channels().filter((c) => subscribed(c, event));
-  if (!list.length) throw new HttpError(400, `"${EVENTS[event].label}" olayını alan açık bir kanal yok.`);
+  if (!list.length) throw new HttpError(400, 'NOTIFY_NO_CHANNEL_FOR_EVENT', { event });
   const m: Message = typeof msg === 'string' ? fromHtml(msg, { event }) : { ...msg, event };
   const res = await fanOut(list, m);
   const failed = res.filter((r) => r.error);
   if (failed.length === res.length)
-    throw new HttpError(400, failed.map((f) => `${f.channel.name}: ${f.error}`).join(' · '));
+    throw new HttpError(400, 'NOTIFY_ALL_CHANNELS_FAILED', {
+      detail: failed.map((f) => `${f.channel.name}: ${f.error}`).join(' · '),
+    });
   return {
     sent: res.length - failed.length,
     failed: failed.map((f) => ({ id: f.channel.id, name: f.channel.name, error: f.error })),
@@ -456,15 +458,44 @@ const EMAIL = /^[^\s@,;<>"']+@[^\s@,;<>"']+\.[^\s@,;<>"']+$/;
 function events(v: unknown, type: ChannelType): 'all' | EventName[] {
   if (v === undefined) return defaultEvents(type);
   if (v === 'all') return 'all';
-  if (!Array.isArray(v)) throw new HttpError(400, 'Olaylar bir liste ya da "all" olmalı.');
+  if (!Array.isArray(v)) throw new HttpError(400, 'NOTIFY_EVENTS_INVALID');
   const bad = v.find((x) => !isEvent(x));
-  if (bad !== undefined) throw new HttpError(400, `Bilinmeyen olay: ${String(bad).slice(0, 40)}`);
+  if (bad !== undefined) throw new HttpError(400, 'NOTIFY_EVENT_UNKNOWN', { event: String(bad).slice(0, 40) });
   return [...new Set(v as EventName[])];
 }
 
+/** Why a notification address is refused, as an API error. */
+function blockedUrl(e: unknown, raw: string): HttpError {
+  let host = '';
+  try {
+    host = new URL(raw).hostname.replace(/^\[|\]$/g, '');
+  } catch {}
+  const reason = e instanceof BlockedUrlError ? e.reason : '';
+  if (reason === 'invalid' || reason === 'scheme') return new HttpError(400, 'NOTIFY_URL_INVALID');
+  if (reason === 'https') return new HttpError(400, 'NOTIFY_URL_HTTPS_REQUIRED');
+  if (reason === 'credentials') return new HttpError(400, 'URL_CREDENTIALS_NOT_ALLOWED');
+  if (reason === 'port') return new HttpError(400, 'NOTIFY_URL_PORT_NOT_ALLOWED');
+  if (reason === 'dns') return new HttpError(400, 'NOTIFY_URL_DNS', { host });
+  if (reason === 'private') return new HttpError(400, 'NOTIFY_URL_PRIVATE', { host });
+  return new HttpError(400, 'NOTIFY_URL_LOCAL_BLOCKED');
+}
+
+/** The address itself (scheme, port, literal IPs). */
+function checkUrlSyntax(raw: string) {
+  try {
+    guardUrl(raw, { allow: ALLOW, requireHttps: true });
+  } catch (e) {
+    throw blockedUrl(e, raw);
+  }
+}
+
+/** Then where the name points (a public name that points inside is refused too). */
 async function checkUrl(raw: string) {
-  const p = urlProblem(raw, ALLOW) ?? (await resolveProblem(raw, ALLOW));
-  if (p) throw new HttpError(400, p);
+  try {
+    await resolveChecked(guardUrl(raw, { allow: ALLOW, requireHttps: true }), { allow: ALLOW });
+  } catch (e) {
+    throw blockedUrl(e, raw);
+  }
 }
 
 type Input = { type?: unknown; name?: unknown; enabled?: unknown; events?: unknown; config?: Record<string, unknown> };
@@ -472,7 +503,7 @@ type Input = { type?: unknown; name?: unknown; enabled?: unknown; events?: unkno
 /** A channel from the form: the stored one (`cur`) keeps the secrets the form leaves empty. */
 async function build(input: Input, cur?: Channel) {
   const type = (cur?.type ?? input.type) as ChannelType;
-  if (!CHANNEL_TYPES.includes(type)) throw new HttpError(400, 'Kanal türü geçersiz.');
+  if (!CHANNEL_TYPES.includes(type)) throw new HttpError(400, 'NOTIFY_CHANNEL_TYPE_INVALID');
   const f = (input.config ?? {}) as Record<string, unknown>;
   const name = input.name === undefined && cur ? cur.name : str(input.name, 60) || TYPE_LABEL[type];
   const config: Config = { ...(cur?.config ?? {}) };
@@ -482,28 +513,26 @@ async function build(input: Input, cur?: Channel) {
       let token = str(f.token, 100);
       if (!token && f.botFrom !== undefined) {
         const from = channel(Number(f.botFrom));
-        if (from.type !== 'telegram' || !from.secrets.token) throw new HttpError(400, 'Bot bulunamadı.');
+        if (from.type !== 'telegram' || !from.secrets.token) throw new HttpError(400, 'NOTIFY_TELEGRAM_BOT_NOT_FOUND');
         token = from.secrets.token;
         config.botName = from.config.botName;
       }
       if (token && token !== secrets.token) {
-        if (!TELEGRAM_TOKEN.test(token)) throw new HttpError(400, 'Bot token biçimi hatalı (123456:ABC… gibi olmalı).');
+        if (!TELEGRAM_TOKEN.test(token)) throw new HttpError(400, 'NOTIFY_TELEGRAM_TOKEN_FORMAT');
         const me = await telegramCall<{ username: string }>(TG, token, 'getMe').catch((e) => {
-          throw new HttpError(400, (e as Error).message);
+          throw new HttpError(400, 'NOTIFY_TELEGRAM_ERROR', { detail: (e as Error).message });
         });
         secrets.token = token;
         config.botName = me.username;
       }
-      if (!secrets.token) throw new HttpError(400, 'Bot token gerekli.');
+      if (!secrets.token) throw new HttpError(400, 'NOTIFY_TELEGRAM_TOKEN_REQUIRED');
       if (f.chatId !== undefined) {
         const chatId = str(f.chatId, 30);
-        if (!/^-?\d{1,20}$/.test(chatId))
-          throw new HttpError(400, 'Sohbet bağlı değil: botu aç, Start’a bas ve "Sohbeti bağla"ya tıkla.');
+        if (!/^-?\d{1,20}$/.test(chatId)) throw new HttpError(400, 'NOTIFY_TELEGRAM_CHAT_NOT_LINKED');
         config.chatId = chatId;
         config.chatName = str(f.chatName, 100);
       }
-      if (!config.chatId)
-        throw new HttpError(400, 'Sohbet bağlı değil: botu aç, Start’a bas ve "Sohbeti bağla"ya tıkla.');
+      if (!config.chatId) throw new HttpError(400, 'NOTIFY_TELEGRAM_CHAT_NOT_LINKED');
       break;
     }
     case 'email': {
@@ -512,14 +541,13 @@ async function build(input: Input, cur?: Channel) {
           .map((x) => String(x).trim().toLowerCase())
           .filter(Boolean);
         const bad = list.find((x) => !EMAIL.test(x) || x.length > 200);
-        if (bad) throw new HttpError(400, `E-posta adresi geçersiz: ${bad.slice(0, 60)}`);
-        if (list.length > 20) throw new HttpError(400, 'En fazla 20 alıcı.');
+        if (bad) throw new HttpError(400, 'NOTIFY_EMAIL_INVALID', { email: bad.slice(0, 60) });
+        if (list.length > 20) throw new HttpError(400, 'NOTIFY_EMAIL_TOO_MANY', { max: 20 });
         config.to = [...new Set(list)];
       }
       if (f.admins !== undefined) config.admins = f.admins === true;
       config.to ??= [];
-      if (!config.to.length && !config.admins)
-        throw new HttpError(400, 'En az bir alıcı gir ya da "Tüm yöneticiler"i seç.');
+      if (!config.to.length && !config.admins) throw new HttpError(400, 'NOTIFY_EMAIL_NO_RECIPIENT');
       break;
     }
     case 'discord':
@@ -527,17 +555,15 @@ async function build(input: Input, cur?: Channel) {
     case 'webhook': {
       const url = str(f.url, 2000);
       if (url) {
-        const p = urlProblem(url, ALLOW);
-        if (p) throw new HttpError(400, p);
+        checkUrlSyntax(url);
         const u = new URL(url);
         if (type === 'discord') {
           const m = /\/api\/webhooks\/(\d+)\/[\w-]+\/?$/.exec(u.pathname);
-          if (!m) throw new HttpError(400, 'Discord webhook adresi …/api/webhooks/<id>/<token> biçiminde olmalı.');
+          if (!m) throw new HttpError(400, 'NOTIFY_DISCORD_URL_FORMAT');
           config.hint = `${u.host} · webhook …${m[1].slice(-4)}`;
         } else if (type === 'slack') {
           const local = urlProblem(url, { all: false, hosts: new Set() }) !== null;
-          if (u.hostname !== 'hooks.slack.com' && !local)
-            throw new HttpError(400, 'Slack incoming webhook adresi https://hooks.slack.com/… ile başlar.');
+          if (u.hostname !== 'hooks.slack.com' && !local) throw new HttpError(400, 'NOTIFY_SLACK_URL_FORMAT');
           const seg = u.pathname.split('/').filter(Boolean);
           config.hint = `${u.host}${seg[2] ? ` · ${seg[2].slice(0, 6)}…` : ''}`;
         } else config.host = u.host;
@@ -546,13 +572,12 @@ async function build(input: Input, cur?: Channel) {
         secrets.url = url;
         delete config.migrated;
       }
-      if (!secrets.url) throw new HttpError(400, 'Webhook adresi gerekli.');
+      if (!secrets.url) throw new HttpError(400, 'NOTIFY_WEBHOOK_URL_REQUIRED');
       if (type === 'webhook') {
         if (f.secret === null || f.secret === '') delete secrets.secret;
         else if (typeof f.secret === 'string') {
           const s = f.secret.trim();
-          if (s.length < 8 || s.length > 200 || /\s/.test(s))
-            throw new HttpError(400, 'İmza anahtarı 8-200 karakter olmalı, boşluk içermemeli.');
+          if (s.length < 8 || s.length > 200 || /\s/.test(s)) throw new HttpError(400, 'NOTIFY_WEBHOOK_SECRET_INVALID');
           secrets.secret = s;
         }
       }
@@ -560,20 +585,18 @@ async function build(input: Input, cur?: Channel) {
     }
     case 'ntfy': {
       if (f.topic !== undefined) config.topic = str(f.topic, 64);
-      if (!config.topic || !NTFY_TOPIC.test(config.topic))
-        throw new HttpError(400, 'Konu adı geçersiz: harf, rakam, - ve _ (en fazla 64).');
+      if (!config.topic || !NTFY_TOPIC.test(config.topic)) throw new HttpError(400, 'NOTIFY_NTFY_TOPIC_INVALID');
       if (f.server !== undefined || !config.server) {
         const server = (str(f.server, 500) || 'https://ntfy.sh').replace(/\/+$/, '');
-        const p = urlProblem(server, ALLOW);
-        if (p) throw new HttpError(400, p);
-        if (/[?#]/.test(server)) throw new HttpError(400, 'ntfy sunucusu yalnızca adres olmalı (ör. https://ntfy.sh).');
+        checkUrlSyntax(server);
+        if (/[?#]/.test(server)) throw new HttpError(400, 'NOTIFY_NTFY_SERVER_INVALID');
         await checkUrl(server);
         config.server = server;
       }
       if (f.token === null) delete secrets.token;
       else if (typeof f.token === 'string' && f.token.trim()) {
         const t = f.token.trim();
-        if (t.length > 200 || !/^[\x21-\x7e]+$/.test(t)) throw new HttpError(400, 'Erişim token’ı geçersiz.');
+        if (t.length > 200 || !/^[\x21-\x7e]+$/.test(t)) throw new HttpError(400, 'NOTIFY_NTFY_TOKEN_INVALID');
         secrets.token = t;
       }
       break;
@@ -590,7 +613,7 @@ async function build(input: Input, cur?: Channel) {
 }
 
 export async function createChannel(user: User, input: Input) {
-  if (channels().length >= 50) throw new HttpError(400, 'En fazla 50 kanal.');
+  if (channels().length >= 50) throw new HttpError(400, 'NOTIFY_CHANNEL_LIMIT', { max: 50 });
   const c = await build(input);
   const id = insert(c);
   audit(user.id, 'notify.channel.create', `${c.type}:${c.name}`);
@@ -646,7 +669,7 @@ export async function testChannel(user: User, id: number) {
     record(c.id, null);
   } catch (e) {
     record(c.id, (e as Error).message);
-    throw new HttpError(400, `Gönderilemedi: ${(e as Error).message}`);
+    throw new HttpError(400, 'SEND_FAILED', { detail: (e as Error).message });
   }
   audit(user.id, 'notify.channel.test', `${c.type}:${c.name}`);
   return publicChannel(channel(id));
@@ -659,7 +682,7 @@ export async function testDraft(user: User, input: Input & { id?: unknown }) {
   try {
     await sendTo({ ...c, id: 0, createdAt: '', lastOkAt: null, lastError: '', lastErrorAt: null }, testMessage(c.name));
   } catch (e) {
-    throw new HttpError(400, `Gönderilemedi: ${(e as Error).message}`);
+    throw new HttpError(400, 'SEND_FAILED', { detail: (e as Error).message });
   }
   audit(user.id, 'notify.channel.test', `${c.type}:${c.name}`, 'draft');
   return { ok: true };
@@ -670,9 +693,9 @@ export async function testDraft(user: User, input: Input & { id?: unknown }) {
 /** Step 1: the bot token (checked with getMe). */
 export async function telegramBot(token: unknown) {
   const t = str(token, 100);
-  if (!TELEGRAM_TOKEN.test(t)) throw new HttpError(400, 'Bot token biçimi hatalı (123456:ABC… gibi olmalı).');
+  if (!TELEGRAM_TOKEN.test(t)) throw new HttpError(400, 'NOTIFY_TELEGRAM_TOKEN_FORMAT');
   const me = await telegramCall<{ username: string }>(TG, t, 'getMe').catch((e) => {
-    throw new HttpError(400, (e as Error).message);
+    throw new HttpError(400, 'NOTIFY_TELEGRAM_ERROR', { detail: (e as Error).message });
   });
   return { botName: me.username };
 }
@@ -682,22 +705,18 @@ export async function telegramLink(user: User, input: { token?: unknown; channel
   let token = str(input.token, 100);
   if (!token && input.channel !== undefined) {
     const c = channel(Number(input.channel));
-    if (c.type !== 'telegram') throw new HttpError(400, 'Telegram kanalı değil.');
+    if (c.type !== 'telegram') throw new HttpError(400, 'NOTIFY_NOT_TELEGRAM');
     token = c.secrets.token ?? '';
   }
   const { botName } = await telegramBot(token);
   const updates = await telegramCall<any[]>(TG, token, 'getUpdates').catch((e) => {
-    throw new HttpError(400, (e as Error).message);
+    throw new HttpError(400, 'NOTIFY_TELEGRAM_ERROR', { detail: (e as Error).message });
   });
   const msg = [...updates]
     .reverse()
     .map((u) => u.message ?? u.my_chat_member ?? u.channel_post)
     .find((m) => m?.chat?.id);
-  if (!msg)
-    throw new HttpError(
-      400,
-      `Bot'a henüz mesaj gelmedi. Telegram'da @${botName} botunu aç, "Start"a bas ya da bir mesaj yaz, sonra tekrar dene.`,
-    );
+  if (!msg) throw new HttpError(400, 'NOTIFY_TELEGRAM_NO_MESSAGE', { bot: botName });
   const chatId = String(msg.chat.id);
   const chatName = String(
     msg.chat.title ?? ([msg.chat.first_name, msg.chat.last_name].filter(Boolean).join(' ') || msg.chat.username || ''),

@@ -11,8 +11,8 @@ import { registrySummary } from '../../agent/src/drill-plan.ts';
 import { config } from './config.ts';
 import { audit, db, kvGet, kvSet, type Project, type User } from './db.ts';
 import { notify } from './notify.ts';
+import { HttpError } from './errors.ts';
 import {
-  HttpError,
   allocatePort,
   canAccess,
   getProject,
@@ -50,7 +50,7 @@ export async function backupProject(
   trigger: BackupRow['trigger'],
   userId: number | null = null,
 ): Promise<BackupRow> {
-  if (running.has(slug)) throw new HttpError(409, 'Bu proje için bir yedek zaten alınıyor.');
+  if (running.has(slug)) throw new HttpError(409, 'BACKUP_ALREADY_RUNNING');
   running.add(slug);
   const id = Number(
     db.prepare(`INSERT INTO backups (project_slug, status, trigger) VALUES (?, 'running', ?)`).run(slug, trigger)
@@ -151,20 +151,22 @@ export function setBackupSettings(
   const next: BackupSettings = { ...cur };
   if (input.time !== undefined) {
     if (typeof input.time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(input.time))
-      throw new HttpError(400, 'Saat SS:DD olmalı.');
+      throw new HttpError(400, 'BACKUP_TIME_INVALID');
     next.time = input.time;
   }
   if (input.frequency !== undefined) {
-    if (!FREQS.includes(input.frequency as Freq)) throw new HttpError(400, 'Geçersiz sıklık.');
+    if (!FREQS.includes(input.frequency as Freq)) throw new HttpError(400, 'BACKUP_FREQUENCY_INVALID');
     next.frequency = input.frequency as Freq;
   }
   if (input.items !== undefined) {
-    if (!input.items || typeof input.items !== 'object') throw new HttpError(400, 'Geçersiz liste.');
+    if (!input.items || typeof input.items !== 'object') throw new HttpError(400, 'LIST_INVALID');
     next.items = {};
     for (const [k, v] of Object.entries(input.items as Record<string, unknown>)) {
-      if (!/^(project|service):[a-z][a-z0-9-]{1,30}[a-z0-9]$/.test(k)) throw new HttpError(400, `Geçersiz öğe: ${k}`);
+      if (!/^(project|service):[a-z][a-z0-9-]{1,30}[a-z0-9]$/.test(k))
+        throw new HttpError(400, 'BACKUP_ITEM_INVALID', { item: k });
       if (v === null || v === 'default') continue;
-      if (!FREQS.includes(v as Freq)) throw new HttpError(400, `Geçersiz sıklık: ${String(v)}`);
+      if (!FREQS.includes(v as Freq))
+        throw new HttpError(400, 'BACKUP_ITEM_FREQUENCY_INVALID', { frequency: String(v) });
       next.items[k] = v as Freq;
     }
   }
@@ -583,14 +585,14 @@ export async function restoreFromBackup(
 ): Promise<Project> {
   const source = typeof input.source === 'string' ? input.source : '';
   const m = /^([a-z][a-z0-9-]{1,30}[a-z0-9])\/\d{4}-\d{2}-\d{2}\/\d{6}Z$/.exec(source);
-  if (!m) throw new HttpError(400, 'Geçersiz yedek.');
+  if (!m) throw new HttpError(400, 'BACKUP_INVALID');
   const srcProject = getProject(m[1]);
   if (user.role !== 'admin' && !(srcProject && canAccess(user, srcProject)))
-    throw new HttpError(404, 'Yedek bulunamadı.');
+    throw new HttpError(404, 'BACKUP_NOT_FOUND');
   if (!db.prepare(`SELECT 1 FROM backups WHERE prefix = ? AND status = 'ok'`).get(source))
-    throw new HttpError(404, 'Yedek bulunamadı.');
+    throw new HttpError(404, 'BACKUP_NOT_FOUND');
   if (typeof input.identity !== 'string' || !input.identity.includes('AGE-SECRET-KEY-1'))
-    throw new HttpError(400, 'AGE-SECRET-KEY-1… ile başlayan yedek anahtarı gerekli.');
+    throw new HttpError(400, 'BACKUP_KEY_REQUIRED');
   const v = validateNew(input);
   // The new project can go to any server (default: the main one); its agent
   // fetches the backup from the target itself (backup settings are shared).

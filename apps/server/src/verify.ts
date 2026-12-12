@@ -6,7 +6,7 @@
 import { agent } from './agent.ts';
 import { audit, db, kvGet, kvSet, type User } from './db.ts';
 import { decrypt, encrypt } from './security.ts';
-import { HttpError } from './projects.ts';
+import { HttpError } from './errors.ts';
 import { notify } from './notify.ts';
 import { drillRunning } from './drill.ts';
 
@@ -56,7 +56,7 @@ export function setVerifySettings(user: User, input: { weekly?: unknown; identit
   if (input.removeKey === true) delete s.keyEnc;
   if (isKey(input.identity)) s.keyEnc = encrypt(input.identity.trim());
   s.weekly = input.weekly === true;
-  if (s.weekly && !s.keyEnc) throw new HttpError(400, 'Haftalık doğrulama için yedek anahtarını bir kez kaydet.');
+  if (s.weekly && !s.keyEnc) throw new HttpError(400, 'VERIFY_KEY_NOT_SAVED');
   save(s);
   audit(user.id, 'backup.verify_settings', '', `weekly=${s.weekly} key=${s.keyEnc ? 'stored' : 'none'}`);
   return verifyView();
@@ -88,13 +88,13 @@ function targets() {
 }
 
 export function startVerification(user: User | null, identity?: unknown, only?: string) {
-  if (running) throw new HttpError(409, 'Doğrulama zaten sürüyor.');
-  if (drillRunning()) throw new HttpError(409, 'Geri dönüş tatbikatı sürüyor; bitince doğrula.');
+  if (running) throw new HttpError(409, 'VERIFY_ALREADY_RUNNING');
+  if (drillRunning()) throw new HttpError(409, 'VERIFY_DRILL_RUNNING');
   const s = load();
   const id = isKey(identity) ? identity : s.keyEnc ? decrypt(s.keyEnc) : null;
-  if (!id) throw new HttpError(400, 'AGE-SECRET-KEY-1… ile başlayan yedek anahtarı gerekli.');
+  if (!id) throw new HttpError(400, 'BACKUP_KEY_REQUIRED');
   const list = targets().filter((t) => !only || t.key === only);
-  if (!list.length) throw new HttpError(400, 'Doğrulanacak yedek yok.');
+  if (!list.length) throw new HttpError(400, 'VERIFY_NOTHING_TO_VERIFY');
   running = { started: new Date().toISOString(), done: 0, total: list.length };
   audit(user?.id ?? null, 'backup.verify', only ?? '', `${list.length} yedek`);
   void (async () => {

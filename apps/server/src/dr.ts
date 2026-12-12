@@ -7,7 +7,8 @@
 
 import { agent } from './agent.ts';
 import { audit, db, type Project, type User } from './db.ts';
-import { HttpError, extraDomains, getProject, publicUrl, setStatus, syncProxy } from './projects.ts';
+import { HttpError } from './errors.ts';
+import { extraDomains, getProject, publicUrl, setStatus, syncProxy } from './projects.ts';
 import { enqueueDeploy, getApp, type App } from './apps.ts';
 import { getService, type Service } from './services.ts';
 
@@ -164,13 +165,11 @@ export const rebuildView = (id: number) => rebuilds.get(id) ?? null;
 export async function startRebuild(user: User, serverId: number, identity: unknown) {
   const nodes = await import('./nodes.ts');
   const name = nodes.serverName(serverId);
-  if (!name) throw new HttpError(404, 'Sunucu bulunamadı.');
-  if (!nodes.isOnline(serverId))
-    throw new HttpError(409, `${name} bağlı değil: önce yeni makineyi katılma komutuyla bağla.`);
+  if (!name) throw new HttpError(404, 'SERVER_NOT_FOUND');
+  if (!nodes.isOnline(serverId)) throw new HttpError(409, 'REBUILD_SERVER_OFFLINE', { server: name });
   if (typeof identity !== 'string' || !identity.includes('AGE-SECRET-KEY-1'))
-    throw new HttpError(400, 'AGE-SECRET-KEY-1… ile başlayan yedek anahtarı gerekli.');
-  if (rebuilds.get(serverId) && !rebuilds.get(serverId)!.finished)
-    throw new HttpError(409, 'Bu sunucu zaten geri kuruluyor.');
+    throw new HttpError(400, 'BACKUP_KEY_REQUIRED');
+  if (rebuilds.get(serverId) && !rebuilds.get(serverId)!.finished) throw new HttpError(409, 'REBUILD_ALREADY_RUNNING');
   const slugs = (t: string) =>
     (db.prepare(`SELECT slug FROM ${t} WHERE server_id = ? ORDER BY slug`).all(serverId) as { slug: string }[]).map(
       (r) => r.slug,
@@ -179,7 +178,7 @@ export async function startRebuild(user: User, serverId: number, identity: unkno
   const services = slugs('services');
   const apps = slugs('apps');
   if (!projects.length && !services.length && !apps.length)
-    throw new HttpError(400, `${name} sunucusunda geri kurulacak bir şey yok.`);
+    throw new HttpError(400, 'REBUILD_NOTHING_TO_RESTORE', { server: name });
   const [hasP, hasS] = await Promise.all([
     nodes
       .agentOn<{ projects: string[] }>(serverId, 'GET', '/projects', undefined, 60_000)
@@ -190,10 +189,7 @@ export async function startRebuild(user: User, serverId: number, identity: unkno
   ]);
   const present = [...projects.filter((p) => hasP.includes(p)), ...services.filter((x) => hasS.includes(x))];
   if (present.length)
-    throw new HttpError(
-      409,
-      `${name} boş değil (${present.join(', ')} çalışıyor): geri kurma yalnızca yeni, boş bir makineye yapılır.`,
-    );
+    throw new HttpError(409, 'REBUILD_SERVER_NOT_EMPTY', { server: name, running: present.join(', ') });
   const state: Rebuild = { server: name, started: new Date().toISOString(), finished: null, log: [], failed: false };
   rebuilds.set(serverId, state);
   audit(

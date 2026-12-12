@@ -3,7 +3,8 @@
 
 import { agent } from './agent.ts';
 import { audit, type Project, type User } from './db.ts';
-import { HttpError, projectKeys, publicUrl } from './projects.ts';
+import { HttpError } from './errors.ts';
+import { projectKeys, publicUrl } from './projects.ts';
 
 export type FunctionInfo = {
   slug: string;
@@ -27,7 +28,7 @@ export type FunctionWithFiles = Omit<FunctionInfo, 'files' | 'bytes'> & { files:
 
 const running = (p: Project) => {
   if (p.status !== 'running')
-    throw new HttpError(409, p.status === 'stopped' ? 'Proje durdurulmuş. Önce başlat.' : 'Proje şu an meşgul.');
+    throw new HttpError(409, p.status === 'stopped' ? 'PROJECT_STOPPED' : 'PROJECT_NOT_READY');
 };
 
 export async function functionsStatus(p: Project) {
@@ -47,7 +48,7 @@ export async function deployFunction(
   via: 'panel' | 'mcp' = 'panel',
 ) {
   running(p);
-  if (!Array.isArray(input.files)) throw new HttpError(400, 'Dosyalar gerekli.');
+  if (!Array.isArray(input.files)) throw new HttpError(400, 'FUNCTION_FILES_REQUIRED');
   const r = await agent<FunctionInfo & { projectVerifyJwt: boolean }>(
     'PUT',
     `/projects/${p.slug}/functions/${encodeURIComponent(name)}`,
@@ -133,7 +134,7 @@ export async function invokeFunction(p: Project, name: string, input: { method?:
       body,
       signal: AbortSignal.timeout(60_000),
     }).catch((e) => {
-      throw new HttpError(502, `Fonksiyona ulaşılamadı: ${(e as Error).message}`);
+      throw new HttpError(502, 'FUNCTION_UNREACHABLE', { detail: (e as Error).message });
     });
     status = res.status;
     text = await res.text();

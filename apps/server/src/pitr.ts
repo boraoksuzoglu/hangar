@@ -3,21 +3,13 @@
 
 import { agent } from './agent.ts';
 import { audit, db, type Project, type User } from './db.ts';
-import {
-  HttpError,
-  allocatePort,
-  getProject,
-  publicUrl,
-  setStatus,
-  syncProxy,
-  trackJob,
-  validateNew,
-} from './projects.ts';
+import { HttpError } from './errors.ts';
+import { allocatePort, getProject, publicUrl, setStatus, syncProxy, trackJob, validateNew } from './projects.ts';
 
 export const pitrStatus = (p: Project) => agent('GET', `/projects/${p.slug}/pitr`, undefined, 120_000);
 
 export async function setPitr(user: User, p: Project, enabled: boolean) {
-  if (p.status !== 'running') throw new HttpError(409, 'Proje çalışmıyor.');
+  if (p.status !== 'running') throw new HttpError(409, 'PROJECT_NOT_RUNNING');
   const r = await agent('PUT', `/projects/${p.slug}/pitr`, { enabled }, 60 * 60_000);
   audit(user.id, enabled ? 'pitr.enable' : 'pitr.disable', p.slug);
   return r;
@@ -29,10 +21,10 @@ export async function pitrRestore(
   input: { time?: unknown; identity?: unknown; name?: unknown; slug?: unknown; domain?: unknown },
 ) {
   const time = typeof input.time === 'string' ? new Date(input.time) : new Date(NaN);
-  if (Number.isNaN(time.getTime())) throw new HttpError(400, 'Geçersiz tarih ya da saat.');
-  if (time.getTime() > Date.now() + 60_000) throw new HttpError(400, 'Gelecekteki bir ana dönülemez.');
+  if (Number.isNaN(time.getTime())) throw new HttpError(400, 'PITR_TIME_INVALID');
+  if (time.getTime() > Date.now() + 60_000) throw new HttpError(400, 'PITR_TIME_IN_FUTURE');
   if (typeof input.identity !== 'string' || !input.identity.includes('AGE-SECRET-KEY-1'))
-    throw new HttpError(400, 'AGE-SECRET-KEY-1… ile başlayan yedek anahtarı gerekli.');
+    throw new HttpError(400, 'BACKUP_KEY_REQUIRED');
   const v = validateNew(input);
   // A new project of the original's owner (their quota), on the main server.
   const quota = await import('./quotas.ts');

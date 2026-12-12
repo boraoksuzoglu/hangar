@@ -9,11 +9,11 @@
 
 import * as nodes from './nodes.ts';
 import { audit, db, type User, kvGet, kvSet } from './db.ts';
-import { HttpError } from './projects.ts';
+import { HttpError } from './errors.ts';
 import { notify } from './notify.ts';
 import { config } from './config.ts';
 import { BlockedUrlError, checkUrl } from '../../agent/src/net-guard.ts';
-import { blockedReason, probe as agentProbe, uptimeAllow } from '../../agent/src/uptime.ts';
+import { probe as agentProbe, uptimeAllow } from '../../agent/src/uptime.ts';
 
 export type Monitor = {
   id: number;
@@ -42,21 +42,26 @@ function validated(input: Record<string, unknown>) {
   try {
     u = new URL(url);
   } catch {
-    throw new HttpError(400, 'Geçerli bir adres gir (https://…).');
+    throw new HttpError(400, 'UPTIME_URL_INVALID');
   }
-  if (!['http:', 'https:'].includes(u.protocol)) throw new HttpError(400, 'Sadece http(s) adresleri izlenebilir.');
+  if (!['http:', 'https:'].includes(u.protocol)) throw new HttpError(400, 'UPTIME_URL_SCHEME');
   // Local and private addresses are refused here already (the probe checks the resolved address too).
   try {
     checkUrl(u.toString(), { allow: uptimeAllow() });
   } catch (e) {
-    if (e instanceof BlockedUrlError) throw new HttpError(400, blockedReason(e));
+    if (e instanceof BlockedUrlError) {
+      if (e.reason === 'dns') throw new HttpError(400, 'UPTIME_URL_DNS');
+      if (e.reason === 'port') throw new HttpError(400, 'UPTIME_URL_PORT_NOT_ALLOWED');
+      if (e.reason === 'credentials') throw new HttpError(400, 'URL_CREDENTIALS_NOT_ALLOWED');
+      if (e.reason === 'invalid' || e.reason === 'scheme') throw new HttpError(400, 'UPTIME_URL_SCHEME');
+      throw new HttpError(400, 'UPTIME_URL_LOCAL_BLOCKED');
+    }
     throw e;
   }
   const name = str(input.name) || u.host;
-  if (name.length > 60) throw new HttpError(400, 'Ad en fazla 60 karakter.');
+  if (name.length > 60) throw new HttpError(400, 'NAME_TOO_LONG', { max: 60 });
   const interval = Number(input.interval ?? 60);
-  if (![30, 60, 120, 300, 600].includes(interval))
-    throw new HttpError(400, 'Aralık 30, 60, 120, 300 ya da 600 saniye olabilir.');
+  if (![30, 60, 120, 300, 600].includes(interval)) throw new HttpError(400, 'UPTIME_INTERVAL_INVALID');
   const keyword = str(input.keyword).slice(0, 100);
   // Private unless asked: the public status page shows only what was chosen for it.
   return {
@@ -75,8 +80,7 @@ export function listMonitors(): Monitor[] {
 
 export function createMonitor(user: User, input: Record<string, unknown>) {
   const v = validated(input);
-  if (db.prepare('SELECT 1 FROM monitors WHERE url = ?').get(v.url))
-    throw new HttpError(409, 'Bu adres zaten izleniyor.');
+  if (db.prepare('SELECT 1 FROM monitors WHERE url = ?').get(v.url)) throw new HttpError(409, 'UPTIME_URL_EXISTS');
   const id = Number(
     db
       .prepare('INSERT INTO monitors (name, url, interval_s, keyword, public, target) VALUES (?, ?, ?, ?, ?, ?)')
@@ -94,7 +98,7 @@ export function getMonitor(id: number) {
 
 export function updateMonitor(user: User, id: number, input: Record<string, unknown>) {
   const m = getMonitor(id);
-  if (!m) throw new HttpError(404, 'İzleme bulunamadı.');
+  if (!m) throw new HttpError(404, 'UPTIME_MONITOR_NOT_FOUND');
   const v = validated({ ...m, interval: m.interval_s, public: !!m.public, ...input });
   db.prepare('UPDATE monitors SET name = ?, url = ?, interval_s = ?, keyword = ?, public = ? WHERE id = ?').run(
     v.name,
@@ -111,7 +115,7 @@ export function updateMonitor(user: User, id: number, input: Record<string, unkn
 
 export function deleteMonitor(user: User, id: number) {
   const m = getMonitor(id);
-  if (!m) throw new HttpError(404, 'İzleme bulunamadı.');
+  if (!m) throw new HttpError(404, 'UPTIME_MONITOR_NOT_FOUND');
   db.prepare('DELETE FROM monitors WHERE id = ?').run(id);
   audit(user.id, 'uptime.delete', m.url);
   changed();

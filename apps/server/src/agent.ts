@@ -2,12 +2,23 @@
 
 import http from 'node:http';
 import { config } from './config.ts';
+import { HttpError, isErrorCode, type ErrorCode, type ErrorParams } from './errors.ts';
 
-export class AgentRequestError extends Error {
-  status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
+/**
+ * An error answered by an agent (local or on a joined server). Agent messages
+ * are English; they pass through as AGENT_ERROR with the text in
+ * params.detail, unless the agent sent a catalog code of its own.
+ */
+export class AgentRequestError extends HttpError {
+  constructor(status: number, code: ErrorCode, params?: ErrorParams) {
+    super(status, code, params);
+    this.name = 'AgentRequestError';
+  }
+  /** From an agent's error body: {error, code?, params?}. */
+  static fromBody(status: number, json: { error?: unknown; code?: unknown; params?: unknown }) {
+    if (isErrorCode(json.code))
+      return new AgentRequestError(status, json.code, (json.params ?? undefined) as ErrorParams | undefined);
+    return new AgentRequestError(status, 'AGENT_ERROR', { detail: String(json.error ?? 'agent error') });
   }
 }
 
@@ -55,17 +66,18 @@ export function localAgent<T = any>(method: string, path: string, body?: unknown
           try {
             json = data ? JSON.parse(data) : {};
           } catch {
-            return reject(new AgentRequestError(502, 'agent returned invalid JSON'));
+            return reject(new AgentRequestError(502, 'AGENT_INVALID_RESPONSE'));
           }
-          if ((res.statusCode ?? 500) >= 400)
-            reject(new AgentRequestError(res.statusCode ?? 500, json.error ?? 'agent error'));
+          if ((res.statusCode ?? 500) >= 400) reject(AgentRequestError.fromBody(res.statusCode ?? 500, json));
           else resolve(json as T);
         });
       },
     );
-    req.on('timeout', () => req.destroy(new AgentRequestError(504, 'agent timeout')));
+    req.on('timeout', () => req.destroy(new AgentRequestError(504, 'AGENT_TIMEOUT')));
     req.on('error', (e) =>
-      reject(e instanceof AgentRequestError ? e : new AgentRequestError(502, `agent unreachable: ${e.message}`)),
+      reject(
+        e instanceof AgentRequestError ? e : new AgentRequestError(502, 'AGENT_UNREACHABLE', { detail: e.message }),
+      ),
     );
     if (payload) req.write(payload);
     req.end();

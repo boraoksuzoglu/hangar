@@ -8,7 +8,7 @@ import * as A from '../apps.ts';
 import * as J from '../jobs.ts';
 import { appStats } from '../stats.ts';
 import { outdatedFor } from '../appupdates.ts';
-import { HttpError } from '../projects.ts';
+import { HttpError } from '../errors.ts';
 import { serviceEnvNames } from '../services.ts';
 import { type Tool, appArg, confirmArg, need, str } from './tool.ts';
 import { effectiveWatchPaths } from '../app-watch.ts';
@@ -316,7 +316,7 @@ export function appTools(): Tool[] {
       name: 'app_move',
       title: 'Move app to another server',
       description:
-        'Moves an app to another server (see hangar_status servers): its env and source are copied, it is built and started there, then its address follows and the old copy is removed. If the build fails it stays where it was. Apps that use a service move together with that service (panel: service → Başka sunucuya taşı; services and Supabase projects move from their encrypted backups, which needs the backup key, so only in the panel). Admin only.',
+        'Moves an app to another server (see hangar_status servers): its env and source are copied, it is built and started there, then its address follows and the old copy is removed. If the build fails it stays where it was. Apps that use a service move together with that service (panel: service → Move to another server; services and Supabase projects move from their encrypted backups, which needs the backup key, so only in the panel). Admin only.',
       input: {
         type: 'object',
         properties: {
@@ -398,7 +398,7 @@ export function appTools(): Tool[] {
         const x = app(ctx.user, a);
         const list = A.deployments(x, 500);
         const d = a.deployment_id === undefined ? list[0] : list.find((y) => y.id === Number(a.deployment_id));
-        if (!d) throw new HttpError(404, 'deployment not found');
+        if (!d) throw new HttpError(404, 'DEPLOYMENT_NOT_FOUND');
         const max = Math.min(Math.max(Number(a.log_bytes ?? 12_000) || 0, 0), 200_000);
         const pending = d.status === 'queued' || d.status === 'building';
         // Waiting / skipped deployments never started a build: no log.
@@ -487,7 +487,7 @@ export function appTools(): Tool[] {
       run: async (a, ctx) => {
         const x = app(ctx.user, a);
         const set = a.set ?? {};
-        if (typeof set !== 'object' || Array.isArray(set)) throw new HttpError(400, 'set must be an object');
+        if (typeof set !== 'object' || Array.isArray(set)) throw new HttpError(400, 'MCP_ENV_SET_NOT_OBJECT');
         const values = await A.readEnv(x);
         for (const k of Array.isArray(a.unset) ? a.unset : []) if (typeof k === 'string') delete values[k];
         Object.assign(values, set);
@@ -511,7 +511,7 @@ export function appTools(): Tool[] {
         const id = Number(a.deployment_id);
         const d = A.deployments(x, 200).find((y) => y.id === id);
         if (!d?.image || !['live', 'superseded'].includes(d.status))
-          throw new HttpError(400, 'cannot roll back to this deployment (image gone or never live)');
+          throw new HttpError(400, 'APP_ROLLBACK_UNAVAILABLE');
         const r = A.enqueueDeploy(x, 'rollback', ctx.user.id, id);
         return { deployment_id: r.id, next: 'Call app_get_deployment.' };
       },
@@ -528,7 +528,7 @@ export function appTools(): Tool[] {
       },
       run: async (a, ctx) => {
         const act = need(a, 'action');
-        if (!['stop', 'start', 'restart'].includes(act)) throw new HttpError(400, 'action: stop, start or restart');
+        if (!['stop', 'start', 'restart'].includes(act)) throw new HttpError(400, 'MCP_APP_ACTION_INVALID');
         await A.appAction(ctx.user, app(ctx.user, a), act as 'stop' | 'start' | 'restart');
         return { ok: true };
       },
@@ -623,11 +623,7 @@ export function appTools(): Tool[] {
       },
       run: async (a, ctx) => {
         const x = app(ctx.user, a);
-        if (x.repo_url)
-          throw new HttpError(
-            409,
-            `This app is built from Git (${x.repo_url}): push to the repository and call app_deploy. To upload files instead, set repo_url to "" with app_update.`,
-          );
+        if (x.repo_url) throw new HttpError(409, 'MCP_APP_BUILT_FROM_GIT', { repoUrl: x.repo_url });
         const r = await agent<Record<string, unknown>>(
           'PUT',
           `/apps/${x.slug}/source`,

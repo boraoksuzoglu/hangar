@@ -20,7 +20,7 @@
 
 import { audit, db, kvGet, kvSet, type User } from './db.ts';
 import { config } from './config.ts';
-import { HttpError } from './projects.ts';
+import { HttpError, QuotaError, type ErrorCode, type ErrorParams } from './errors.ts';
 import { notify } from './notify.ts';
 import * as nodes from './nodes.ts';
 
@@ -73,31 +73,24 @@ export const UNLIMITED: Quota = {
   preset: 'custom',
 };
 
-// Not a subclass of HttpError: projects.ts imports this module, and a class
-// extending an import would need that module evaluated first.
-export class QuotaError extends Error {
-  status = 403;
-  code = 'quota';
-}
+export { QuotaError } from './errors.ts';
 
 // ---------------- parsing ----------------
 
 const DOMAIN_RE = /^(?=.{3,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
-function count(v: unknown, label: string, max: number): number | null {
+function count(v: unknown, code: ErrorCode, max: number): number | null {
   if (v === null || v === undefined || v === '') return null;
   const n = Number(v);
-  if (!Number.isInteger(n) || n < 0 || n > max)
-    throw new HttpError(400, `${label}: 0-${max} arası bir tam sayı ya da boş (sınırsız).`);
+  if (!Number.isInteger(n) || n < 0 || n > max) throw new HttpError(400, code, { max });
   return n;
 }
 
 /** CPU cores: 0.1-64, at most two decimals. null/'' = no limit. */
-export function parseCpus(v: unknown, label = 'CPU sınırı'): number | null {
+export function parseCpus(v: unknown, code: ErrorCode = 'CPUS_INVALID'): number | null {
   if (v === null || v === undefined || v === '') return null;
   const n = typeof v === 'number' ? v : Number(String(v).trim().replace(',', '.'));
-  if (!Number.isFinite(n) || n < 0.1 || n > 64 || Math.round(n * 100) !== n * 100)
-    throw new HttpError(400, `${label}: 0.1 ile 64 arası çekirdek (ör. 0.5, 1, 2) ya da boş.`);
+  if (!Number.isFinite(n) || n < 0.1 || n > 64 || Math.round(n * 100) !== n * 100) throw new HttpError(400, code);
   return n;
 }
 
@@ -105,7 +98,7 @@ function serverIds(v: unknown): number[] | null {
   if (v === null || v === undefined || v === 'all') return null;
   let list = v;
   if (typeof v === 'string') list = v.trim().startsWith('[') ? JSON.parse(v) : v.split(/[\s,]+/).filter(Boolean);
-  if (!Array.isArray(list)) throw new HttpError(400, 'Sunucular bir liste olmalı (ya da null: hepsi).');
+  if (!Array.isArray(list)) throw new HttpError(400, 'QUOTA_SERVERS_NOT_LIST');
   const out: number[] = [];
   const all = nodes.listServers();
   for (const x of list) {
@@ -120,7 +113,7 @@ function serverIds(v: unknown): number[] | null {
       id = 0;
     else if (typeof x === 'number') id = all.find((s) => s.id === x)?.id;
     else if (typeof x === 'string') id = all.find((s) => s.name === x.trim().toLowerCase())?.id;
-    if (id === undefined) throw new HttpError(400, `Bilinmeyen sunucu: ${String(x)}`);
+    if (id === undefined) throw new HttpError(400, 'QUOTA_SERVER_UNKNOWN', { server: String(x) });
     if (!out.includes(id)) out.push(id);
   }
   return out;
@@ -130,43 +123,42 @@ function domainPatterns(v: unknown): string[] | null {
   if (v === null || v === undefined) return null;
   let list = v;
   if (typeof v === 'string') list = v.trim().startsWith('[') ? JSON.parse(v) : v.split(/[\s,]+/).filter(Boolean);
-  if (!Array.isArray(list)) throw new HttpError(400, 'Alan adları bir liste olmalı (ya da null: hepsi).');
+  if (!Array.isArray(list)) throw new HttpError(400, 'QUOTA_DOMAINS_NOT_LIST');
   const out: string[] = [];
   for (const x of list) {
     const p = String(x).trim().toLowerCase().replace(/\.$/, '');
     if (!p) continue;
     const base = p.startsWith('*.') ? p.slice(2) : p;
-    if (!DOMAIN_RE.test(base))
-      throw new HttpError(400, `Geçersiz alan adı kalıbı: ${p} (ör. *.friends.example.com ya da site.example.com)`);
+    if (!DOMAIN_RE.test(base)) throw new HttpError(400, 'QUOTA_DOMAIN_PATTERN_INVALID', { pattern: p });
     if (!out.includes(p)) out.push(p);
   }
-  if (out.length > 50) throw new HttpError(400, 'En fazla 50 alan adı kalıbı.');
+  if (out.length > 50) throw new HttpError(400, 'QUOTA_DOMAIN_PATTERNS_TOO_MANY', { max: 50 });
   return out;
 }
 
 /** A quota from input. `preset` fills the sized fields first; given fields win. */
 export function parseQuota(input: unknown): Quota {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new HttpError(400, 'Geçersiz kota.');
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new HttpError(400, 'QUOTA_INVALID');
   const i = input as Record<string, unknown>;
   const preset = typeof i.preset === 'string' && i.preset in PRESETS ? (i.preset as PresetId) : null;
   const base: Partial<Sized> = preset ? PRESETS[preset] : {};
   const pick = (k: keyof Sized) => (k in i ? i[k] : base[k]);
   const q: Quota = {
-    projects: count(pick('projects'), 'Supabase projesi', 1000),
-    apps: count(pick('apps'), 'Uygulama', 1000),
-    services: count(pick('services'), 'Servis', 1000),
-    memoryMb: count(pick('memoryMb'), 'Bellek (MB)', 4_194_304),
-    cpuMax: parseCpus(pick('cpuMax'), 'Kaynak başına CPU'),
-    cpuTotal: parseCpus(pick('cpuTotal'), 'Toplam CPU'),
-    diskGb: count(pick('diskGb'), 'Disk (GB)', 1_000_000),
+    projects: count(pick('projects'), 'QUOTA_PROJECTS_INVALID', 1000),
+    apps: count(pick('apps'), 'QUOTA_APPS_INVALID', 1000),
+    services: count(pick('services'), 'QUOTA_SERVICES_INVALID', 1000),
+    memoryMb: count(pick('memoryMb'), 'QUOTA_MEMORY_INVALID', 4_194_304),
+    cpuMax: parseCpus(pick('cpuMax'), 'QUOTA_CPU_MAX_INVALID'),
+    cpuTotal: parseCpus(pick('cpuTotal'), 'QUOTA_CPU_TOTAL_INVALID'),
+    diskGb: count(pick('diskGb'), 'QUOTA_DISK_INVALID', 1_000_000),
     servers: serverIds(i.servers),
     domains: domainPatterns(i.domains),
     defaultDomain: i.defaultDomain !== false,
     preset: 'custom',
   };
-  if (q.memoryMb !== null && q.memoryMb < 64) throw new HttpError(400, 'Bellek en az 64 MB olmalı.');
+  if (q.memoryMb !== null && q.memoryMb < 64) throw new HttpError(400, 'QUOTA_MEMORY_TOO_LOW', { min: 64 });
   if (q.cpuMax !== null && q.cpuTotal !== null && q.cpuMax > q.cpuTotal)
-    throw new HttpError(400, "Kaynak başına CPU, toplam CPU'dan büyük olamaz.");
+    throw new HttpError(400, 'QUOTA_CPU_MAX_ABOVE_TOTAL');
   q.preset = presetOf(q);
   return q;
 }
@@ -222,8 +214,8 @@ function describe(q: Quota | null) {
 /** Admin: set (or with null clear = unlimited) a member's quota. Audited. */
 export function setQuota(actor: User, userId: number, input: unknown) {
   const u = db.prepare('SELECT id, email, role FROM users WHERE id = ?').get(userId) as User | undefined;
-  if (!u) throw new HttpError(404, 'Kullanıcı bulunamadı.');
-  if (u.role === 'admin') throw new HttpError(400, 'Yöneticilerin kotası yoktur.');
+  if (!u) throw new HttpError(404, 'USER_NOT_FOUND');
+  if (u.role === 'admin') throw new HttpError(400, 'QUOTA_ADMIN_HAS_NONE');
   const q = input === null ? null : parseQuota(input);
   if (q)
     db.prepare(
@@ -531,6 +523,11 @@ export function domainAllowed(q: Quota | null, domain: string, slug: string) {
   return q.domains.some((p) => (p.startsWith('*.') ? d.endsWith(p.slice(1)) && d.length > p.length - 1 : d === p));
 }
 
+function allowedDomainsParam(q: Quota) {
+  const list = [...q.domains!, ...(q.defaultDomain && config.domainSuffix ? [`<slug>.${config.domainSuffix}`] : [])];
+  return list.length ? list.join(', ') : '—';
+}
+
 function allowedDomainsText(q: Quota) {
   const list = [...q.domains!, ...(q.defaultDomain && config.domainSuffix ? [`<kısa ad>.${config.domainSuffix}`] : [])];
   return list.length ? list.join(', ') : 'yok';
@@ -539,6 +536,11 @@ function allowedDomainsText(q: Quota) {
 // ---------------- enforcement ----------------
 
 const KIND_LABEL: Record<Kind, string> = { project: 'Supabase projesi', app: 'uygulama', service: 'servis' };
+const COUNT_CODE: Record<Kind, ErrorCode> = {
+  project: 'QUOTA_PROJECTS_LIMIT',
+  app: 'QUOTA_APPS_LIMIT',
+  service: 'QUOTA_SERVICES_LIMIT',
+};
 
 export type Change = {
   kind: Kind;
@@ -551,7 +553,18 @@ export type Change = {
   disk?: boolean; // new data on disk (create, deploy): the soft disk limit
 };
 
-function deny(actor: User | null, ownerId: number, what: string, message: string): never {
+// Error params: plain numbers and sizes, not the Turkish-formatted ones above.
+const mbParam = (mb: number) => (mb >= 1024 ? `${Math.round((mb / 1024) * 10) / 10} GB` : `${Math.round(mb)} MB`);
+const cpuParam = (c: number) => Math.round(c * 100) / 100;
+
+function deny(
+  actor: User | null,
+  ownerId: number,
+  what: string,
+  message: string,
+  code: ErrorCode,
+  params: ErrorParams = {},
+): never {
   const email = userEmail(ownerId);
   const text = actor?.id === ownerId ? `Kotan dolu: ${message}` : `${email} kullanıcısının kotası dolu: ${message}`;
   audit(actor?.id ?? null, 'quota.denied', email, text.slice(0, 500));
@@ -567,7 +580,7 @@ function deny(actor: User | null, ownerId: number, what: string, message: string
     },
     { key: `${ownerId}:${what}`, everyMs: 6 * 3600_000 },
   );
-  throw new QuotaError(text);
+  throw new QuotaError(code, { owner: email, ...params });
 }
 
 /**
@@ -589,15 +602,25 @@ export async function enforce(
       ownerId,
       'server',
       `bu sunucuyu (${serverLabel(c.server ?? 0)}) kullanma iznin yok. İzinli sunucular: ${q.servers!.map(serverLabel).join(', ') || 'yok'}.`,
+      'QUOTA_SERVER_NOT_ALLOWED',
+      { server: serverLabel(c.server ?? 0), allowed: q.servers!.map(serverLabel).join(', ') || '—' },
     );
   for (const d of c.domains ?? [])
     if (d && !domainAllowed(q, d, c.slug))
-      deny(actor, ownerId, 'domain', `${d} alan adını kullanma iznin yok. İzin verilenler: ${allowedDomainsText(q)}.`);
+      deny(
+        actor,
+        ownerId,
+        'domain',
+        `${d} alan adını kullanma iznin yok. İzin verilenler: ${allowedDomainsText(q)}.`,
+        'QUOTA_DOMAIN_NOT_ALLOWED',
+        { domain: d, allowed: allowedDomainsParam(q) },
+      );
   const used = await usageOf(ownerId, q, { kind: c.kind, slug: c.slug });
   if (c.isNew) {
     const max = q[`${c.kind}s` as 'projects' | 'apps' | 'services'];
     const have = used[`${c.kind}s` as 'projects' | 'apps' | 'services'];
-    if (max !== null && have + 1 > max) deny(actor, ownerId, `count:${c.kind}`, `en fazla ${max} ${label}.`);
+    if (max !== null && have + 1 > max)
+      deny(actor, ownerId, `count:${c.kind}`, `en fazla ${max} ${label}.`, COUNT_CODE[c.kind], { max });
   }
   if (c.memMb !== undefined && q.memoryMb !== null && used.memoryMb + c.memMb > q.memoryMb)
     deny(
@@ -605,6 +628,8 @@ export async function enforce(
       ownerId,
       'memory',
       `toplam bellek en fazla ${fmtMb(q.memoryMb)}. Şu an ${fmtMb(used.memoryMb)} kullanılıyor, bu işlem ${fmtMb(c.memMb)} istiyor.`,
+      'QUOTA_MEMORY_LIMIT',
+      { limit: mbParam(q.memoryMb), used: mbParam(used.memoryMb), requested: mbParam(c.memMb) },
     );
   // CPU: the per-resource ceiling, and the total.
   const ceiling = ceilingOf(q);
@@ -614,12 +639,28 @@ export async function enforce(
     if (cpus === undefined && c.isNew) {
       cpus = Math.min(ceiling, left);
       if (cpus < 0.1)
-        deny(actor, ownerId, 'cpu', `toplam CPU en fazla ${fmtCpu(q.cpuTotal!)} çekirdek; hepsi kullanılıyor.`);
+        deny(
+          actor,
+          ownerId,
+          'cpu',
+          `toplam CPU en fazla ${fmtCpu(q.cpuTotal!)} çekirdek; hepsi kullanılıyor.`,
+          'QUOTA_CPU_EXHAUSTED',
+          { total: cpuParam(q.cpuTotal!) },
+        );
     }
     if (cpus === null)
-      deny(actor, ownerId, 'cpu', `CPU sınırı boş bırakılamaz (kaynak başına en fazla ${fmtCpu(ceiling)} çekirdek).`);
+      deny(
+        actor,
+        ownerId,
+        'cpu',
+        `CPU sınırı boş bırakılamaz (kaynak başına en fazla ${fmtCpu(ceiling)} çekirdek).`,
+        'QUOTA_CPU_LIMIT_REQUIRED',
+        { max: cpuParam(ceiling) },
+      );
     if (cpus !== undefined && cpus > ceiling)
-      deny(actor, ownerId, 'cpu', `kaynak başına en fazla ${fmtCpu(ceiling)} çekirdek CPU.`);
+      deny(actor, ownerId, 'cpu', `kaynak başına en fazla ${fmtCpu(ceiling)} çekirdek CPU.`, 'QUOTA_CPU_PER_RESOURCE', {
+        max: cpuParam(ceiling),
+      });
     if (
       cpus !== undefined &&
       q.cpuTotal !== null &&
@@ -631,6 +672,8 @@ export async function enforce(
         ownerId,
         'cpu',
         `toplam CPU en fazla ${fmtCpu(q.cpuTotal)} çekirdek. Şu an ${fmtCpu(used.cpuTotal)} kullanılıyor, bu işlem ${fmtCpu(cpus)} istiyor.`,
+        'QUOTA_CPU_TOTAL_LIMIT',
+        { total: cpuParam(q.cpuTotal), used: cpuParam(used.cpuTotal), requested: cpuParam(cpus) },
       );
   }
   if (c.disk) checkDisk(actor, ownerId, q);
@@ -648,6 +691,8 @@ export function checkDisk(actor: User | null, ownerId: number | null | undefined
       ownerId,
       'disk',
       `disk ${(d.bytes / 1e9).toLocaleString('tr-TR', { maximumFractionDigits: 1 })} GB / ${q.diskGb} GB kullanılıyor. Yeni kaynak ve deploy için yer aç (eski veriler, dosyalar) ya da yöneticine yaz.`,
+      'QUOTA_DISK_LIMIT',
+      { used: Math.round(d.bytes / 1e8) / 10, limit: q.diskGb },
     );
 }
 

@@ -11,7 +11,7 @@
 import crypto from 'node:crypto';
 import { agent } from './agent.ts';
 import { audit, db, type User } from './db.ts';
-import { HttpError } from './projects.ts';
+import { HttpError } from './errors.ts';
 import { decrypt, encrypt } from './security.ts';
 import type { App } from './apps.ts';
 
@@ -65,17 +65,12 @@ export const APPLY_NOTE =
 
 export function checkSecretPath(raw: unknown): string {
   const p = typeof raw === 'string' ? raw : '';
-  if (!p) throw new HttpError(400, 'Dosya yolu gerekli (ör. /run/secrets/apple.p8).');
-  if (p.length > 255) throw new HttpError(400, 'Dosya yolu en fazla 255 karakter olabilir.');
-  if (!PATH_RE.test(p))
-    throw new HttpError(
-      400,
-      'Dosya yolu "/" ile başlamalı; yalnızca harf, rakam ve . _ @ + = - kullanılabilir (boşluk yok).',
-    );
-  if (p.split('/').some((s) => s === '.' || s === '..'))
-    throw new HttpError(400, 'Dosya yolunda "." ya da ".." olamaz.');
+  if (!p) throw new HttpError(400, 'SECRET_FILE_PATH_REQUIRED');
+  if (p.length > 255) throw new HttpError(400, 'SECRET_FILE_PATH_TOO_LONG');
+  if (!PATH_RE.test(p)) throw new HttpError(400, 'SECRET_FILE_PATH_INVALID');
+  if (p.split('/').some((s) => s === '.' || s === '..')) throw new HttpError(400, 'SECRET_FILE_PATH_DOTS');
   if (SYSTEM_TREES.some((t) => p === t || p.startsWith(`${t}/`)) || SYSTEM_FILES.has(p) || SYSTEM_DIRS.has(p))
-    throw new HttpError(400, `${p} bir sistem yolu; container'ı bozacağı için kullanılamaz.`);
+    throw new HttpError(400, 'SECRET_FILE_PATH_SYSTEM', { path: p });
   return p;
 }
 
@@ -119,12 +114,11 @@ export function secretFilesPending(a: Pick<App, 'id' | 'live_deployment_id' | 'f
 }
 
 function decode(content: unknown, encoding: unknown): Buffer {
-  if (typeof content !== 'string') throw new HttpError(400, 'İçerik gerekli.');
+  if (typeof content !== 'string') throw new HttpError(400, 'SECRET_FILE_CONTENT_REQUIRED');
   let buf: Buffer;
   if (encoding === 'base64') {
     const b = content.replace(/\s+/g, '');
-    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(b) || b.length % 4 !== 0)
-      throw new HttpError(400, 'İçerik geçerli bir base64 değil.');
+    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(b) || b.length % 4 !== 0) throw new HttpError(400, 'SECRET_FILE_BASE64_INVALID');
     buf = Buffer.from(b, 'base64');
   } else if (
     encoding === undefined ||
@@ -134,9 +128,9 @@ function decode(content: unknown, encoding: unknown): Buffer {
     encoding === 'utf8'
   )
     buf = Buffer.from(content, 'utf8');
-  else throw new HttpError(400, 'encoding: text ya da base64.');
-  if (!buf.length) throw new HttpError(400, 'Dosya boş olamaz.');
-  if (buf.length > MAX_SECRET_FILE_BYTES) throw new HttpError(400, 'Dosya en fazla 256 KB olabilir.');
+  else throw new HttpError(400, 'SECRET_FILE_ENCODING_INVALID');
+  if (!buf.length) throw new HttpError(400, 'SECRET_FILE_EMPTY');
+  if (buf.length > MAX_SECRET_FILE_BYTES) throw new HttpError(400, 'SECRET_FILE_TOO_LARGE');
   return buf;
 }
 
@@ -148,12 +142,12 @@ export function setSecretFile(user: User, a: App, input: { path?: unknown; conte
     .map((r) => r.path)
     .filter((x) => x !== p);
   const clash = others.find((o) => o.startsWith(`${p}/`) || p.startsWith(`${o}/`));
-  if (clash) throw new HttpError(400, `${p} ile ${clash} iç içe; biri dosyaysa diğeri onun altında olamaz.`);
+  if (clash) throw new HttpError(400, 'SECRET_FILE_PATH_NESTED', { path: p, other: clash });
   const existed =
     others.length !==
     (db.prepare('SELECT COUNT(*) AS n FROM app_secret_files WHERE app_id = ?').get(a.id) as { n: number }).n;
   if (!existed && others.length >= MAX_SECRET_FILES)
-    throw new HttpError(400, `Bir uygulamada en fazla ${MAX_SECRET_FILES} gizli dosya olabilir.`);
+    throw new HttpError(400, 'SECRET_FILES_TOO_MANY', { max: MAX_SECRET_FILES });
   const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
   db.prepare(
     `INSERT INTO app_secret_files (app_id, path, content_enc, size, sha256, updated_at) VALUES (?, ?, ?, ?, ?, datetime('now'))
@@ -170,7 +164,7 @@ export function setSecretFile(user: User, a: App, input: { path?: unknown; conte
 export function deleteSecretFile(user: User, a: App, rawPath: unknown) {
   const p = typeof rawPath === 'string' ? rawPath : '';
   if (!db.prepare('DELETE FROM app_secret_files WHERE app_id = ? AND path = ?').run(a.id, p).changes)
-    throw new HttpError(404, 'Bu yolda gizli dosya yok.');
+    throw new HttpError(404, 'SECRET_FILE_NOT_FOUND');
   audit(user.id, 'app.secret_file.delete', a.slug, p);
   return { files: listSecretFiles(a), restartEnough: false, message: 'Dosya yeniden deploy edince kaldırılır.' };
 }
@@ -190,7 +184,7 @@ export async function pushSecretFiles(a: Pick<App, 'id' | 'slug'>): Promise<stri
     await agent('PUT', `/apps/${a.slug}/secret-files`, { files }, 5 * 60_000);
   } catch (e) {
     if (!files.length && (e as { status?: number }).status === 404) return hash;
-    throw new Error(`Gizli dosyalar sunucuya yazılamadı: ${(e as Error).message}`);
+    throw new HttpError(500, 'SECRET_FILES_PUSH_FAILED', { detail: (e as Error).message });
   }
   return hash;
 }

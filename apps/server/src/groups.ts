@@ -17,7 +17,7 @@
 // automatically; dismissed ones are remembered.
 
 import { audit, db, kvGet, kvSet, type User } from './db.ts';
-import { HttpError } from './projects.ts';
+import { HttpError } from './errors.ts';
 
 export type GroupRow = {
   id: number;
@@ -49,7 +49,7 @@ export const NAME_MAX = 40;
 
 export function checkName(raw: unknown): string {
   const name = str(raw).replace(/\s+/g, ' ');
-  if (!name || name.length > NAME_MAX) throw new HttpError(400, `Grup adı 1-${NAME_MAX} karakter olmalı.`);
+  if (!name || name.length > NAME_MAX) throw new HttpError(400, 'GROUP_NAME_LENGTH', { max: NAME_MAX });
   return name;
 }
 
@@ -135,13 +135,10 @@ export function groupForUser(user: User, ref: unknown): GroupRow {
       visible(user, x),
     );
     if (byName.length > 1)
-      throw new HttpError(
-        400,
-        `Bu adda birden çok grup var; kısa adını kullan (${byName.map((x) => x.slug).join(', ')}).`,
-      );
+      throw new HttpError(400, 'GROUP_NAME_AMBIGUOUS', { slugs: byName.map((x) => x.slug).join(', ') });
     g = byName[0];
   }
-  if (!g || !visible(user, g)) throw new HttpError(404, 'Grup bulunamadı.');
+  if (!g || !visible(user, g)) throw new HttpError(404, 'GROUP_NOT_FOUND');
   return g;
 }
 
@@ -161,12 +158,12 @@ export function groupRef(row: object): { slug: string; name: string } | null {
 
 function resourceForUser(user: User, type: unknown, slug: unknown): ResourceRow & { type: MemberType } {
   const t = str(type) as MemberType;
-  if (!MEMBER_TYPES.includes(t)) throw new HttpError(400, 'Tür app, service ya da project olmalı.');
+  if (!MEMBER_TYPES.includes(t)) throw new HttpError(400, 'GROUP_MEMBER_TYPE_INVALID');
   const r = rowsOf(t, 'WHERE slug = ?', str(slug))[0];
   if (!r || !accessible(user, r))
     throw new HttpError(
       404,
-      t === 'app' ? 'Uygulama bulunamadı.' : t === 'service' ? 'Servis bulunamadı.' : 'Proje bulunamadı.',
+      t === 'app' ? 'APP_NOT_FOUND' : t === 'service' ? 'SERVICE_NOT_FOUND' : 'PROJECT_NOT_FOUND',
     );
   return { ...r, type: t };
 }
@@ -179,7 +176,7 @@ export function createGroup(user: User, input: { name?: unknown; members?: unkno
   const name = checkName(input.name);
   // Members first (all or nothing): each must be accessible.
   const list = Array.isArray(input.members) ? input.members : [];
-  if (list.length > 100) throw new HttpError(400, 'En fazla 100 üye.');
+  if (list.length > 100) throw new HttpError(400, 'GROUP_MEMBERS_TOO_MANY', { max: 100 });
   const members = list.map((m) =>
     resourceForUser(user, (m as { type?: unknown })?.type, (m as { slug?: unknown })?.slug),
   );
@@ -202,7 +199,7 @@ export function createGroup(user: User, input: { name?: unknown; members?: unkno
 
 export function renameGroup(user: User, ref: unknown, input: { name?: unknown }): GroupView {
   const g = groupForUser(user, ref);
-  if (!editable(user, g)) throw new HttpError(403, 'Bu grupta erişemediğin kaynaklar var.');
+  if (!editable(user, g)) throw new HttpError(403, 'GROUP_HAS_INACCESSIBLE_MEMBERS');
   const name = checkName(input.name);
   db.prepare('UPDATE groups SET name = ? WHERE id = ?').run(name, g.id);
   audit(user.id, 'group.rename', g.slug, `${g.name} -> ${name}`);
@@ -212,7 +209,7 @@ export function renameGroup(user: User, ref: unknown, input: { name?: unknown })
 /** Deletes the group; its members stay, ungrouped. */
 export function deleteGroup(user: User, ref: unknown) {
   const g = groupForUser(user, ref);
-  if (!editable(user, g)) throw new HttpError(403, 'Bu grupta erişemediğin kaynaklar var.');
+  if (!editable(user, g)) throw new HttpError(403, 'GROUP_HAS_INACCESSIBLE_MEMBERS');
   const members = allMembers(g.id);
   db.prepare('DELETE FROM groups WHERE id = ?').run(g.id); // group_id -> NULL (foreign key)
   audit(user.id, 'group.delete', g.slug, members.map((m) => `${m.type}:${m.slug}`).join(', '));
@@ -250,8 +247,8 @@ export function setResourceGroup(
 export function addMembers(user: User, ref: unknown, input: { members?: unknown }): GroupView {
   const g = groupForUser(user, ref);
   const list = Array.isArray(input.members) ? input.members : [];
-  if (!list.length) throw new HttpError(400, 'Eklenecek kaynak seçilmedi.');
-  if (list.length > 100) throw new HttpError(400, 'En fazla 100 üye.');
+  if (!list.length) throw new HttpError(400, 'GROUP_NOTHING_TO_ADD');
+  if (list.length > 100) throw new HttpError(400, 'GROUP_MEMBERS_TOO_MANY', { max: 100 });
   const members = list
     .map((m) => resourceForUser(user, (m as { type?: unknown })?.type, (m as { slug?: unknown })?.slug))
     .filter((m) => m.group_id !== g.id);
@@ -425,7 +422,7 @@ export function suggestions(user: User): Suggestion[] {
 
 export function dismissSuggestion(user: User, key: unknown) {
   const k = str(key);
-  if (!k || k.length > 4000) throw new HttpError(400, 'Geçersiz öneri.');
+  if (!k || k.length > 4000) throw new HttpError(400, 'GROUP_SUGGESTION_INVALID');
   const list = dismissed().filter((x) => x !== k);
   list.push(k);
   kvSet(DISMISSED, JSON.stringify(list.slice(-500)));

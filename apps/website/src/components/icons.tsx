@@ -21,6 +21,7 @@ const PATHS = {
   moon: 'M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z',
   copy: 'M9 9h10v10H9zM5 15V5h10',
   check: 'm5 12 5 5 9-10',
+  minus: 'M6 12h12',
   menu: 'M4 7h16M4 12h16M4 17h16',
   docs: 'M7 3h7l5 5v13H7zM14 3v5h5M10 13h6m-6 4h6',
 } as const;

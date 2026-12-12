@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { Footer, Header } from '@/components/landing/chrome';
+import { SupabaseSection } from '@/components/landing/supabase';
 import { Backups, Craft, Hero, How, Mcp, More, OpenSource, Showcase } from '@/components/landing/sections';
 import { isLocale, type Locale } from '@/lib/i18n';
 import { pageMetadata } from '@/lib/metadata';
@@ -30,6 +31,7 @@ export default async function Home({ params }: Props) {
       <Header lang={lang} t={t} />
       <main id="main">
         <Hero lang={lang} t={t} />
+        <SupabaseSection lang={lang} t={t} />
         <Craft t={t} />
         <How t={t} />
         <Showcase t={t} />

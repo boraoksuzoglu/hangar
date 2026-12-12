@@ -47,6 +47,7 @@ export function Section({
 
 export function Header({ lang, t }: { lang: Locale; t: Messages }) {
   const links = [
+    ['#supabase', t.nav.supabase],
     ['#features', t.nav.features],
     ['#how', t.nav.how],
     ['#mcp', t.nav.mcp],

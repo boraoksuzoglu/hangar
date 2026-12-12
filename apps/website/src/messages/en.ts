@@ -1,6 +1,9 @@
 // Landing page and site chrome, English (the source of truth). Turkish is in
 // tr.ts and must have the same shape (the type checker enforces it). Docs
 // pages are MDX files in content/docs, not here.
+/** A comparison cell's verdict: yes, partly, no, or a different model altogether. */
+export type Mark = 'yes' | 'part' | 'no' | 'na';
+
 export const en = {
   meta: {
     title: 'Hangar: run Supabase, apps and databases on your own servers',
@@ -11,6 +14,7 @@ export const en = {
   },
   nav: {
     label: 'Main',
+    supabase: 'Supabase',
     features: 'Features',
     how: 'How it works',
     mcp: 'MCP',
@@ -36,6 +40,122 @@ export const en = {
       'Illustration: a hangar seen from its open door. Inside, parked in numbered bays, a Supabase project, a Next.js app, a Postgres database, a Redis queue and an analytics app; a runway line leads out of the door.',
     running: 'running',
     bay: 'Bay',
+  },
+  supabase: {
+    eyebrow: 'Supabase, many projects',
+    title: 'The supabase.com experience, on servers you own.',
+    lead: 'Self-hosted Supabase ships as one Docker Compose stack per project, and its Studio sees only that one project. Hangar is the control plane around those stacks: create a project in one click or from your AI assistant, then run every project on every server from one panel.',
+    before: {
+      label: 'Self-hosting as shipped',
+      title: 'One Compose stack per project',
+      again: '# …and again for the next project',
+      times: '× every project',
+      chores: [
+        'Generate secrets and keys before the first start',
+        'Put a reverse proxy and TLS in front of it',
+        'Set up backups yourself; no PITR',
+        'Merge each new Compose release to upgrade',
+        'Open its own Studio, for this project only',
+      ],
+    },
+    after: {
+      label: 'With Hangar',
+      title: 'One panel for every project',
+      shotAlt:
+        'Hangar’s page for a Supabase project: its address, Studio, the project URL and its publishable and anon keys.',
+      railLabel: 'Supabase projects',
+      running: 'running',
+      stopped: 'stopped',
+      newProject: '+ New project',
+      server: 'server',
+      mcpLabel: 'Or ask your AI assistant',
+      mcpResult: 'running in about a minute',
+      featuresLabel: 'For every project, from one panel',
+      features: [
+        'Studio',
+        'API keys',
+        'Auth settings',
+        'Storage',
+        'Edge Functions',
+        'Logs and stats',
+        'Backups and PITR',
+        'Version upgrades',
+        'Custom domains',
+        'Moves between servers',
+      ],
+    },
+    table: {
+      caption: 'How Hangar compares with Supabase’s own self-hosting setup and with Supabase Cloud',
+      feature: 'Feature',
+      cols: { self: 'Self-hosted Supabase', cloud: 'Supabase Cloud', hangar: 'Hangar' },
+      colNotes: { self: 'official Docker Compose', cloud: 'supabase.com', hangar: 'on your servers' },
+      marks: { yes: 'Yes', part: 'Partly', no: 'No', na: 'Different model' } as Record<Mark, string>,
+      rows: [
+        {
+          label: 'Many projects, one dashboard',
+          self: ['no', 'Studio shows one project; every stack stands alone.'],
+          cloud: ['yes', 'Organizations and projects in one dashboard.'],
+          hangar: ['yes', 'Every project on every server, in one panel.'],
+        },
+        {
+          label: 'Create a project',
+          self: ['part', 'Copy the setup, generate secrets, start the stack.'],
+          cloud: ['yes', 'One click, or `create_project` over MCP after a cost check.'],
+          hangar: ['yes', 'One click, or `supabase_create_project` over MCP. Secrets are generated for you.'],
+        },
+        {
+          label: 'AI agents over MCP',
+          self: ['part', 'A limited set of tools for the one project, over an SSH tunnel or VPN.'],
+          cloud: ['yes', 'The official MCP server: projects, SQL, functions, branches.'],
+          hangar: ['yes', '{n} `supabase_` tools. Tokens can be read-only or limited to one project.'],
+        },
+        {
+          label: 'Backups and point-in-time recovery',
+          self: ['no', 'Up to you: no managed backups or PITR.'],
+          cloud: ['yes', 'Daily backups on paid plans; PITR is a paid add-on.'],
+          hangar: ['yes', 'Encrypted backups to your S3 bucket, PITR and restore drills.'],
+        },
+        {
+          label: 'Supabase upgrades',
+          self: ['part', 'Pull the newest Compose snapshot and merge it, stack by stack.'],
+          cloud: ['yes', 'A managed platform: Supabase runs the services.'],
+          hangar: ['yes', 'Per project, when you choose: a plan of the changes, then a backup first.'],
+        },
+        {
+          label: 'Custom domains and TLS',
+          self: ['part', 'Bring your own reverse proxy, such as Caddy or nginx.'],
+          cloud: ['yes', 'A paid add-on, per domain and project.'],
+          hangar: ['yes', 'Any number per project; certificates are automatic.'],
+        },
+        {
+          label: 'Where it runs',
+          self: ['yes', 'Your server. Moving a stack is a dump and restore by hand.'],
+          cloud: ['na', 'Supabase’s cloud, in a region you pick once.'],
+          hangar: ['yes', 'Your servers. Move a project between them; the original is kept until you remove it.'],
+        },
+        {
+          label: 'Cost',
+          self: ['yes', 'Your hardware, no per-project fee.'],
+          cloud: ['na', 'A plan plus compute per project. Free: two active projects, paused after a week idle.'],
+          hangar: ['yes', 'Your hardware, no per-project fee. Free software under the AGPL-3.0.'],
+        },
+        {
+          label: 'Apps next to the projects',
+          self: ['part', 'Your server, but you deploy and run the apps yourself.'],
+          cloud: ['part', 'Edge Functions; the app itself is hosted elsewhere.'],
+          hangar: ['yes', 'Apps, Postgres, Redis, MongoDB and analytics on the same servers.'],
+        },
+        {
+          label: 'Branching and read replicas',
+          self: ['no', 'Not available.'],
+          cloud: ['yes', 'Branching on paid plans, and read replicas.'],
+          hangar: ['no', 'Not there. Project copies and schema diffs cover staging.'],
+        },
+      ] as { label: string; self: [Mark, string]; cloud: [Mark, string]; hangar: [Mark, string] }[],
+    },
+    note: 'Checked against Supabase’s documentation and pricing page in December 2026. Supabase Cloud is a managed service and has features Hangar does not, such as branching and read replicas.',
+    docs: 'Supabase projects in Hangar',
+    cloudDocs: 'Coming from supabase.com',
   },
   craft: {
     eyebrow: 'What it runs',

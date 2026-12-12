@@ -171,6 +171,8 @@
   "MIGRATION_RUNNING": "Another migration is running; wait for it to finish.",
   "MOVE_APP_CATCH_ALL_TAKEN": "\"{{app}}\" serves unknown host names. Unknown host names on that server already go to the app \"{{holderName}}\" ({{holderSlug}}). Turn it off there first.",
   "MOVE_APP_DEPENDENCY_ELSEWHERE": "The app \"{{app}}\" uses this service and also \"{{service}}\" on server {{server}}, so it could not follow this move. Move \"{{service}}\" to the target server first.",
+  "MOVE_APP_DEPLOYING": "The app \"{{app}}\" that uses this service is being deployed. Move the service once that deploy is over.",
+  "MOVE_APP_JOB_RUNNING": "The cron job \"{{job}}\" of the app \"{{app}}\" that uses this service is running. Move the service once it has finished.",
   "MOVE_APP_PROJECT_NO_DOMAIN": "The linked Supabase project has no domain; the app must stay on the same server as the project.",
   "MOVE_APP_SERVICE_ELSEWHERE": "This app uses the service \"{{service}}\" on server {{server}}. Move the service; the app moves along with it.",
   "MOVE_BACKUPS_REQUIRED": "Moves go through backups. Set up backups first: Settings → Backups.",

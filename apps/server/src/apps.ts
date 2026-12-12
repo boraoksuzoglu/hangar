@@ -620,11 +620,16 @@ export async function updateApp(user: User, a: App, input: AppInput) {
 export async function deleteApp(user: User, a: App, confirm: unknown) {
   if (confirm !== a.slug) throw new HttpError(400, 'APP_CONFIRM_SLUG_MISMATCH');
   if (current?.appId === a.id) throw new HttpError(409, 'APP_DEPLOY_RUNNING');
+  if (moveHolds.has(a.id)) throw new HttpError(409, 'APP_MOVING');
   audit(user.id, 'app.delete', a.slug);
   await agent('DELETE', `/apps/${a.slug}`);
   db.prepare('DELETE FROM apps WHERE id = ?').run(a.id);
   db.prepare('DELETE FROM monitors WHERE target = ?').run(`app:${a.slug}`); // its uptime monitors go with it
   await syncProxy().catch((e) => log.error('apps', `proxy sync failed: ${e.message}`));
+  // A service's old copy that waited for this app (move.ts).
+  await import('./move.ts')
+    .then((m) => m.settleServiceMoves())
+    .catch((e) => log.error('apps', `settle moves: ${(e as Error).message}`));
 }
 
 // ---------------- env ----------------
@@ -712,6 +717,8 @@ export function holdForMove(appId: number): () => void {
     if (--h.count <= 0) moveHolds.delete(appId);
   };
 }
+
+export const heldForMove = (appId: number) => moveHolds.has(appId);
 
 export function enqueueDeploy(
   a: App,
@@ -1118,7 +1125,9 @@ export function recoverDeployments() {
   void pump();
 }
 
-export async function appAction(user: User, a: App, act: 'stop' | 'start' | 'restart') {
+export async function appAction(user: User, a: App, act: 'stop' | 'start' | 'restart', opts: { move?: boolean } = {}) {
+  // During a move only the move starts and stops it.
+  if (!opts.move && moveHolds.has(a.id)) throw new HttpError(409, 'APP_MOVING');
   // A static site has nothing running: stopping it makes the proxy answer 503.
   if (liveSite(a).static) {
     if (act !== 'restart') {

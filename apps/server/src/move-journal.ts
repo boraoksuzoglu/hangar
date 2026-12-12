@@ -32,6 +32,9 @@ export type MoveRecord = {
   sourceDeleted: boolean;
   // Apps stopped for the write freeze of a service move.
   stoppedApps: string[];
+  // A service move whose apps did not all follow: the ones still on `from`.
+  // Its original there is kept until this is empty (move.ts settleServiceMoves).
+  waitingApps?: string[];
   // App moves: the app's ports on `from`, and the deployment that builds it on `to`.
   ports?: { a: number | null; b: number | null };
   deploymentId?: number;

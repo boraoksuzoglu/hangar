@@ -7,7 +7,7 @@ import { audit, db, type User } from './db.ts';
 import { HttpError } from './errors.ts';
 import { notify } from './notify.ts';
 import { notifyT } from './locale.ts';
-import { linkedServices, liveSite, supabaseEnv, type App } from './apps.ts';
+import { heldForMove, linkedServices, liveSite, supabaseEnv, type App } from './apps.ts';
 import { serviceEnvFor } from './services.ts';
 import { log } from '../../agent/src/log.ts';
 import { heldBack, inRehearsal } from './rehearsal.ts';
@@ -247,6 +247,8 @@ export async function runJobNow(user: User | null, a: App, id: number) {
   if (j.kind !== 'cron') throw new HttpError(400, 'JOB_RUN_CRON_ONLY');
   noStatic(a);
   if (runningJobs.has(j.id)) throw new HttpError(409, 'JOB_RUNNING');
+  // A move's write freeze: nothing of the app runs until it is over.
+  if (heldForMove(a.id)) throw new HttpError(409, 'APP_MOVING');
   const ctx = await liveContext(a);
   if (!ctx) throw new HttpError(409, 'APP_NOT_LIVE');
   if (user) audit(user.id, 'app.job.run', a.slug, j.name);
@@ -293,6 +295,30 @@ export async function syncWorkers(a: App) {
     .all(a.id) as { name: string; command: string; memory: string }[];
   const ctx = fresh.status === 'stopped' ? null : await liveContext(fresh);
   return agent('PUT', `/apps/${a.slug}/workers`, ctx ? { ...ctx, workers } : { workers: [] }, 10 * 60_000);
+}
+
+/** The app's cron jobs running now (names). */
+export function runningJobsOf(a: Pick<App, 'id'>): string[] {
+  return (
+    db.prepare(`SELECT id, name FROM app_jobs WHERE app_id = ? AND kind = 'cron'`).all(a.id) as {
+      id: number;
+      name: string;
+    }[]
+  )
+    .filter((j) => runningJobs.has(j.id))
+    .map((j) => j.name);
+}
+
+/** Removes every worker of the app (a move's write freeze); throws if one is still there. */
+export async function stopWorkers(a: App) {
+  const r = await agent<{ workers?: { name: string }[] }>(
+    'PUT',
+    `/apps/${a.slug}/workers`,
+    { workers: [] },
+    10 * 60_000,
+  );
+  const left = (r?.workers ?? []).map((w) => w.name);
+  if (left.length) throw new Error(`the workers of ${a.slug} did not stop: ${left.join(', ')}`);
 }
 
 export const workerStatus = (a: App) =>

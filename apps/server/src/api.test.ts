@@ -9038,6 +9038,7 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   const nodeStaged = new Map<string, string>();
   const createBodies: any[] = [];
   let nodeIgnoresEnv = false;
+  let nodeDeployFails = false;
   let restoreFails = false;
   const ws = new WebSocket(`ws://127.0.0.1:${CORE_PORT}/api/nodes/connect`);
   const welcome = new Promise<void>((ok) => {
@@ -9080,7 +9081,8 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
         if (res[1] === 'projects') nodeHas.add(`projects:${res[2]}`);
         if (restoreFails) [status, body] = [500, { error: 'restore failed: disk full' }];
         else body = { report: ['restored'] };
-      } else if (app)
+      } else if (app && nodeDeployFails) [status, body] = [500, { error: 'build failed' }];
+      else if (app)
         body = {
           image: `hangar-app/${app[1]}:${m.body.deployId}`,
           container: `hangar-app-${app[1]}-${m.body.deployId}`,
@@ -9239,20 +9241,63 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   assert.match(svcRow('mvdb').status_message, /did not keep its passwords and keys \(POSTGRES_PASSWORD\)/);
   assert.ok(!nodeHas.has('services:mvdb'), 'the copy it made goes');
 
-  // It works: service on the target, the app follows and runs there, the
-  // old copies go.
+  // A deploy of an app that uses it is under way: refused before anything stops.
+  const busy = Number(
+    reg
+      .prepare(
+        `INSERT INTO deployments (app_id, status, trigger) SELECT id, 'queued', 'push' FROM apps WHERE slug = 'mvapp'`,
+      )
+      .run().lastInsertRowid,
+  );
+  r = await move({});
+  assert.equal(r.status, 409, r.text);
+  assert.equal(r.json.code, 'MOVE_APP_DEPLOYING');
+  assert.deepEqual(r.json.params, { app: 'mvapp' });
+  reg.prepare(`UPDATE deployments SET status = 'cancelled' WHERE id = ?`).run(busy);
+
+  // The service moves but its app's deploy on the target fails: the app
+  // stays (stopped) on the main server, and so does the original service
+  // until the app has followed.
   restoreFails = false;
+  nodeDeployFails = true;
   const ok = agentCalls.length;
   r = await move({});
   assert.equal(r.status, 202, r.text);
   assert.deepEqual(r.json.apps, ['mvapp']);
-  await waitFor(() => moves()[0].status !== 'running', 20_000);
-  assert.equal(moves()[0].status, 'done', JSON.stringify(moves()[0]));
+  const svcMove = () => moves().find((x: { kind: string }) => x.kind === 'service');
+  await waitFor(() => svcMove().status !== 'running', 20_000);
+  nodeDeployFails = false;
+  const half = svcMove();
+  assert.equal(half.kind, 'service');
+  assert.equal(half.status, 'failed', JSON.stringify(half));
+  assert.deepEqual(half.waitingApps, ['mvapp']);
+  assert.equal(half.sourceDeleted, false);
+  assert.equal(svcRow('mvdb').server_id, nodeId);
+  assert.match(
+    svcRow('mvdb').status_message,
+    /old copy of the service on Main server is kept, stopped, until they have/,
+  );
+  assert.equal(appRow('mvapp').server_id, null);
+  assert.equal(appRow('mvapp').status, 'stopped');
+  const frozen = agentCalls.slice(ok);
+  // Write fence: the app and its workers stop before the backup.
+  assert.ok(
+    frozen.indexOf('PUT /apps/mvapp/workers') >= 0 &&
+      frozen.indexOf('PUT /apps/mvapp/workers') < frozen.indexOf('POST /services/mvdb/backup'),
+    frozen.join('\n'),
+  );
+  assert.ok(!frozen.includes('DELETE /services/mvdb'), 'the original stays');
+
+  // The app follows on its own: now the original goes.
+  const follow = agentCalls.length;
+  r = await call('/api/apps/mvapp/move', { method: 'POST', cookie: admin, body: { server: 'mvnode' } });
+  assert.equal(r.status, 202, r.text);
+  await waitFor(() => moves().find((x: { id: string }) => x.id === half.id).sourceDeleted === true, 20_000);
   assert.equal(svcRow('mvdb').server_id, nodeId);
   assert.equal(svcRow('mvdb').status, 'running');
   assert.equal(appRow('mvapp').server_id, nodeId);
   assert.equal(appRow('mvapp').status, 'live');
-  assert.ok(agentCalls.slice(ok).includes('DELETE /services/mvdb'), 'old service copy removed');
+  assert.ok(agentCalls.slice(follow).includes('DELETE /services/mvdb'), 'old service copy removed');
   assert.ok(agentCalls.slice(ok).includes('DELETE /apps/mvapp'), 'old app copy removed');
   // Same passwords there: its .env went along and the agent created it from it.
   assert.equal(createBodies.at(-1).restoreEnv, true);

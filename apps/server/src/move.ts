@@ -30,7 +30,8 @@ import * as A from './apps.ts';
 import * as S from './services.ts';
 import * as nodes from './nodes.ts';
 import * as quota from './quotas.ts';
-import { leftoverGone, leftoverOf, writeMove, type MoveKind, type MoveRecord } from './move-journal.ts';
+import * as J from './jobs.ts';
+import { leftoverGone, leftoverOf, readMoves, writeMove, type MoveKind, type MoveRecord } from './move-journal.ts';
 import { log } from '../../agent/src/log.ts';
 import { parseEnv } from '../../agent/src/project-env.ts';
 
@@ -217,6 +218,7 @@ async function startAppMove(user: User, a: A.App, to: number | null) {
             .then(() => step(rec, 'cleanup', { sourceDeleted: true }))
             .catch((e) => log.error('move', `move ${a.slug}: old copy: ${e.message}`));
           end(rec, 'done');
+          await settleServiceMoves().catch((e) => log.error('move', `settle: ${(e as Error).message}`));
         } else {
           back();
           step(rec, rec.phase, { switched: false });
@@ -340,7 +342,16 @@ export async function moveService(user: User, s: S.Service, input: { server?: un
   const env = await serviceEnv(from, s.slug);
   if (!env) throw new HttpError(409, 'MOVE_SERVICE_ENV_MISSING', { server: label(from) });
   const left = await destination('service', s.slug, to);
-  const done = once(`service:${s.slug}`);
+  // Nothing of its apps may be writing outside the freeze: no deploy under
+  // way, no cron job running. From here on (no await in between) their
+  // deploys, jobs, starts and stops are held until the move is over.
+  for (const a of apps) busyForMove(a);
+  const once_ = once(`service:${s.slug}`);
+  const holds = apps.map((a) => A.holdForMove(a.id));
+  const done = () => {
+    for (const release of holds) release();
+    once_();
+  };
   const r = begin('service', s.slug, from, to);
   audit(user.id, 'service.move', s.slug, `${label(from)} → ${label(to)}`);
   S.setStatus(s.id, 'restoring', `Moving to ${label(to)}…`);
@@ -356,8 +367,14 @@ export async function moveService(user: User, s: S.Service, input: { server?: un
       for (const a of apps) {
         const fresh = A.getApp(a.slug);
         if (!fresh || fresh.status !== 'live' || A.liveSite(fresh).static) continue;
-        await A.appAction(user, fresh, 'stop');
+        await A.appAction(user, fresh, 'stop', { move: true });
         step(r, 'freeze', { stoppedApps: [...r.stoppedApps, a.slug] });
+        // Its workers too; one that does not stop ends the move (it might still write).
+        await J.stopWorkers(fresh);
+      }
+      for (const a of apps) {
+        const jobs = J.runningJobsOf(a);
+        if (jobs.length) throw new Error(`a cron job of ${a.slug} is still running (${jobs.join(', ')})`);
       }
       step(r, 'backup', { sourceStopped: true });
       const b = await S.backupService(s.slug, 'manual', user.id, { freeze: true });
@@ -412,6 +429,7 @@ export async function moveService(user: User, s: S.Service, input: { server?: un
       // Its apps follow (they reach it over a Docker network on the same server).
       step(r, 'apps');
       const failed: string[] = [];
+      const behind: string[] = [];
       for (const a of apps) {
         try {
           const m = await startAppMove(user, A.getApp(a.slug)!, to);
@@ -419,6 +437,7 @@ export async function moveService(user: User, s: S.Service, input: { server?: un
           if (status !== 'live') throw new Error(`its deploy on ${label(to)} ended ${status}`);
         } catch (e) {
           failed.push(`${a.slug}: ${(e as Error).message}`);
+          behind.push(a.slug);
           // It stays on the old server without its service: stopped, as the freeze left it.
           if (r.stoppedApps.includes(a.slug))
             db.prepare(`UPDATE apps SET status = 'stopped' WHERE slug = ?`).run(a.slug);
@@ -426,15 +445,21 @@ export async function moveService(user: User, s: S.Service, input: { server?: un
         }
       }
       step(r, 'cleanup');
-      await nodes
-        .agentOn(from, 'DELETE', `/services/${s.slug}`, { confirm: s.slug }, 10 * 60_000)
-        .then(() => step(r, 'cleanup', { sourceDeleted: true }))
-        .catch((e) => log.error('move', `move ${s.slug}: old copy: ${e.message}`));
       if (failed.length) {
-        const text = `Moved ${label(from)} → ${label(to)}, but these apps did not follow and are stopped on ${label(from)}: ${failed.join('; ')}. Move them to ${label(to)}.`;
+        // The original stays (stopped) until every app that uses it has
+        // followed or is gone (settleServiceMoves), so nothing is lost if
+        // the move of an app has to be sorted out by hand.
+        step(r, 'cleanup', { waitingApps: behind });
+        const text = `Moved ${label(from)} → ${label(to)}, but these apps did not follow and are stopped on ${label(from)}: ${failed.join('; ')}. Move them to ${label(to)}. The old copy of the service on ${label(from)} is kept, stopped, until they have.`;
         S.setStatus(s.id, 'running', text);
         end(r, 'failed', text);
-      } else end(r, 'done');
+      } else {
+        await nodes
+          .agentOn(from, 'DELETE', `/services/${s.slug}`, { confirm: s.slug }, 10 * 60_000)
+          .then(() => step(r, 'cleanup', { sourceDeleted: true }))
+          .catch((e) => log.error('move', `move ${s.slug}: old copy: ${e.message}`));
+        end(r, 'done');
+      }
     } catch (e) {
       const msg = (e as Error).message;
       if (r.switched) {
@@ -448,7 +473,7 @@ export async function moveService(user: User, s: S.Service, input: { server?: un
       for (const slug of r.stoppedApps) {
         const a = A.getApp(slug);
         if (!a) continue;
-        await A.appAction(user, a, 'start').catch((err) => {
+        await A.appAction(user, a, 'start', { move: true }).catch((err) => {
           notStarted.push(slug);
           log.error('move', `move ${s.slug}: starting ${slug} again: ${(err as Error).message}`);
         });
@@ -470,6 +495,45 @@ export async function moveService(user: User, s: S.Service, input: { server?: un
     }
   })();
   return { from: label(from), to: label(to), apps: apps.map((a) => a.slug) };
+}
+
+/** Refuses a service move while one of its apps is deploying or running a cron job. */
+function busyForMove(a: A.App) {
+  if (db.prepare(`SELECT 1 FROM deployments WHERE app_id = ? AND status IN ('queued', 'building')`).get(a.id))
+    throw new HttpError(409, 'MOVE_APP_DEPLOYING', { app: a.slug });
+  const jobs = J.runningJobsOf(a);
+  if (jobs.length) throw new HttpError(409, 'MOVE_APP_JOB_RUNNING', { app: a.slug, job: jobs[0] });
+}
+
+/**
+ * A service that moved while some of its apps could not follow keeps its
+ * original (stopped) on the old server. Once each of those apps has moved to
+ * the service's server, been deleted or stopped using it, the original goes.
+ * Called after an app move and an app's deletion.
+ */
+export async function settleServiceMoves() {
+  for (const r of readMoves(db)) {
+    if (r.kind !== 'service' || r.status === 'running' || !r.switched || r.sourceDeleted || !r.waitingApps?.length)
+      continue;
+    const svc = S.getService(r.slug);
+    const still = r.waitingApps.filter((slug) => {
+      const a = A.getApp(slug);
+      return !!a && A.linkedServices(a).includes(r.slug) && (a.server_id ?? null) !== (r.to ?? null);
+    });
+    if (still.length === r.waitingApps.length) continue;
+    r.waitingApps = still;
+    writeMove(db, r);
+    // Moved back to where the original is: that copy is the live one now.
+    if (still.length || !svc || (svc.server_id ?? null) === (r.from ?? null)) continue;
+    await nodes
+      .agentOn(r.from, 'DELETE', `/services/${r.slug}`, { confirm: r.slug }, 10 * 60_000)
+      .then(() => {
+        r.sourceDeleted = true;
+        writeMove(db, r);
+        log.info('move', `move ${r.slug}: its apps followed; the old copy on ${r.fromName} was removed`);
+      })
+      .catch((e) => log.error('move', `move ${r.slug}: old copy on ${r.fromName}: ${(e as Error).message}`));
+  }
 }
 
 // ---------------- Supabase projects ----------------

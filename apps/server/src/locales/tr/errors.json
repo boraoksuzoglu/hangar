@@ -171,6 +171,8 @@
   "MIGRATION_RUNNING": "Başka bir taşıma sürüyor; bitmesini bekle.",
   "MOVE_APP_CATCH_ALL_TAKEN": "\"{{app}}\" tanımsız alan adlarını karşılıyor. Bu sunucuda tanımsız alan adları zaten \"{{holderName}}\" ({{holderSlug}}) uygulamasına gidiyor. Önce orada kapat.",
   "MOVE_APP_DEPENDENCY_ELSEWHERE": "\"{{app}}\" uygulaması bu servisi ve {{server}} sunucusundaki \"{{service}}\" servisini kullanıyor; bu yüzden bu taşımaya katılamaz. Önce \"{{service}}\" servisini hedef sunucuya taşı.",
+  "MOVE_APP_DEPLOYING": "Bu servisi kullanan \"{{app}}\" uygulaması şu anda deploy ediliyor. O deploy bitince servisi taşı.",
+  "MOVE_APP_JOB_RUNNING": "Bu servisi kullanan \"{{app}}\" uygulamasının \"{{job}}\" zamanlanmış işi çalışıyor. Bitince servisi taşı.",
   "MOVE_APP_PROJECT_NO_DOMAIN": "Bağlı Supabase projesinin alan adı yok; uygulama projeyle aynı sunucuda kalmalı.",
   "MOVE_APP_SERVICE_ELSEWHERE": "Bu uygulama {{server}} sunucusundaki \"{{service}}\" servisini kullanıyor. Servisi taşı; uygulama onunla birlikte taşınır.",
   "MOVE_BACKUPS_REQUIRED": "Taşıma yedekler üzerinden yapılır. Önce yedeklemeyi ayarla: Ayarlar → Yedekler.",

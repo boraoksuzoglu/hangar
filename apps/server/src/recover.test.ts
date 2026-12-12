@@ -431,3 +431,36 @@ test('a stale settling never overwrites a newer record: compare-and-set on its r
   assert.equal(patchMove(db, 'm1', now.rev, { waitingProxy: false })?.rev, 3);
   assert.equal(patchMove(db, 'gone', 1, { waitingProxy: false }), null);
 });
+
+test('an app move cut off after its switch keeps the proxy wait recorded with it: the original is not removable yet', async () => {
+  const { writeMove, reconcileMoves, keptCopy } = await import('./move-journal.ts');
+  const db = new DatabaseSync(':memory:');
+  db.exec(`CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)`);
+  db.exec(`CREATE TABLE deployments (id INTEGER PRIMARY KEY, status TEXT)`);
+  db.prepare(`INSERT INTO deployments (id, status) VALUES (5, 'live')`).run();
+  writeMove(db, {
+    id: 'a1',
+    kind: 'app',
+    slug: 'web',
+    from: null,
+    to: 7,
+    fromName: 'main',
+    toName: 'eu-2',
+    phase: 'deploy',
+    status: 'running',
+    created: true,
+    switched: true,
+    sourceStopped: false,
+    sourceDeleted: false,
+    stoppedApps: [],
+    marked: true,
+    deploymentId: 5,
+    ports: { a: 3001, b: 3002 },
+    waitingProxy: true,
+    startedAt: '2026-12-01T00:00:00Z',
+  });
+  const [r] = reconcileMoves(db);
+  assert.equal(r.phase, 'cleanup');
+  assert.equal(keptCopy(r)?.role, 'original');
+  assert.equal(r.waitingProxy, true, 'settleMoves stops the original once the address follows');
+});

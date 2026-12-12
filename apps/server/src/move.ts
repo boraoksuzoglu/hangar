@@ -344,7 +344,11 @@ async function startAppMove(user: User, a: A.App, to: number | null, parent?: st
       db.prepare('UPDATE apps SET server_id = ?, port_a = ?, port_b = ? WHERE id = ?').run(to, portA, portB, a.id);
       followRouteHosts(a.id, to);
       holdPorts(db, oldPorts);
-      Object.assign(rec, { phase: 'deploy', switched: true });
+      // An app with an address keeps its original serving until the old
+      // server's proxy lets go of it: that wait is recorded with the switch
+      // and cleared only once the original stopped, so a restart in between
+      // leaves it to settleMoves (which stops it then).
+      Object.assign(rec, { phase: 'deploy', switched: true, waitingProxy: !!a.domain });
       writeMove(db, rec);
     }, rec);
     audit(user.id, 'app.move', a.slug, `${label(from)} → ${label(to)}`);
@@ -373,6 +377,7 @@ async function startAppMove(user: User, a: A.App, to: number | null, parent?: st
             );
           } else {
             await stopOriginalApp(rec);
+            if (rec.sourceStopped) step(rec, 'cleanup', { waitingProxy: false });
             end(
               rec,
               'done',
@@ -608,7 +613,9 @@ export async function moveService(user: User, s: S.Service, input: { server?: un
       atomically(() => {
         db.prepare('UPDATE services SET server_id = ?, port = ? WHERE id = ?').run(to, port, s.id);
         holdPorts(db, [s.port]);
-        Object.assign(r, { phase: 'switch', switched: true });
+        // A web front's address must follow before the original can go:
+        // recorded with the switch, cleared once confirmed (restart-safe).
+        Object.assign(r, { phase: 'switch', switched: true, waitingProxy: !!s.domain });
         writeMove(db, r);
       }, r);
       S.setStatus(s.id, 'running', `Moved ${label(from)} → ${label(to)}.`);
@@ -623,7 +630,7 @@ export async function moveService(user: User, s: S.Service, input: { server?: un
             },
           );
       // Its apps follow (they reach it over a Docker network on the same server).
-      step(r, 'apps');
+      step(r, 'apps', proxy ? {} : { waitingProxy: false });
       const failed: string[] = [];
       const behind: string[] = [];
       for (const a of apps) {

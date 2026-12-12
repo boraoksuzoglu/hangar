@@ -9714,6 +9714,8 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   assert.ok(!agentCalls.slice(ok).includes('DELETE /apps/mvapp'), 'the original app is kept');
   assert.ok(containerActions.slice(actionsBefore).includes('mvapp stop'), 'the original app stopped');
   assert.match(appMove().message, /The original is kept on Main server, stopped, until you remove it\./);
+  // Its proxy wait was recorded with the switch (restart-safe) and cleared once the original stopped.
+  assert.equal(appMove().waitingProxy, false);
   assert.equal(mainMarks.get('apps:mvapp'), appMove().id);
   // Same passwords there: its .env went along and the agent created it from it.
   assert.equal(createBodies.at(-1).restoreEnv, true);
@@ -9810,6 +9812,7 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   await waitFor(() => appRow('mvapp').server_id === null && appRow('mvapp').status === 'live', 20_000);
   const bm = backMove();
   assert.equal(nodeMarks.get('services:mvdb'), bm.id);
+  assert.equal(bm.waitingProxy, false, 'no address to wait for');
   assert.ok(
     !seenN.slice(backN).some((c) => c === 'DELETE /services/mvdb' || c === 'DELETE /apps/mvapp'),
     'originals kept on mvnode',
@@ -10210,7 +10213,13 @@ test('moves: a move recorded as running fences its resource for every other oper
   r = await call('/api/apps', {
     method: 'POST',
     cookie: admin,
-    body: { name: 'latecomer', slug: 'latecomer', repoUrl: 'acme/web', services: ['fencedb'] },
+    body: {
+      name: 'latecomer',
+      slug: 'latecomer',
+      repoUrl: 'acme/web',
+      domain: 'latecomer.example.com',
+      services: ['fencedb'],
+    },
   });
   assert.equal(r.status, 409, r.text);
   assert.equal(r.json.code, 'APP_MOVING');

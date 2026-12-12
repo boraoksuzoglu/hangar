@@ -24,6 +24,7 @@ import {
   validateNew,
 } from './projects.ts';
 import { log } from '../../agent/src/log.ts';
+import { isDue, lastSlot, sqlTime, type Attempt, type Freq } from './backup-schedule.ts';
 
 export type BackupRow = {
   id: number;
@@ -142,7 +143,6 @@ export function backupSources(user: User) {
 
 // ---------------- settings and schedule ----------------
 
-export type Freq = 'off' | 'daily' | '12h' | '6h';
 const FREQS: Freq[] = ['off', 'daily', '12h', '6h'];
 export type BackupSettings = {
   time: string; // HH:MM UTC of the first run of the day
@@ -197,16 +197,14 @@ export function setBackupSettings(
 
 export const freqOf = (s: BackupSettings, key: string): Freq => s.items[key] ?? s.frequency;
 
-// The latest scheduled moment at or before `now` for this frequency.
-export function lastSlot(time: string, freq: Freq, now = new Date()): Date | null {
-  if (freq === 'off') return null;
-  const [h, m] = time.split(':').map(Number);
-  const every = freq === 'daily' ? 24 : freq === '12h' ? 12 : 6;
-  const base = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), h, m);
-  let t = base;
-  while (t > now.getTime()) t -= every * 3600_000;
-  while (t + every * 3600_000 <= now.getTime()) t += every * 3600_000;
-  return new Date(t);
+export { lastSlot };
+export type { Freq };
+
+// Backups of this item started since the slot, newest first (backup-schedule.ts isDue).
+function attemptsSince(key: string, slot: Date): Attempt[] {
+  return db
+    .prepare('SELECT status, started_at FROM backups WHERE project_slug = ? AND started_at >= ? ORDER BY id DESC')
+    .all(key, sqlTime(slot)) as Attempt[];
 }
 
 function lastAttempt(key: string): Date | null {
@@ -391,19 +389,18 @@ export async function runDue(all = false) {
   let services = 0;
   try {
     const s = backupSettings();
-    const due = (key: string) => {
+    // Not yet backed up since the last slot (a failed attempt is retried with backoff).
+    const due = (key: string, row: string) => {
       const f = freqOf(s, key);
       if (f === 'off') return false;
       if (all) return true;
-      const slot = lastSlot(s.time, f)!;
-      const last = lastAttempt(key === `project:${key.slice(8)}` ? key.slice(8) : key);
-      return !last || last < slot;
+      return isDue(attemptsSince(row, lastSlot(s.time, f)!));
     };
     const projects = db
       .prepare(`SELECT slug FROM projects WHERE status IN ('running', 'stopped') ORDER BY slug`)
       .all() as { slug: string }[];
     for (const { slug } of projects) {
-      if (!due(`project:${slug}`)) continue;
+      if (!due(`project:${slug}`, slug)) continue;
       ran++;
       const r = await backupProject(slug, 'nightly').catch(
         (e) => ({ status: 'error', message: (e as Error).message }) as BackupRow,
@@ -415,13 +412,7 @@ export async function runDue(all = false) {
       slug: string;
     }[];
     for (const { slug } of svcs) {
-      const key = `service:${slug}`;
-      const f = freqOf(s, key);
-      if (f === 'off') continue;
-      if (!all) {
-        const last = lastAttempt(`svc:${slug}`);
-        if (last && last >= lastSlot(s.time, f)!) continue;
-      }
+      if (!due(`service:${slug}`, `svc:${slug}`)) continue;
       ran++;
       services++;
       const r = await backupService(slug, 'nightly').catch((e) => ({ status: 'error', message: (e as Error).message }));
@@ -429,14 +420,7 @@ export async function runDue(all = false) {
     }
     // Taken, but incomplete (a joined server was not reachable).
     const warnings: string[] = [];
-    if (
-      s.hangar &&
-      (all ||
-        ran ||
-        !lastAttempt('_hangar') ||
-        lastAttempt('_hangar')! < lastSlot(s.time, 'daily')! ||
-        registryChanged())
-    ) {
+    if (s.hangar && (all || ran || isDue(attemptsSince('_hangar', lastSlot(s.time, 'daily')!)) || registryChanged())) {
       const r = await backupRegistry();
       if (r.status !== 'ok') failures.push(`Hangar registry: ${r.message}`);
       else if (r.message) warnings.push(...r.message.split('\n').map((w) => `Hangar registry incomplete: ${w}`));

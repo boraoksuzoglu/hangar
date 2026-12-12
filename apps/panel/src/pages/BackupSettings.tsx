@@ -1,7 +1,8 @@
-// i18n-pending: settings-backups — strings here are not translated yet; translate them, then delete this line.
 import { useState, type FormEvent, type ReactNode } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { api } from '../api.ts';
+import { api, errorText } from '../api.ts';
+import { formatDate, formatDuration } from '../i18n/format.ts';
 import { makeAgeKeyPair } from '../agekey.ts';
 import { RestoreDrillSection } from '../RestoreDrill.tsx';
 import { LostServerSection } from '../LostServer.tsx';
@@ -56,10 +57,14 @@ type Data = {
   running: boolean;
 };
 
-const FREQ: Record<Freq, string> = { off: 'Kapalı', daily: 'Günde bir', '12h': '12 saatte bir', '6h': '6 saatte bir' };
-const utc = (d: string) => new Date(d.replace(' ', 'T') + (d.includes('Z') ? '' : 'Z'));
-const when = (d: string | null | undefined) =>
-  d ? utc(d).toLocaleString('tr-TR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
+const FREQS: Freq[] = ['off', 'daily', '12h', '6h'];
+// Frequency → its key under `freq.` and `items.defaultFreq.`.
+const FREQ_KEY = { off: 'off', daily: 'daily', '12h': 'every12h', '6h': 'every6h' } as const satisfies Record<
+  Freq,
+  string
+>;
+const when = (d: string | null | undefined) => formatDate(d, 'dayTime');
+const KEY_FILE = 'hangar-backup.agekey';
 // HH:MM UTC <-> the browser's local time.
 const toLocal = (t: string) => {
   const [h, m] = t.split(':').map(Number);
@@ -95,7 +100,7 @@ export function BackupSettingsPage() {
   if (!data) return <LoadGate error={error} onRetry={reload} />;
   return (
     <SettingsStack>
-      <TargetSection t={data.target} onSaved={reload} />
+      <TargetSection target={data.target} onSaved={reload} />
       <ScheduleSection d={data} onSaved={reload} />
       <ItemsSection d={data} onSaved={reload} />
       <VerifySection />
@@ -105,14 +110,15 @@ export function BackupSettingsPage() {
   );
 }
 
-function TargetSection({ t, onSaved }: { t: Target | null; onSaved: () => void }) {
+function TargetSection({ target, onSaved }: { target: Target | null; onSaved: () => void }) {
+  const { t } = useTranslation(['settings-backups', 'common']);
   const [f, setF] = useState({
-    endpoint: t?.endpoint ?? '',
-    region: t?.region || 'auto',
-    bucket: t?.bucket ?? '',
-    accessKeyId: t?.accessKeyId ?? '',
+    endpoint: target?.endpoint ?? '',
+    region: target?.region || 'auto',
+    bucket: target?.bucket ?? '',
+    accessKeyId: target?.accessKeyId ?? '',
     secretAccessKey: '',
-    recipient: t?.recipient ?? '',
+    recipient: target?.recipient ?? '',
   });
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -138,14 +144,14 @@ function TargetSection({ t, onSaved }: { t: Target | null; onSaved: () => void }
           servers?: { name: string; ok: boolean; entries?: number; error?: string }[];
         }>('/backup-target/test', { method: 'POST', body: f });
         if (r.servers && r.servers.length > 1) setTested(r.servers);
-        else setOk(`Bağlantı başarılı. Kökte ${r.entries} öğe var.`);
+        else setOk(t('target.testOk', { count: r.entries }));
       } else {
         await api('/backup-target', { method: 'PUT', body: f });
-        setOk('Kaydedildi. Sonraki yedekler buraya alınır.');
+        setOk(t('target.saved'));
         onSaved();
       }
     } catch (e2) {
-      setErr((e2 as Error).message);
+      setErr(errorText(e2));
     } finally {
       setBusy(null);
     }
@@ -157,42 +163,40 @@ function TargetSection({ t, onSaved }: { t: Target | null; onSaved: () => void }
       // The private key goes straight to a file on this computer.
       const blob = new Blob(
         [
-          `# Hangar yedek anahtarı (age). Geri yükleme için gerekir; kaybolursa yedekler açılamaz.\n# Açık anahtar: ${k.recipient}\n${k.identity}\n`,
+          `# ${t('target.keyFile.note')}\n# ${t('target.keyFile.publicKey', { recipient: k.recipient })}\n${k.identity}\n`,
         ],
         { type: 'text/plain' },
       );
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = 'hangar-backup.agekey';
+      a.download = KEY_FILE;
       a.click();
       URL.revokeObjectURL(a.href);
       set('recipient', k.recipient);
       setNewKey(true);
     } catch (e) {
-      setErr(
-        `Bu tarayıcı anahtar üretemedi: ${(e as Error).message}. Anahtarı bilgisayarında tools/age-keygen.mjs ile üretebilirsin.`,
-      );
+      setErr(t('target.keygenFailed', { error: errorText(e) }));
     }
   };
   return (
     <Section
-      title="Yedek deposu"
-      desc="S3 uyumlu herhangi bir depo: Cloudflare R2, AWS S3, Backblaze B2, MinIO. Yedekler gönderilmeden önce şifrelenir; depo içeriği okuyamaz."
+      title={t('target.title')}
+      desc={t('target.desc')}
       right={
-        t?.configured ? (
+        target?.configured ? (
           <span className="flex items-center gap-2 text-xs">
-            <Dot color="var(--ok)" size={6} /> ayarlı
+            <Dot color="var(--ok)" size={6} /> {t('target.configured')}
           </span>
         ) : (
           <span className="flex items-center gap-2 text-xs text-[var(--warn)]">
-            <Dot color="var(--warn)" size={6} /> ayarlı değil
+            <Dot color="var(--warn)" size={6} /> {t('target.notConfigured')}
           </span>
         )
       }
     >
       <form className="space-y-4" onSubmit={(e) => call('save', e)}>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Endpoint" hint="R2: https://<hesap-id>.r2.cloudflarestorage.com">
+          <Field label={t('target.fields.endpoint')} hint={t('target.fields.endpointHint')}>
             <input
               value={f.endpoint}
               onChange={(e) => set('endpoint', e.target.value.trim())}
@@ -200,33 +204,37 @@ function TargetSection({ t, onSaved }: { t: Target | null; onSaved: () => void }
             />
           </Field>
           <div className="grid grid-cols-[1fr_120px] gap-3">
-            <Field label="Bucket">
-              <input value={f.bucket} onChange={(e) => set('bucket', e.target.value.trim())} placeholder="my-backups" />
+            <Field label={t('target.fields.bucket')}>
+              <input
+                value={f.bucket}
+                onChange={(e) => set('bucket', e.target.value.trim())}
+                placeholder={t('target.fields.bucketPlaceholder')}
+              />
             </Field>
-            <Field label="Bölge" hint="R2: auto">
+            <Field label={t('target.fields.region')} hint={t('target.fields.regionHint')}>
               <input value={f.region} onChange={(e) => set('region', e.target.value.trim())} />
             </Field>
           </div>
-          <Field label="Access key ID">
+          <Field label={t('target.fields.accessKeyId')}>
             <input
               value={f.accessKeyId}
               onChange={(e) => set('accessKeyId', e.target.value.trim())}
               autoComplete="off"
             />
           </Field>
-          <Field label="Secret access key" hint={t?.hasSecret ? 'Kayıtlı. Boş bırakırsan değişmez.' : undefined}>
+          <Field
+            label={t('target.fields.secretAccessKey')}
+            hint={target?.hasSecret ? t('target.fields.secretSaved') : undefined}
+          >
             <SecretInput
               value={f.secretAccessKey}
               onChange={(v) => set('secretAccessKey', v.trim())}
-              placeholder={t?.hasSecret ? '••••••••' : ''}
+              placeholder={target?.hasSecret ? '••••••••' : ''}
             />
           </Field>
         </div>
         <div className="space-y-2 border-t border-line pt-4">
-          <Field
-            label="Şifreleme anahtarı"
-            hint="Yedekler bu açık anahtarla şifrelenir. Açmak için gereken özel anahtar sunucuda değil, sende durur."
-          >
+          <Field label={t('target.fields.recipient')} hint={t('target.fields.recipientHint')}>
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <input
                 value={f.recipient}
@@ -235,15 +243,13 @@ function TargetSection({ t, onSaved }: { t: Target | null; onSaved: () => void }
                 className="font-mono !text-xs"
               />
               <Button type="button" onClick={generate}>
-                Yeni anahtar üret
+                {t('target.generate')}
               </Button>
             </div>
           </Field>
           {newKey && (
             <Notice tone="warn">
-              Özel anahtar <b>hangar-backup.agekey</b> olarak yalnızca bilgisayarına indirildi. Parola yöneticine
-              kaydet: kaybolursa bu anahtarla alınan yedekler açılamaz. Daha önce alınan yedekler için eski özel anahtar
-              gerekir.
+              <Trans t={t} i18nKey="target.newKey" values={{ file: KEY_FILE }} components={{ b: <b /> }} />
             </Notice>
           )}
         </div>
@@ -253,29 +259,27 @@ function TargetSection({ t, onSaved }: { t: Target | null; onSaved: () => void }
           <Notice tone={tested.every((x) => x.ok) ? 'ok' : 'warn'}>
             {tested.map((x) => (
               <div key={x.name}>
-                {x.ok ? '✓' : '✗'} {x.name}: {x.ok ? `bağlantı başarılı, kökte ${x.entries} öğe` : x.error}
+                {x.ok ? '✓' : '✗'} {x.name}: {x.ok ? t('target.testOkServer', { count: x.entries ?? 0 }) : x.error}
               </div>
             ))}
           </Notice>
         )}
         <div className="flex justify-end gap-2">
           <Button type="button" onClick={() => call('test')} loading={busy === 'test'}>
-            Bağlantıyı dene
+            {t('target.test')}
           </Button>
           <Button variant="primary" type="submit" loading={busy === 'save'}>
-            Kaydet
+            {t('common:actions.save')}
           </Button>
         </div>
-        <p className="text-xs text-muted">
-          Saklama süresini deponun lifecycle kuralı belirler. Object lock açıksa yedekler bu süre boyunca kimse
-          tarafından silinemez.
-        </p>
+        <p className="text-xs text-muted">{t('target.retention')}</p>
       </form>
     </Section>
   );
 }
 
 function ScheduleSection({ d, onSaved }: { d: Data; onSaved: () => void }) {
+  const { t } = useTranslation(['settings-backups', 'common']);
   const [time, setTime] = useState(toLocal(d.settings.time));
   const [freq, setFreq] = useState<Freq>(d.settings.frequency);
   const [hangar, setHangar] = useState(d.settings.hangar);
@@ -285,8 +289,8 @@ function ScheduleSection({ d, onSaved }: { d: Data; onSaved: () => void }) {
   const dirty = time !== toLocal(d.settings.time) || freq !== d.settings.frequency || hangar !== d.settings.hangar;
   return (
     <Section
-      title="Zamanlama"
-      desc="Günün ilk yedeği bu saatte alınır. Kaçırılan yedek, sunucu açılınca alınır."
+      title={t('schedule.title')}
+      desc={t('schedule.desc')}
       right={
         <Button
           loading={busy === 'run'}
@@ -296,52 +300,49 @@ function ScheduleSection({ d, onSaved }: { d: Data; onSaved: () => void }) {
             setErr(null);
             try {
               await api('/backups/run-nightly', { method: 'POST' });
-              setMsg('Yedekleme başladı.');
+              setMsg(t('schedule.started'));
             } catch (e) {
-              setErr((e as Error).message);
+              setErr(errorText(e));
             } finally {
               setBusy(null);
             }
           }}
         >
-          {d.running ? 'Yedek alınıyor…' : 'Tümünü şimdi yedekle'}
+          {d.running ? t('schedule.running') : t('schedule.runAll')}
         </Button>
       }
     >
       <div className="grid gap-4 sm:grid-cols-3">
-        <Field label="Saat">
+        <Field label={t('schedule.time')}>
           <input type="time" value={time} onChange={(e) => setTime(e.target.value)} />
         </Field>
-        <Field label="Varsayılan sıklık" hint="Her biri için ayrıca değiştirilebilir.">
+        <Field label={t('schedule.frequency')} hint={t('schedule.frequencyHint')}>
           <select value={freq} onChange={(e) => setFreq(e.target.value as Freq)}>
-            {(Object.keys(FREQ) as Freq[]).map((k) => (
+            {FREQS.map((k) => (
               <option key={k} value={k}>
-                {FREQ[k]}
+                {t(`freq.${FREQ_KEY[k]}`)}
               </option>
             ))}
           </select>
         </Field>
         <div className="space-y-1.5 pt-1">
-          <div className="eyebrow">Sıradaki</div>
+          <div className="eyebrow">{t('schedule.next')}</div>
           <div className="text-sm">{freq === 'off' ? '—' : when(d.next[freq] ?? d.next.daily)}</div>
         </div>
       </div>
-      <Toggle
-        checked={hangar}
-        onChange={setHangar}
-        label="Hangar ayarlarını da yedekle"
-        hint="Kullanıcılar, ayarlar, ortam değişkenleri, servis şifreleri ve bağlantılar. Sunucu tamamen kaybolursa yeniden kurmak için gerekir."
-      />
+      <Toggle checked={hangar} onChange={setHangar} label={t('schedule.hangar')} hint={t('schedule.hangarHint')} />
       {d.hangar && (
         <div className="text-xs text-muted">
-          Son ayar yedeği: {when(d.hangar.finished_at ?? d.hangar.started_at)} ·{' '}
-          {d.hangar.status === 'ok'
-            ? d.hangar.message
-              ? 'alındı, eksikler var:'
-              : 'başarılı'
-            : d.hangar.status === 'running'
-              ? 'sürüyor'
-              : `hata: ${d.hangar.message}`}
+          {t(
+            d.hangar.status === 'ok'
+              ? d.hangar.message
+                ? 'schedule.lastHangar.partial'
+                : 'schedule.lastHangar.ok'
+              : d.hangar.status === 'running'
+                ? 'schedule.lastHangar.running'
+                : 'schedule.lastHangar.error',
+            { time: when(d.hangar.finished_at ?? d.hangar.started_at), message: d.hangar.message },
+          )}
           {d.hangar.status === 'ok' && d.hangar.message && (
             <div className="mt-1 whitespace-pre-line text-[var(--warn-text)]">{d.hangar.message}</div>
           )}
@@ -359,16 +360,16 @@ function ScheduleSection({ d, onSaved }: { d: Data; onSaved: () => void }) {
             setErr(null);
             try {
               await api('/backup-settings', { method: 'PUT', body: { time: toUtc(time), frequency: freq, hangar } });
-              setMsg('Kaydedildi.');
+              setMsg(t('schedule.saved'));
               onSaved();
             } catch (e) {
-              setErr((e as Error).message);
+              setErr(errorText(e));
             } finally {
               setBusy(null);
             }
           }}
         >
-          Kaydet
+          {t('common:actions.save')}
         </Button>
       </div>
     </Section>
@@ -376,6 +377,7 @@ function ScheduleSection({ d, onSaved }: { d: Data; onSaved: () => void }) {
 }
 
 function ItemsSection({ d, onSaved }: { d: Data; onSaved: () => void }) {
+  const { t } = useTranslation(['settings-backups', 'common']);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const change = async (key: string, v: string) => {
@@ -388,30 +390,22 @@ function ItemsSection({ d, onSaved }: { d: Data; onSaved: () => void }) {
       await api('/backup-settings', { method: 'PUT', body: { items } });
       onSaved();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setBusy(null);
     }
   };
   return (
-    <Section
-      title="Yedeklenenler"
-      desc="Projeler, servisler ve hazır uygulamalar. Kendi kodunla kurulan uygulamalar kaynaktan yeniden kurulur; ortam değişkenleri Hangar ayarlarıyla yedeklenir."
-    >
+    <Section title={t('items.title')} desc={t('items.desc')}>
       {d.items.length === 0 ? (
-        <EmptyState
-          size="compact"
-          icon="backup"
-          title="Henüz proje ya da servis yok"
-          description="Oluşturduğun projeler ve servisler burada listelenir."
-        />
+        <EmptyState size="compact" icon="backup" title={t('items.empty')} description={t('items.emptyHint')} />
       ) : (
         // Wide: three columns; phones: name on top, last backup and frequency below.
         <div className="text-sm">
           <div className="hidden grid-cols-[minmax(0,1fr)_9rem_12rem] gap-4 border-b border-line pb-2 text-xs text-muted sm:grid">
-            <div>Ad</div>
-            <div>Son yedek</div>
-            <div>Sıklık</div>
+            <div>{t('common:fields.name')}</div>
+            <div>{t('items.lastBackup')}</div>
+            <div>{t('items.frequency')}</div>
           </div>
           {d.items.map((it) => (
             <div
@@ -427,7 +421,7 @@ function ItemsSection({ d, onSaved }: { d: Data; onSaved: () => void }) {
                 </span>
                 <span className="truncate">{it.name}</span>
                 <span className="text-xs text-muted">
-                  {it.kind === 'project' ? 'proje' : isReadyApp(it) ? 'uygulama' : 'servis'}
+                  {t(it.kind === 'project' ? 'kinds.project' : isReadyApp(it) ? 'kinds.app' : 'kinds.service')}
                 </span>
               </Link>
               <div className="min-w-0 text-xs text-muted sm:text-sm">
@@ -446,25 +440,25 @@ function ItemsSection({ d, onSaved }: { d: Data; onSaved: () => void }) {
                     {when(it.last.finished_at ?? it.last.started_at)}
                     {it.last.status === 'error' && (
                       <span className="truncate text-[var(--bad)]" title={it.last.message}>
-                        hata
+                        {t('items.error')}
                       </span>
                     )}
                   </span>
                 ) : (
-                  'henüz yok'
+                  t('items.none')
                 )}
               </div>
               <select
-                aria-label={`${it.name} yedek sıklığı`}
+                aria-label={t('items.frequencyOf', { name: it.name })}
                 value={it.override ?? 'default'}
                 onChange={(e) => change(it.key, e.target.value)}
                 disabled={busy === it.key}
                 className="!w-44 !py-1.5 text-xs sm:!w-full"
               >
-                <option value="default">Varsayılan ({FREQ[d.settings.frequency].toLowerCase()})</option>
-                {(Object.keys(FREQ) as Freq[]).map((k) => (
+                <option value="default">{t(`items.defaultFreq.${FREQ_KEY[d.settings.frequency]}`)}</option>
+                {FREQS.map((k) => (
                   <option key={k} value={k}>
-                    {FREQ[k]}
+                    {t(`freq.${FREQ_KEY[k]}`)}
                   </option>
                 ))}
               </select>
@@ -497,6 +491,7 @@ type VView = {
 };
 
 function VerifySection() {
+  const { t } = useTranslation(['settings-backups', 'common']);
   const [poll, setPoll] = useState(0);
   const { data, reload } = usePoll(() => api<VView>('/backup-verify'), poll);
   const [key, setKey] = useState('');
@@ -512,17 +507,14 @@ function VerifySection() {
       await fn();
       reload();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setBusy(null);
     }
   };
   const readFile = async (f: File | undefined) => f && setKey(await f.text());
   return (
-    <Section
-      title="Yedek doğrulama"
-      desc="Son yedekler geçici bir veritabanına geri yüklenir ve satır sayıları karşılaştırılır. Çalışan projeler etkilenmez."
-    >
+    <Section title={t('verify.title')} desc={t('verify.desc')}>
       {data.results.length > 0 && (
         <div className="space-y-2">
           {data.results.map((r) => (
@@ -530,15 +522,18 @@ function VerifySection() {
               <summary className="flex cursor-pointer items-center justify-between gap-2">
                 <span className="flex items-center gap-2">
                   <Dot color={r.ok ? 'var(--ok)' : 'var(--bad)'} />
-                  {r.slug} <span className="text-xs text-muted">{r.kind === 'project' ? 'proje' : 'servis'}</span>
+                  {r.slug}{' '}
+                  <span className="text-xs text-muted">
+                    {t(r.kind === 'project' ? 'kinds.project' : 'kinds.service')}
+                  </span>
                 </span>
                 <span className="text-xs text-muted">
-                  {r.ok ? 'doğrulandı' : 'sorunlu'} · {new Date(r.at).toLocaleString('tr-TR')}
+                  {r.ok ? t('verify.ok') : t('verify.failed')} · {formatDate(r.at)}
                 </span>
               </summary>
               <ul className="mt-2 space-y-1 text-xs">
                 <li className="text-muted">
-                  Yedek: {r.source} · {Math.round(r.durationMs / 1000)} sn
+                  {t('verify.source', { source: r.source, duration: formatDuration(r.durationMs) })}
                 </li>
                 {r.checks.map((c, i) => (
                   <li key={i} className={c.ok ? '' : 'text-[var(--bad)]'}>
@@ -550,19 +545,13 @@ function VerifySection() {
           ))}
         </div>
       )}
-      {data.running && (
-        <Notice>
-          Doğrulanıyor: {data.running.done}/{data.running.total}…
-        </Notice>
-      )}
+      {data.running && <Notice>{t('verify.running', { done: data.running.done, total: data.running.total })}</Notice>}
       <div className="space-y-2">
         <textarea
           rows={2}
           value={key}
           onChange={(e) => setKey(e.target.value)}
-          placeholder={
-            data.hasKey ? 'Anahtar kayıtlı; boş bırakabilirsin' : 'AGE-SECRET-KEY-1… ya da hangar-backup.agekey içeriği'
-          }
+          placeholder={data.hasKey ? t('verify.keyStored') : t('verify.keyPlaceholder', { file: KEY_FILE })}
           className="font-mono text-xs"
         />
         <input type="file" accept=".agekey,.txt" onChange={(e) => readFile(e.target.files?.[0])} className="text-xs" />
@@ -577,8 +566,8 @@ function VerifySection() {
             }),
           )
         }
-        label="Her cumartesi otomatik doğrula"
-        hint="Anahtar sunucuda şifreli olarak saklanır; sunucu ele geçirilirse yedekler de okunabilir. Kapatınca anahtar silinir."
+        label={t('verify.weekly')}
+        hint={t('verify.weeklyHint')}
       />
       <ErrorBox error={err} />
       <div className="flex justify-end">
@@ -594,7 +583,7 @@ function VerifySection() {
             )
           }
         >
-          Şimdi doğrula
+          {t('verify.run')}
         </Button>
       </div>
     </Section>

@@ -1,1 +1,156 @@
-{}
+{
+  "freq": {
+    "off": "Off",
+    "daily": "Once a day",
+    "every12h": "Every 12 hours",
+    "every6h": "Every 6 hours"
+  },
+  "kinds": {
+    "registry": "Hangar",
+    "project": "project",
+    "service": "service",
+    "app": "app"
+  },
+  "target": {
+    "title": "Backup storage",
+    "desc": "Any S3-compatible storage: Cloudflare R2, AWS S3, Backblaze B2, MinIO. Backups are encrypted before they’re sent, so the storage can’t read them.",
+    "configured": "set up",
+    "notConfigured": "not set up",
+    "fields": {
+      "endpoint": "Endpoint",
+      "endpointHint": "R2: https://ACCOUNT-ID.r2.cloudflarestorage.com",
+      "bucket": "Bucket",
+      "bucketPlaceholder": "my-backups",
+      "region": "Region",
+      "regionHint": "R2: auto",
+      "accessKeyId": "Access key ID",
+      "secretAccessKey": "Secret access key",
+      "secretSaved": "Saved. Leave empty to keep it.",
+      "recipient": "Encryption key",
+      "recipientHint": "Backups are encrypted with this public key. The private key that opens them stays with you, not on the server."
+    },
+    "generate": "Generate new key",
+    "keygenFailed": "This browser couldn’t generate a key: {{error}}. You can generate one on your computer with tools/age-keygen.mjs.",
+    "keyFile": {
+      "note": "Hangar backup key (age). Needed to restore; if it’s lost, the backups can’t be opened.",
+      "publicKey": "public key: {{recipient}}"
+    },
+    "newKey": "The private key was downloaded only to your computer, as <b>{{file}}</b>. Save it in your password manager: if it’s lost, backups made with this key can’t be opened. Older backups need the old private key.",
+    "test": "Test connection",
+    "testOk_one": "Connected. The root has {{count}} item.",
+    "testOk_other": "Connected. The root has {{count}} items.",
+    "testOkServer_one": "connected, {{count}} item in the root",
+    "testOkServer_other": "connected, {{count}} items in the root",
+    "saved": "Saved. The next backups go here.",
+    "retention": "The storage’s lifecycle rule sets how long backups are kept. With object lock on, nobody can delete them during that time."
+  },
+  "schedule": {
+    "title": "Schedule",
+    "desc": "The first backup of the day runs at this time. A missed backup runs once the server is back up.",
+    "runAll": "Back up all now",
+    "running": "Backing up…",
+    "started": "Backup started.",
+    "time": "Time",
+    "frequency": "Default frequency",
+    "frequencyHint": "You can change it for each item.",
+    "next": "Next",
+    "hangar": "Back up Hangar settings too",
+    "hangarHint": "Users, settings, environment variables, service passwords and links. Needed to set Hangar up again if the server is lost completely.",
+    "lastHangar": {
+      "ok": "Last settings backup: {{time}} · succeeded",
+      "partial": "Last settings backup: {{time}} · done, with parts missing:",
+      "running": "Last settings backup: {{time}} · in progress",
+      "error": "Last settings backup: {{time}} · failed: {{message}}"
+    },
+    "saved": "Saved."
+  },
+  "items": {
+    "title": "What’s backed up",
+    "desc": "Projects, services and ready-made apps. Apps built from your own code are rebuilt from source; their environment variables are backed up with the Hangar settings.",
+    "empty": "No projects or services yet",
+    "emptyHint": "The projects and services you create show up here.",
+    "lastBackup": "Last backup",
+    "frequency": "Frequency",
+    "error": "error",
+    "none": "none yet",
+    "frequencyOf": "Backup frequency of {{name}}",
+    "defaultFreq": {
+      "off": "Default (off)",
+      "daily": "Default (once a day)",
+      "every12h": "Default (every 12 hours)",
+      "every6h": "Default (every 6 hours)"
+    }
+  },
+  "verify": {
+    "title": "Backup verification",
+    "desc": "The latest backups are restored into a temporary database and their row counts compared. Running projects aren’t affected.",
+    "ok": "verified",
+    "failed": "has problems",
+    "source": "Backup: {{source}} · {{duration}}",
+    "running": "Verifying: {{done}}/{{total}}…",
+    "keyStored": "The key is saved; you can leave this empty",
+    "keyPlaceholder": "AGE-SECRET-KEY-1… or the contents of {{file}}",
+    "weekly": "Verify automatically every Saturday",
+    "weeklyHint": "The key is stored encrypted on the server; if the server is compromised, the backups can be read too. Turning this off deletes the key.",
+    "run": "Verify now"
+  },
+  "drill": {
+    "title": "Restore drill",
+    "desc": "Would everything come back if the server were lost? The latest backup of everything is opened in temporary containers on its own server, compared with the live data and deleted. Nothing running is affected.",
+    "runbook": "Disaster recovery guide",
+    "cancelling": "Cancelling…",
+    "restoring": "Opening {{name}}…",
+    "preparing": "Preparing…",
+    "empty": "No drill yet. The first one can take from a few minutes to a few hours, depending on the size of the backups.",
+    "monthly": "Run a drill every month",
+    "monthlyHint": "On the first Sunday of the month, after the nightly backups. If anything fails, backup notifications go out.",
+    "monthlyNext": "Next: {{time}}.",
+    "monthlyNoKey": "Can be turned on only while the backup key is saved on the server (Backup verification → Verify automatically every Saturday).",
+    "monthlyKeyMissing": "The monthly drill is on, but the key is no longer saved, so it won’t run.",
+    "cancel": "Cancel drill",
+    "start": "Start drill"
+  },
+  "level": {
+    "ok": "No problems",
+    "warn": "Finished with warnings",
+    "error": "Has errors",
+    "cancelled": "Cancelled",
+    "interrupted": "Interrupted",
+    "skipped": "Skipped"
+  },
+  "trigger": {
+    "manual": "manual",
+    "monthly": "monthly",
+    "mcp": "MCP"
+  },
+  "report": {
+    "took": "took {{duration}}",
+    "estimate": "Estimated total restore time",
+    "estimateServer": "If {{name}} is lost, ~{{total}}: setup and DNS {{setup}}, data {{data}}",
+    "estimateServerApps": "If {{name}} is lost, ~{{total}}: setup and DNS {{setup}}, data {{data}}, apps {{apps}}",
+    "missingImages": "Images downloaded on first use: {{list}}"
+  },
+  "item": {
+    "registry": "Hangar settings",
+    "skipped": "skipped",
+    "source": "Backup: {{source}}",
+    "ranOn": "opened on {{server}}",
+    "durations": "Download {{download}} · decrypt {{decrypt}} · restore {{restore}}"
+  },
+  "history": {
+    "title_one": "Earlier drills (the last {{count}} is kept)",
+    "title_other": "Earlier drills (the last {{count}} are kept)",
+    "level": {
+      "ok": "no problems",
+      "warn": "finished with warnings",
+      "error": "has errors",
+      "cancelled": "cancelled",
+      "interrupted": "interrupted"
+    }
+  },
+  "start": {
+    "body": "The latest backup of the Hangar settings, every project and every service is downloaded, decrypted and opened in temporary containers on its own server (no network, no ports); the counts are compared with the live data, then everything is deleted. It doesn’t start without enough disk space. Depending on the size of the backups it can take a while; you can cancel at any time.",
+    "keyStored": "The key is saved on the server; you can leave this empty",
+    "keyNote": "The key is used for this drill only; it isn’t saved or logged."
+  }
+}

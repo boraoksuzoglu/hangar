@@ -1,1 +1,156 @@
-{}
+{
+  "freq": {
+    "off": "Kapalı",
+    "daily": "Günde bir",
+    "every12h": "12 saatte bir",
+    "every6h": "6 saatte bir"
+  },
+  "kinds": {
+    "registry": "Hangar",
+    "project": "proje",
+    "service": "servis",
+    "app": "uygulama"
+  },
+  "target": {
+    "title": "Yedek deposu",
+    "desc": "S3 uyumlu herhangi bir depo: Cloudflare R2, AWS S3, Backblaze B2, MinIO. Yedekler gönderilmeden önce şifrelenir; depo içeriği okuyamaz.",
+    "configured": "ayarlı",
+    "notConfigured": "ayarlı değil",
+    "fields": {
+      "endpoint": "Endpoint",
+      "endpointHint": "R2: https://HESAP-ID.r2.cloudflarestorage.com",
+      "bucket": "Bucket",
+      "bucketPlaceholder": "my-backups",
+      "region": "Bölge",
+      "regionHint": "R2: auto",
+      "accessKeyId": "Access key ID",
+      "secretAccessKey": "Secret access key",
+      "secretSaved": "Kayıtlı. Boş bırakırsan değişmez.",
+      "recipient": "Şifreleme anahtarı",
+      "recipientHint": "Yedekler bu açık anahtarla şifrelenir. Açmak için gereken özel anahtar sunucuda değil, sende durur."
+    },
+    "generate": "Yeni anahtar üret",
+    "keygenFailed": "Bu tarayıcı anahtar üretemedi: {{error}}. Anahtarı bilgisayarında tools/age-keygen.mjs ile üretebilirsin.",
+    "keyFile": {
+      "note": "Hangar yedek anahtarı (age). Geri yükleme için gerekir; kaybolursa yedekler açılamaz.",
+      "publicKey": "Açık anahtar: {{recipient}}"
+    },
+    "newKey": "Özel anahtar <b>{{file}}</b> olarak yalnızca bilgisayarına indirildi. Parola yöneticine kaydet: kaybolursa bu anahtarla alınan yedekler açılamaz. Daha önce alınan yedekler için eski özel anahtar gerekir.",
+    "test": "Bağlantıyı dene",
+    "testOk_one": "Bağlantı başarılı. Kökte {{count}} öğe var.",
+    "testOk_other": "Bağlantı başarılı. Kökte {{count}} öğe var.",
+    "testOkServer_one": "bağlantı başarılı, kökte {{count}} öğe",
+    "testOkServer_other": "bağlantı başarılı, kökte {{count}} öğe",
+    "saved": "Kaydedildi. Sonraki yedekler buraya alınır.",
+    "retention": "Saklama süresini deponun lifecycle kuralı belirler. Object lock açıksa yedekler bu süre boyunca kimse tarafından silinemez."
+  },
+  "schedule": {
+    "title": "Zamanlama",
+    "desc": "Günün ilk yedeği bu saatte alınır. Kaçırılan yedek, sunucu açılınca alınır.",
+    "runAll": "Tümünü şimdi yedekle",
+    "running": "Yedek alınıyor…",
+    "started": "Yedekleme başladı.",
+    "time": "Saat",
+    "frequency": "Varsayılan sıklık",
+    "frequencyHint": "Her biri için ayrıca değiştirilebilir.",
+    "next": "Sıradaki",
+    "hangar": "Hangar ayarlarını da yedekle",
+    "hangarHint": "Kullanıcılar, ayarlar, ortam değişkenleri, servis şifreleri ve bağlantılar. Sunucu tamamen kaybolursa yeniden kurmak için gerekir.",
+    "lastHangar": {
+      "ok": "Son ayar yedeği: {{time}} · başarılı",
+      "partial": "Son ayar yedeği: {{time}} · alındı, eksikler var:",
+      "running": "Son ayar yedeği: {{time}} · sürüyor",
+      "error": "Son ayar yedeği: {{time}} · hata: {{message}}"
+    },
+    "saved": "Kaydedildi."
+  },
+  "items": {
+    "title": "Yedeklenenler",
+    "desc": "Projeler, servisler ve hazır uygulamalar. Kendi kodunla kurulan uygulamalar kaynaktan yeniden kurulur; ortam değişkenleri Hangar ayarlarıyla yedeklenir.",
+    "empty": "Henüz proje ya da servis yok",
+    "emptyHint": "Oluşturduğun projeler ve servisler burada listelenir.",
+    "lastBackup": "Son yedek",
+    "frequency": "Sıklık",
+    "error": "hata",
+    "none": "henüz yok",
+    "frequencyOf": "{{name}} yedek sıklığı",
+    "defaultFreq": {
+      "off": "Varsayılan (kapalı)",
+      "daily": "Varsayılan (günde bir)",
+      "every12h": "Varsayılan (12 saatte bir)",
+      "every6h": "Varsayılan (6 saatte bir)"
+    }
+  },
+  "verify": {
+    "title": "Yedek doğrulama",
+    "desc": "Son yedekler geçici bir veritabanına geri yüklenir ve satır sayıları karşılaştırılır. Çalışan projeler etkilenmez.",
+    "ok": "doğrulandı",
+    "failed": "sorunlu",
+    "source": "Yedek: {{source}} · {{duration}}",
+    "running": "Doğrulanıyor: {{done}}/{{total}}…",
+    "keyStored": "Anahtar kayıtlı; boş bırakabilirsin",
+    "keyPlaceholder": "AGE-SECRET-KEY-1… ya da {{file}} içeriği",
+    "weekly": "Her cumartesi otomatik doğrula",
+    "weeklyHint": "Anahtar sunucuda şifreli olarak saklanır; sunucu ele geçirilirse yedekler de okunabilir. Kapatınca anahtar silinir.",
+    "run": "Şimdi doğrula"
+  },
+  "drill": {
+    "title": "Geri dönüş tatbikatı",
+    "desc": "Sunucu kaybolursa her şey geri gelir mi? Her şeyin son yedeği kendi sunucusunda geçici container'lara açılır, canlıyla karşılaştırılır ve silinir. Çalışan hiçbir şey etkilenmez.",
+    "runbook": "Felaket kurtarma rehberi",
+    "cancelling": "İptal ediliyor…",
+    "restoring": "{{name}} açılıyor…",
+    "preparing": "Hazırlanıyor…",
+    "empty": "Henüz tatbikat yapılmadı. İlki birkaç dakikadan birkaç saate kadar sürebilir (yedeklerin boyutuna göre).",
+    "monthly": "Her ay otomatik tatbikat",
+    "monthlyHint": "Ayın ilk pazar günü, gece yedeklerinden sonra. Hata olursa yedek bildirimleri gider.",
+    "monthlyNext": "Sıradaki: {{time}}.",
+    "monthlyNoKey": "Yalnızca yedek anahtarı sunucuda kayıtlıyken açılabilir (Yedek doğrulama → Her cumartesi otomatik doğrula).",
+    "monthlyKeyMissing": "Aylık tatbikat açık ama anahtar artık kayıtlı değil: çalışmaz.",
+    "cancel": "İptal et",
+    "start": "Tatbikatı başlat"
+  },
+  "level": {
+    "ok": "Sorunsuz",
+    "warn": "Uyarılarla tamamlandı",
+    "error": "Hata var",
+    "cancelled": "İptal edildi",
+    "interrupted": "Yarıda kaldı",
+    "skipped": "Atlandı"
+  },
+  "trigger": {
+    "manual": "elle",
+    "monthly": "aylık",
+    "mcp": "MCP"
+  },
+  "report": {
+    "took": "{{duration}} sürdü",
+    "estimate": "Tahmini toplam geri yükleme süresi",
+    "estimateServer": "{{name}} kaybolursa ~{{total}}: kurulum ve DNS {{setup}}, veri {{data}}",
+    "estimateServerApps": "{{name}} kaybolursa ~{{total}}: kurulum ve DNS {{setup}}, veri {{data}}, uygulamalar {{apps}}",
+    "missingImages": "İlk kullanımda indirilen imajlar: {{list}}"
+  },
+  "item": {
+    "registry": "Hangar kaydı",
+    "skipped": "atlandı",
+    "source": "Yedek: {{source}}",
+    "ranOn": "{{server}} üzerinde açıldı",
+    "durations": "İndirme {{download}} · çözme {{decrypt}} · geri yükleme {{restore}}"
+  },
+  "history": {
+    "title_one": "Önceki tatbikatlar (son {{count}} saklanır)",
+    "title_other": "Önceki tatbikatlar (son {{count}} saklanır)",
+    "level": {
+      "ok": "sorunsuz",
+      "warn": "uyarılarla tamamlandı",
+      "error": "hata var",
+      "cancelled": "iptal edildi",
+      "interrupted": "yarıda kaldı"
+    }
+  },
+  "start": {
+    "body": "Hangar kaydının, her projenin ve her servisin son yedeği indirilir, çözülür ve kendi sunucusunda geçici container'lara açılır (ağsız, portsuz); sayılar canlıyla karşılaştırılır, sonra hepsi silinir. Diskte yer yoksa başlamaz. Yedeklerin boyutuna göre uzun sürebilir; istediğin an iptal edebilirsin.",
+    "keyStored": "Anahtar sunucuda kayıtlı; boş bırakabilirsin",
+    "keyNote": "Anahtar yalnızca bu tatbikat için kullanılır; kaydedilmez, kayıtlara yazılmaz."
+  }
+}

@@ -217,8 +217,15 @@ test('install: what it replaces is saved first; an interrupted one is rolled bac
   assert.deepEqual(emails(path.join(previous, 'data', 'hangar.db')), ['live@example.com']);
   assert.equal(fs.readFileSync(path.join(previous, 'data', 'secret.key'), 'utf8'), 'LIVE KEY');
   assert.equal(fs.readFileSync(path.join(previous, 'apps', 'web', 'source', 'index.html'), 'utf8'), 'live code');
-  assert.equal(drRun('pending').stdout.trim(), 'no');
+  // In place: the core may start, but the install is not over (and can be
+  // rolled back) until the core answered on it.
+  assert.equal(drRun('pending').stdout.trim(), 'installed');
   assert.ok(!fs.existsSync(data('.restore-installing')));
+  // What it was started with (the interrupted run's --rehearsal), for --resume.
+  assert.equal(drRun('journal').stdout.trim(), 'installed 1 - _hangar/2026-12-12/003012Z');
+  assert.match(drRun('install').stdout, /installed already/, 'a resume does not install it again');
+  assert.equal(drRun('done').status, 0);
+  assert.equal(drRun('pending').stdout.trim(), 'no');
   assert.ok(!fs.existsSync(data('hangar.db.restore')));
   assert.equal(fs.readFileSync(data('secret.key'), 'utf8'), 'BACKUP KEY');
   assert.match(fs.readFileSync(path.join(home, 'config', 'backup.env'), 'utf8'), /BACKUP_S3_BUCKET=b/);
@@ -248,4 +255,134 @@ test('install: what it replaces is saved first; an interrupted one is rolled bac
   // Each install saved into a folder of its own; none was removed.
   assert.notEqual(previous, firstCopy);
   assert.deepEqual(emails(path.join(firstCopy, 'data', 'hangar.db')), ['live@example.com']);
+});
+
+test('install: the core may start once it is in place, and it can still be rolled back until it did', () => {
+  // The backup brings back an app whose env file this server does not have,
+  // and env files of a joined server; an earlier restore's are still waiting.
+  fs.rmSync(path.join(home, 'apps', 'web', 'env'));
+  const waiting = path.join(W, 'servers', 'edge', 'apps', 'old');
+  fs.mkdirSync(waiting, { recursive: true });
+  fs.writeFileSync(path.join(waiting, 'env'), 'FROM_AN_EARLIER_RESTORE=1\n');
+  const full = path.join(home, 'full');
+  fs.mkdirSync(path.join(full, 'servers', 'edge', 'apps', 'api'), { recursive: true });
+  fs.writeFileSync(path.join(full, 'servers', 'edge', 'apps', 'api', 'env'), 'JOINED=1\n');
+  put(
+    '_hangar/2026-12-12/003012Z/hangar.tar.age',
+    Buffer.concat([Buffer.from('FAKEAGE\n'), execFileSync('tar', ['-C', full, '-cf', '-', 'data', 'apps', 'servers'])]),
+  );
+  const live = emails(data('hangar.db'));
+  assert.equal(stage('--force').status, 0);
+  const ins = drRun('install');
+  assert.equal(ins.status, 0, ins.stderr);
+  assert.equal(drRun('pending').stdout.trim(), 'installed');
+  assert.equal(fs.readFileSync(path.join(home, 'apps', 'web', 'env'), 'utf8'), 'FROM_BACKUP=1\n');
+  assert.ok(fs.existsSync(path.join(W, 'servers', 'edge', 'apps', 'api', 'env')));
+  // The core did not come up on it: rolled back.
+  const rb = drRun('rollback');
+  assert.equal(rb.status, 0, rb.stderr);
+  assert.deepEqual(emails(data('hangar.db')), live);
+  assert.ok(!fs.existsSync(path.join(home, 'apps', 'web', 'env')), 'an env file the app did not have is removed');
+  assert.equal(
+    fs.readFileSync(path.join(waiting, 'env'), 'utf8'),
+    'FROM_AN_EARLIER_RESTORE=1\n',
+    "an earlier restore's waiting env files are back",
+  );
+  assert.ok(!fs.existsSync(path.join(W, 'servers', 'edge', 'apps', 'api')));
+  assert.equal(drRun('pending').stdout.trim(), 'no');
+});
+
+test('install: an error reading what it replaces is an error, never "not there"', () => {
+  assert.equal(stage('--force').status, 0);
+  const before = fs.readdirSync(W).filter((f) => f.startsWith('previous-')).length;
+  fs.chmodSync(path.join(home, 'data'), 0o600);
+  let r;
+  try {
+    r = drRun('install');
+  } finally {
+    fs.chmodSync(path.join(home, 'data'), 0o700);
+  }
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /could not save the current registry.*nothing was changed.*cannot read/);
+  assert.equal(drRun('pending').stdout.trim(), 'no');
+  assert.equal(fs.readdirSync(W).filter((f) => f.startsWith('previous-')).length, before);
+  assert.ok(fs.existsSync(path.join(W, 'hangar', 'data', 'registry-backup.db')), 'the staged copy is kept');
+});
+
+// ---------------- ./hangar restore-all --resume ----------------
+// The root `hangar` script with stand-ins: docker runs dr.ts here (the
+// agent) or answers for compose and the core; curl says the core answers;
+// sleep does not wait.
+
+test('restore-all --resume: a failed attempt keeps the staged copy, and it finishes as it was started', () => {
+  const repo = path.resolve(import.meta.dirname, '..', '..', '..');
+  const fakes = path.join(home, 'hangar-bin');
+  fs.mkdirSync(fakes, { recursive: true });
+  const calls = path.join(home, 'hangar-calls');
+  fs.writeFileSync(
+    path.join(fakes, 'docker'),
+    `#!/bin/sh
+echo "$*" >> ${JSON.stringify(calls)}
+if [ "$1" = exec ]; then
+  while [ "$1" != node ]; do shift; done; shift
+  case "$*" in
+    *apps/agent/src/dr.ts*) cd ${JSON.stringify(repo)} && exec ${JSON.stringify(process.execPath)} "$@" ;;
+    *cli.ts*) cat >/dev/null; echo "dr apply: ok"; exit 0 ;;
+  esac
+fi
+exit 0
+`,
+    { mode: 0o755 },
+  );
+  fs.writeFileSync(path.join(fakes, 'curl'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(fakes, 'sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  fs.writeFileSync(
+    path.join(home, 'hangar.env'),
+    'HANGAR_PROXY_MODE=none\nHANGAR_PANEL_URL=https://hangar.example.com\n',
+  );
+  const hangar = (args: string[], env: Record<string, string> = {}) =>
+    spawnSync('sh', [path.join(repo, 'hangar'), 'restore-all', ...args], {
+      env: { ...process.env, HANGAR_HOME: home, PATH: `${fakes}:${bin}:${process.env.PATH}`, ...env },
+      encoding: 'utf8',
+      input: '',
+    });
+
+  // An install interrupted half-way (not a rehearsal, no --at).
+  assert.equal(stage('--force').status, 0);
+  fs.chmodSync(path.join(home, 'apps', 'web'), 0o500);
+  const cut = drRun('install');
+  fs.chmodSync(path.join(home, 'apps', 'web'), 0o700);
+  assert.notEqual(cut.status, 0);
+  assert.equal(drRun('pending').stdout.trim(), 'yes');
+
+  // A wrong key file path: the resume stops, the staged copy stays.
+  const wrongKey = hangar(['--resume'], { HANGAR_RESTORE_KEY: path.join(home, 'no-such-key') });
+  assert.equal(wrongKey.status, 1, wrongKey.stderr);
+  assert.match(wrongKey.stderr, /key file not found/);
+  assert.ok(fs.existsSync(path.join(W, 'hangar', 'data', 'registry-backup.db')), 'the staged registry is kept');
+  assert.ok(fs.existsSync(path.join(W, 'backup.env.staged')), 'the staged storage settings are kept');
+
+  // Options that would change what is being finished are refused.
+  const key = path.join(home, 'key.agekey');
+  fs.writeFileSync(key, 'AGE-SECRET-KEY-1GOOD\n');
+  for (const args of [
+    ['--resume', '--rehearsal'],
+    ['--resume', '--at', '2026-12-10/003012Z'],
+  ]) {
+    const r = hangar(args, { HANGAR_RESTORE_KEY: key });
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /takes no --at, --force or --rehearsal/);
+  }
+  const asRehearsal = hangar(['--resume'], { HANGAR_RESTORE_KEY: key, HANGAR_REHEARSAL: '1' });
+  assert.equal(asRehearsal.status, 2);
+  assert.match(asRehearsal.stderr, /not a rehearsal/);
+  assert.equal(drRun('pending').stdout.trim(), 'yes');
+
+  // Finished: it says what it finishes, and the install ends once the core answered.
+  const ok = hangar(['--resume'], { HANGAR_RESTORE_KEY: key });
+  assert.equal(ok.status, 0, ok.stderr + ok.stdout);
+  assert.match(ok.stdout, /Resuming the interrupted restore-all of _hangar\/2026-12-12\/003012Z: a real restore/);
+  assert.doesNotMatch(ok.stdout, /REHEARSAL/);
+  assert.equal(drRun('pending').stdout.trim(), 'no');
+  assert.ok(!fs.existsSync(path.join(W, 'identity')), 'the key copy is removed');
 });

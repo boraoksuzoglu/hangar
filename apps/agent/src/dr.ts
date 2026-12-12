@@ -22,12 +22,21 @@
 //       (restore/previous-<time>/, never removed by Hangar), the new
 //       registry is prepared and checked next to the live one and put in
 //       place with a rename, and a journal (restore/install.json) says an
-//       install is under way; while it is, the core does not start
-//       (data/.restore-installing). Run again, install finishes the
-//       interrupted one from the staged copy.
+//       install is under way; while files are being replaced the core
+//       does not start (data/.restore-installing). Run again, install
+//       finishes the interrupted one from the staged copy, with the options
+//       it was started with (rehearsal, --at). Once everything is in place
+//       the journal says "installed": the core may start, and the install
+//       can still be rolled back until the core answered on it (done).
+//   node apps/agent/src/dr.ts done
+//       The core started on the new registry: the install is over.
 //   node apps/agent/src/dr.ts rollback
-//       An interrupted install: put back what it saved (registry, keys,
-//       settings, apps' env files and code) and end it.
+//       An install that did not end (done): put back what it saved
+//       (registry, keys, settings, apps' env files and code, an earlier
+//       restore's kept env files of joined servers) and end it.
+//   node apps/agent/src/dr.ts pending | journal
+//       Whether an install is under way (no | yes | installed), and what it
+//       was started with.
 //
 // Joined servers: their projects, services and apps are not touched (the
 // joined server usually survives and keeps running them; it reconnects to
@@ -69,12 +78,32 @@ const AT_RE = /^\d{4}-\d{2}-\d{2}\/\d{6}Z$/;
 const pickAt = <B extends { prefix: string; complete: boolean }>(list: B[], at: string | null) =>
   list.find((b) => b.complete && (!at || b.prefix.split('/').slice(-2).join('/') <= at)) ?? null;
 
+// Only "not there" counts as absent: any other error reading the disk (a
+// permission, an I/O error) stops the install or rollback, so a file that
+// is there is never taken for one that is not (and then not saved, or
+// removed by a rollback).
+const absent = (e: unknown) => ['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '');
+async function lstatOrNone(p: string) {
+  try {
+    return await fs.lstat(p);
+  } catch (e) {
+    if (absent(e)) return null;
+    throw new Error(`cannot read ${p}: ${(e as Error).message}`);
+  }
+}
+async function readdirOrNone(p: string): Promise<string[]> {
+  try {
+    return await fs.readdir(p);
+  } catch (e) {
+    if (absent(e)) return [];
+    throw new Error(`cannot read ${p}: ${(e as Error).message}`);
+  }
+}
 // The staged tree comes out of a backup tarball: only real files and
 // folders (no symlinks out of it) under names Hangar itself uses.
-const isFile = async (p: string) => (await fs.lstat(p).catch(() => null))?.isFile() ?? false;
-const isDir = async (p: string) => (await fs.lstat(p).catch(() => null))?.isDirectory() ?? false;
-const stagedApps = async () =>
-  (await fs.readdir(path.join(STAGED, 'apps')).catch(() => [] as string[])).filter((a) => SLUG_RE.test(a));
+const isFile = async (p: string) => (await lstatOrNone(p))?.isFile() ?? false;
+const isDir = async (p: string) => (await lstatOrNone(p))?.isDirectory() ?? false;
+const stagedApps = async () => (await readdirOrNone(path.join(STAGED, 'apps'))).filter((a) => SLUG_RE.test(a));
 
 function hasServerId(db: DatabaseSync, table: string) {
   return (db.prepare(`SELECT name FROM pragma_table_info(?)`).all(table) as { name: string }[]).some(
@@ -237,9 +266,22 @@ async function stage(force: boolean, at: string | null) {
 
 type Journal = {
   since: string;
+  // "installing": files are being replaced (the core must not start).
+  // "installed": all in place, the core may start; the install ends (done)
+  // once the core answered on the new registry. Until then it can be rolled
+  // back. Journals from before phases have none: "installing".
+  phase?: 'installing' | 'installed';
   rehearsal: boolean;
+  at?: string | null; // restore-all --at, as staged
+  from?: string; // the Hangar backup being installed
   previous: string; // restore/previous-<time>
   saved: string[]; // the files of the previous generation that existed (relative to HANGAR_HOME)
+  // Every file the install may write (relative to HANGAR_HOME): a rollback
+  // removes those that are not in `saved` (they did not exist before).
+  replaced?: string[];
+  // Whether restore/servers (an earlier restore's env files waiting for
+  // joined servers) existed: it is put aside and back, never removed.
+  servers?: boolean;
 };
 
 const readJournal = (): Journal | null => {
@@ -295,10 +337,18 @@ async function savePrevious(rehearsal: boolean): Promise<Journal> {
     .replace(/\.\d+Z$/, 'Z');
   let previous = '';
   const saved: string[] = [];
+  const replaced: string[] = [];
+  let servers: boolean;
+  let staged: { at?: string | null } = {};
+  let from = '';
   try {
+    // What is being installed, for --resume to report and keep.
+    if (await isFile(STAGED_PLAN)) staged = JSON.parse(await fs.readFile(STAGED_PLAN, 'utf8'));
+    if (await isFile(STAGED_FROM)) from = (await fs.readFile(STAGED_FROM, 'utf8')).trim();
     // A folder of its own (0700): never one an earlier install left.
     previous = await fs.mkdtemp(path.join(W, `previous-${stamp}-`));
     const keep = async (file: string) => {
+      replaced.push(rel(file));
       if (!(await isFile(file))) return;
       const to = path.join(previous, rel(file));
       await fs.mkdir(path.dirname(to), { recursive: true, mode: 0o700 });
@@ -308,6 +358,7 @@ async function savePrevious(rehearsal: boolean): Promise<Journal> {
     for (const f of DATA_FILES) await keep(path.join(DATA, f));
     await keep(path.join(HANGAR_HOME, 'config', 'backup.env'));
     for (const a of await stagedApps()) await keep(path.join(HANGAR_HOME, 'apps', a, 'env'));
+    servers = await isDir(path.join(W, 'servers'));
     await run('sync', [], { timeoutMs: 120_000 });
   } catch (e) {
     if (previous) await fs.rm(previous, { recursive: true, force: true });
@@ -315,7 +366,17 @@ async function savePrevious(rehearsal: boolean): Promise<Journal> {
       `could not save the current registry before replacing it; nothing was changed: ${(e as Error).message}`,
     );
   }
-  const j: Journal = { since: new Date().toISOString(), rehearsal, previous, saved };
+  const j: Journal = {
+    since: new Date().toISOString(),
+    phase: 'installing',
+    rehearsal,
+    at: staged.at ?? null,
+    from,
+    previous,
+    saved,
+    replaced,
+    servers,
+  };
   await writeDurable(JOURNAL, JSON.stringify(j, null, 2));
   await writeDurable(GUARD, `restore-all is installing; see ${JOURNAL}\n`, 0o644);
   return j;
@@ -389,12 +450,16 @@ async function prepareRegistry(rehearsal: boolean): Promise<string> {
 }
 
 async function install(rehearsalArg: boolean) {
+  // An interrupted install is finished with what it started with.
+  let j = readJournal();
+  if (j?.phase === 'installed') {
+    console.log(`installed already (what it replaced is kept in ${j.previous}); the core may start`);
+    return;
+  }
   if (!(await isFile(path.join(STAGED, 'data', 'registry-backup.db'))) || !(await isFile(STAGED_TARGET)))
     throw new Error('nothing staged; run stage first');
   await fs.mkdir(DATA, { recursive: true });
   await fs.mkdir(path.join(HANGAR_HOME, 'config'), { recursive: true, mode: 0o700 });
-  // An interrupted install is finished with what it started with.
-  let j = readJournal();
   if (j) console.error(`restore-all: finishing the install interrupted at ${j.since}`);
   else j = await savePrevious(rehearsalArg);
   const rehearsal = j.rehearsal;
@@ -440,18 +505,35 @@ async function install(rehearsalArg: boolean) {
   // its old passwords (services/<slug>/.env must not exist before that).
   // Joined servers' env files wait for their server (the staged dir is
   // removed when restore-all ends).
+  // An earlier restore's kept env files go into the saved generation
+  // (a rename), not away.
   const kept = path.join(W, 'servers');
-  if (existsSync(path.join(STAGED, 'servers'))) {
-    await fs.rm(kept, { recursive: true, force: true });
+  if (await isDir(path.join(STAGED, 'servers'))) {
+    const aside = path.join(j.previous, 'restore-servers');
+    if (await isDir(kept)) {
+      if (await isDir(aside)) await fs.rm(kept, { recursive: true, force: true });
+      else await fs.rename(kept, aside);
+    }
     await fs.rename(path.join(STAGED, 'servers'), kept);
     await fs.chmod(kept, 0o700);
   }
   await run('sync', [], { timeoutMs: 120_000 });
-  // Done: the core may start. What was replaced stays in j.previous.
+  // All in place: the core may start (the guard goes), but the install is
+  // not over until the core has started on the new registry (done): until
+  // then --resume starts it again and --rollback puts back the old one.
+  await writeDurable(JOURNAL, JSON.stringify({ ...j, phase: 'installed' }, null, 2));
   await fs.rm(GUARD, { force: true });
+  console.log(`installed (what it replaced is kept in ${j.previous})`);
+}
+
+// The core started and answered on the new registry: the install is over
+// (what it replaced stays in the saved generation, never removed by Hangar).
+async function done() {
+  const j = readJournal();
+  if (!j) return;
+  if (j.phase !== 'installed') throw new Error('the install is not finished; run restore-all --resume');
   await fs.rm(JOURNAL, { force: true });
   await fs.rm(STAGED_TARGET, { force: true });
-  console.log(`installed (what it replaced is kept in ${j.previous})`);
 }
 
 // An interrupted install: what it saved goes back (files the old
@@ -474,8 +556,19 @@ async function rollback() {
   await back('data/hangar.db', 0o644, 1000);
   for (const f of KEY_FILES) await back(`data/${f}`, 0o600, 1000);
   await back('config/backup.env', 0o600);
-  for (const s of j.saved.filter((x) => /^apps\/[^/]+\/env$/.test(x))) await back(s, 0o600);
-  for (const a of await fs.readdir(path.join(j.previous, 'apps')).catch(() => [] as string[])) {
+  // Apps' env files: the saved ones back, those the install created (the
+  // app had none before) removed. Older journals only know the saved ones.
+  const appEnv = (x: string) => /^apps\/[^/]+\/env$/.test(x);
+  for (const s of (j.replaced ?? j.saved).filter(appEnv)) await back(s, 0o600);
+  // An earlier restore's kept env files for joined servers: back; the ones
+  // this install brought removed if there were none before.
+  const kept = path.join(W, 'servers');
+  const aside = path.join(j.previous, 'restore-servers');
+  if (await isDir(aside)) {
+    await fs.rm(kept, { recursive: true, force: true });
+    await fs.rename(aside, kept);
+  } else if (j.servers === false) await fs.rm(kept, { recursive: true, force: true });
+  for (const a of await readdirOrNone(path.join(j.previous, 'apps'))) {
     const aside = path.join(j.previous, 'apps', a, 'source');
     if (!SLUG_RE.test(a) || !(await isDir(aside))) continue;
     const dst = path.join(HANGAR_HOME, 'apps', a, 'source');
@@ -494,9 +587,22 @@ const atIdx = args.indexOf('--at');
 try {
   if (cmd === 'stage') await stage(args.includes('--force'), atIdx >= 0 ? args[atIdx + 1] : null);
   else if (cmd === 'install') await install(args.includes('--rehearsal'));
+  else if (cmd === 'done') await done();
   else if (cmd === 'rollback') await rollback();
-  else if (cmd === 'pending') console.log(existsSync(JOURNAL) ? 'yes' : 'no');
-  else throw new Error('usage: dr.ts stage [--force] [--at <date/time>] | install [--rehearsal] | rollback | pending');
+  // no | yes (files being replaced) | installed (waiting for the core to start on it)
+  else if (cmd === 'pending') {
+    const j = readJournal();
+    console.log(!j ? 'no' : j.phase === 'installed' ? 'installed' : 'yes');
+  }
+  // What an unfinished install was started with: "<phase> <rehearsal 0|1> <at|-> <from|->".
+  else if (cmd === 'journal') {
+    const j = readJournal();
+    if (!j) throw new Error('no install under way');
+    console.log(`${j.phase ?? 'installing'} ${j.rehearsal ? 1 : 0} ${j.at || '-'} ${j.from || '-'}`);
+  } else
+    throw new Error(
+      'usage: dr.ts stage [--force] [--at <date/time>] | install [--rehearsal] | done | rollback | pending | journal',
+    );
 } catch (e) {
   console.error(`restore-all: ${(e as Error).message}`);
   process.exit(1);

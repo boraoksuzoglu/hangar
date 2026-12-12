@@ -185,24 +185,30 @@ case "${1:-}" in
     ;;
   restore-all)
     shift
-    at=""; rehearsal="${HANGAR_REHEARSAL:-}"; prev=""; mode=""
+    at=""; rehearsal="${HANGAR_REHEARSAL:-}"; prev=""; mode=""; opts=""
     for a in "$@"; do
       [ "$prev" = --at ] && at="$a"
-      [ "$a" = --rehearsal ] && rehearsal=1
-      [ "$a" = --resume ] && mode=resume
-      [ "$a" = --rollback ] && mode=rollback
+      case "$a" in
+        --rehearsal) rehearsal=1; opts="$opts $a" ;;
+        --at | --force) opts="$opts $a" ;;
+        --resume) mode=resume ;;
+        --rollback) mode=rollback ;;
+      esac
       prev="$a"
     done
     [ "$rehearsal" = 1 ] || rehearsal=""
     W="$HANGAR_HOME/restore"
     mkdir -p "$W" && chmod 700 "$W"
     agent_dr() { docker exec hangar-agent-1 node --disable-warning=ExperimentalWarning apps/agent/src/dr.ts "$@"; }
-    # An install that stopped half-way (agent dr.ts): its journal says so, and
-    # the core refuses to start until it is finished or rolled back.
-    pending="$(agent_dr pending)" || { echo "the Hangar agent is not running; start it first: ./hangar up" >&2; exit 1; }
+    # An install that did not end (agent dr.ts): its journal says so. "yes":
+    # files were being replaced (the core refuses to start); "installed":
+    # all in place, but the core has not answered on it yet. Either can be
+    # finished (--resume) or rolled back (--rollback).
+    pending="$(agent_dr pending)" || { echo "could not ask the Hangar agent (see above); is it running? ./hangar up" >&2; exit 1; }
     case "$mode" in
       rollback)
-        [ "$pending" = yes ] || { echo "nothing to roll back: no restore-all stopped while installing" >&2; exit 1; }
+        [ "$pending" != no ] || { echo "nothing to roll back: no restore-all stopped while installing" >&2; exit 1; }
+        [ -z "$opts" ] || { echo "--rollback takes no other options" >&2; exit 2; }
         dc stop core
         agent_dr rollback
         rm -rf "$W/hangar" "$W/backup.env.staged"
@@ -212,22 +218,41 @@ case "${1:-}" in
         exit 0
         ;;
       resume)
-        [ "$pending" = yes ] || { echo "nothing to resume: no restore-all stopped while installing" >&2; exit 1; }
+        [ "$pending" != no ] || { echo "nothing to resume: no restore-all stopped while installing" >&2; exit 1; }
+        # Finished as it was started: its mode and point in time are the
+        # journal's, never new options.
+        [ -z "$opts" ] || { echo "--resume finishes the install as it was started; it takes no --at, --force or --rehearsal" >&2; exit 2; }
+        j="$(agent_dr journal)"
+        jrehearsal="$(echo "$j" | cut -d' ' -f2)"
+        jat="$(echo "$j" | cut -d' ' -f3)"
+        jfrom="$(echo "$j" | cut -d' ' -f4)"
+        if [ "$rehearsal" = 1 ] && [ "$jrehearsal" != 1 ]; then
+          echo "HANGAR_REHEARSAL=1 is set, but the interrupted install is not a rehearsal; unset it to finish that install, or roll it back: ./hangar restore-all --rollback" >&2
+          exit 2
+        fi
+        rehearsal=""; [ "$jrehearsal" = 1 ] && rehearsal=1
+        at=""; [ "$jat" = - ] || at="$jat"
+        if [ "$rehearsal" = 1 ]; then kind="a REHEARSAL"; else kind="a real restore (not a rehearsal)"; fi
+        echo "Resuming the interrupted restore-all of $jfrom: $kind${at:+, point in time $at}."
         ;;
       *)
-        if [ "$pending" = yes ]; then
-          echo "An earlier restore-all stopped while installing the registry. Finish it: ./hangar restore-all --resume, or put back what it replaced: ./hangar restore-all --rollback" >&2
+        if [ "$pending" != no ]; then
+          echo "An earlier restore-all did not finish installing the registry. Finish it: ./hangar restore-all --resume, or put back what it replaced: ./hangar restore-all --rollback" >&2
           exit 1
         fi
         ;;
     esac
     # Until install starts, nothing staged is kept (a declined or failed run
     # changes nothing on this server). From then on the staged copy is what
-    # an interrupted install is finished from: kept.
+    # an interrupted install is finished from: kept, also by a resume that
+    # fails (a wrong key file path), and whenever an install is under way.
     keep=0
+    [ "$mode" = resume ] && keep=1
     cleanup() {
       rm -f "$W/identity" "$W/target.env"
-      [ "$keep" = 1 ] || rm -rf "$W/hangar" "$W/backup.env.staged"
+      [ "$keep" = 1 ] && return 0
+      [ "$(agent_dr pending 2>/dev/null || echo unknown)" = no ] || return 0
+      rm -rf "$W/hangar" "$W/backup.env.staged"
     }
     trap cleanup EXIT INT TERM
     umask 077
@@ -255,7 +280,6 @@ case "${1:-}" in
     cp "$keyfile" "$W/identity"
     umask 022
     if [ "$mode" = resume ]; then
-      keep=1
       echo "Finishing the interrupted install…"
     else
       wait_core >/dev/null || { echo "Hangar is not running; start it first: ./hangar up" >&2; exit 1; }
@@ -268,18 +292,26 @@ case "${1:-}" in
       fi
       keep=1
     fi
-    dc stop core
-    agent_dr install ${rehearsal:+--rehearsal} || {
-      if [ "$(agent_dr pending 2>/dev/null || true)" = no ]; then
-        dc start core
-        echo "Nothing was changed on this server." >&2
-      else
-        echo "The install did not finish; the core stays stopped. Finish it: ./hangar restore-all --resume, or put back what it replaced: ./hangar restore-all --rollback (a copy is in $W/previous-*)." >&2
-      fi
+    if [ "$pending" != installed ]; then
+      dc stop core
+      agent_dr install ${rehearsal:+--rehearsal} || {
+        if [ "$(agent_dr pending 2>/dev/null || true)" = no ]; then
+          dc start core
+          echo "Nothing was changed on this server." >&2
+        else
+          echo "The install did not finish; the core stays stopped. Finish it: ./hangar restore-all --resume, or put back what it replaced: ./hangar restore-all --rollback (a copy is in $W/previous-*)." >&2
+        fi
+        exit 1
+      }
+    fi
+    # The install ends once the core has started on the new registry and
+    # answers; until then it can be resumed or rolled back.
+    dc start core
+    wait_core || {
+      echo "The core did not start on the restored registry (see: ./hangar logs core). Try again: ./hangar restore-all --resume, or put back what it replaced: ./hangar restore-all --rollback." >&2
       exit 1
     }
-    dc start core
-    wait_core
+    agent_dr "done"
     echo "Restoring projects, services and apps (this can take a while)…"
     rc=0
     docker exec -i hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts dr apply ${at:+--at "$at"} < "$W/identity" || rc=$?

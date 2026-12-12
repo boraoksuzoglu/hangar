@@ -82,10 +82,12 @@ From the panel: the project's **Backups → Restore…**, or **Supabase → Rest
   backups and point-in-time base backups include that key (`vault-key.age`), encrypted with the backup public key like
   the project's `.env`: **whoever holds the backup private key can read Vault's secrets.** Backups made by an earlier
   Hangar do not include it: they restore with Vault's secrets unreadable, and the restore's status says so (a move
-  refuses such a backup). When the key cannot be read (Docker error, timeout, a file that is not a key) while Vault
-  holds secrets, or Hangar cannot tell whether it does, the backup fails instead of leaving the key out, and so does the
-  last backup before a delete, which stops the delete. The manifest records whether the key is included (`vaultKey`); a
-  restore, a verification and a restore drill of a backup that declares it fail when the key is missing or not valid.
+  refuses such a backup). When the key file is missing or cannot be read (Docker error, timeout, a file that is not a
+  key) while Vault holds secrets, or Hangar cannot tell whether it does, the backup fails instead of leaving the key
+  out, and so does the last backup before a delete, which stops the delete. A backup without the key is made only when
+  Vault is confirmed to hold no secret (a running database keeps the key it loaded, even after its file is gone). The
+  manifest records whether the key is included (`vaultKey`); a restore, a verification and a restore drill of a backup
+  that declares it fail when the key is missing or not valid.
 </Callout>
 
 A restore is accepted only when the data is complete: an error while loading the rows of any of your tables, or of any table of Supabase's Auth, Storage or Vault schemas (users, identities, MFA factors, sessions, buckets, files, secrets), fails it, and so do rows missing compared with the row counts the backup recorded when it was taken (a few rows written during the backup are allowed for). A failed restore removes the half-restored project; try an older backup. A move between servers retires its original only after such a restore.

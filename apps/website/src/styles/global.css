@@ -1,0 +1,139 @@
+@import 'tailwindcss';
+/* Fumadocs' colour slots (filled from Hangar's tokens below) and its UI. */
+@import 'fumadocs-ui/css/lib/default-colors.css';
+@import 'fumadocs-ui/css/preset.css';
+@import '@fontsource-variable/manrope';
+/* The dashboard's tokens, glass surfaces and the ambient background. */
+@import './panel-tokens.generated.css';
+
+@source '../../node_modules/fumadocs-ui/dist/**/*.js';
+
+/* Same switches as the panel: data-theme="dark|light" and .dark on <html>. */
+@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant light (&:where([data-theme='light'], [data-theme='light'] *));
+
+/* Fumadocs UI colours, taken from Hangar's tokens (they switch with the theme). */
+:root,
+:root.dark {
+  --color-fd-background: var(--bg);
+  --color-fd-foreground: var(--text);
+  --color-fd-muted: var(--surface-2);
+  --color-fd-muted-foreground: var(--muted);
+  --color-fd-popover: var(--panel-solid);
+  --color-fd-popover-foreground: var(--text);
+  --color-fd-card: var(--surface-1);
+  --color-fd-card-foreground: var(--text);
+  --color-fd-border: var(--line);
+  --color-fd-primary: var(--accent-text);
+  --color-fd-primary-foreground: var(--accent-ink);
+  --color-fd-secondary: var(--surface-2);
+  --color-fd-secondary-foreground: var(--text);
+  --color-fd-accent: var(--surface-3);
+  --color-fd-accent-foreground: var(--text-strong);
+  --color-fd-ring: var(--focus-border);
+  --color-fd-overlay: var(--overlay);
+  --color-fd-info: var(--cyan);
+  --color-fd-warning: var(--warn);
+  --color-fd-error: var(--bad);
+  --color-fd-success: var(--ok);
+  --color-fd-idea: var(--accent-line);
+}
+
+html,
+body {
+  background: var(--bg);
+}
+body {
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-feature-settings:
+    'ss01',
+    'tnum' 0;
+  -webkit-font-smoothing: antialiased;
+  letter-spacing: -0.005em;
+}
+::selection {
+  background: var(--selection);
+}
+:focus-visible {
+  outline: 2px solid var(--focus-border);
+  outline-offset: 2px;
+}
+
+@utility text-muted {
+  color: var(--muted);
+}
+@utility border-line {
+  border-color: var(--line);
+}
+
+/* Docs: the sidebar, header and code blocks sit on Hangar's glass. */
+#nd-sidebar,
+#nd-subnav {
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(18px) saturate(140%);
+}
+.prose {
+  --tw-prose-links: var(--text-strong);
+  --tw-prose-headings: var(--text-strong);
+}
+.prose :where(a):not(:where([class~='not-prose'], [class~='not-prose'] *)) {
+  text-decoration-color: var(--accent-line);
+  text-underline-offset: 3px;
+}
+.prose :where(code):not(:where(pre *, [class~='not-prose'], [class~='not-prose'] *)) {
+  border-radius: var(--radius-code);
+  background: var(--code-bg-strong);
+  border: 1px solid var(--line);
+}
+.prose table {
+  font-size: 0.875rem;
+}
+
+/* Landing page motion: a few purposeful animations, all off for reduced motion. */
+@keyframes hangar-beacon {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@keyframes hangar-taxi {
+  to {
+    stroke-dashoffset: -64;
+  }
+}
+@keyframes hangar-door {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.anim-beacon {
+  animation: hangar-beacon 2.8s ease-in-out infinite;
+}
+.anim-taxi {
+  animation: hangar-taxi 3.2s linear infinite;
+}
+.anim-door {
+  animation: hangar-door 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+.anim-spin-slow {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: hangar-spin 90s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .anim-beacon,
+  .anim-taxi,
+  .anim-door,
+  .anim-spin-slow {
+    animation: none !important;
+  }
+}

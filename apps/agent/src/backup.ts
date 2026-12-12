@@ -10,8 +10,9 @@
 //                     the schemas and tables, so they are encrypted too)
 //   vault-key.age     Vault's root key (vault-key.ts): the secrets in the
 //                     dump decrypt only with it
-//   manifest.json     object names and sizes, timestamps, versions and the
-//                     public key (no secrets, no table names; not encrypted)
+//   manifest.json     object names and sizes, timestamps, versions, the
+//                     public key and whether Vault's key is in it (no
+//                     secrets, no table names; not encrypted)
 // Everything is encrypted on this machine with age to a public key; the
 // private key is never on the server. Objects are only ever added: retention
 // is the bucket's lifecycle rule and the bucket lock protects them.
@@ -32,7 +33,14 @@ import { AgentError, HANGAR_HOME, projectDir, status, upgradeComponentEnv } from
 import { projectVersion, stampNewProject } from './upgrade.ts';
 import { COUNT_SQL, parseCounts } from './counts.ts';
 import { checkPgRestore, missingRows } from './pg-restore-check.ts';
-import { VAULT_KEY_OBJECT, readVaultKey, vaultUnreadable, writeVaultKey } from './vault-key.ts';
+import {
+  VAULT_KEY_OBJECT,
+  captureVaultKey,
+  parseVaultKey,
+  vaultKeyDeclared,
+  vaultUnreadable,
+  writeVaultKey,
+} from './vault-key.ts';
 import { validateServers, withPrivateDir, writeServerEnvTree } from './envfiles.ts';
 import { agentConfig } from './config.ts';
 
@@ -421,6 +429,12 @@ export async function backupProject(slug: string) {
     }
     try {
       const objects: Record<string, number> = {};
+      // Vault's root key lives outside the database (vault-key.ts); without
+      // it the restored secrets cannot be decrypted. Read first: a key that
+      // cannot be read while Vault holds secrets fails the backup before
+      // anything is uploaded. A project whose image has no such key has
+      // nothing to carry.
+      const vaultKey = await captureVaultKey(dir);
       // Row counts, for checking the backup later (verify.ts).
       const cnt = await run(
         'docker',
@@ -462,10 +476,6 @@ export async function backupProject(slug: string) {
         done: roles.done,
       });
 
-      // Vault's root key lives outside the database (vault-key.ts); without
-      // it the restored secrets cannot be decrypted. A project whose image
-      // has no such key has nothing to carry.
-      const vaultKey = await readVaultKey(dir);
       if (vaultKey) {
         const k = spawnLogged('cat', []);
         k.child.stdin!.end(vaultKey);
@@ -502,6 +512,8 @@ export async function backupProject(slug: string) {
         createdAt: new Date(started).toISOString(),
         durationMs: Date.now() - started,
         objects,
+        // Restore and verification hold the backup to this (vaultKeyDeclared).
+        vaultKey: vaultKey !== null,
         encryption: { tool: 'age', recipient },
         supabase: { ...supabaseVersionInfo(), project: await projectVersion(slug).catch(() => null) },
       };
@@ -884,12 +896,21 @@ export async function feed(file: string, sink: Spawned, opts: { timeoutMs?: numb
  * manifest); null when the backup has none.
  */
 async function restoreCounts(s3: S3, idFile: string, source: string): Promise<Record<string, number> | null> {
+  const c = await backupCounts(s3, idFile, source, await restoreManifest(s3, source));
+  return c && Object.keys(c).length ? c : null;
+}
+
+/** A project backup's manifest, for a restore: one that cannot be read fails it. */
+async function restoreManifest(
+  s3: S3,
+  source: string,
+): Promise<{ objects: Record<string, number>; counts?: unknown; vaultKey?: unknown }> {
   const r = await run('rclone', ['cat', `${REMOTE}:${s3.bucket}/${source}/manifest.json`], {
     timeoutMs: 120_000,
     env: rcloneEnv(s3),
   });
   if (r.code !== 0) throw new Error(`cannot read the backup's manifest: ${tail(r.stderr, 2)}`);
-  let man: { objects?: unknown; counts?: unknown };
+  let man: { objects?: unknown; counts?: unknown; vaultKey?: unknown };
   try {
     man = JSON.parse(r.stdout);
   } catch {
@@ -899,8 +920,28 @@ async function restoreCounts(s3: S3, idFile: string, source: string): Promise<Re
     man.objects && typeof man.objects === 'object' && !Array.isArray(man.objects)
       ? (man.objects as Record<string, number>)
       : {};
-  const c = await backupCounts(s3, idFile, source, { objects, counts: man.counts });
-  return c && Object.keys(c).length ? c : null;
+  return { objects, counts: man.counts, vaultKey: man.vaultKey };
+}
+
+/**
+ * Vault's key from a backup (or a PITR base backup) whose manifest says it
+ * has one: missing, undecryptable or not a key throws (never "no key").
+ */
+export async function declaredVaultKey(s3: S3, idFile: string, prefix: string): Promise<string> {
+  let text: string;
+  try {
+    text = await readSmall(s3, idFile, `${prefix}/${VAULT_KEY_OBJECT}`);
+  } catch (e) {
+    throw new Error(
+      `the backup says it carries Vault's key, but ${VAULT_KEY_OBJECT} could not be read: ${(e as Error).message}`.slice(
+        0,
+        600,
+      ),
+    );
+  }
+  const key = parseVaultKey(text);
+  if (!key) throw new Error(`the backup says it carries Vault's key, but ${VAULT_KEY_OBJECT} is not a valid key`);
+  return key;
 }
 
 /** A small encrypted object of a backup (at most 64 KB), decrypted into memory. */
@@ -928,6 +969,12 @@ export async function restoreProject(slug: string, input: RestoreInput) {
   return withLock(slug, () =>
     withIdentity(input.identity, async (idFile) => {
       const report: string[] = [];
+      // Vault's key, when the manifest says the backup has it: read and
+      // checked before anything is made (a declared key that is missing or
+      // not valid fails the restore; the bucket's listing is not asked).
+      const vaultKey = vaultKeyDeclared(await restoreManifest(s3, input.source))
+        ? await declaredVaultKey(s3, idFile, input.source)
+        : null;
       await fs.mkdir(path.dirname(dir), { recursive: true, mode: 0o700 });
       await fs.mkdir(dir, { mode: 0o700 });
       await writeReceipt(dir, receipt);
@@ -995,10 +1042,9 @@ export async function restoreProject(slug: string, input: RestoreInput) {
           report.push('roles restored');
         }
         // Vault's key, before the backup's database comes in (backups made
-        // before it was carried have none: their secrets stay unreadable).
-        const vaultKey = VAULT_KEY_OBJECT in keys;
+        // without one: their secrets, if any, stay unreadable).
         if (vaultKey) {
-          await writeVaultKey(dir, await readSmall(s3, idFile, `${input.source}/${VAULT_KEY_OBJECT}`));
+          await writeVaultKey(dir, vaultKey);
           report.push("Vault's key restored");
         }
         const psql = (sql: string) =>
@@ -1135,7 +1181,7 @@ export async function restoreProject(slug: string, input: RestoreInput) {
             dir,
             vaultKey
               ? "even with the backup's Vault key"
-              : "the backup does not carry Vault's key: it was made by an older Hangar",
+              : "the backup does not carry Vault's key (made by an older Hangar, or the source had none)",
           );
           if (vault && input.strict) throw new Error(vault);
           if (vault) report.push(`warning: ${vault}`);

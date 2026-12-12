@@ -2,7 +2,9 @@
 // stand-in: it records its arguments, prints key.txt for `cat`, keeps what
 // `dd` reads, fails `test -f` when no-file exists, answers `select 1` unless
 // not-ready exists, and answers the Vault queries from vault.txt
-// ("<has vault> <secrets> <undecryptable>"; fail-vault: they fail).
+// ("<has vault> <secrets> <undecryptable>"; fail-vault: they fail); `ls`
+// of the key folder lists key.txt's name when it exists and fails with
+// docker-down (as `cat` then does too).
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,7 +21,8 @@ fs.writeFileSync(
   `#!/bin/sh
 printf '%s\\n' "$*" >> ${at('args.txt')}
 case "$*" in
-  *" cat "*) cat ${at('key.txt')} || exit 1 ;;
+  *" cat "*) [ -e ${at('docker-down')} ] && { echo 'Error response from daemon' >&2; exit 1; }; cat ${at('key.txt')} || exit 1 ;;
+  *" ls "*) [ -e ${at('docker-down')} ] && exit 1; [ -e ${at('key.txt')} ] && echo pgsodium_root.key; exit 0 ;;
   *" test -f "*) [ ! -e ${at('no-file')} ] || exit 1 ;;
   *" dd "*) cat > ${at('written.txt')} ;;
   *"select 1") [ -e ${at('not-ready')} ] && exit 2; echo 1 ;;
@@ -32,13 +35,30 @@ esac
 );
 process.env.PATH = `${bin}:${process.env.PATH}`;
 
-const { dbReady, parseVaultKey, readVaultKey, vaultUnreadable, writeVaultKey, VAULT_KEY_FILE } =
-  await import('./vault-key.ts');
+const {
+  dbReady,
+  parseVaultKey,
+  probeVaultKey,
+  readVaultKey,
+  vaultKeyDeclared,
+  vaultUnreadable,
+  writeVaultKey,
+  VAULT_KEY_FILE,
+} = await import('./vault-key.ts');
 
 // 64 hex digits, built (not a literal that looks like a real key).
 const KEY = Array.from({ length: 64 }, (_, i) => (i % 16).toString(16)).join('');
 const reset = () => {
-  for (const f of ['args.txt', 'key.txt', 'written.txt', 'no-file', 'not-ready', 'vault.txt', 'fail-vault'])
+  for (const f of [
+    'args.txt',
+    'key.txt',
+    'written.txt',
+    'no-file',
+    'not-ready',
+    'vault.txt',
+    'fail-vault',
+    'docker-down',
+  ])
     fs.rmSync(path.join(home, f), { force: true });
 };
 const args = () => fs.readFileSync(path.join(home, 'args.txt'), 'utf8').trim().split('\n');
@@ -62,6 +82,33 @@ test('readVaultKey: the db container key file, or null', async () => {
   assert.equal(await readVaultKey(home), null, 'no key file: nothing to carry');
   fs.writeFileSync(path.join(home, 'key.txt'), 'not a key');
   assert.equal(await readVaultKey(home), null);
+});
+
+test('probeVaultKey: absent only when the container says so; anything else is a failure', async () => {
+  reset();
+  fs.writeFileSync(path.join(home, 'key.txt'), `${KEY}\n`);
+  assert.deepEqual(await probeVaultKey(home), { state: 'present', key: KEY });
+  reset();
+  assert.deepEqual(await probeVaultKey(home), { state: 'absent' });
+  assert.deepEqual(args(), [
+    `compose exec -T db cat ${VAULT_KEY_FILE}`,
+    'compose exec -T db ls -A1 /etc/postgresql-custom',
+  ]);
+  fs.writeFileSync(path.join(home, 'docker-down'), '');
+  const down = await probeVaultKey(home);
+  assert.equal(down.state, 'failed');
+  assert.match(down.state === 'failed' ? down.why : '', /could not be read \(Error response from daemon\)/);
+  reset();
+  fs.writeFileSync(path.join(home, 'key.txt'), 'not a key');
+  assert.equal((await probeVaultKey(home)).state, 'failed');
+});
+
+test("vaultKeyDeclared: the manifest's field, or the object in an older manifest's list", () => {
+  assert.equal(vaultKeyDeclared({ vaultKey: true, objects: {} }), true);
+  assert.equal(vaultKeyDeclared({ vaultKey: false, objects: { 'db.dump.age': 1 } }), false);
+  assert.equal(vaultKeyDeclared({ objects: { 'vault-key.age': 64 } }), true);
+  assert.equal(vaultKeyDeclared({ objects: { 'db.dump.age': 1 } }), false);
+  assert.equal(vaultKeyDeclared({}), false);
 });
 
 test('writeVaultKey: replaces the new key in place, then restarts the database', async () => {

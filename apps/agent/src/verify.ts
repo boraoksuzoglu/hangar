@@ -5,6 +5,8 @@
 // compared with the counts taken when the backup was made. The Storage and
 // config archives are listed. Service backups are decrypted and their
 // format checked (tar listing, pg_dump header, Redis/MongoDB magic bytes).
+// Vault's key, when the manifest says the backup has it, must decrypt and be
+// a key.
 // Nothing touches the running projects.
 
 import { randomBytes } from 'node:crypto';
@@ -15,7 +17,17 @@ import { composeImages } from './upgrade.ts';
 import { COUNT_SQL } from './counts.ts';
 import { checkPgRestore } from './pg-restore-check.ts';
 import { AgentError } from './projects.ts';
-import { backupCounts, download, rcloneEnv, REMOTE, requireConfig, spawnLogged, withIdentity } from './backup.ts';
+import {
+  backupCounts,
+  declaredVaultKey,
+  download,
+  rcloneEnv,
+  REMOTE,
+  requireConfig,
+  spawnLogged,
+  withIdentity,
+} from './backup.ts';
+import { vaultKeyDeclared } from './vault-key.ts';
 import { manifestObjectNames } from './safe-names.ts';
 import { agentConfig } from './config.ts';
 
@@ -42,6 +54,7 @@ async function manifestOf(prefix: string) {
     counts?: unknown;
     template?: string;
     createdAt?: string;
+    vaultKey?: unknown;
   };
 }
 
@@ -93,6 +106,14 @@ export async function verifyProjectBackup(input: { source?: string; identity?: s
   const checks: Check[] = [];
   const name = `hangar-verify-${randomBytes(4).toString('hex')}`;
   return withIdentity(input.identity ?? '', async (idFile) => {
+    // The key a restore would put in place: declared, so it must be there.
+    if (vaultKeyDeclared(man))
+      try {
+        await declaredVaultKey(s3, idFile, source);
+        checks.push({ name: 'vault key', ok: true, detail: "Vault's key is present" });
+      } catch (e) {
+        checks.push({ name: 'vault key', ok: false, detail: (e as Error).message.slice(0, 300) });
+      }
     const image = await pgImage();
     try {
       await runOk(

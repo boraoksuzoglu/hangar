@@ -8,8 +8,12 @@
 // can decrypt. A project backup and a PITR base backup therefore carry the
 // key (vault-key.age, encrypted like everything else); a restore, a clone
 // and a point-in-time copy put the source's key in place before the copy is
-// used, and say so when they could not.
+// used, and say so when they could not. A key that cannot be read is not
+// taken for "no key": a backup then fails unless Vault holds no secret, the
+// manifest says whether the key is in it, and a restore or a verification
+// of a backup that says so fails when the key is missing or not valid.
 
+import path from 'node:path';
 import { run, runOk, tail } from './exec.ts';
 
 export const VAULT_KEY_FILE = '/etc/postgresql-custom/pgsodium_root.key';
@@ -28,6 +32,80 @@ export async function readVaultKey(dir: string): Promise<string | null> {
     timeoutMs: 60_000,
   });
   return r.code === 0 ? parseVaultKey(r.stdout) : null;
+}
+
+export type VaultKeyProbe = { state: 'present'; key: string } | { state: 'absent' } | { state: 'failed'; why: string };
+
+/**
+ * The project's key for a backup, read from its running db container, with
+ * why not when there is none: `absent` only when the container answered and
+ * its key folder has no key file (an image without one); a Docker error, a
+ * timeout, an unreadable file or one that does not hold a key is `failed`.
+ */
+export async function probeVaultKey(dir: string): Promise<VaultKeyProbe> {
+  const r = await run('docker', ['compose', 'exec', '-T', 'db', 'cat', VAULT_KEY_FILE], {
+    cwd: dir,
+    timeoutMs: 60_000,
+  });
+  if (r.code === 0) {
+    const key = parseVaultKey(r.stdout);
+    return key ? { state: 'present', key } : { state: 'failed', why: 'is not a key this Hangar knows (64 hex digits)' };
+  }
+  const folder = path.posix.dirname(VAULT_KEY_FILE);
+  const ls = await run('docker', ['compose', 'exec', '-T', 'db', 'ls', '-A1', folder], { cwd: dir, timeoutMs: 60_000 });
+  if (
+    ls.code === 0 &&
+    !ls.stdout
+      .split('\n')
+      .map((l) => l.trim())
+      .includes(path.posix.basename(VAULT_KEY_FILE))
+  )
+    return { state: 'absent' };
+  return { state: 'failed', why: `could not be read (${tail(r.stderr, 2) || `exit ${r.code}`})` };
+}
+
+/** How many secrets Vault holds (0 without Vault); null when that cannot be told. */
+export async function vaultSecretCount(dir: string): Promise<number | null> {
+  const q = (sql: string) =>
+    run('docker', ['compose', 'exec', '-T', 'db', 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-tAc', sql], {
+      cwd: dir,
+      timeoutMs: 300_000,
+    });
+  const has = await q(`select to_regclass('vault.secrets') is not null`);
+  if (has.code !== 0) return null;
+  if (has.stdout.trim() === 'f') return 0;
+  if (has.stdout.trim() !== 't') return null;
+  const n = await q('select count(*) from vault.secrets');
+  return n.code === 0 && /^\d+$/.test(n.stdout.trim()) ? Number(n.stdout.trim()) : null;
+}
+
+/**
+ * The key a backup (or a PITR base backup) must carry: the key, or null
+ * when there is nothing to carry (no key file, or a key that could not be
+ * read while Vault holds no secret). A key that could not be read while
+ * Vault holds secrets, or when that cannot be told, throws: such a backup
+ * would bring the secrets back unreadable, and a last backup before a
+ * delete must not pass for a complete one.
+ */
+export async function captureVaultKey(dir: string): Promise<string | null> {
+  const p = await probeVaultKey(dir);
+  if (p.state === 'present') return p.key;
+  if (p.state === 'absent') return null;
+  const n = await vaultSecretCount(dir);
+  if (n === 0) return null;
+  throw new Error(
+    `Vault's key (${VAULT_KEY_FILE}) ${p.why}, and ${n === null ? 'it could not be checked whether Vault holds secrets' : `Vault holds ${n} secret(s)`}: a backup without the key would bring them back unreadable, so this backup is not made`,
+  );
+}
+
+/**
+ * Whether a backup's manifest says it carries Vault's key: its `vaultKey`
+ * field, or (backups made before the field) the object in its list.
+ */
+export function vaultKeyDeclared(man: { vaultKey?: unknown; objects?: unknown }): boolean {
+  if (man.vaultKey === true) return true;
+  const o = man.objects;
+  return !!o && typeof o === 'object' && !Array.isArray(o) && VAULT_KEY_OBJECT in o;
 }
 
 /**

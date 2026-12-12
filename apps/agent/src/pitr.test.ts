@@ -33,9 +33,13 @@ const flag = (name: string) => path.join(home, name);
 process.env.HANGAR_HOME = home;
 fs.mkdirSync(bin);
 fs.mkdirSync(path.join(bucket, 'b'), { recursive: true });
-fs.writeFileSync(path.join(bin, 'age'), `#!/bin/sh\n[ "$1" = "-r" ] && { printf 'FAKEAGE\\n'; exec cat; }\nexit 2\n`, {
-  mode: 0o755,
-});
+// age: -r marks what it "encrypts"; -d takes the mark off again (anything
+// without it does not decrypt).
+fs.writeFileSync(
+  path.join(bin, 'age'),
+  `#!/bin/sh\n[ "$1" = "-r" ] && { printf 'FAKEAGE\\n'; exec cat; }\n[ "$1" = "-d" ] && { read -r m; [ "$m" = FAKEAGE ] || exit 1; exec cat; }\nexit 2\n`,
+  { mode: 0o755 },
+);
 fs.writeFileSync(path.join(bin, 'tar'), '#!/bin/sh\nprintf TAR\n', { mode: 0o755 });
 // rclone: rcat / lsjson / cat on a folder. Flags: fail-upload (every upload
 // fails), drop-wal (WAL uploads "succeed" but are lost), fail-list.
@@ -77,14 +81,21 @@ if (cmd === 'rcat') {
 // docker compose: psql -tAc answers like Postgres (identity from the "sysid"
 // file); the backup session answers pg_backup_start, and pg_backup_stop
 // "archives" segments 3 and 4 into the project's hangar_wal. `cat` of
-// Vault's key prints the "vault-key" file when there is one. Anything else
-// succeeds.
+// Vault's key prints the "vault-key" file when there is one; with
+// "docker-down" it and the key folder's listing fail as Docker does, and
+// Vault's secret count comes from "vault-secrets" ("?": the query fails).
+// Anything else succeeds.
 fs.writeFileSync(
   path.join(bin, 'docker'),
   `#!/usr/bin/env node
 const fs = require('fs'), path = require('path');
 const home = ${JSON.stringify(home)};
 const args = process.argv.slice(2);
+const down = fs.existsSync(path.join(home, 'docker-down'));
+if (down && (args.includes('cat') || args.includes('ls'))) {
+  process.stderr.write('Error response from daemon: container is restarting');
+  process.exit(1);
+}
 if (args.includes('cat') && args.at(-1) === '/etc/postgresql-custom/pgsodium_root.key') {
   if (!fs.existsSync(path.join(home, 'vault-key'))) process.exit(1);
   process.stdout.write(fs.readFileSync(path.join(home, 'vault-key')));
@@ -95,7 +106,10 @@ const sysid = fs.readFileSync(path.join(home, 'sysid'), 'utf8').trim();
 const i = args.indexOf('-tAc');
 if (i >= 0) {
   const sql = args[i + 1];
-  if (/pg_control_system/.test(sql)) console.log(sysid + ' 1 16MB');
+  const secrets = fs.existsSync(path.join(home, 'vault-secrets')) ? fs.readFileSync(path.join(home, 'vault-secrets'), 'utf8').trim() : '0';
+  if (/to_regclass/.test(sql)) console.log('t');
+  else if (/from vault/.test(sql)) { if (secrets === '?') process.exit(2); console.log(secrets); }
+  else if (/pg_control_system/.test(sql)) console.log(sysid + ' 1 16MB');
   else if (/show archive_mode/.test(sql)) console.log('on');
   process.exit(0);
 }
@@ -537,8 +551,85 @@ test("a base backup carries Vault's key (it is not in the data directory)", asyn
   // An image without a key: the base is made all the same, and says it has none.
   fs.rmSync(genDir(), { recursive: true, force: true }); // (a base in the same second has the same folder)
   const m = await P.pitrBaseBackup('demo');
-  assert.equal(m.vaultKey, undefined);
+  assert.equal(m.vaultKey, false);
   assert.equal(fs.existsSync(objectOf(m)), false);
+});
+
+test('a copy from a moment refuses a base whose declared Vault key is missing or not a key, before anything is made', async () => {
+  reset();
+  setMarker({ lastBase: undefined });
+  fs.rmSync(genDir(), { recursive: true, force: true });
+  const key = Array.from({ length: 64 }, (_, i) => ((i * 7) % 16).toString(16)).join('');
+  fs.writeFileSync(flag('vault-key'), `${key}\n`);
+  // A base folder of its own (one per second; manifests are cached by folder).
+  await new Promise((r) => setTimeout(r, 1100));
+  let m;
+  try {
+    m = await P.pitrBaseBackup('demo');
+  } finally {
+    fs.rmSync(flag('vault-key'));
+  }
+  assert.equal(m.vaultKey, true);
+  const object = path.join(bucket, 'b', m.prefix ?? '', 'vault-key.age');
+  const req = { identity: 'AGE-SECRET-KEY-1X', gwPort: 54321, publicUrl: 'https://copy.example.com', latest: true };
+  // Not a key.
+  fs.writeFileSync(object, 'FAKEAGE\nnot-a-key');
+  await assert.rejects(
+    P.pitrRestore('demo', 'demo-copy', req),
+    /says it carries Vault's key, but vault-key\.age is not a valid key/,
+  );
+  assert.ok(!fs.existsSync(path.join(home, 'projects', 'demo-copy')));
+  // Gone from the bucket.
+  fs.rmSync(object);
+  await assert.rejects(
+    P.pitrRestore('demo', 'demo-copy', req),
+    /says it carries Vault's key, but vault-key\.age could not be read/,
+  );
+  assert.ok(!fs.existsSync(path.join(home, 'projects', 'demo-copy')));
+});
+
+test('a base backup whose Vault key cannot be read fails while Vault has secrets (or when that is unknown)', async () => {
+  reset();
+  setMarker({ lastBase: undefined });
+  fs.rmSync(genDir(), { recursive: true, force: true });
+  const manifests = () =>
+    fs.existsSync(path.join(genDir(), 'base'))
+      ? fs
+          .readdirSync(path.join(genDir(), 'base'), { recursive: true })
+          .filter((f) => String(f).endsWith('manifest.json'))
+      : [];
+  fs.writeFileSync(flag('docker-down'), '');
+  try {
+    fs.writeFileSync(flag('vault-secrets'), '3');
+    await assert.rejects(P.pitrBaseBackup('demo'), /Vault's key .* could not be read .*Vault holds 3 secret\(s\)/);
+    fs.writeFileSync(flag('vault-secrets'), '?');
+    await assert.rejects(P.pitrBaseBackup('demo'), /could not be checked whether Vault holds secrets/);
+    assert.equal(manifests().length, 0, 'no base published');
+    assert.equal(fs.existsSync(path.join(genDir(), 'base')), false, 'nothing uploaded');
+    // No secret depends on it: the base is made, without a key.
+    fs.writeFileSync(flag('vault-secrets'), '0');
+    const m = await P.pitrBaseBackup('demo');
+    assert.equal(m.vaultKey, false);
+  } finally {
+    fs.rmSync(flag('docker-down'), { force: true });
+    fs.rmSync(flag('vault-secrets'), { force: true });
+  }
+});
+
+test('a key file that is not a key is not taken for no key', async () => {
+  reset();
+  setMarker({ lastBase: undefined });
+  fs.rmSync(genDir(), { recursive: true, force: true });
+  fs.writeFileSync(flag('vault-key'), 'garbage\n');
+  fs.writeFileSync(flag('vault-secrets'), '1');
+  try {
+    await assert.rejects(P.pitrBaseBackup('demo'), /is not a key this Hangar knows/);
+  } finally {
+    fs.rmSync(flag('vault-key'), { force: true });
+    fs.rmSync(flag('vault-secrets'), { force: true });
+  }
+  // (the tests below expect a base of this period)
+  assert.equal((await P.pitrBaseBackup('demo')).vaultKey, false);
 });
 
 test("a database that is not the archive's gets no base backup", async () => {

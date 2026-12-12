@@ -34,6 +34,7 @@ import { fill, templateManifest, SERVICE_SLUG_RE } from './services.ts';
 import { parseEnv } from './project-env.ts';
 import * as P from './drill-plan.ts';
 import { inside, isSafeObjectName, manifestObjectNames } from './safe-names.ts';
+import { VAULT_KEY_OBJECT, parseVaultKey, vaultKeyDeclared } from './vault-key.ts';
 import { agentConfig } from './config.ts';
 
 const TEMPLATES = agentConfig().templates;
@@ -203,6 +204,7 @@ async function manifestOf(prefix: string): Promise<{
   createdAt?: string;
   counts?: unknown;
   template?: string;
+  vaultKey?: unknown;
 }> {
   const { s3 } = requireConfig();
   const r = await run('rclone', ['cat', `${REMOTE}:${s3.bucket}/${prefix}/manifest.json`], {
@@ -439,6 +441,21 @@ async function projectItem(
         : 'no .env: it cannot be restored with the old keys',
     });
   } else checks.push({ name: 'settings', level: 'error', detail: 'the backup has no settings archive' });
+
+  // Vault's key, when the manifest says the backup has it (vault-key.ts).
+  if (vaultKeyDeclared(man)) {
+    const f = got.files[VAULT_KEY_OBJECT];
+    const ok = !!f && parseVaultKey(await fs.readFile(f, 'utf8').catch(() => '')) !== null;
+    checks.push(
+      ok
+        ? { name: 'vault key', level: 'ok', detail: "Vault's key is present" }
+        : {
+            name: 'vault key',
+            level: 'error',
+            detail: `the backup says it carries Vault's key, but ${f ? 'it is not a valid key' : 'it is missing'}`,
+          },
+    );
+  }
   res.durations.restoreMs = Date.now() - t;
 }
 

@@ -9,6 +9,13 @@ import { migrate } from './db-migrate.ts';
 import { log } from '../../agent/src/log.ts';
 
 fs.mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
+// `./hangar restore-all` is replacing the registry (agent dr.ts install): its
+// files may be half old, half new until it finishes or is rolled back.
+const INSTALLING = path.join(config.dataDir, '.restore-installing');
+if (fs.existsSync(INSTALLING))
+  throw new Error(
+    `restore-all stopped while installing the registry (${INSTALLING}); finish it with ./hangar restore-all --resume or put back the previous one with ./hangar restore-all --rollback`,
+  );
 const DB_FILE = path.join(config.dataDir, 'hangar.db');
 export const db = new DatabaseSync(DB_FILE);
 db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');

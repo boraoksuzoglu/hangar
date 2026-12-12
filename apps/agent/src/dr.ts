@@ -18,6 +18,16 @@
 //       comparison. --rehearsal: the restored Hangar starts in rehearsal
 //       mode (server/rehearsal.ts): no notifications, scheduled backups,
 //       DNS changes, uptime checks or update checks until it is ended.
+//       Recoverable at every step: what it replaces is saved first
+//       (restore/previous-<time>/, never removed by Hangar), the new
+//       registry is prepared and checked next to the live one and put in
+//       place with a rename, and a journal (restore/install.json) says an
+//       install is under way; while it is, the core does not start
+//       (data/.restore-installing). Run again, install finishes the
+//       interrupted one from the staged copy.
+//   node apps/agent/src/dr.ts rollback
+//       An interrupted install: put back what it saved (registry, keys,
+//       settings, apps' env files and code) and end it.
 //
 // Joined servers: their projects, services and apps are not touched (the
 // joined server usually survives and keeps running them; it reconnects to
@@ -44,6 +54,14 @@ const W = path.join(HANGAR_HOME, 'restore');
 const STAGED = path.join(W, 'hangar');
 const STAGED_TARGET = path.join(W, 'backup.env.staged');
 const STAGED_FROM = path.join(STAGED, '.hangar-staged-from');
+const STAGED_PLAN = path.join(STAGED, '.hangar-plan.json');
+const JOURNAL = path.join(W, 'install.json');
+const DATA = path.join(HANGAR_HOME, 'data');
+// While it exists the core refuses to start (server/db.ts).
+const GUARD = path.join(DATA, '.restore-installing');
+// One generation of Hangar's own state: replaced together, saved together.
+const DATA_FILES = ['hangar.db', 'hangar.db-wal', 'hangar.db-shm', 'github-app.json', 'notify.json', 'secret.key'];
+const KEY_FILES = ['github-app.json', 'notify.json', 'secret.key'];
 const AT_RE = /^\d{4}-\d{2}-\d{2}\/\d{6}Z$/;
 
 // The backup a project or service comes back from: the newest complete one,
@@ -104,6 +122,10 @@ async function stage(force: boolean, at: string | null) {
   if (!s3.endpoint || !s3.bucket || !s3.accessKeyId || !s3.secretAccessKey) throw new Error('target.env is incomplete');
   if (at !== null && !AT_RE.test(at)) throw new Error('--at must look like 2026-12-10/003012Z');
 
+  if (existsSync(JOURNAL))
+    throw new Error(
+      'an earlier restore-all stopped while installing; finish it (./hangar restore-all --resume) or put back what it replaced (./hangar restore-all --rollback) first',
+    );
   // This server must be empty, unless --force.
   const current = path.join(HANGAR_HOME, 'data', 'hangar.db');
   if (existsSync(current) && !force) {
@@ -159,6 +181,7 @@ async function stage(force: boolean, at: string | null) {
   // Which backup this is, for install (not a name the tarball can hold).
   await fs.rm(STAGED_FROM, { recursive: true, force: true });
   await fs.writeFile(STAGED_FROM, pick.prefix, { mode: 0o600 });
+  await fs.rm(STAGED_PLAN, { recursive: true, force: true });
   const c = counts(reg);
 
   // Which backup each of them comes back from (none: missing).
@@ -167,6 +190,9 @@ async function stage(force: boolean, at: string | null) {
     plan.projects[p] = pickAt((await listBackups(p, s3)).backups, at)?.prefix ?? null;
   for (const sv of c.services.filter((x) => !c.joined.services.includes(x)))
     plan.services[sv] = pickAt((await listServiceBackups(sv, s3)).backups, at)?.prefix ?? null;
+  // dr apply restores exactly these (listing the bucket again later could
+  // pick others): the plan goes into the install marker.
+  await fs.writeFile(STAGED_PLAN, JSON.stringify({ at, plan }), { mode: 0o600 });
   const missing = Object.keys(plan.projects).filter((p) => !plan.projects[p]);
   const missingServices = Object.keys(plan.services).filter((x) => !plan.services[x]);
   // Env files of joined servers' apps and services in this backup.
@@ -209,61 +235,112 @@ async function stage(force: boolean, at: string | null) {
   );
 }
 
-async function install(rehearsal: boolean) {
-  if (!(await isFile(path.join(STAGED, 'data', 'registry-backup.db'))) || !(await isFile(STAGED_TARGET)))
-    throw new Error('nothing staged; run stage first');
-  // The storage settings, now that the operator confirmed.
-  await fs.mkdir(path.join(HANGAR_HOME, 'config'), { recursive: true, mode: 0o700 });
-  await fs.copyFile(STAGED_TARGET, path.join(HANGAR_HOME, 'config', 'backup.env'));
-  await fs.chmod(path.join(HANGAR_HOME, 'config', 'backup.env'), 0o600);
-  await fs.rm(STAGED_TARGET, { force: true });
-  const data = path.join(HANGAR_HOME, 'data');
-  await fs.mkdir(data, { recursive: true });
-  for (const f of ['hangar.db', 'hangar.db-wal', 'hangar.db-shm']) await fs.rm(path.join(data, f), { force: true });
-  await fs.copyFile(path.join(STAGED, 'data', 'registry-backup.db'), path.join(data, 'hangar.db'));
-  for (const f of ['github-app.json', 'notify.json', 'secret.key'])
-    if (await isFile(path.join(STAGED, 'data', f))) await fs.copyFile(path.join(STAGED, 'data', f), path.join(data, f));
-  for (const f of ['hangar.db', 'github-app.json', 'notify.json', 'secret.key']) {
-    const p = path.join(data, f);
-    if (!existsSync(p)) continue;
-    await fs.chown(p, 1000, 1000);
-    await fs.chmod(p, f === 'hangar.db' ? 0o644 : 0o600);
-  }
-  if (await isFile(path.join(STAGED, 'hangar.env')))
-    await fs.copyFile(path.join(STAGED, 'hangar.env'), path.join(HANGAR_HOME, 'hangar.env.from-backup'));
-  for (const a of await stagedApps()) {
-    const src = path.join(STAGED, 'apps', a, 'env');
-    if (!(await isFile(src))) continue;
-    await fs.mkdir(path.join(HANGAR_HOME, 'apps', a), { recursive: true, mode: 0o700 });
-    await fs.copyFile(src, path.join(HANGAR_HOME, 'apps', a, 'env'));
-    await fs.chmod(path.join(HANGAR_HOME, 'apps', a, 'env'), 0o600);
-  }
-  // Upload apps' code (Git apps are cloned again by their deploy).
-  for (const a of await stagedApps()) {
-    const src = path.join(STAGED, 'apps', a, 'source');
-    if (!(await isDir(src))) continue;
-    await fs.mkdir(path.join(HANGAR_HOME, 'apps', a), { recursive: true, mode: 0o700 });
-    await fs.rm(path.join(HANGAR_HOME, 'apps', a, 'source'), { recursive: true, force: true });
-    await fs.cp(src, path.join(HANGAR_HOME, 'apps', a, 'source'), { recursive: true });
-    // No links out of the source folder (as with an uploaded archive).
-    await run('find', [path.join(HANGAR_HOME, 'apps', a, 'source'), '-type', 'l', '-delete'], { timeoutMs: 60_000 });
-  }
-  // Services' .env files stay staged: the agent creates each service with
-  // its old passwords (services/<slug>/.env must not exist before that).
-  // Joined servers' env files wait for their server (the staged dir is
-  // removed when restore-all ends).
-  const kept = path.join(W, 'servers');
-  await fs.rm(kept, { recursive: true, force: true });
-  if (existsSync(path.join(STAGED, 'servers'))) {
-    await fs.rename(path.join(STAGED, 'servers'), kept);
-    await fs.chmod(kept, 0o700);
-  }
+type Journal = {
+  since: string;
+  rehearsal: boolean;
+  previous: string; // restore/previous-<time>
+  saved: string[]; // the files of the previous generation that existed (relative to HANGAR_HOME)
+};
 
+const readJournal = (): Journal | null => {
+  try {
+    return JSON.parse(readFileSync(JOURNAL, 'utf8')) as Journal;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw new Error(`restore/install.json is damaged (${(e as Error).message}); put back ${W}/previous-* by hand`);
+  }
+};
+
+/** Written in full and on disk before it replaces `file` (a crash leaves the old or the new one). */
+async function writeDurable(file: string, text: string, mode = 0o600) {
+  const tmp = `${file}.tmp-${process.pid}`;
+  const fh = await fs.open(tmp, 'w', mode);
+  try {
+    await fh.writeFile(text);
+    await fh.sync();
+  } finally {
+    await fh.close();
+  }
+  await fs.rename(tmp, file);
+}
+
+/** `src` copied over `dst` in one rename, synced first (dst is never half written). */
+async function putDurable(src: string, dst: string, mode: number, owner?: number) {
+  const tmp = `${dst}.tmp-${process.pid}`;
+  await fs.rm(tmp, { force: true });
+  await fs.copyFile(src, tmp);
+  const fh = await fs.open(tmp, 'r+');
+  try {
+    await fh.sync();
+  } finally {
+    await fh.close();
+  }
+  await fs.chmod(tmp, mode);
+  if (owner !== undefined) await own(tmp, owner);
+  await fs.rename(tmp, dst);
+}
+
+const rel = (p: string) => path.relative(HANGAR_HOME, p);
+// The core runs as uid 1000; the agent (root) hands it its files. Not as
+// root (tests), files stay with whoever runs this.
+const own = (file: string, uid: number) => (process.getuid?.() === 0 ? fs.chown(file, uid, uid) : Promise.resolve());
+
+// 1. Everything the install replaces, copied aside before anything is
+// touched: the registry with its WAL, the key files, the storage settings,
+// and the env files and code of apps the backup brings back.
+async function savePrevious(rehearsal: boolean): Promise<Journal> {
+  const stamp = new Date()
+    .toISOString()
+    .replace(/[-:]/g, '')
+    .replace(/\.\d+Z$/, 'Z');
+  const previous = path.join(W, `previous-${stamp}`);
+  const saved: string[] = [];
+  try {
+    await fs.mkdir(previous, { mode: 0o700 });
+    const keep = async (file: string) => {
+      if (!(await isFile(file))) return;
+      const to = path.join(previous, rel(file));
+      await fs.mkdir(path.dirname(to), { recursive: true, mode: 0o700 });
+      await fs.copyFile(file, to);
+      saved.push(rel(file));
+    };
+    for (const f of DATA_FILES) await keep(path.join(DATA, f));
+    await keep(path.join(HANGAR_HOME, 'config', 'backup.env'));
+    for (const a of await stagedApps()) await keep(path.join(HANGAR_HOME, 'apps', a, 'env'));
+    await run('sync', [], { timeoutMs: 120_000 });
+  } catch (e) {
+    await fs.rm(previous, { recursive: true, force: true });
+    throw new Error(
+      `could not save the current registry before replacing it; nothing was changed: ${(e as Error).message}`,
+    );
+  }
+  const j: Journal = { since: new Date().toISOString(), rehearsal, previous, saved };
+  await writeDurable(JOURNAL, JSON.stringify(j, null, 2));
+  await writeDurable(GUARD, `restore-all is installing; see ${JOURNAL}\n`, 0o644);
+  return j;
+}
+
+// 2. The new registry, prepared and checked next to the live one (same
+// disk), from the staged copy every time (an interrupted install prepares
+// it again).
+async function prepareRegistry(rehearsal: boolean): Promise<string> {
+  const next = path.join(DATA, 'hangar.db.restore');
+  for (const f of ['', '-wal', '-shm', '-journal']) await fs.rm(`${next}${f}`, { force: true });
+  await fs.copyFile(path.join(STAGED, 'data', 'registry-backup.db'), next);
   const from = (await isFile(STAGED_FROM)) ? (await fs.readFile(STAGED_FROM, 'utf8')).trim() : '';
-  const db = new DatabaseSync(path.join(data, 'hangar.db'));
+  let staged: { at?: string | null; plan?: unknown } = {};
+  if (await isFile(STAGED_PLAN)) staged = JSON.parse(await fs.readFile(STAGED_PLAN, 'utf8'));
+  const db = new DatabaseSync(next);
   try {
     // Only what lived on this (main) server: joined servers keep theirs.
     const main = (t: string) => (hasServerId(db, t) ? ' WHERE server_id IS NULL' : '');
+    const and = (t: string) => (hasServerId(db, t) ? ' AND server_id IS NULL' : '');
+    // Stopped before the disaster: stopped again once restored (server/dr.ts).
+    const stoppedOf = (t: string) =>
+      (
+        db.prepare(`SELECT slug FROM ${t} WHERE status = 'stopped'${and(t)} ORDER BY slug`).all() as { slug: string }[]
+      ).map((r) => r.slug);
+    const stopped = { projects: stoppedOf('projects'), services: stoppedOf('services') };
     const msg = 'Disaster recovery: coming back from its backup';
     db.prepare(`UPDATE projects SET status = 'restoring', status_message = ?${main('projects')}`).run(msg);
     db.prepare(`UPDATE services SET status = 'restoring', status_message = ?${main('services')}`).run(msg);
@@ -271,7 +348,7 @@ async function install(rehearsal: boolean) {
     // (server/recover.ts); dr apply removes the marker when it is done.
     db.prepare(
       `INSERT INTO kv (key, value) VALUES ('restore_all', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-    ).run(JSON.stringify({ since: new Date().toISOString(), from }));
+    ).run(JSON.stringify({ since: new Date().toISOString(), from, at: staged.at ?? null, plan: staged.plan, stopped }));
     // The registry was copied while its own backup was running: that is
     // the backup being restored, and it finished.
     if (from)
@@ -291,11 +368,124 @@ async function install(rehearsal: boolean) {
         `INSERT INTO kv (key, value) VALUES ('rehearsal', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
       ).run(JSON.stringify({ since: new Date().toISOString() }));
     else db.prepare(`DELETE FROM kv WHERE key = 'rehearsal'`).run();
+    // One file, nothing pending in a WAL, and sound.
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    const ok = (db.prepare('PRAGMA integrity_check').get() as { integrity_check: string }).integrity_check;
+    if (ok !== 'ok') throw new Error(`the restored registry is damaged: ${ok}`);
   } finally {
     db.close();
   }
-  await fs.chown(path.join(data, 'hangar.db'), 1000, 1000);
-  console.log('installed');
+  for (const f of ['-wal', '-shm']) await fs.rm(`${next}${f}`, { force: true });
+  const fh = await fs.open(next, 'r+');
+  try {
+    await fh.sync();
+  } finally {
+    await fh.close();
+  }
+  await own(next, 1000);
+  await fs.chmod(next, 0o644);
+  return next;
+}
+
+async function install(rehearsalArg: boolean) {
+  if (!(await isFile(path.join(STAGED, 'data', 'registry-backup.db'))) || !(await isFile(STAGED_TARGET)))
+    throw new Error('nothing staged; run stage first');
+  await fs.mkdir(DATA, { recursive: true });
+  await fs.mkdir(path.join(HANGAR_HOME, 'config'), { recursive: true, mode: 0o700 });
+  // An interrupted install is finished with what it started with.
+  let j = readJournal();
+  if (j) console.error(`restore-all: finishing the install interrupted at ${j.since}`);
+  else j = await savePrevious(rehearsalArg);
+  const rehearsal = j.rehearsal;
+
+  const next = await prepareRegistry(rehearsal);
+  // 3. In place, each file with one rename; the registry last (it is what
+  // the core reads first), its old WAL removed just before (it is saved).
+  await putDurable(STAGED_TARGET, path.join(HANGAR_HOME, 'config', 'backup.env'), 0o600);
+  for (const f of KEY_FILES)
+    if (await isFile(path.join(STAGED, 'data', f)))
+      await putDurable(path.join(STAGED, 'data', f), path.join(DATA, f), 0o600, 1000);
+  for (const f of ['hangar.db-wal', 'hangar.db-shm']) await fs.rm(path.join(DATA, f), { force: true });
+  await fs.rename(next, path.join(DATA, 'hangar.db'));
+  if (await isFile(path.join(STAGED, 'hangar.env')))
+    await fs.copyFile(path.join(STAGED, 'hangar.env'), path.join(HANGAR_HOME, 'hangar.env.from-backup'));
+  for (const a of await stagedApps()) {
+    const src = path.join(STAGED, 'apps', a, 'env');
+    if (!(await isFile(src))) continue;
+    await fs.mkdir(path.join(HANGAR_HOME, 'apps', a), { recursive: true, mode: 0o700 });
+    await putDurable(src, path.join(HANGAR_HOME, 'apps', a, 'env'), 0o600);
+  }
+  // Upload apps' code (Git apps are cloned again by their deploy). Code
+  // already here goes into the saved generation (a rename, not a copy).
+  for (const a of await stagedApps()) {
+    const src = path.join(STAGED, 'apps', a, 'source');
+    if (!(await isDir(src))) continue;
+    const dst = path.join(HANGAR_HOME, 'apps', a, 'source');
+    await fs.mkdir(path.join(HANGAR_HOME, 'apps', a), { recursive: true, mode: 0o700 });
+    const aside = path.join(j.previous, 'apps', a, 'source');
+    if ((await isDir(dst)) && !(await isDir(aside))) {
+      await fs.mkdir(path.dirname(aside), { recursive: true, mode: 0o700 });
+      await fs.rename(dst, aside);
+    }
+    const tmp = `${dst}.restore`;
+    await fs.rm(tmp, { recursive: true, force: true });
+    await fs.cp(src, tmp, { recursive: true });
+    // No links out of the source folder (as with an uploaded archive).
+    await run('find', [tmp, '-type', 'l', '-delete'], { timeoutMs: 60_000 });
+    await fs.rm(dst, { recursive: true, force: true });
+    await fs.rename(tmp, dst);
+  }
+  // Services' .env files stay staged: the agent creates each service with
+  // its old passwords (services/<slug>/.env must not exist before that).
+  // Joined servers' env files wait for their server (the staged dir is
+  // removed when restore-all ends).
+  const kept = path.join(W, 'servers');
+  if (existsSync(path.join(STAGED, 'servers'))) {
+    await fs.rm(kept, { recursive: true, force: true });
+    await fs.rename(path.join(STAGED, 'servers'), kept);
+    await fs.chmod(kept, 0o700);
+  }
+  await run('sync', [], { timeoutMs: 120_000 });
+  // Done: the core may start. What was replaced stays in j.previous.
+  await fs.rm(GUARD, { force: true });
+  await fs.rm(JOURNAL, { force: true });
+  await fs.rm(STAGED_TARGET, { force: true });
+  console.log(`installed (what it replaced is kept in ${j.previous})`);
+}
+
+// An interrupted install: what it saved goes back (files the old
+// generation did not have are removed), and the install ends. Apps' code it
+// put aside goes back too; code of apps the old registry did not have is
+// left where it is.
+async function rollback() {
+  const j = readJournal();
+  if (!j) throw new Error('no install to roll back (restore/install.json is not there)');
+  const back = async (relPath: string, mode: number, owner?: number) => {
+    const file = path.join(HANGAR_HOME, relPath);
+    if (j.saved.includes(relPath)) {
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      await putDurable(path.join(j.previous, relPath), file, mode, owner);
+    } else await fs.rm(file, { force: true });
+  };
+  // The registry with its own WAL: sidecars first, the database last.
+  await back('data/hangar.db-wal', 0o644, 1000);
+  await back('data/hangar.db-shm', 0o644, 1000);
+  await back('data/hangar.db', 0o644, 1000);
+  for (const f of KEY_FILES) await back(`data/${f}`, 0o600, 1000);
+  await back('config/backup.env', 0o600);
+  for (const s of j.saved.filter((x) => /^apps\/[^/]+\/env$/.test(x))) await back(s, 0o600);
+  for (const a of await fs.readdir(path.join(j.previous, 'apps')).catch(() => [] as string[])) {
+    const aside = path.join(j.previous, 'apps', a, 'source');
+    if (!SLUG_RE.test(a) || !(await isDir(aside))) continue;
+    const dst = path.join(HANGAR_HOME, 'apps', a, 'source');
+    await fs.rm(dst, { recursive: true, force: true });
+    await fs.rename(aside, dst);
+  }
+  await fs.rm(path.join(DATA, 'hangar.db.restore'), { force: true });
+  await run('sync', [], { timeoutMs: 120_000 });
+  await fs.rm(GUARD, { force: true });
+  await fs.rm(JOURNAL, { force: true });
+  console.log(`rolled back: the registry from before restore-all is in place again (a copy stays in ${j.previous})`);
 }
 
 const [cmd, ...args] = process.argv.slice(2);
@@ -303,7 +493,9 @@ const atIdx = args.indexOf('--at');
 try {
   if (cmd === 'stage') await stage(args.includes('--force'), atIdx >= 0 ? args[atIdx + 1] : null);
   else if (cmd === 'install') await install(args.includes('--rehearsal'));
-  else throw new Error('usage: dr.ts stage [--force] [--at <date/time>] | install [--rehearsal]');
+  else if (cmd === 'rollback') await rollback();
+  else if (cmd === 'pending') console.log(existsSync(JOURNAL) ? 'yes' : 'no');
+  else throw new Error('usage: dr.ts stage [--force] [--at <date/time>] | install [--rehearsal] | rollback | pending');
 } catch (e) {
   console.error(`restore-all: ${(e as Error).message}`);
   process.exit(1);

@@ -112,3 +112,135 @@ test('stage changes nothing but the staging area; --at shows a plan of that mome
   assert.deepEqual(early.servicesWithoutBackup, ['cache']);
   assert.match(stage('--at', 'friday').stderr, /--at must look like/);
 });
+
+// ---------------- install: recoverable at every step ----------------
+
+const drRun = (...args: string[]) =>
+  spawnSync(process.execPath, [path.join(import.meta.dirname, 'dr.ts'), ...args], {
+    env: { ...process.env, HANGAR_HOME: home, PATH: `${bin}:${process.env.PATH}` },
+    encoding: 'utf8',
+  });
+const REGISTRY = `CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT);
+  CREATE TABLE projects (slug TEXT, server_id INTEGER, status TEXT, status_message TEXT NOT NULL DEFAULT '');
+  CREATE TABLE services (slug TEXT, server_id INTEGER, status TEXT, status_message TEXT NOT NULL DEFAULT '');
+  CREATE TABLE apps (slug TEXT, server_id INTEGER, status TEXT, active_port INTEGER, live_deployment_id INTEGER);
+  CREATE TABLE deployments (id INTEGER PRIMARY KEY, status TEXT);
+  CREATE TABLE sessions (id TEXT);
+  CREATE TABLE backups (project_slug TEXT, status TEXT, prefix TEXT, finished_at TEXT);
+  CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);`;
+const emails = (file: string) => {
+  const d = new DatabaseSync(file, { readOnly: true });
+  try {
+    return (d.prepare('SELECT email FROM users ORDER BY id').all() as { email: string }[]).map((r) => r.email);
+  } finally {
+    d.close();
+  }
+};
+const data = (f: string) => path.join(home, 'data', f);
+
+test('install: what it replaces is saved first; an interrupted one is rolled back or finished', () => {
+  // This server's own registry (--force: it is replaced), keys and settings.
+  fs.mkdirSync(path.join(home, 'data'), { recursive: true });
+  fs.mkdirSync(path.join(home, 'config'), { recursive: true });
+  const live = new DatabaseSync(data('hangar.db'));
+  live.exec(REGISTRY + `INSERT INTO users (email) VALUES ('live@example.com');`);
+  live.close();
+  fs.writeFileSync(data('secret.key'), 'LIVE KEY');
+  fs.writeFileSync(path.join(home, 'config', 'backup.env'), 'BACKUP_S3_BUCKET=live\n');
+  fs.mkdirSync(path.join(home, 'apps', 'web', 'source'), { recursive: true });
+  fs.writeFileSync(path.join(home, 'apps', 'web', 'env'), 'LIVE=1\n');
+  fs.writeFileSync(path.join(home, 'apps', 'web', 'source', 'index.html'), 'live code');
+
+  // The backup's registry: a stopped project, an app with its env and code.
+  const full = path.join(home, 'full');
+  fs.mkdirSync(path.join(full, 'data'), { recursive: true });
+  const b = new DatabaseSync(path.join(full, 'data', 'registry-backup.db'));
+  b.exec(
+    REGISTRY +
+      `INSERT INTO users (email) VALUES ('old@example.com');
+       INSERT INTO projects VALUES ('demo', NULL, 'stopped', ''), ('far', 7, 'running', '');
+       INSERT INTO services VALUES ('cache', NULL, 'running', '');
+       INSERT INTO apps VALUES ('web', NULL, 'live', 55001, 3);
+       INSERT INTO sessions VALUES ('s1');`,
+  );
+  b.close();
+  fs.writeFileSync(path.join(full, 'data', 'secret.key'), 'BACKUP KEY');
+  fs.mkdirSync(path.join(full, 'apps', 'web', 'source'), { recursive: true });
+  fs.writeFileSync(path.join(full, 'apps', 'web', 'env'), 'FROM_BACKUP=1\n');
+  fs.writeFileSync(path.join(full, 'apps', 'web', 'source', 'index.html'), 'backup code');
+  put(
+    '_hangar/2026-12-12/003012Z/hangar.tar.age',
+    Buffer.concat([Buffer.from('FAKEAGE\n'), execFileSync('tar', ['-C', full, '-cf', '-', 'data', 'apps'])]),
+  );
+  const restage = () => {
+    const r = stage('--force');
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(JSON.parse(r.stdout).from, '_hangar/2026-12-12/003012Z');
+  };
+  restage();
+
+  // Interrupted after the registry and the keys were swapped (the apps'
+  // folder cannot be written: a full disk, a kill).
+  fs.chmodSync(path.join(home, 'apps', 'web'), 0o500);
+  const cut = drRun('install');
+  fs.chmodSync(path.join(home, 'apps', 'web'), 0o700);
+  assert.notEqual(cut.status, 0);
+  assert.deepEqual(emails(data('hangar.db')), ['old@example.com'], 'the new registry was already in place');
+  assert.equal(fs.readFileSync(data('secret.key'), 'utf8'), 'BACKUP KEY');
+  assert.ok(fs.existsSync(data('.restore-installing')), 'the core will not start on it');
+  assert.equal(drRun('pending').stdout.trim(), 'yes');
+  assert.match(stage('--force').stderr, /stopped while installing/, 'no new stage over an unfinished install');
+
+  // Rolled back: everything as before, together.
+  const rb = drRun('rollback');
+  assert.equal(rb.status, 0, rb.stderr);
+  assert.deepEqual(emails(data('hangar.db')), ['live@example.com']);
+  assert.equal(fs.readFileSync(data('secret.key'), 'utf8'), 'LIVE KEY');
+  assert.equal(fs.readFileSync(path.join(home, 'config', 'backup.env'), 'utf8'), 'BACKUP_S3_BUCKET=live\n');
+  assert.equal(fs.readFileSync(path.join(home, 'apps', 'web', 'env'), 'utf8'), 'LIVE=1\n');
+  assert.equal(fs.readFileSync(path.join(home, 'apps', 'web', 'source', 'index.html'), 'utf8'), 'live code');
+  assert.ok(!fs.existsSync(data('.restore-installing')));
+  assert.equal(drRun('pending').stdout.trim(), 'no');
+
+  // Interrupted again, then finished: the saved copy is still the live
+  // generation (not the half-installed one), and the result is complete.
+  restage();
+  fs.chmodSync(path.join(home, 'apps', 'web'), 0o500);
+  assert.notEqual(drRun('install', '--rehearsal').status, 0);
+  fs.chmodSync(path.join(home, 'apps', 'web'), 0o700);
+  const done = drRun('install');
+  assert.equal(done.status, 0, done.stderr);
+  assert.match(done.stderr, /finishing the install interrupted/);
+  const previous = /kept in (\S+)\)/.exec(done.stdout)![1];
+  assert.deepEqual(emails(path.join(previous, 'data', 'hangar.db')), ['live@example.com']);
+  assert.equal(fs.readFileSync(path.join(previous, 'data', 'secret.key'), 'utf8'), 'LIVE KEY');
+  assert.equal(fs.readFileSync(path.join(previous, 'apps', 'web', 'source', 'index.html'), 'utf8'), 'live code');
+  assert.equal(drRun('pending').stdout.trim(), 'no');
+  assert.ok(!fs.existsSync(data('.restore-installing')));
+  assert.ok(!fs.existsSync(data('hangar.db.restore')));
+  assert.equal(fs.readFileSync(data('secret.key'), 'utf8'), 'BACKUP KEY');
+  assert.match(fs.readFileSync(path.join(home, 'config', 'backup.env'), 'utf8'), /BACKUP_S3_BUCKET=b/);
+  assert.equal(fs.readFileSync(path.join(home, 'apps', 'web', 'env'), 'utf8'), 'FROM_BACKUP=1\n');
+  assert.equal(fs.readFileSync(path.join(home, 'apps', 'web', 'source', 'index.html'), 'utf8'), 'backup code');
+  const reg2 = new DatabaseSync(data('hangar.db'), { readOnly: true });
+  try {
+    const status = (t: string) =>
+      (reg2.prepare(`SELECT slug, status FROM ${t} ORDER BY slug`).all() as { slug: string; status: string }[]).map(
+        (r) => `${r.slug}:${r.status}`,
+      );
+    assert.deepEqual(status('projects'), ['demo:restoring', 'far:running'], 'joined servers keep theirs');
+    assert.deepEqual(status('apps'), ['web:restoring']);
+    const kv = (k: string) => (reg2.prepare('SELECT value FROM kv WHERE key = ?').get(k) as { value: string })?.value;
+    const marker = JSON.parse(kv('restore_all'));
+    assert.equal(marker.from, '_hangar/2026-12-12/003012Z');
+    // The backups chosen at stage time, and what was stopped, for dr apply.
+    assert.deepEqual(marker.plan.projects, { demo: 'demo/2026-12-11/003000Z' });
+    assert.deepEqual(marker.stopped, { projects: ['demo'], services: [] });
+    // The interrupted run's --rehearsal holds for the run that finished it.
+    assert.ok(kv('rehearsal'));
+    assert.equal((reg2.prepare('SELECT count(*) AS n FROM sessions').get() as { n: number }).n, 0);
+  } finally {
+    reg2.close();
+  }
+  assert.match(drRun('rollback').stderr, /no install to roll back/);
+});

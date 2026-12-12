@@ -2,11 +2,12 @@
 // installer's settings are documented in). Until that file exists the
 // generator falls back to env-fallback.mjs.
 //
-// hangar.env.example format, read loosely:
+// hangar.env.example format (written by `pnpm gen:env-example`), read loosely:
 //   # ---- Section title ----        (or "## Section title")
 //   # Description line(s) of the next variable
-//   HANGAR_X=default                 (set by default)
-//   # HANGAR_Y=example               (optional, unset by default)
+//   #HANGAR_X=default                (commented out: the default, shown)
+//   #HANGAR_Y=                       (no default: unset)
+//   HANGAR_Z=value                   (set in the file)
 import fs from 'node:fs';
 import path from 'node:path';
 import { BANNER_MD, DOCS, REPO, code, front, mdx, write } from './util.mjs';
@@ -38,7 +39,8 @@ function parseExample(text) {
     const v = /^(#\s*)?([A-Z][A-Z0-9_]*)=(.*)$/.exec(line);
     if (v) {
       const value = v[3].replace(/^(["'])(.*)\1$/, '$2');
-      current.vars.push([v[2], v[1] ? '' : value, notes.join(' '), v[1] ? value : '']);
+      // Commented out or not, the value is what Hangar uses when the line is left as it is.
+      current.vars.push([v[2], value, notes.join(' '), '']);
       notes = [];
       continue;
     }

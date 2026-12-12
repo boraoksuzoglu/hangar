@@ -136,7 +136,11 @@ export const SECTIONS = [
   {
     title: 'Updates',
     vars: [
-      ['HANGAR_UPDATE_CHANNEL', 'main', 'main (every commit) or stable (release tags). The panel setting wins.'],
+      [
+        'HANGAR_UPDATE_CHANNEL',
+        '',
+        'stable (release tags) or main (every commit). The panel setting wins. Unset: stable for new installs.',
+      ],
       ['HANGAR_UPDATE_BRANCH', 'main', 'Branch used by self-update.'],
       ['HANGAR_SRC', '$HANGAR_HOME/src', 'Checkout used by self-update.'],
       ['HANGAR_IMAGE_TAG', 'local', 'Tag of the Hangar image.'],

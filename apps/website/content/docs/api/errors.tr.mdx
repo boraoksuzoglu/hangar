@@ -189,7 +189,24 @@ Sunucu kodundaki hata kataloğundan üretilir. `code` dile ve sürüme göre de�
 | `MOVE_BACKUPS_REQUIRED` | Taşıma yedekler üzerinden yapılır. Önce yedeklemeyi ayarla: Ayarlar → Yedekler. |
 | `MOVE_BACKUP_KEY_REQUIRED` | Taşıma için AGE-SECRET-KEY-1… ile başlayan yedek anahtarı gerekli. |
 | `MOVE_DESTINATION_EXISTS` | &#123;&#123;server&#125;&#125; sunucusunda Hangar'ın önceki bir taşımada bırakmadığı bir "&#123;&#123;slug&#125;&#125;" zaten var. Hiçbir şey değiştirilmedi; önce sunucudaki o kopyayı kaldır. |
+| `MOVE_DESTINATION_KEPT` | &#123;&#123;server&#125;&#125; sunucusunda önceki bir taşımanın sakladığı "&#123;&#123;slug&#125;&#125;" hâlâ duruyor. Önce o kopyayı kaldır (ya da yeniden başlat): kaynağın sayfasında, Başka sunucuya taşı bölümünde. |
 | `MOVE_IN_PROGRESS` | Bu taşıma zaten sürüyor. |
+| `MOVE_KEPT_APPS_BEHIND` | Onu kullanan şu uygulamalar hâlâ &#123;&#123;server&#125;&#125; sunucusunda: &#123;&#123;apps&#125;&#125;. Önce onları taşı ya da sil. |
+| `MOVE_KEPT_APPS_DEPLOYING` | Onu kullanan şu uygulamalar deploy ediliyor: &#123;&#123;apps&#125;&#125;. Deploy'lar bitince yeniden dene. |
+| `MOVE_KEPT_CONFIRM_MISMATCH` | Onaylamak için adı (&#123;&#123;slug&#125;&#125;) yaz. |
+| `MOVE_KEPT_MOVING` | Şu anda taşınıyor ya da üzerinde bir değişiklik sürüyor. Bitince yeniden dene. |
+| `MOVE_KEPT_NOT_FOUND` | Bu taşımanın sakladığı bir kopya artık yok (kaldırıldı ya da taşıma henüz bitmedi). |
+| `MOVE_KEPT_PITR` | Zamanda geri dönüş (PITR) bunun için açıktı, ama &#123;&#123;server&#125;&#125; sunucusunda henüz çalışmıyor (orada kendine ait bir temel yedeği yok). Çalışana kadar taşımadan sonraki anlar arşivlenmez ve geri dönülecek tek kopya asıl kopyadır: önce proje için zamanda geri dönüşü aç. |
+| `MOVE_KEPT_PROXY` | Adresi henüz &#123;&#123;server&#125;&#125; sunucusundan sunulmuyor (oradaki proxy henüz onaylamadı). Hangar birkaç dakikada bir yeniden dener. |
+| `MOVE_KEPT_TARGET_NOT_RUNNING` | &#123;&#123;server&#125;&#125; sunucusundaki taşınmış kopya çalışmıyor. O çalışana kadar geri dönülecek kopya asıl kopyadır. |
+| `MOVE_KEPT_UNVERIFIED` | &#123;&#123;server&#125;&#125; sunucusundaki bu kopyayı Hangar'ın eski bir sürümü sakladı ve taşımasının işaretini taşımıyor; bu yüzden Hangar ona dokunmaz. O sunucuda kontrol et ve orada elle kaldır. |
+| `MOVE_ORIGINAL_APPS_CANNOT_RETURN` | Onu kullanan şu uygulamalar onunla birlikte geri dönemez (bu taşıma onları götürmedi ya da asıl kopyaları kaldırıldı): &#123;&#123;apps&#125;&#125;. |
+| `MOVE_ORIGINAL_GONE` | Artık Hangar'da değil; bu yüzden asıl kopyası yeniden başlatılamaz. |
+| `MOVE_ORIGINAL_NOT_LATEST` | O zamandan beri yeniden taşındı. Yalnızca son taşımasının asıl kopyası yeniden başlatılabilir. |
+| `MOVE_ORIGINAL_PART_OF_SERVICE` | Bu uygulama "&#123;&#123;service&#125;&#125;" servisiyle birlikte taşındı. O servisin asıl kopyasını yeniden başlat; uygulamaları da onunla geri döner. |
+| `MOVE_ORIGINAL_SERVICES_ELSEWHERE` | &#123;&#123;server&#125;&#125; sunucusunda olmayan servisleri kullanıyor: &#123;&#123;services&#125;&#125;. Önce onları geri taşı. |
+| `MOVE_ORIGIN_MARK_FAILED` | &#123;&#123;server&#125;&#125; sunucusundaki asıl kopya taşıma için işaretlenemedi; hiçbir şey değiştirilmedi. O sunucudaki Hangar'ı güncelleyip yeniden dene. (&#123;&#123;detail&#125;&#125;) |
+| `MOVE_ORIGIN_MISMATCH` | Sunucudaki bu kopya, bu taşımanın sakladığı asıl kopya değil (bu taşımanın işaretini taşımıyor ya da başka bir işaret taşıyor); bu yüzden kaldırılmadı. Sunucuda kontrol et; gerekmiyorsa orada elle kaldır. |
 | `MOVE_PITR_UNKNOWN` | Bu projenin belirli bir ana dönüş (PITR) durumu okunamadı (&#123;&#123;detail&#125;&#125;). Hiçbir şey değiştirilmedi: açıksa taşıma, arşivini haber vermeden bitirirdi. Önce Yedekler → Belirli bir ana dönüş bölümünden kontrol et. |
 | `MOVE_PROJECT_NOT_RUNNING` | Proje çalışır durumda olmalı. |
 | `MOVE_PROJECT_NO_DOMAIN` | Alan adı olmayan bir proje taşınamaz. |

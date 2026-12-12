@@ -18,7 +18,7 @@ Bu sayfa sunucu kodundaki araç tanımlarından üretilir, bu yüzden her zaman 
 
 ## Hangar (`hangar_*`)
 
-9 araç.
+11 araç.
 
 ### hangar_status
 
@@ -98,6 +98,29 @@ Admin only. Quotas of members sharing this Hangar: how many Supabase projects, a
 | `action` | `"list" \| "get" \| "set" \| "defaults" \| "set_defaults"` | evet |  |
 | `user` | `string` |  | E-mail of the member. |
 | `quota` | `object \| null` |  | See the description; omitted fields of a preset come from the preset. |
+
+### hangar_moved_originals
+
+**Originals kept by moves** · `read` `admin`
+
+A move to another server never deletes the original: it stays on the old server, stopped ("Original kept on &lt;server&gt; (stopped)"), until an admin removes it or starts it again. Lists those originals (role "original"), and moved copies kept after "start the original again" (role "copy"), each with why it cannot be removed (removeBlockers) or started again (startBlockers) right now. Admin only.
+
+| Ad | Tür | Zorunlu | Açıklama |
+| --- | --- | --- | --- |
+| `kind` | `"app" \| "service" \| "project"` |  |  |
+| `slug` | `string` |  | Only this resource. |
+
+### hangar_moved_original_manage
+
+**Remove or restart a kept original** · `destructive` `admin`
+
+For a copy hangar_moved_originals lists (move_id). action "remove" deletes it on its server (refused while anything still depends on it; this cannot be undone). action "start_again" (an original only), when a move turned out wrong: the moved copy stops and is kept, Hangar points at the original again and starts it; anything written to the moved copy since the move stays only in that copy. Ask the user first. Admin only.
+
+| Ad | Tür | Zorunlu | Açıklama |
+| --- | --- | --- | --- |
+| `move_id` | `string` | evet | The id from hangar_moved_originals. |
+| `action` | `"remove" \| "start_again"` | evet |  |
+| `confirm` | `string` | evet | Type the resource's slug again to confirm. Ask the user first; this cannot be undone. |
 
 ### hangar_groups
 
@@ -660,7 +683,7 @@ Creates an app. With repo_url it is built from that Git repo (public, or private
 
 **Move app to another server** · `destructive` `admin`
 
-Moves an app to another server (see hangar_status servers): its env and source are copied, it is built and started there, then its address follows and the old copy is removed. If the build fails it stays where it was. Apps that use a service move together with that service (panel: service → Move to another server; services and Supabase projects move from their encrypted backups, which needs the backup key, so only in the panel). Admin only.
+Moves an app to another server (see hangar_status servers): its env and source are copied, it is built and started there, then its address follows and the original stops; it is kept on the old server until an admin removes it (hangar_moved_originals). If the build fails it stays where it was. Apps that use a service move together with that service (panel: service → Move to another server; services and Supabase projects move from their encrypted backups, which needs the backup key, so only in the panel). Admin only.
 
 | Ad | Tür | Zorunlu | Açıklama |
 | --- | --- | --- | --- |

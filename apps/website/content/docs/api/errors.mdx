@@ -189,7 +189,24 @@ Generated from the error catalog in the server code. `code` never changes with t
 | `MOVE_BACKUPS_REQUIRED` | Moves go through backups. Set up backups first: Settings → Backups. |
 | `MOVE_BACKUP_KEY_REQUIRED` | Moving needs the backup private key (starting with AGE-SECRET-KEY-1…). |
 | `MOVE_DESTINATION_EXISTS` | Server &#123;&#123;server&#125;&#125; already has a "&#123;&#123;slug&#125;&#125;" that an earlier move of Hangar did not leave there. Nothing was changed; remove that copy on the server first. |
+| `MOVE_DESTINATION_KEPT` | Server &#123;&#123;server&#125;&#125; still has the "&#123;&#123;slug&#125;&#125;" an earlier move kept there. Remove that copy (or start it again) first, on the resource's page under Move to another server. |
 | `MOVE_IN_PROGRESS` | This move is already in progress. |
+| `MOVE_KEPT_APPS_BEHIND` | These apps that use it are still on &#123;&#123;server&#125;&#125;: &#123;&#123;apps&#125;&#125;. Move or delete them first. |
+| `MOVE_KEPT_APPS_DEPLOYING` | These apps that use it are deploying: &#123;&#123;apps&#125;&#125;. Try again once their deploys are over. |
+| `MOVE_KEPT_CONFIRM_MISMATCH` | Type the name (&#123;&#123;slug&#125;&#125;) to confirm. |
+| `MOVE_KEPT_MOVING` | It is moving or being changed right now. Try again once that is over. |
+| `MOVE_KEPT_NOT_FOUND` | This move keeps no copy any more (it was removed, or the move is not over yet). |
+| `MOVE_KEPT_PITR` | Point-in-time recovery was on for it, but it does not run on &#123;&#123;server&#125;&#125; yet (no base backup of its own there). Until it does, moments after the move are not archived and the original is the only copy to fall back on: turn point-in-time recovery on for the project first. |
+| `MOVE_KEPT_PROXY` | Its address is not served from &#123;&#123;server&#125;&#125; yet (the proxy there has not confirmed it). Hangar retries every few minutes. |
+| `MOVE_KEPT_TARGET_NOT_RUNNING` | The moved copy on &#123;&#123;server&#125;&#125; is not running. Until it runs, the original is the copy to fall back on. |
+| `MOVE_KEPT_UNVERIFIED` | This copy on &#123;&#123;server&#125;&#125; was kept by an older version of Hangar and carries no mark of its move, so Hangar does not touch it. Check it on that server and remove it there by hand. |
+| `MOVE_ORIGINAL_APPS_CANNOT_RETURN` | These apps that use it cannot go back with it (this move did not take them along, or their original was removed): &#123;&#123;apps&#125;&#125;. |
+| `MOVE_ORIGINAL_GONE` | It is no longer in Hangar, so its original cannot be started again. |
+| `MOVE_ORIGINAL_NOT_LATEST` | It moved again since then. Only the original of its latest move can be started again. |
+| `MOVE_ORIGINAL_PART_OF_SERVICE` | This app moved together with the service "&#123;&#123;service&#125;&#125;". Start that service's original again; its apps go back with it. |
+| `MOVE_ORIGINAL_SERVICES_ELSEWHERE` | It uses services that are not on &#123;&#123;server&#125;&#125;: &#123;&#123;services&#125;&#125;. Move them back first. |
+| `MOVE_ORIGIN_MARK_FAILED` | The original on &#123;&#123;server&#125;&#125; could not be marked for the move, so nothing was changed. Update Hangar on that server and try again. (&#123;&#123;detail&#125;&#125;) |
+| `MOVE_ORIGIN_MISMATCH` | That copy on the server is not the original this move kept (it carries no mark of this move, or another one), so it was not removed. Check it on the server and remove it there by hand if it is not needed. |
 | `MOVE_PITR_UNKNOWN` | The point-in-time recovery state of this project could not be read (&#123;&#123;detail&#125;&#125;). Nothing was changed: if it is on, a move would end its archive without a word. Check it under Backups → Point-in-time recovery first. |
 | `MOVE_PROJECT_NOT_RUNNING` | The project must be running. |
 | `MOVE_PROJECT_NO_DOMAIN` | A project without a domain cannot be moved. |

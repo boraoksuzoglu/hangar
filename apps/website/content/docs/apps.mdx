@@ -108,4 +108,4 @@ An app has a **main domain**, **redirect domains** (up to 10; for example `www.e
 
 ## Moving an app
 
-Admins can move an app to another server: its environment (and uploaded source) is copied, the app is built and started there, then its domain and DNS follow, and the old copy is removed. The old copy serves traffic until the new one is live; if the build fails, the app stays where it was. See [Servers](/docs/servers#moving-resources).
+Admins can move an app to another server: its environment (and uploaded source) is copied, the app is built and started there, then its domain and DNS follow, and the original stops; it is kept on the old server until you remove it (or start it again). The original serves traffic until the new one is live; if the build fails, the app stays where it was. See [Servers](/docs/servers#moving-resources).

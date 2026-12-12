@@ -108,4 +108,4 @@ Bir uygulamanın bir **ana alan adı**, **yönlendirilen alan adları** (en fazl
 
 ## Bir uygulamayı taşımak
 
-Yöneticiler bir uygulamayı başka bir sunucuya taşıyabilir: ortamı (ve yüklenen kodu) kopyalanır, uygulama orada derlenip başlatılır, sonra alan adı ve DNS'i taşınır ve eski kopya kaldırılır. Yenisi yayına girene kadar trafiği eski kopya karşılar; build başarısız olursa uygulama olduğu yerde kalır. Bkz. [Sunucular](/docs/servers#kaynakları-taşımak).
+Yöneticiler bir uygulamayı başka bir sunucuya taşıyabilir: ortamı (ve yüklenen kodu) kopyalanır, uygulama orada derlenip başlatılır, sonra alan adı ve DNS'i taşınır ve asıl kopya durur; sen kaldırana (ya da yeniden başlatana) kadar eski sunucuda saklanır. Yenisi yayına girene kadar trafiği asıl kopya karşılar; build başarısız olursa uygulama olduğu yerde kalır. Bkz. [Sunucular](/docs/servers#kaynakları-taşımak).

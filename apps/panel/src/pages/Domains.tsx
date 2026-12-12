@@ -1,6 +1,6 @@
-// i18n-pending: projects — strings here are not translated yet; translate them, then delete this line.
 import { useState, type FormEvent } from 'react';
-import { api, type Project } from '../api.ts';
+import { Trans, useTranslation } from 'react-i18next';
+import { api, errorText, type Project } from '../api.ts';
 import { useAppState } from '../App.tsx';
 import { DomainCheck, fullDomain } from '../DomainCheck.tsx';
 import { ask, Button, EmptyState, ErrorBox, Field, LoadGate, Notice, SettingsSection, usePoll } from '../ui.tsx';
@@ -13,6 +13,7 @@ type DomainRow = {
 };
 
 export function DomainsSection({ p, id }: { p: Project; id?: string }) {
+  const { t } = useTranslation(['projects', 'common']);
   const { state } = useAppState();
   const { data, error, reload } = usePoll(
     () => api<{ primary: string | null; domains: DomainRow[] }>(`/projects/${p.slug}/domains`),
@@ -30,7 +31,7 @@ export function DomainsSection({ p, id }: { p: Project; id?: string }) {
       await fn();
       reload();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setBusy(null);
     }
@@ -47,17 +48,19 @@ export function DomainsSection({ p, id }: { p: Project; id?: string }) {
   return (
     <SettingsSection
       id={id}
-      title="Alan adları"
+      title={t('domains.title')}
       desc={
         <>
-          Ana alan adı API adresinde ve e-posta bağlantılarında kullanılır. Sertifikalar otomatik alınır.
+          {t('domains.desc')}{' '}
           {state.domainSuffix ? (
-            <>
-              {' '}
-              <code>*.{state.domainSuffix}</code> dışındaki alan adları için önce DNS kaydı ekle.
-            </>
+            <Trans
+              t={t}
+              i18nKey="domains.dnsFirstSuffix"
+              values={{ suffix: state.domainSuffix }}
+              components={{ code: <code /> }}
+            />
           ) : (
-            ' Önce DNS kaydı ekle.'
+            t('domains.dnsFirst')
           )}
         </>
       }
@@ -65,7 +68,7 @@ export function DomainsSection({ p, id }: { p: Project; id?: string }) {
       {!data ? (
         <LoadGate error={error} onRetry={reload} variant="rows" count={2} />
       ) : data.domains.length === 0 ? (
-        <EmptyState size="compact" icon="globe" title="Henüz alan adı yok" description="Aşağıdan bir alan adı ekle." />
+        <EmptyState size="compact" icon="globe" title={t('domains.empty')} description={t('domains.emptyHint')} />
       ) : (
         <table className="w-full text-sm">
           <tbody>
@@ -73,17 +76,23 @@ export function DomainsSection({ p, id }: { p: Project; id?: string }) {
               <tr key={d.domain} className="border-b border-line last:border-0">
                 <td className="py-2">
                   {d.domain}{' '}
-                  {d.primary && <span className="ml-1 rounded-pill bg-brand-500/15 px-1.5 py-0.5 text-xs">ana</span>}
+                  {d.primary && (
+                    <span className="ml-1 rounded-pill bg-brand-500/15 px-1.5 py-0.5 text-xs">
+                      {t('domains.primary')}
+                    </span>
+                  )}
                 </td>
                 <td className="py-2 text-xs text-muted">
-                  {d.dns?.state === 'error' && <div className="text-[var(--warn-text)]">DNS: {d.dns.message}</div>}
+                  {d.dns?.state === 'error' && (
+                    <div className="text-[var(--warn-text)]">{t('domains.dnsError', { message: d.dns.message })}</div>
+                  )}
                   {!d.status
-                    ? 'bekleniyor…'
+                    ? t('domains.waiting')
                     : d.status.state === 'ok'
-                      ? '✓ HTTPS hazır'
+                      ? t('domains.httpsReady')
                       : d.status.state === 'pending'
                         ? d.status.message
-                        : `Sorun: ${d.status.message}`}
+                        : t('domains.problem', { message: d.status.message })}
                 </td>
                 <td className="space-x-1 py-2 text-right">
                   {!d.primary && (
@@ -94,9 +103,9 @@ export function DomainsSection({ p, id }: { p: Project; id?: string }) {
                         disabled={!!busy}
                         onClick={async () =>
                           (await ask({
-                            title: `${d.domain} ana alan adı yapılsın mı?`,
-                            body: 'Auth ve Storage yeniden başlar. OAuth sağlayıcılarındaki geri dönüş adresini güncellemen gerekir. Eskisi ek alan adı olarak kalır.',
-                            confirm: 'Ana yap',
+                            title: t('domains.makePrimaryTitle', { domain: d.domain }),
+                            body: t('domains.makePrimaryBody'),
+                            confirm: t('domains.makePrimary'),
                             danger: false,
                           })) &&
                           act(`p-${d.domain}`, () =>
@@ -104,7 +113,7 @@ export function DomainsSection({ p, id }: { p: Project; id?: string }) {
                           )
                         }
                       >
-                        Ana yap
+                        {t('domains.makePrimary')}
                       </Button>
                       <Button
                         variant="ghost"
@@ -112,16 +121,16 @@ export function DomainsSection({ p, id }: { p: Project; id?: string }) {
                         disabled={!!busy}
                         onClick={async () =>
                           (await ask({
-                            title: `${d.domain} kaldırılsın mı?`,
-                            body: 'Bu alan adını kullanan uygulamalar bağlanamaz.',
-                            confirm: 'Kaldır',
+                            title: t('common:confirm.remove', { name: d.domain }),
+                            body: t('domains.removeBody'),
+                            confirm: t('common:actions.remove'),
                           })) &&
                           act(`r-${d.domain}`, () =>
                             api(`/projects/${p.slug}/domains/${encodeURIComponent(d.domain)}`, { method: 'DELETE' }),
                           )
                         }
                       >
-                        Kaldır
+                        {t('common:actions.remove')}
                       </Button>
                     </>
                   )}
@@ -134,19 +143,20 @@ export function DomainsSection({ p, id }: { p: Project; id?: string }) {
       <DomainCheck domain={fullDomain(domain, state.domainSuffix)} server={p.serverName ?? ''} />
       <form className="flex items-end gap-2" onSubmit={add}>
         <div className="flex-1">
-          <Field label="Alan adı ekle">
+          <Field label={t('domains.add')}>
             <input
               value={domain}
               onChange={(e) => setDomain(e.target.value.toLowerCase().trim())}
-              placeholder={state.domainSuffix ? `yeni-ad ya da api.example.com` : 'api.example.com'}
+              placeholder={state.domainSuffix ? t('domains.addPlaceholder') : 'api.example.com'}
             />
           </Field>
         </div>
         <Button type="submit" loading={busy === 'add'} disabled={!domain || !!busy}>
-          Ekle
+          {t('common:actions.add')}
         </Button>
       </form>
       <ErrorBox error={err} />
+      {/* The server's status text after a primary-domain change (still in Turkish). */}
       {p.statusMessage && /^Ana (adres|alan adı)/.test(p.statusMessage) && (
         <Notice tone="warn">{p.statusMessage}</Notice>
       )}

@@ -1,1 +1,322 @@
-{}
+{
+  "list": {
+    "title": "Supabase projects",
+    "totalMemory": "{{size}} memory in total",
+    "migrate": "supabase.com ⇄ Migrate",
+    "new": "+ New project",
+    "empty": {
+      "title": "No projects yet",
+      "desc": "Create your first Supabase project.",
+      "migrate": "Migrate from supabase.com"
+    },
+    "emptyGroup": "No projects in this group",
+    "updateBadge": "update",
+    "backup": "backup {{date}}",
+    "noBackup": "no backup"
+  },
+  "create": {
+    "title": "New project",
+    "name": "Project name",
+    "namePlaceholder": "My app",
+    "slugHint": "Can't be changed. Lowercase letters, digits and hyphens.",
+    "slugExample": "short-name",
+    "domainHint": "The API and Studio run at this address.",
+    "domainDefault": "Leave it empty to use {{domain}}.",
+    "components": "Components",
+    "componentsHint": "You can change these later.",
+    "estimate": "Estimated memory: ~{{size}}",
+    "setupTime": "Setup takes 1–2 minutes."
+  },
+  "detail": {
+    "sections": "{{name}} sections",
+    "lastFailed": "The last action failed: {{message}}",
+    "restoring": "Restoring from a backup.",
+    "upgrading": "Updating Supabase: {{message}}",
+    "updateAvailable": "A Supabase update is available. <link>Update</link>",
+    "creating": "Setting up the project."
+  },
+  "nav": {
+    "general": "General",
+    "functions": "Edge Functions",
+    "monitoring": "Monitoring",
+    "stats": "Stats",
+    "configuration": "Configuration",
+    "auth": "Auth settings",
+    "manage": "Manage"
+  },
+  "studio": {
+    "title": "Studio",
+    "desc": "Tables, SQL, Auth and Storage. Stops by itself when it isn't in use.",
+    "status": "Status: {{state}}",
+    "state": {
+      "running": "running",
+      "starting": "starting…",
+      "stopped": "stopped"
+    },
+    "needsDomain": "Studio needs the project to have an address.",
+    "open": "Open Studio ↗"
+  },
+  "connection": {
+    "title": "Connection details",
+    "desc": "For connecting your app to the project.",
+    "url": "Project URL",
+    "publishable": "Publishable key",
+    "publishableHint": "For browsers and mobile apps. Protected by RLS.",
+    "anon": "Anon key",
+    "anonHint": "For older supabase-js versions.",
+    "secret": "Secret key",
+    "secretHint": "Use it only on a server. It bypasses RLS.",
+    "serviceRole": "service_role key",
+    "serviceRoleHint": "Legacy format.",
+    "notRunning": "Shown while the project is running"
+  },
+  "resources": {
+    "title": "Resources",
+    "desc": "Total memory: {{size}}",
+    "empty": "No containers",
+    "running": "running"
+  },
+  "auth": {
+    "sections": {
+      "general": "General",
+      "smtp": "SMTP",
+      "social": "Social sign-in"
+    },
+    "general": {
+      "desc": "Sign-up, sign-in methods and session length.",
+      "siteUrl": "Site URL",
+      "siteUrlHint": "The default address that email links lead to.",
+      "redirectUrls": "Allowed redirect URLs",
+      "redirectUrlsHint": "Separate with commas, e.g. https://example.com/**,myapp://callback",
+      "jwtExpiry": "Session length (JWT, seconds)",
+      "allowSignup": "Allow new sign-ups",
+      "emailSignin": "Sign-in with email and password",
+      "confirmEmail": "Require email confirmation",
+      "confirmEmailHint": "Users can't sign in until they confirm their email. Needs SMTP.",
+      "anonymous": "Anonymous sign-ins"
+    },
+    "smtp": {
+      "desc": "For confirmation, password reset and magic link emails.",
+      "port": "Port",
+      "user": "Username",
+      "password": "Password",
+      "passwordSaved": "Saved. Type a new one to change it; enter it again if the server, port or username changes.",
+      "from": "Sender address",
+      "fromName": "Sender name"
+    },
+    "social": {
+      "desc": "Callback URL for the provider: <code>{{url}}</code>",
+      "appleHint": "Client ID: the Services ID or bundle ID. Secret: the JWT that Apple generates.",
+      "clientId": "Client ID",
+      "secret": "Secret",
+      "secretSaved": "Saved. Type a new one to change it.",
+      "skipNonce": "Skip the ID token nonce check",
+      "skipNonceHint": "Usually needed for native Google sign-in on mobile."
+    },
+    "notSet": "Not set yet.",
+    "saved": "Saved. Auth restarted."
+  },
+  "logs": {
+    "desc": "The last {{n}} lines of the component.",
+    "empty": "No logs."
+  },
+  "savings": {
+    "unused": "<b>{{component}}</b> looks unused.",
+    "detail_one": "{{requests}} requests in the last {{count}} day, none used {{component}}. Turning it off frees ~{{size}} of memory; data is kept.",
+    "detail_other": "{{requests}} requests in the last {{count}} days, none used {{component}}. Turning it off frees ~{{size}} of memory; data is kept.",
+    "turnOff": "Turn off…"
+  },
+  "features": {
+    "title": "Components",
+    "desc": "A component that's off uses no memory; its data is kept.",
+    "confirmOne": "Turn off {{component}}?",
+    "confirmMany_one": "Turn off {{count}} component?",
+    "confirmMany_other": "Turn off {{count}} components?",
+    "dataKept": "Data isn't deleted; turn it back on and it picks up where it left off.",
+    "confirm": "Turn off and apply",
+    "functionsOn": "Edge Functions stay on because the project has functions."
+  },
+  "picker": {
+    "presets": {
+      "label": "Presets",
+      "databaseOnly": {
+        "label": "Database only",
+        "hint": "Postgres only"
+      },
+      "lite": {
+        "label": "Lite",
+        "hint": "Postgres and Auth"
+      },
+      "standard": {
+        "label": "Standard",
+        "hint": "Auth, Data API and Storage"
+      },
+      "full": {
+        "label": "Full",
+        "hint": "All components"
+      }
+    },
+    "base": {
+      "label": "Database + gateway",
+      "alwaysOn": "always on",
+      "desc": "Postgres and the API gateway. Studio, the SQL tools and Edge Functions start when they're needed."
+    },
+    "items": {
+      "auth": {
+        "label": "Auth",
+        "what": "Sign-up, sign-in and sessions",
+        "off": "Sign-in and sign-up stop working."
+      },
+      "rest": {
+        "label": "Data API",
+        "what": "RLS-protected access to tables with supabase.from()",
+        "off": "supabase.from() stops working. The database can only be reached by a direct connection."
+      },
+      "storage": {
+        "label": "Storage",
+        "what": "File uploads and downloads",
+        "off": "File uploads and downloads stop working."
+      },
+      "imgproxy": {
+        "label": "Image transformations",
+        "what": "Resizes images in Storage. Needs Storage.",
+        "off": "Images are served as they are."
+      },
+      "realtime": {
+        "label": "Realtime",
+        "what": "Table changes, broadcast and presence",
+        "off": "Live updates stop working."
+      }
+    },
+    "off": "Off: {{text}}",
+    "estimate": "Estimated memory",
+    "onCount": "{{on}} of {{total}} components on · measured at idle"
+  },
+  "manage": {
+    "sections": {
+      "components": "Components",
+      "domains": "Domains",
+      "limits": "Resource limit",
+      "clone": "Clone",
+      "schema": "Schema"
+    }
+  },
+  "delete": {
+    "title": "Delete project",
+    "desc": "The database, files and settings are deleted for good. This can't be undone.",
+    "warning": "The database, files and keys are deleted for good. Remote backups are kept for their retention period.",
+    "typeSlug": "Type the short name to confirm: {{slug}}",
+    "submit": "Delete permanently"
+  },
+  "clone": {
+    "title": "Clone project",
+    "desc": "A new project with the database, files, Edge Functions and Auth settings. New keys are generated.",
+    "open": "Create a copy",
+    "modalTitle": "Clone “{{name}}”",
+    "defaultName": "{{name}} (copy)",
+    "slugSuffix": "copy",
+    "addressHint": "If you leave it empty: {{domain}}",
+    "note": "Takes a few minutes, depending on the database size. The source project keeps running.",
+    "submit": "Clone"
+  },
+  "domains": {
+    "title": "Domains",
+    "desc": "The primary domain is used for the API address and in email links. Certificates are issued automatically.",
+    "dnsFirstSuffix": "For domains outside <code>*.{{suffix}}</code>, add a DNS record first.",
+    "dnsFirst": "Add a DNS record first.",
+    "empty": "No domains yet",
+    "emptyHint": "Add one below.",
+    "primary": "primary",
+    "dnsError": "DNS: {{message}}",
+    "waiting": "waiting…",
+    "httpsReady": "✓ HTTPS ready",
+    "problem": "Problem: {{message}}",
+    "makePrimary": "Make primary",
+    "makePrimaryTitle": "Make {{domain}} the primary domain?",
+    "makePrimaryBody": "Auth and Storage restart. You'll need to update the callback URL at your OAuth providers. The old domain stays as an extra one.",
+    "removeBody": "Apps that use this domain can't connect.",
+    "add": "Add domain",
+    "addPlaceholder": "new-name or api.example.com"
+  },
+  "limits": {
+    "title": "Resource limit",
+    "desc": "The most memory and CPU the project can use. A component that reaches its limit slows down or restarts; other projects aren't affected.",
+    "preset": "Preset size",
+    "presets": {
+      "small": {
+        "label": "Small",
+        "hint": "Testing, light traffic · ~{{size}}"
+      },
+      "default": {
+        "label": "Standard",
+        "hint": "Default · ~{{size}}"
+      },
+      "large": {
+        "label": "Large",
+        "hint": "Busy database · ~{{size}}"
+      }
+    },
+    "cpu": "CPU limit (per component):",
+    "cores_one": "{{n}} core",
+    "cores_other": "{{n}} cores",
+    "total": "Total memory limit ≈ <b>{{size}}</b>",
+    "showDetails": "Set per component",
+    "hideDetails": "Hide details",
+    "table": {
+      "component": "Component",
+      "current": "Now",
+      "limit": "Limit"
+    },
+    "services": {
+      "db": "Database",
+      "realtime": "Realtime",
+      "storage": "Storage",
+      "rest": "Data API",
+      "auth": "Auth",
+      "meta": "SQL tools",
+      "apiGw": "API gateway",
+      "studio": "Studio",
+      "functions": "Edge Functions",
+      "imgproxy": "Image transformations",
+      "supavisor": "Connection pooler"
+    },
+    "applied": "Applied. The changed components were restarted.",
+    "adminOnly": "Only admins can change the limits."
+  },
+  "upgrade": {
+    "title": "Supabase version",
+    "desc": "Update each project whenever you like.",
+    "available": "Update available",
+    "current": "Current version",
+    "latest": "Latest version",
+    "unknown": "unknown (old)",
+    "updating": "Updating…",
+    "upToDate": "The project is up to date.",
+    "blocked": "This update changes the Postgres major version, so it can't be done in place. Restore a backup to a new project.",
+    "table": {
+      "component": "Component",
+      "current": "Now",
+      "next": "New"
+    },
+    "configOnly": "The image versions are the same; only the configuration changes.",
+    "incomplete": "The previous update didn't finish. Try again; if that fails, restore the pre-update backup to a new project from <b>Backups</b>.",
+    "notes": "Release notes",
+    "breaking": "caution",
+    "guide": "Detailed guide",
+    "allChanges": "All changes",
+    "envAdded": "Settings that will be added with their defaults:",
+    "mustRun": "The project must be running to update.",
+    "confirmTitle": "Update “{{name}}”?",
+    "steps": {
+      "pull": "The project keeps running while the new images download.",
+      "restart": "There are a few minutes of downtime while the components restart.",
+      "kept": "The database, files and functions are kept.",
+      "rollback": "If the download or the settings fail, the project stays on the old version.",
+      "oneWay": "Once the new version has started there's no going back; some components update the database one way. If something goes wrong, use the pre-update backup."
+    },
+    "backupFirst": "Back up first",
+    "backupFirstHint": "Recommended. If the backup fails, the update doesn't run.",
+    "noBackup": "Backups aren't set up, so no backup can be taken before the update.",
+    "ackBreaking": "I've read the notes marked “caution”."
+  }
+}

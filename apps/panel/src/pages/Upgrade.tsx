@@ -1,6 +1,7 @@
-// i18n-pending: projects — strings here are not translated yet; translate them, then delete this line.
 import { useState } from 'react';
-import { api, type Project } from '../api.ts';
+import { Trans, useTranslation } from 'react-i18next';
+import { api, errorText, type Project } from '../api.ts';
+import { formatDate } from '../i18n/format.ts';
 import { Button, ErrorBox, LoadGate, Modal, Notice, SettingsSection, Spinner, Toggle, usePoll } from '../ui.tsx';
 
 type Version = { version: string | null; commit: string; date: string };
@@ -17,9 +18,8 @@ type Plan = {
 };
 
 const tag = (image: string | null) => (image ? image.slice(image.lastIndexOf(':') + 1) : '—');
-const day = (d: string) => new Date(d).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' });
-const fmt = (v: Version | null) =>
-  v ? (v.version ? `v${v.version} · ${day(v.date)}` : day(v.date)) : 'bilinmiyor (eski)';
+// A version and its release date ("v1.25.04 · April 3, 2025"), or the date alone.
+const fmt = (v: Version) => (v.version ? `v${v.version} · ${formatDate(v.date, 'long')}` : formatDate(v.date, 'long'));
 const link = (v: Version) =>
   v.version
     ? `https://github.com/supabase/supabase/releases/tag/self-hosted/v${v.version}`
@@ -42,6 +42,7 @@ const NAMES: Record<string, string> = {
 };
 
 export function UpgradeSection({ p, reload, id }: { p: Project; reload: () => void; id?: string }) {
+  const { t } = useTranslation(['projects', 'common']);
   const {
     data,
     error,
@@ -62,7 +63,7 @@ export function UpgradeSection({ p, reload, id }: { p: Project; reload: () => vo
       reload();
       reloadPlan();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -71,15 +72,15 @@ export function UpgradeSection({ p, reload, id }: { p: Project; reload: () => vo
   return (
     <SettingsSection
       id={id}
-      title="Supabase sürümü"
-      desc="Her projeyi istediğin zaman güncelle."
+      title={t('upgrade.title')}
+      desc={t('upgrade.desc')}
       aside={
         data &&
         !data.upToDate &&
         !data.blocked &&
         p.status !== 'upgrading' && (
           <span className="shrink-0 rounded-pill bg-brand-500/10 px-2.5 py-1 text-xs font-medium text-[var(--accent-text)]">
-            Güncelleme var
+            {t('upgrade.available')}
           </span>
         )
       }
@@ -91,19 +92,19 @@ export function UpgradeSection({ p, reload, id }: { p: Project; reload: () => vo
         <>
           <div className="grid gap-3 text-sm sm:grid-cols-2">
             <div>
-              <div className="text-xs text-muted">Mevcut sürüm</div>
+              <div className="text-xs text-muted">{t('upgrade.current')}</div>
               <div>
                 {data.current ? (
                   <a className="hover:underline" href={link(data.current)} target="_blank" rel="noreferrer">
                     {fmt(data.current)}
                   </a>
                 ) : (
-                  fmt(null)
+                  t('upgrade.unknown')
                 )}
               </div>
             </div>
             <div>
-              <div className="text-xs text-muted">Son sürüm</div>
+              <div className="text-xs text-muted">{t('upgrade.latest')}</div>
               <a className="hover:underline" href={link(data.available)} target="_blank" rel="noreferrer">
                 {fmt(data.available)}
               </a>
@@ -113,15 +114,14 @@ export function UpgradeSection({ p, reload, id }: { p: Project; reload: () => vo
           {p.status === 'upgrading' ? (
             <Notice>
               <span className="inline-flex items-center gap-2">
-                <Spinner /> {p.statusMessage || 'Güncelleniyor…'}
+                <Spinner /> {p.statusMessage || t('upgrade.updating')}
               </span>
             </Notice>
           ) : data.upToDate ? (
-            <Notice tone="ok">Proje güncel.</Notice>
+            <Notice tone="ok">{t('upgrade.upToDate')}</Notice>
           ) : data.blocked ? (
             <Notice tone="warn">
-              Bu güncelleme Postgres ana sürümünü değiştirdiği için yerinde yapılamaz. Yedeği yeni bir projeye geri
-              yükle.
+              {t('upgrade.blocked')}
               <div className="mt-1 font-mono text-xs">{data.blocked}</div>
             </Notice>
           ) : (
@@ -130,9 +130,9 @@ export function UpgradeSection({ p, reload, id }: { p: Project; reload: () => vo
                 <table className="w-full text-sm">
                   <thead className="text-left text-xs text-muted">
                     <tr className="border-b border-line">
-                      <th className="py-1.5 font-medium">Bileşen</th>
-                      <th className="py-1.5 font-medium">Şu an</th>
-                      <th className="py-1.5 font-medium">Yeni</th>
+                      <th className="py-1.5 font-medium">{t('upgrade.table.component')}</th>
+                      <th className="py-1.5 font-medium">{t('upgrade.table.current')}</th>
+                      <th className="py-1.5 font-medium">{t('upgrade.table.next')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -146,25 +146,22 @@ export function UpgradeSection({ p, reload, id }: { p: Project; reload: () => vo
                   </tbody>
                 </table>
               )}
-              {data.changes.length === 0 && (
-                <p className="text-sm text-muted">İmaj sürümleri aynı; yalnızca yapılandırma değişiyor.</p>
-              )}
+              {data.changes.length === 0 && <p className="text-sm text-muted">{t('upgrade.configOnly')}</p>}
               {data.incomplete && (
                 <Notice tone="warn">
-                  Önceki güncelleme tamamlanamadı. Tekrar dene; olmazsa güncelleme öncesi yedeği <b>Yedekler</b>{' '}
-                  sekmesinden yeni bir projeye geri yükle.
+                  <Trans t={t} i18nKey="upgrade.incomplete" components={{ b: <b /> }} />
                 </Notice>
               )}
               {data.notes.length > 0 && (
                 <div className="space-y-2 rounded-inner border border-line p-3">
-                  <div className="text-sm font-medium">Sürüm notları</div>
+                  <div className="text-sm font-medium">{t('upgrade.notes')}</div>
                   {data.notes.map((n) => (
                     <div key={n.version} className="text-sm">
                       <div className="font-medium">
-                        v{n.version}
+                        {`v${n.version}`}
                         {n.breaking && (
                           <span className="ml-2 rounded-pill bg-amber-500/15 px-1.5 py-0.5 text-xs text-amber-700 dark:text-amber-400">
-                            dikkat
+                            {t('upgrade.breaking')}
                           </span>
                         )}
                       </div>
@@ -175,20 +172,19 @@ export function UpgradeSection({ p, reload, id }: { p: Project; reload: () => vo
                       </ul>
                       {n.guide && (
                         <a className="text-xs underline" href={n.guide} target="_blank" rel="noreferrer">
-                          Ayrıntılı rehber
+                          {t('upgrade.guide')}
                         </a>
                       )}
                     </div>
                   ))}
                   <a className="text-xs underline" href={changelog(data.available)} target="_blank" rel="noreferrer">
-                    Tüm değişiklikler
+                    {t('upgrade.allChanges')}
                   </a>
                 </div>
               )}
               {data.envAdded.length > 0 && (
                 <p className="text-sm text-muted">
-                  Varsayılan değerleriyle eklenecek ayarlar:{' '}
-                  <span className="font-mono text-xs">{data.envAdded.join(', ')}</span>
+                  {t('upgrade.envAdded')} <span className="font-mono text-xs">{data.envAdded.join(', ')}</span>
                 </p>
               )}
               <div className="flex flex-wrap gap-2">
@@ -200,10 +196,10 @@ export function UpgradeSection({ p, reload, id }: { p: Project; reload: () => vo
                     setOpen(true);
                   }}
                 >
-                  {data.incomplete ? 'Tekrar dene' : 'Güncelle'}
+                  {data.incomplete ? t('common:actions.retry') : t('common:actions.update')}
                 </Button>
                 {p.status !== 'running' && !data.incomplete && (
-                  <span className="self-center text-xs text-muted">Güncellemek için proje çalışıyor olmalı.</span>
+                  <span className="self-center text-xs text-muted">{t('upgrade.mustRun')}</span>
                 )}
               </div>
             </>
@@ -211,44 +207,41 @@ export function UpgradeSection({ p, reload, id }: { p: Project; reload: () => vo
         </>
       )}
 
-      <Modal open={open} onClose={() => setOpen(false)} title={`“${p.name}” güncellensin mi?`}>
+      <Modal open={open} onClose={() => setOpen(false)} title={t('upgrade.confirmTitle', { name: p.name })}>
         <div className="space-y-4 text-sm">
           <ul className="list-disc space-y-1 pl-5 text-muted">
-            <li>Yeni imajlar indirilirken proje çalışmaya devam eder.</li>
-            <li>Bileşenler yeniden başlatılırken birkaç dakika kesinti olur.</li>
-            <li>Veritabanı, dosyalar ve fonksiyonlar korunur.</li>
-            <li>İndirme ya da ayarlar başarısız olursa proje eski sürümde kalır.</li>
-            <li>
-              Yeni sürüm başladıktan sonra geri dönülmez; bazı bileşenler veritabanını tek yönlü günceller. Sorun olursa
-              güncelleme öncesi yedeği kullan.
-            </li>
+            <li>{t('upgrade.steps.pull')}</li>
+            <li>{t('upgrade.steps.restart')}</li>
+            <li>{t('upgrade.steps.kept')}</li>
+            <li>{t('upgrade.steps.rollback')}</li>
+            <li>{t('upgrade.steps.oneWay')}</li>
           </ul>
           {data?.backupConfigured ? (
             <Toggle
               checked={backup}
               onChange={setBackup}
-              label="Önce yedek al"
-              hint="Önerilir. Yedek alınamazsa güncelleme yapılmaz."
+              label={t('upgrade.backupFirst')}
+              hint={t('upgrade.backupFirstHint')}
             />
           ) : (
-            <Notice tone="warn">Yedekleme ayarlı değil; güncellemeden önce yedek alınamaz.</Notice>
+            <Notice tone="warn">{t('upgrade.noBackup')}</Notice>
           )}
           {data?.notes.some((n) => n.breaking) && (
             <label className="flex items-start gap-2">
               <input type="checkbox" className="mt-1" checked={ack} onChange={(e) => setAck(e.target.checked)} />
-              <span>"Dikkat" işaretli notları okudum.</span>
+              <span>{t('upgrade.ackBreaking')}</span>
             </label>
           )}
           <ErrorBox error={err} />
           <div className="flex justify-end gap-2">
-            <Button onClick={() => setOpen(false)}>Vazgeç</Button>
+            <Button onClick={() => setOpen(false)}>{t('common:actions.cancel')}</Button>
             <Button
               variant="primary"
               loading={busy}
               onClick={go}
               disabled={!!data?.notes.some((n) => n.breaking) && !ack}
             >
-              Güncelle
+              {t('common:actions.update')}
             </Button>
           </div>
         </div>

@@ -1,8 +1,9 @@
-// i18n-pending: projects — strings here are not translated yet; translate them, then delete this line.
 import { useEffect, useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ComponentsPicker, DEFAULT_COMPONENTS, estimateMb, type Components } from '../SupabaseComponents.tsx';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { api, fmtMem, type Project } from '../api.ts';
+import { api, errorText, fmtMem, type Project } from '../api.ts';
+import { formatDate, formatMb } from '../i18n/format.ts';
 import { useAppState } from '../App.tsx';
 import { DomainCheck, fullDomain } from '../DomainCheck.tsx';
 import { BrandLogo, brandGlow } from '../brands.tsx';
@@ -25,6 +26,7 @@ import {
 } from '../ui.tsx';
 
 export function ProjectsPage() {
+  const { t } = useTranslation(['projects', 'common']);
   const { state } = useAppState();
   const [newParams, setNewParams] = useSearchParams();
   const [open, setOpen] = useState(newParams.get('new') === '1');
@@ -44,20 +46,21 @@ export function ProjectsPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-4xl font-light tracking-tight">Supabase projeleri</h1>
+          <h1 className="text-4xl font-light tracking-tight">{t('list.title')}</h1>
           <p className="text-sm text-muted">
-            {projects.length} proje{total > 0 && <> · toplam bellek {fmtMem(total)}</>}
+            {t('common:counts.project', { count: projects.length })}
+            {total > 0 && <> · {t('list.totalMemory', { size: fmtMem(total) })}</>}
           </p>
         </div>
         <div className="flex gap-2">
           {state.user?.role === 'admin' && (
             <Link to="/migrate">
-              <Button>supabase.com ⇄ Taşı</Button>
+              <Button>{t('list.migrate')}</Button>
             </Link>
           )}
           <RestoreFromBackupButton />
           <Button variant="primary" onClick={() => setOpen(true)}>
-            + Yeni proje
+            {t('list.new')}
           </Button>
         </div>
       </div>
@@ -67,18 +70,18 @@ export function ProjectsPage() {
       {data && all.length === 0 && (
         <EmptyState
           icon={<BrandLogo id="supabase" size={20} />}
-          title="Henüz proje yok"
-          description="İlk Supabase projeni oluştur."
-          action={{ label: '+ Yeni proje', onClick: () => setOpen(true) }}
-          secondary={state.user?.role === 'admin' ? { label: "supabase.com'dan taşı", to: '/migrate' } : undefined}
+          title={t('list.empty.title')}
+          description={t('list.empty.desc')}
+          action={{ label: t('list.new'), onClick: () => setOpen(true) }}
+          secondary={state.user?.role === 'admin' ? { label: t('list.empty.migrate'), to: '/migrate' } : undefined}
         />
       )}
       {all.length > 0 && projects.length === 0 && (
         <EmptyState
           size="compact"
           icon="search"
-          title="Bu grupta proje yok"
-          action={{ label: 'Tümünü göster', onClick: () => setGroup('') }}
+          title={t('list.emptyGroup')}
+          action={{ label: t('common:actions.showAll'), onClick: () => setGroup('') }}
         />
       )}
 
@@ -96,22 +99,21 @@ export function ProjectsPage() {
                   <GroupTag group={p.group} />
                   {p.upgradeAvailable && (
                     <span className="rounded-pill bg-[var(--accent)]/15 px-2 py-1 text-[11px] font-medium text-[var(--accent-text)]">
-                      güncelleme
+                      {t('list.updateBadge')}
                     </span>
                   )}
                 </>
               }
               value={splitMem(p.memBytes)[0]}
               unit={splitMem(p.memBytes)[1]}
-              label="Bellek"
+              label={t('common:fields.memory')}
               meta={
                 <>
                   {p.lastBackupAt !== undefined && (
                     <div>
-                      yedek{' '}
                       {p.lastBackupAt
-                        ? new Date(p.lastBackupAt.replace(' ', 'T') + 'Z').toLocaleDateString('tr-TR')
-                        : 'yok'}
+                        ? t('list.backup', { date: formatDate(p.lastBackupAt, 'date') })
+                        : t('list.noBackup')}
                     </div>
                   )}
                   {state.user?.role === 'admin' && p.ownerEmail && <div className="truncate">{p.ownerEmail}</div>}
@@ -127,21 +129,21 @@ export function ProjectsPage() {
   );
 }
 
+// A short name from a project name: accents dropped (Turkish letters become
+// their plain Latin ones, the dotless i too), then anything else becomes a hyphen.
 const slugify = (s: string) =>
   s
     .toLowerCase()
-    .replaceAll('ı', 'i')
-    .replaceAll('ğ', 'g')
-    .replaceAll('ü', 'u')
-    .replaceAll('ş', 's')
-    .replaceAll('ö', 'o')
-    .replaceAll('ç', 'c')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\u0131/g, 'i')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^[^a-z]+/, '')
     .replace(/-+$/, '')
     .slice(0, 32);
 
 function NewProjectModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { t } = useTranslation(['projects', 'common']);
   const { state } = useAppState();
   const navigate = useNavigate();
   const [name, setName] = useState('');
@@ -167,25 +169,25 @@ function NewProjectModal({ open, onClose }: { open: boolean; onClose: () => void
       onClose();
       navigate(`/projects/${r.project.slug}`);
     } catch (err) {
-      setError((err as Error).message);
+      setError(errorText(err));
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="Yeni proje">
+    <Modal open={open} onClose={onClose} title={t('create.title')}>
       <form className="space-y-4" onSubmit={submit}>
-        <Field label="Proje adı">
+        <Field label={t('create.name')}>
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="Benim uygulamam"
+            placeholder={t('create.namePlaceholder')}
             required
             autoFocus
           />
         </Field>
-        <Field label="Kısa ad" hint="Değiştirilemez. Küçük harf, rakam ve tire.">
+        <Field label={t('common:fields.shortName')} hint={t('create.slugHint')}>
           <input
             value={effectiveSlug}
             onChange={(e) => {
@@ -197,12 +199,17 @@ function NewProjectModal({ open, onClose }: { open: boolean; onClose: () => void
           />
         </Field>
         <Field
-          label="Alan adı"
+          label={t('common:fields.domain')}
           hint={
             <>
-              API ve Studio bu adreste çalışır.
+              {t('create.domainHint')}
               {state.domainSuffix ? (
-                <> Boş bırakılırsa {suggested || `kisa-ad.${state.domainSuffix}`} kullanılır.</>
+                <>
+                  {' '}
+                  {t('create.domainDefault', {
+                    domain: suggested || `${t('create.slugExample')}.${state.domainSuffix}`,
+                  })}
+                </>
               ) : null}
             </>
           }
@@ -214,18 +221,22 @@ function NewProjectModal({ open, onClose }: { open: boolean; onClose: () => void
           />
         </Field>
         <DomainCheck domain={fullDomain(domain, state.domainSuffix, suggested)} server={server} />
-        <Field label="Bileşenler" hint="Sonradan değiştirilebilir." group>
+        <Field label={t('create.components')} hint={t('create.componentsHint')} group>
           <ComponentsPicker value={components} onChange={setComponents} />
         </Field>
-        <ServerPicker value={server} onChange={setServer} hint={`Tahmini bellek: ~${estimateMb(components)} MB`} />
-        <Notice>Kurulum 1-2 dakika sürer.</Notice>
+        <ServerPicker
+          value={server}
+          onChange={setServer}
+          hint={t('create.estimate', { size: formatMb(estimateMb(components)) })}
+        />
+        <Notice>{t('create.setupTime')}</Notice>
         <ErrorBox error={error} />
         <div className="flex justify-end gap-2">
           <Button type="button" onClick={onClose}>
-            Vazgeç
+            {t('common:actions.cancel')}
           </Button>
           <Button variant="primary" type="submit" loading={busy}>
-            Oluştur
+            {t('common:actions.create')}
           </Button>
         </div>
       </form>

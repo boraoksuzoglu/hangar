@@ -1,1 +1,322 @@
-{}
+{
+  "list": {
+    "title": "Supabase projeleri",
+    "totalMemory": "toplam bellek {{size}}",
+    "migrate": "supabase.com ⇄ Taşı",
+    "new": "+ Yeni proje",
+    "empty": {
+      "title": "Henüz proje yok",
+      "desc": "İlk Supabase projeni oluştur.",
+      "migrate": "supabase.com'dan taşı"
+    },
+    "emptyGroup": "Bu grupta proje yok",
+    "updateBadge": "güncelleme",
+    "backup": "yedek {{date}}",
+    "noBackup": "yedek yok"
+  },
+  "create": {
+    "title": "Yeni proje",
+    "name": "Proje adı",
+    "namePlaceholder": "Benim uygulamam",
+    "slugHint": "Değiştirilemez. Küçük harf, rakam ve tire.",
+    "slugExample": "kisa-ad",
+    "domainHint": "API ve Studio bu adreste çalışır.",
+    "domainDefault": "Boş bırakılırsa {{domain}} kullanılır.",
+    "components": "Bileşenler",
+    "componentsHint": "Sonradan değiştirilebilir.",
+    "estimate": "Tahmini bellek: ~{{size}}",
+    "setupTime": "Kurulum 1-2 dakika sürer."
+  },
+  "detail": {
+    "sections": "{{name}} bölümleri",
+    "lastFailed": "Son işlem başarısız: {{message}}",
+    "restoring": "Yedekten geri yükleniyor.",
+    "upgrading": "Supabase güncelleniyor: {{message}}",
+    "updateAvailable": "Supabase güncellemesi var. <link>Güncelle</link>",
+    "creating": "Proje kuruluyor."
+  },
+  "nav": {
+    "general": "Genel",
+    "functions": "Edge Functions",
+    "monitoring": "İzleme",
+    "stats": "İstatistik",
+    "configuration": "Yapılandırma",
+    "auth": "Auth ayarları",
+    "manage": "Yönetim"
+  },
+  "studio": {
+    "title": "Studio",
+    "desc": "Tablolar, SQL, Auth ve Storage. Kullanılmadığında kendiliğinden durur.",
+    "status": "Durum: {{state}}",
+    "state": {
+      "running": "açık",
+      "starting": "açılıyor…",
+      "stopped": "kapalı"
+    },
+    "needsDomain": "Studio için projenin bir adresi olmalı.",
+    "open": "Studio'yu aç ↗"
+  },
+  "connection": {
+    "title": "Bağlantı bilgileri",
+    "desc": "Uygulamanı projeye bağlamak için.",
+    "url": "Proje URL",
+    "publishable": "Publishable key",
+    "publishableHint": "Tarayıcı ve mobil uygulamalar için. RLS ile korunur.",
+    "anon": "Anon key",
+    "anonHint": "Eski supabase-js sürümleri için.",
+    "secret": "Secret key",
+    "secretHint": "Yalnızca sunucuda kullan. RLS'i atlar.",
+    "serviceRole": "service_role key",
+    "serviceRoleHint": "Eski format.",
+    "notRunning": "Proje çalışırken görünür"
+  },
+  "resources": {
+    "title": "Kaynaklar",
+    "desc": "Toplam bellek: {{size}}",
+    "empty": "Container yok",
+    "running": "çalışıyor"
+  },
+  "auth": {
+    "sections": {
+      "general": "Genel",
+      "smtp": "SMTP",
+      "social": "Sosyal giriş"
+    },
+    "general": {
+      "desc": "Kayıt, giriş yolları ve oturum süresi.",
+      "siteUrl": "Site URL",
+      "siteUrlHint": "E-posta bağlantılarının yönlendirdiği varsayılan adres.",
+      "redirectUrls": "İzinli yönlendirme adresleri",
+      "redirectUrlsHint": "Virgülle ayır, ör. https://example.com/**,myapp://callback",
+      "jwtExpiry": "Oturum süresi (JWT, saniye)",
+      "allowSignup": "Yeni kayıtlara izin ver",
+      "emailSignin": "E-posta + şifre ile giriş",
+      "confirmEmail": "E-posta onayı iste",
+      "confirmEmailHint": "Kullanıcı e-postasını onaylamadan giriş yapamaz. SMTP gerekir.",
+      "anonymous": "Anonim girişler"
+    },
+    "smtp": {
+      "desc": "Onay, şifre sıfırlama ve magic link e-postaları için.",
+      "port": "Port",
+      "user": "Kullanıcı",
+      "password": "Şifre",
+      "passwordSaved": "Kayıtlı. Değiştirmek için yenisini yaz; sunucu, port ya da kullanıcı değişirse yeniden girilmeli.",
+      "from": "Gönderen adresi",
+      "fromName": "Gönderen adı"
+    },
+    "social": {
+      "desc": "Sağlayıcıdaki callback adresi: <code>{{url}}</code>",
+      "appleHint": "Client ID: Services ID ya da bundle ID. Secret: Apple’ın ürettiği JWT.",
+      "clientId": "Client ID",
+      "secret": "Secret",
+      "secretSaved": "Kayıtlı. Değiştirmek için yenisini yaz.",
+      "skipNonce": "ID token nonce kontrolünü atla",
+      "skipNonceHint": "Mobilde yerel Google girişi için genelde gerekir."
+    },
+    "notSet": "Henüz girilmedi.",
+    "saved": "Kaydedildi, Auth yeniden başlatıldı."
+  },
+  "logs": {
+    "desc": "Bileşenin son {{n}} satırı.",
+    "empty": "Log yok."
+  },
+  "savings": {
+    "unused": "<b>{{component}}</b> kullanılmıyor gibi görünüyor.",
+    "detail_one": "Son {{count}} günde {{requests}} istek geldi, hiçbiri {{component}} kullanmadı. Kapatınca ~{{size}} bellek boşalır; veriler silinmez.",
+    "detail_other": "Son {{count}} günde {{requests}} istek geldi, hiçbiri {{component}} kullanmadı. Kapatınca ~{{size}} bellek boşalır; veriler silinmez.",
+    "turnOff": "Kapat…"
+  },
+  "features": {
+    "title": "Bileşenler",
+    "desc": "Kapatılan bileşen bellek kullanmaz; veriler silinmez.",
+    "confirmOne": "{{component}} kapatılsın mı?",
+    "confirmMany_one": "{{count}} bileşen kapatılsın mı?",
+    "confirmMany_other": "{{count}} bileşen kapatılsın mı?",
+    "dataKept": "Veriler silinmez; yeniden açınca kaldığı yerden devam eder.",
+    "confirm": "Kapat ve uygula",
+    "functionsOn": "Projede fonksiyon olduğu için Edge Functions açık."
+  },
+  "picker": {
+    "presets": {
+      "label": "Hazır seçimler",
+      "databaseOnly": {
+        "label": "Database only",
+        "hint": "Yalnızca Postgres"
+      },
+      "lite": {
+        "label": "Lite",
+        "hint": "Postgres ve Auth"
+      },
+      "standard": {
+        "label": "Standard",
+        "hint": "Auth, Data API ve Storage"
+      },
+      "full": {
+        "label": "Full",
+        "hint": "Tüm bileşenler"
+      }
+    },
+    "base": {
+      "label": "Veritabanı + gateway",
+      "alwaysOn": "her zaman açık",
+      "desc": "Postgres ve API gateway. Studio, SQL araçları ve Edge Functions gerektiğinde açılır."
+    },
+    "items": {
+      "auth": {
+        "label": "Auth",
+        "what": "Kayıt, giriş ve oturumlar",
+        "off": "Giriş ve kayıt çalışmaz."
+      },
+      "rest": {
+        "label": "Data API",
+        "what": "supabase.from() ile tablolara RLS korumalı erişim",
+        "off": "supabase.from() çalışmaz. Veritabanına yalnızca doğrudan bağlanılır."
+      },
+      "storage": {
+        "label": "Storage",
+        "what": "Dosya yükleme ve indirme",
+        "off": "Dosya yükleme ve indirme çalışmaz."
+      },
+      "imgproxy": {
+        "label": "Görsel dönüştürme",
+        "what": "Storage'daki görselleri boyutlandırır. Storage gerekir.",
+        "off": "Görseller olduğu gibi sunulur."
+      },
+      "realtime": {
+        "label": "Realtime",
+        "what": "Tablo değişiklikleri, broadcast ve presence",
+        "off": "Canlı güncellemeler çalışmaz."
+      }
+    },
+    "off": "Kapalı: {{text}}",
+    "estimate": "Tahmini bellek",
+    "onCount": "{{on}} / {{total}} bileşen açık · boşta ölçülen değerler"
+  },
+  "manage": {
+    "sections": {
+      "components": "Bileşenler",
+      "domains": "Alan adları",
+      "limits": "Kaynak sınırı",
+      "clone": "Kopyala",
+      "schema": "Şema"
+    }
+  },
+  "delete": {
+    "title": "Projeyi sil",
+    "desc": "Veritabanı, dosyalar ve ayarlar kalıcı olarak silinir. Geri alınamaz.",
+    "warning": "Veritabanı, dosyalar ve anahtarlar kalıcı olarak silinir. Uzak yedekler saklama süresi boyunca korunur.",
+    "typeSlug": "Onaylamak için kısa adı yaz: {{slug}}",
+    "submit": "Kalıcı olarak sil"
+  },
+  "clone": {
+    "title": "Projeyi kopyala",
+    "desc": "Veritabanı, dosyalar, Edge Functions ve Auth ayarlarıyla yeni bir proje. Anahtarlar yeni üretilir.",
+    "open": "Kopyasını oluştur",
+    "modalTitle": "“{{name}}” kopyalansın",
+    "defaultName": "{{name}} (kopya)",
+    "slugSuffix": "kopya",
+    "addressHint": "Boş bırakırsan {{domain}}",
+    "note": "Veritabanı boyutuna göre birkaç dakika sürer. Kaynak proje çalışmaya devam eder.",
+    "submit": "Kopyala"
+  },
+  "domains": {
+    "title": "Alan adları",
+    "desc": "Ana alan adı API adresinde ve e-posta bağlantılarında kullanılır. Sertifikalar otomatik alınır.",
+    "dnsFirstSuffix": "<code>*.{{suffix}}</code> dışındaki alan adları için önce DNS kaydı ekle.",
+    "dnsFirst": "Önce DNS kaydı ekle.",
+    "empty": "Henüz alan adı yok",
+    "emptyHint": "Aşağıdan bir alan adı ekle.",
+    "primary": "ana",
+    "dnsError": "DNS: {{message}}",
+    "waiting": "bekleniyor…",
+    "httpsReady": "✓ HTTPS hazır",
+    "problem": "Sorun: {{message}}",
+    "makePrimary": "Ana yap",
+    "makePrimaryTitle": "{{domain}} ana alan adı yapılsın mı?",
+    "makePrimaryBody": "Auth ve Storage yeniden başlar. OAuth sağlayıcılarındaki geri dönüş adresini güncellemen gerekir. Eskisi ek alan adı olarak kalır.",
+    "removeBody": "Bu alan adını kullanan uygulamalar bağlanamaz.",
+    "add": "Alan adı ekle",
+    "addPlaceholder": "yeni-ad ya da api.example.com"
+  },
+  "limits": {
+    "title": "Kaynak sınırı",
+    "desc": "Projenin kullanabileceği en fazla bellek ve işlemci. Sınıra ulaşan bileşen yavaşlar ya da yeniden başlar; diğer projeler etkilenmez.",
+    "preset": "Hazır boyut",
+    "presets": {
+      "small": {
+        "label": "Küçük",
+        "hint": "Deneme, az trafik · ~{{size}}"
+      },
+      "default": {
+        "label": "Standart",
+        "hint": "Varsayılan · ~{{size}}"
+      },
+      "large": {
+        "label": "Büyük",
+        "hint": "Yoğun veritabanı · ~{{size}}"
+      }
+    },
+    "cpu": "İşlemci sınırı (bileşen başına):",
+    "cores_one": "{{n}} çekirdek",
+    "cores_other": "{{n}} çekirdek",
+    "total": "Toplam bellek sınırı ≈ <b>{{size}}</b>",
+    "showDetails": "Bileşen bazında ayarla",
+    "hideDetails": "Ayrıntıları gizle",
+    "table": {
+      "component": "Bileşen",
+      "current": "Şu an",
+      "limit": "Sınır"
+    },
+    "services": {
+      "db": "Veritabanı",
+      "realtime": "Realtime",
+      "storage": "Storage",
+      "rest": "Data API",
+      "auth": "Auth",
+      "meta": "SQL araçları",
+      "apiGw": "API ağ geçidi",
+      "studio": "Studio",
+      "functions": "Edge Functions",
+      "imgproxy": "Görsel dönüştürme",
+      "supavisor": "Bağlantı havuzu"
+    },
+    "applied": "Uygulandı. Değişen bileşenler yeniden başlatıldı.",
+    "adminOnly": "Sınırları yöneticiler değiştirebilir."
+  },
+  "upgrade": {
+    "title": "Supabase sürümü",
+    "desc": "Her projeyi istediğin zaman güncelle.",
+    "available": "Güncelleme var",
+    "current": "Mevcut sürüm",
+    "latest": "Son sürüm",
+    "unknown": "bilinmiyor (eski)",
+    "updating": "Güncelleniyor…",
+    "upToDate": "Proje güncel.",
+    "blocked": "Bu güncelleme Postgres ana sürümünü değiştirdiği için yerinde yapılamaz. Yedeği yeni bir projeye geri yükle.",
+    "table": {
+      "component": "Bileşen",
+      "current": "Şu an",
+      "next": "Yeni"
+    },
+    "configOnly": "İmaj sürümleri aynı; yalnızca yapılandırma değişiyor.",
+    "incomplete": "Önceki güncelleme tamamlanamadı. Tekrar dene; olmazsa güncelleme öncesi yedeği <b>Yedekler</b> sekmesinden yeni bir projeye geri yükle.",
+    "notes": "Sürüm notları",
+    "breaking": "dikkat",
+    "guide": "Ayrıntılı rehber",
+    "allChanges": "Tüm değişiklikler",
+    "envAdded": "Varsayılan değerleriyle eklenecek ayarlar:",
+    "mustRun": "Güncellemek için proje çalışıyor olmalı.",
+    "confirmTitle": "“{{name}}” güncellensin mi?",
+    "steps": {
+      "pull": "Yeni imajlar indirilirken proje çalışmaya devam eder.",
+      "restart": "Bileşenler yeniden başlatılırken birkaç dakika kesinti olur.",
+      "kept": "Veritabanı, dosyalar ve fonksiyonlar korunur.",
+      "rollback": "İndirme ya da ayarlar başarısız olursa proje eski sürümde kalır.",
+      "oneWay": "Yeni sürüm başladıktan sonra geri dönülmez; bazı bileşenler veritabanını tek yönlü günceller. Sorun olursa güncelleme öncesi yedeği kullan."
+    },
+    "backupFirst": "Önce yedek al",
+    "backupFirstHint": "Önerilir. Yedek alınamazsa güncelleme yapılmaz.",
+    "noBackup": "Yedekleme ayarlı değil; güncellemeden önce yedek alınamaz.",
+    "ackBreaking": "“Dikkat” işaretli notları okudum."
+  }
+}

@@ -1,10 +1,11 @@
-// i18n-pending: projects — strings here are not translated yet; translate them, then delete this line.
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { COMPONENT_INFO, ComponentsPicker, type Components } from '../SupabaseComponents.tsx';
 import { MoveCard } from '../MoveCard.tsx';
 import { CodeBlock } from '../CodeBlock.tsx';
 import { Link, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router';
-import { api, fmtMem, type Project, type Service } from '../api.ts';
+import { api, errorText, fmtMem, type Project, type Service } from '../api.ts';
+import { formatMb, formatNumber } from '../i18n/format.ts';
 import { ProjectBackups } from './Backups.tsx';
 import { useAppState } from '../App.tsx';
 import { DomainCheck, fullDomain } from '../DomainCheck.tsx';
@@ -49,6 +50,7 @@ type Detail = {
 };
 
 export function ProjectPage() {
+  const { t } = useTranslation(['projects', 'common']);
   const { slug = '' } = useParams();
   const busyStates = ['creating', 'starting', 'stopping', 'deleting', 'restoring', 'upgrading'];
   const { data, error, reload } = usePoll(() => api<Detail>(`/projects/${slug}`), 4000, [slug]);
@@ -57,28 +59,28 @@ export function ProjectPage() {
   if (!p) return <LoadGate error={error} onRetry={reload} />;
 
   const base = `/projects/${slug}`;
-  // The project's pages, grouped like Ayarlar; the routes are the old tabs.
+  // The project's pages, grouped like Settings; the routes are the old tabs.
   const nav: SideNavGroup[] = [
     {
-      label: 'Proje',
+      label: t('common:kinds.project'),
       items: [
-        { label: 'Genel', to: base, end: true },
-        { label: 'Edge Functions', to: `${base}/functions` },
-        { label: 'Yedekler', to: `${base}/backups` },
+        { label: t('nav.general'), to: base, end: true },
+        { label: t('nav.functions'), to: `${base}/functions` },
+        { label: t('common:kinds.backups'), to: `${base}/backups` },
       ],
     },
     {
-      label: 'İzleme',
+      label: t('nav.monitoring'),
       items: [
-        { label: 'İstatistik', to: `${base}/stats` },
-        { label: 'Loglar', to: `${base}/logs` },
+        { label: t('nav.stats'), to: `${base}/stats` },
+        { label: t('common:fields.logs'), to: `${base}/logs` },
       ],
     },
     {
-      label: 'Yapılandırma',
+      label: t('nav.configuration'),
       items: [
-        { label: 'Auth ayarları', to: `${base}/auth` },
-        { label: 'Yönetim', to: `${base}/danger` },
+        { label: t('nav.auth'), to: `${base}/auth` },
+        { label: t('nav.manage'), to: `${base}/danger` },
       ],
     },
   ];
@@ -87,7 +89,7 @@ export function ProjectPage() {
     <div className="space-y-6">
       <div>
         <Link to="/supabase" className="text-sm text-muted hover:underline">
-          ← Supabase projeleri
+          ← {t('list.title')}
         </Link>
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <h1 className="text-4xl font-light tracking-tight">{p.name}</h1>
@@ -105,7 +107,7 @@ export function ProjectPage() {
               running={p.status === 'running'}
               stopped={p.status === 'stopped'}
               busy={p.busy}
-              noun="Proje"
+              kind="project"
               onDone={reload}
             />
           </div>
@@ -113,23 +115,25 @@ export function ProjectPage() {
         <div className="text-sm text-muted">{p.domain ?? p.url}</div>
       </div>
 
-      {p.status === 'error' && <ErrorBox error={`Son işlem başarısız: ${p.statusMessage}`} />}
-      {p.status === 'restoring' && <Notice>Yedekten geri yükleniyor.</Notice>}
+      {p.status === 'error' && <ErrorBox error={t('detail.lastFailed', { message: p.statusMessage })} />}
+      {p.status === 'restoring' && <Notice>{t('detail.restoring')}</Notice>}
+      {/* statusMessage is the server's own text (still Turkish there): a failure is shown as a warning. */}
       {p.status === 'running' && p.statusMessage && (
-        <Notice tone={/başarısız/.test(p.statusMessage) ? 'warn' : 'ok'}>{p.statusMessage}</Notice>
+        <Notice tone={/başarısız|failed/i.test(p.statusMessage) ? 'warn' : 'ok'}>{p.statusMessage}</Notice>
       )}
-      {p.status === 'upgrading' && <Notice>Supabase güncelleniyor: {p.statusMessage}</Notice>}
+      {p.status === 'upgrading' && <Notice>{t('detail.upgrading', { message: p.statusMessage })}</Notice>}
       {p.upgradeAvailable && p.status === 'running' && (
         <Notice>
-          Supabase güncellemesi var.{' '}
-          <Link className="font-medium underline" to={`/projects/${slug}/danger`}>
-            Güncelle
-          </Link>
+          <Trans
+            t={t}
+            i18nKey="detail.updateAvailable"
+            components={{ link: <Link className="font-medium underline" to={`/projects/${slug}/danger`} /> }}
+          />
         </Notice>
       )}
-      {p.status === 'creating' && <Notice>Proje kuruluyor.</Notice>}
+      {p.status === 'creating' && <Notice>{t('detail.creating')}</Notice>}
 
-      <SideNavLayout label={`${p.name} bölümleri`} groups={nav}>
+      <SideNavLayout label={t('detail.sections', { name: p.name })} groups={nav}>
         <Routes>
           <Route index element={<Overview d={data} reload={reload} />} />
           <Route path="auth" element={<AuthSettings slug={slug} />} />
@@ -169,6 +173,7 @@ function Section({
 }
 
 function Overview({ d, reload }: { d: Detail; reload: () => void }) {
+  const { t } = useTranslation(['projects', 'common']);
   const p = d.project;
   const [params, setParams] = useSearchParams();
   const [keys, setKeys] = useState<{ url: string; publishable: string; anon: string } | null>(null);
@@ -196,7 +201,7 @@ function Overview({ d, reload }: { d: Detail; reload: () => void }) {
       reload();
     } catch (e) {
       win?.close();
-      setStudioErr((e as Error).message);
+      setStudioErr(errorText(e));
     } finally {
       setStudioBusy(false);
     }
@@ -212,11 +217,18 @@ function Overview({ d, reload }: { d: Detail; reload: () => void }) {
   return (
     <SettingsStack>
       <AddressesSection kind="project" slug={p.slug} />
-      <Section title="Studio" desc="Tablolar, SQL, Auth ve Storage. Kullanılmadığında kendiliğinden durur.">
+      <Section title={t('studio.title')} desc={t('studio.desc')}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="text-sm text-muted">
-            Durum: {p.studio === 'running' ? 'açık' : p.studio === 'starting' ? 'açılıyor…' : 'kapalı'}
-            {!p.domain && ' · Studio için projenin bir adresi olmalı.'}
+            {t('studio.status', {
+              state:
+                p.studio === 'running'
+                  ? t('studio.state.running')
+                  : p.studio === 'starting'
+                    ? t('studio.state.starting')
+                    : t('studio.state.stopped'),
+            })}
+            {!p.domain && <> · {t('studio.needsDomain')}</>}
           </div>
           <Button
             variant="primary"
@@ -225,32 +237,32 @@ function Overview({ d, reload }: { d: Detail; reload: () => void }) {
             loading={studioBusy}
             disabled={!running || !p.domain}
           >
-            Studio'yu aç ↗
+            {t('studio.open')}
           </Button>
         </div>
         <ErrorBox error={studioErr} />
       </Section>
 
-      <Section title="Bağlantı bilgileri" desc="Uygulamanı projeye bağlamak için.">
+      <Section title={t('connection.title')} desc={t('connection.desc')}>
         {keys ? (
           <>
-            <Field label="Proje URL">
+            <Field label={t('connection.url')}>
               <CopyField value={keys.url} />
             </Field>
-            <Field label="Publishable key" hint="Tarayıcı ve mobil uygulamalar için. RLS ile korunur.">
+            <Field label={t('connection.publishable')} hint={t('connection.publishableHint')}>
               <CopyField value={keys.publishable} />
             </Field>
-            <Field label="Anon key" hint="Eski supabase-js sürümleri için.">
+            <Field label={t('connection.anon')} hint={t('connection.anonHint')}>
               <CopyField value={keys.anon} />
             </Field>
-            <Field label="Secret key" hint="Yalnızca sunucuda kullan. RLS'i atlar.">
+            <Field label={t('connection.secret')} hint={t('connection.secretHint')}>
               <CopyField
                 secret
                 value={secret?.secret ?? null}
                 onReveal={async () => setSecret(await api(`/projects/${p.slug}/keys/reveal`, { method: 'POST' }))}
               />
             </Field>
-            <Field label="service_role key" hint="Eski format.">
+            <Field label={t('connection.serviceRole')} hint={t('connection.serviceRoleHint')}>
               <CopyField
                 secret
                 value={secret?.serviceRole ?? null}
@@ -271,19 +283,19 @@ const supabase = createClient(
         ) : running ? (
           <Loading variant="section" />
         ) : (
-          <EmptyState size="compact" icon="key" title="Proje çalışırken görünür" />
+          <EmptyState size="compact" icon="key" title={t('connection.notRunning')} />
         )}
       </Section>
 
-      <Section title="Kaynaklar" desc={`Toplam bellek: ${fmtMem(p.memBytes)}`}>
-        {d.services.length === 0 && <EmptyState size="compact" icon="layers" title="Container yok" />}
+      <Section title={t('resources.title')} desc={t('resources.desc', { size: fmtMem(p.memBytes) })}>
+        {d.services.length === 0 && <EmptyState size="compact" icon="layers" title={t('resources.empty')} />}
         <table className="w-full text-sm">
           <tbody>
             {d.services.map((s) => (
               <tr key={s.service} className="border-b border-line last:border-0">
                 <td className="py-1.5">{s.service}</td>
                 <td className="py-1.5 text-xs text-muted">
-                  {s.state === 'running' ? s.health || 'çalışıyor' : s.state}
+                  {s.state === 'running' ? s.health || t('resources.running') : s.state}
                 </td>
                 <td className="py-1.5 text-right tabular-nums">{fmtMem(s.memBytes)}</td>
               </tr>
@@ -296,24 +308,27 @@ const supabase = createClient(
 }
 
 type Settings = Record<string, string | boolean>;
-const PROVIDERS: { key: string; label: string; hint?: string }[] = [
-  { key: 'GOOGLE', label: 'Google' },
-  { key: 'APPLE', label: 'Apple', hint: 'Client ID: Services ID ya da bundle ID. Secret: Apple’ın ürettiği JWT.' },
-  { key: 'GITHUB', label: 'GitHub' },
-  { key: 'AZURE', label: 'Microsoft (Azure)' },
-  { key: 'DISCORD', label: 'Discord' },
-  { key: 'GITLAB', label: 'GitLab' },
+// Sign-in providers; `name` is the brand, the same in every language.
+const PROVIDERS: { key: string; name: string }[] = [
+  { key: 'GOOGLE', name: 'Google' },
+  { key: 'APPLE', name: 'Apple' },
+  { key: 'GITHUB', name: 'GitHub' },
+  { key: 'AZURE', name: 'Microsoft (Azure)' },
+  { key: 'DISCORD', name: 'Discord' },
+  { key: 'GITLAB', name: 'GitLab' },
 ];
 
 // Which section of the Auth page a setting is in (the save bar says what changed).
-const sectionOf = (k: string) =>
+type AuthSection = 'general' | 'smtp' | 'social';
+const sectionOf = (k: string): AuthSection =>
   k.startsWith('SMTP_')
-    ? 'SMTP'
+    ? 'smtp'
     : k === 'EXTERNAL_SKIP_NONCE_CHECK' || PROVIDERS.some((p) => k.startsWith(`${p.key}_`))
-      ? 'Sosyal giriş'
-      : 'Genel';
+      ? 'social'
+      : 'general';
 
 function AuthSettings({ slug }: { slug: string }) {
+  const { t } = useTranslation(['projects', 'common']);
   const [s, setS] = useState<Settings | null>(null);
   const [callbackUrl, setCallbackUrl] = useState('');
   const [draft, setDraft] = useState<Settings>({});
@@ -329,7 +344,7 @@ function AuthSettings({ slug }: { slug: string }) {
         setCallbackUrl(r.callbackUrl);
         setError(null);
       })
-      .catch((e) => setError(e.message));
+      .catch((e) => setError(errorText(e)));
   }, [slug, attempt]);
 
   if (!s) return <LoadGate error={error} onRetry={() => (setError(null), setAttempt((n) => n + 1))} />;
@@ -352,7 +367,7 @@ function AuthSettings({ slug }: { slug: string }) {
       setDraft({});
       setSaved(true);
     } catch (err) {
-      setError((err as Error).message);
+      setError(errorText(err));
     } finally {
       setBusy(false);
     }
@@ -362,21 +377,21 @@ function AuthSettings({ slug }: { slug: string }) {
   return (
     <form id="auth-settings" onSubmit={save}>
       <SettingsStack>
-        <Section title="Genel" desc="Kayıt, giriş yolları ve oturum süresi.">
-          <Field label="Site URL" hint="E-posta bağlantılarının yönlendirdiği varsayılan adres.">
+        <Section title={t('auth.sections.general')} desc={t('auth.general.desc')}>
+          <Field label={t('auth.general.siteUrl')} hint={t('auth.general.siteUrlHint')}>
             <input
               value={str('SITE_URL')}
               onChange={(e) => set('SITE_URL', e.target.value)}
               placeholder="https://example.com"
             />
           </Field>
-          <Field label="İzinli yönlendirme adresleri" hint="Virgülle ayır, ör. https://example.com/**,myapp://callback">
+          <Field label={t('auth.general.redirectUrls')} hint={t('auth.general.redirectUrlsHint')}>
             <input
               value={str('ADDITIONAL_REDIRECT_URLS')}
               onChange={(e) => set('ADDITIONAL_REDIRECT_URLS', e.target.value)}
             />
           </Field>
-          <Field label="Oturum süresi (JWT, saniye)">
+          <Field label={t('auth.general.jwtExpiry')}>
             <input
               type="number"
               min={60}
@@ -387,48 +402,44 @@ function AuthSettings({ slug }: { slug: string }) {
           <Toggle
             checked={!bool('DISABLE_SIGNUP')}
             onChange={(x) => set('DISABLE_SIGNUP', !x)}
-            label="Yeni kayıtlara izin ver"
+            label={t('auth.general.allowSignup')}
           />
           <Toggle
             checked={bool('ENABLE_EMAIL_SIGNUP')}
             onChange={(x) => set('ENABLE_EMAIL_SIGNUP', x)}
-            label="E-posta + şifre ile giriş"
+            label={t('auth.general.emailSignin')}
           />
           <Toggle
             checked={!bool('ENABLE_EMAIL_AUTOCONFIRM')}
             onChange={(x) => set('ENABLE_EMAIL_AUTOCONFIRM', !x)}
-            label="E-posta onayı iste"
-            hint="Kullanıcı e-postasını onaylamadan giriş yapamaz. SMTP gerekir."
+            label={t('auth.general.confirmEmail')}
+            hint={t('auth.general.confirmEmailHint')}
           />
           <Toggle
             checked={bool('ENABLE_ANONYMOUS_USERS')}
             onChange={(x) => set('ENABLE_ANONYMOUS_USERS', x)}
-            label="Anonim girişler"
+            label={t('auth.general.anonymous')}
           />
         </Section>
 
-        <Section title="SMTP" desc="Onay, şifre sıfırlama ve magic link e-postaları için.">
+        <Section title={t('auth.sections.smtp')} desc={t('auth.smtp.desc')}>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Sunucu">
+            <Field label={t('common:fields.server')}>
               <input
                 value={str('SMTP_HOST')}
                 onChange={(e) => set('SMTP_HOST', e.target.value)}
                 placeholder="smtp.resend.com"
               />
             </Field>
-            <Field label="Port">
+            <Field label={t('auth.smtp.port')}>
               <input value={str('SMTP_PORT')} onChange={(e) => set('SMTP_PORT', e.target.value)} placeholder="587" />
             </Field>
-            <Field label="Kullanıcı">
+            <Field label={t('auth.smtp.user')}>
               <input value={str('SMTP_USER')} onChange={(e) => set('SMTP_USER', e.target.value)} autoComplete="off" />
             </Field>
             <Field
-              label="Şifre"
-              hint={
-                secretSet('SMTP_PASS')
-                  ? 'Kayıtlı. Değiştirmek için yenisini yaz; sunucu, port ya da kullanıcı değişirse yeniden girilmeli.'
-                  : 'Henüz girilmedi.'
-              }
+              label={t('auth.smtp.password')}
+              hint={secretSet('SMTP_PASS') ? t('auth.smtp.passwordSaved') : t('auth.notSet')}
             >
               <SecretInput
                 value={typeof draft.SMTP_PASS === 'string' ? draft.SMTP_PASS : ''}
@@ -436,25 +447,28 @@ function AuthSettings({ slug }: { slug: string }) {
                 placeholder={secretSet('SMTP_PASS') ? '••••••••' : ''}
               />
             </Field>
-            <Field label="Gönderen adresi">
+            <Field label={t('auth.smtp.from')}>
               <input
                 value={str('SMTP_ADMIN_EMAIL')}
                 onChange={(e) => set('SMTP_ADMIN_EMAIL', e.target.value)}
                 placeholder="no-reply@example.com"
               />
             </Field>
-            <Field label="Gönderen adı">
+            <Field label={t('auth.smtp.fromName')}>
               <input value={str('SMTP_SENDER_NAME')} onChange={(e) => set('SMTP_SENDER_NAME', e.target.value)} />
             </Field>
           </div>
         </Section>
 
         <Section
-          title="Sosyal giriş"
+          title={t('auth.sections.social')}
           desc={
-            <>
-              Sağlayıcıdaki callback adresi: <code className="text-xs">{callbackUrl}</code>
-            </>
+            <Trans
+              t={t}
+              i18nKey="auth.social.desc"
+              values={{ url: callbackUrl }}
+              components={{ code: <code className="text-xs" /> }}
+            />
           }
         >
           {PROVIDERS.map((pr) => (
@@ -462,12 +476,12 @@ function AuthSettings({ slug }: { slug: string }) {
               <Toggle
                 checked={bool(`${pr.key}_ENABLED`)}
                 onChange={(x) => set(`${pr.key}_ENABLED`, x)}
-                label={pr.label}
-                hint={pr.hint}
+                label={pr.name}
+                hint={pr.key === 'APPLE' ? t('auth.social.appleHint') : undefined}
               />
               {bool(`${pr.key}_ENABLED`) && (
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label="Client ID">
+                  <Field label={t('auth.social.clientId')}>
                     <input
                       value={str(`${pr.key}_CLIENT_ID`)}
                       onChange={(e) => set(`${pr.key}_CLIENT_ID`, e.target.value)}
@@ -475,10 +489,8 @@ function AuthSettings({ slug }: { slug: string }) {
                     />
                   </Field>
                   <Field
-                    label="Secret"
-                    hint={
-                      secretSet(`${pr.key}_SECRET`) ? 'Kayıtlı. Değiştirmek için yenisini yaz.' : 'Henüz girilmedi.'
-                    }
+                    label={t('auth.social.secret')}
+                    hint={secretSet(`${pr.key}_SECRET`) ? t('auth.social.secretSaved') : t('auth.notSet')}
                   >
                     <SecretInput
                       value={typeof draft[`${pr.key}_SECRET`] === 'string' ? String(draft[`${pr.key}_SECRET`]) : ''}
@@ -493,8 +505,8 @@ function AuthSettings({ slug }: { slug: string }) {
           <Toggle
             checked={bool('EXTERNAL_SKIP_NONCE_CHECK')}
             onChange={(x) => set('EXTERNAL_SKIP_NONCE_CHECK', x)}
-            label="ID token nonce kontrolünü atla"
-            hint="Mobilde yerel Google girişi için genelde gerekir."
+            label={t('auth.social.skipNonce')}
+            hint={t('auth.social.skipNonceHint')}
           />
         </Section>
       </SettingsStack>
@@ -503,8 +515,8 @@ function AuthSettings({ slug }: { slug: string }) {
         dirty={dirty}
         busy={busy}
         error={error}
-        saved={saved ? 'Kaydedildi, Auth yeniden başlatıldı.' : null}
-        changed={[...new Set(Object.keys(draft).map(sectionOf))]}
+        saved={saved ? t('auth.saved') : null}
+        changed={[...new Set(Object.keys(draft).map(sectionOf))].map((x) => t(`auth.sections.${x}`))}
         formId="auth-settings"
         onReset={() => {
           setDraft({});
@@ -515,19 +527,22 @@ function AuthSettings({ slug }: { slug: string }) {
   );
 }
 
+const LOG_LINES = 300;
+
 function Logs({ slug, services }: { slug: string; services: Service[] }) {
+  const { t } = useTranslation(['projects', 'common']);
   const names = services.map((s) => s.service);
   const [service, setService] = useState(names.includes('auth') ? 'auth' : (names[0] ?? 'auth'));
   const { data, error, reload } = usePoll(
-    () => api<{ text: string }>(`/projects/${slug}/logs/${service}?lines=300`),
+    () => api<{ text: string }>(`/projects/${slug}/logs/${service}?lines=${LOG_LINES}`),
     0,
     [slug, service],
   );
   return (
     <Section
       wide
-      title="Loglar"
-      desc="Bileşenin son 300 satırı."
+      title={t('common:fields.logs')}
+      desc={t('logs.desc', { n: formatNumber(LOG_LINES) })}
       right={
         <div className="flex gap-2">
           <select value={service} onChange={(e) => setService(e.target.value)} className="w-40">
@@ -535,12 +550,12 @@ function Logs({ slug, services }: { slug: string; services: Service[] }) {
               <option key={n}>{n}</option>
             ))}
           </select>
-          <Button onClick={reload}>Yenile</Button>
+          <Button onClick={reload}>{t('common:actions.refresh')}</Button>
         </div>
       }
     >
       <ErrorBox error={error} />
-      <LogBox>{data ? data.text || 'Log yok.' : 'Yükleniyor…'}</LogBox>
+      <LogBox>{data ? data.text || t('logs.empty') : t('common:loading')}</LogBox>
     </Section>
   );
 }
@@ -548,11 +563,12 @@ function Logs({ slug, services }: { slug: string; services: Service[] }) {
 // Unused components (after a grace period, only for projects with traffic):
 // a suggestion with the memory it would free; nothing is turned off by itself.
 function Savings({ slug, onApply }: { slug: string; onApply: (k: keyof Components) => void }) {
+  const { t } = useTranslation(['projects', 'common']);
   const { data, reload } = usePoll(
     () =>
-      api<{ savings: { component: keyof Components; label: string; mb: number; message: string }[] }>(
-        `/projects/${slug}/savings`,
-      ),
+      api<{
+        savings: { component: keyof Components; mb: number; days: number; requests: number }[];
+      }>(`/projects/${slug}/savings`),
     0,
     [slug],
   );
@@ -565,7 +581,20 @@ function Savings({ slug, onApply }: { slug: string; onApply: (k: keyof Component
           className="flex flex-wrap items-center justify-between gap-3 rounded-inner border border-[var(--accent-line)]/25 bg-[var(--accent)]/[0.06] px-4 py-3 text-sm"
         >
           <span>
-            <b>{s.label}</b> kullanılmıyor gibi görünüyor. <span className="text-muted">{s.message}</span>
+            <Trans
+              t={t}
+              i18nKey="savings.unused"
+              values={{ component: t(`picker.items.${s.component}.label`) }}
+              components={{ b: <b /> }}
+            />{' '}
+            <span className="text-muted">
+              {t('savings.detail', {
+                count: s.days,
+                requests: formatNumber(s.requests),
+                component: t(`picker.items.${s.component}.label`),
+                size: formatMb(s.mb),
+              })}
+            </span>
           </span>
           <span className="flex shrink-0 gap-2">
             <Button
@@ -576,9 +605,9 @@ function Savings({ slug, onApply }: { slug: string; onApply: (k: keyof Component
                 )
               }
             >
-              Gizle
+              {t('common:actions.hide')}
             </Button>
-            <Button onClick={() => onApply(s.component)}>Kapat…</Button>
+            <Button onClick={() => onApply(s.component)}>{t('savings.turnOff')}</Button>
           </span>
         </div>
       ))}
@@ -588,6 +617,7 @@ function Savings({ slug, onApply }: { slug: string; onApply: (k: keyof Component
 
 // Which Supabase services the project runs (only what it needs).
 function Features({ slug, id }: { slug: string; id?: string }) {
+  const { t } = useTranslation(['projects', 'common']);
   const { data, reload } = usePoll(() => api<Components & { functions: boolean }>(`/projects/${slug}/features`), 0, [
     slug,
   ]);
@@ -609,18 +639,22 @@ function Features({ slug, id }: { slug: string; id?: string }) {
     if (
       off.length &&
       !(await ask({
-        title: off.length === 1 ? `${off[0].label} kapatılsın mı?` : `${off.length} bileşen kapatılsın mı?`,
+        title:
+          off.length === 1
+            ? t('features.confirmOne', { component: t(`picker.items.${off[0].key}.label`) })
+            : t('features.confirmMany', { count: off.length }),
         body: (
           <ul className="space-y-1.5">
             {off.map((x) => (
               <li key={x.key}>
-                <b className="font-medium text-[var(--text)]">{x.label}:</b> {x.off}
+                <b className="font-medium text-[var(--text)]">{t(`picker.items.${x.key}.label`)}:</b>{' '}
+                {t(`picker.items.${x.key}.off`)}
               </li>
             ))}
-            <li>Veriler silinmez; yeniden açınca kaldığı yerden devam eder.</li>
+            <li>{t('features.dataKept')}</li>
           </ul>
         ),
-        confirm: 'Kapat ve uygula',
+        confirm: t('features.confirm'),
       }))
     )
       return;
@@ -634,27 +668,27 @@ function Features({ slug, id }: { slug: string; id?: string }) {
       setDraft(null);
       reload();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setBusy(false);
     }
   };
   return (
-    <SettingsSection id={id} title="Bileşenler" desc="Kapatılan bileşen bellek kullanmaz; veriler silinmez.">
+    <SettingsSection id={id} title={t('features.title')} desc={t('features.desc')}>
       <Savings
         slug={slug}
         onApply={(k) => setDraft({ ...cur, [k]: false, ...(k === 'storage' ? { imgproxy: false } : {}) })}
       />
       <ComponentsPicker value={value} onChange={setDraft} disabled={busy} />
-      {data.functions && <p className="text-xs text-muted">Projede fonksiyon olduğu için Edge Functions açık.</p>}
+      {data.functions && <p className="text-xs text-muted">{t('features.functionsOn')}</p>}
       <ErrorBox error={err} />
       {changed.length > 0 && (
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={() => setDraft(null)} disabled={busy}>
-            Vazgeç
+            {t('common:actions.cancel')}
           </Button>
           <Button variant="primary" loading={busy} onClick={save}>
-            Uygula
+            {t('common:actions.apply')}
           </Button>
         </div>
       )}
@@ -662,27 +696,26 @@ function Features({ slug, id }: { slug: string; id?: string }) {
   );
 }
 
-// Yönetim is long: its sections are listed under it in the side navigation
-// (only the ones on the page: moving needs a second server, for example).
-const DANGER_SECTIONS = [
-  { label: 'Bileşenler', anchor: 'p-components' },
-  { label: 'Sunucu', anchor: 'p-move' },
-  { label: 'Alan adları', anchor: 'p-domains' },
-  { label: 'Sürüm', anchor: 'p-version' },
-  { label: 'Kaynak sınırı', anchor: 'p-limits' },
-  { label: 'Kopyala', anchor: 'p-clone' },
-  { label: 'Şema', anchor: 'p-schema' },
-  { label: 'Projeyi sil', anchor: 'p-delete' },
-];
-
 function Danger({ p, reload }: { p: Project; reload: () => void }) {
+  const { t } = useTranslation(['projects', 'common']);
   const navigate = useNavigate();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [delOpen, setDelOpen] = useState(false);
   const [confirm, setConfirm] = useState('');
 
-  useSideNavSections(DANGER_SECTIONS);
+  // Manage is long: its sections are listed under it in the side navigation
+  // (only the ones on the page: moving needs a second server, for example).
+  useSideNavSections([
+    { label: t('manage.sections.components'), anchor: 'p-components' },
+    { label: t('common:fields.server'), anchor: 'p-move' },
+    { label: t('manage.sections.domains'), anchor: 'p-domains' },
+    { label: t('common:fields.version'), anchor: 'p-version' },
+    { label: t('manage.sections.limits'), anchor: 'p-limits' },
+    { label: t('manage.sections.clone'), anchor: 'p-clone' },
+    { label: t('manage.sections.schema'), anchor: 'p-schema' },
+    { label: t('delete.title'), anchor: 'p-delete' },
+  ]);
   return (
     <SettingsStack>
       <Features id="p-components" slug={p.slug} />
@@ -696,17 +729,13 @@ function Danger({ p, reload }: { p: Project; reload: () => void }) {
 
       <SchemaDiffSection id="p-schema" p={p} />
 
-      <Section
-        id="p-delete"
-        title="Projeyi sil"
-        desc="Veritabanı, dosyalar ve ayarlar kalıcı olarak silinir. Geri alınamaz."
-      >
+      <Section id="p-delete" title={t('delete.title')} desc={t('delete.desc')}>
         <Button variant="danger" onClick={() => setDelOpen(true)} disabled={p.busy}>
-          Projeyi sil
+          {t('delete.title')}
         </Button>
       </Section>
 
-      <Modal open={delOpen} onClose={() => setDelOpen(false)} title={`“${p.name}” silinsin mi?`}>
+      <Modal open={delOpen} onClose={() => setDelOpen(false)} title={t('common:confirm.delete', { name: p.name })}>
         <form
           className="space-y-4"
           onSubmit={async (e) => {
@@ -717,25 +746,23 @@ function Danger({ p, reload }: { p: Project; reload: () => void }) {
               await api(`/projects/${p.slug}`, { method: 'DELETE', body: { confirm } });
               navigate('/supabase');
             } catch (err) {
-              setError((err as Error).message);
+              setError(errorText(err));
             } finally {
               setBusy(null);
             }
           }}
         >
-          <Notice tone="warn">
-            Veritabanı, dosyalar ve anahtarlar kalıcı olarak silinir. Uzak yedekler saklama süresi boyunca korunur.
-          </Notice>
-          <Field label={`Onaylamak için kısa adı yaz: ${p.slug}`}>
+          <Notice tone="warn">{t('delete.warning')}</Notice>
+          <Field label={t('delete.typeSlug', { slug: p.slug })}>
             <input value={confirm} onChange={(e) => setConfirm(e.target.value)} autoFocus />
           </Field>
           <ErrorBox error={error} />
           <div className="flex justify-end gap-2">
             <Button type="button" onClick={() => setDelOpen(false)}>
-              Vazgeç
+              {t('common:actions.cancel')}
             </Button>
             <Button variant="danger" type="submit" disabled={confirm !== p.slug} loading={busy === 'delete'}>
-              Kalıcı olarak sil
+              {t('delete.submit')}
             </Button>
           </div>
         </form>
@@ -745,24 +772,21 @@ function Danger({ p, reload }: { p: Project; reload: () => void }) {
 }
 
 function CloneSection({ p, id }: { p: Project; id?: string }) {
+  const { t } = useTranslation(['projects', 'common']);
   const navigate = useNavigate();
   const { state } = useAppState();
   const [open, setOpen] = useState(false);
-  const [name, setName] = useState(`${p.name} (kopya)`);
-  const [slug, setSlug] = useState(`${p.slug}-kopya`.slice(0, 32));
+  const [name, setName] = useState(() => t('clone.defaultName', { name: p.name }));
+  const [slug, setSlug] = useState(() => `${p.slug}-${t('clone.slugSuffix')}`.slice(0, 32));
   const [domain, setDomain] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   return (
-    <Section
-      id={id}
-      title="Projeyi kopyala"
-      desc="Veritabanı, dosyalar, Edge Functions ve Auth ayarlarıyla yeni bir proje. Anahtarlar yeni üretilir."
-    >
+    <Section id={id} title={t('clone.title')} desc={t('clone.desc')}>
       <Button onClick={() => setOpen(true)} disabled={p.busy || !['running', 'stopped'].includes(p.status)}>
-        Kopyasını oluştur
+        {t('clone.open')}
       </Button>
-      <Modal open={open} onClose={() => setOpen(false)} title={`“${p.name}” kopyalansın`}>
+      <Modal open={open} onClose={() => setOpen(false)} title={t('clone.modalTitle', { name: p.name })}>
         <form
           className="space-y-4"
           onSubmit={async (e) => {
@@ -773,21 +797,25 @@ function CloneSection({ p, id }: { p: Project; id?: string }) {
               await api(`/projects/${p.slug}/clone`, { method: 'POST', body: { name, slug, domain } });
               navigate(`/projects/${slug}`);
             } catch (e2) {
-              setErr((e2 as Error).message);
+              setErr(errorText(e2));
             } finally {
               setBusy(false);
             }
           }}
         >
-          <Field label="Ad">
+          <Field label={t('common:fields.name')}>
             <input value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
-          <Field label="Kısa ad">
+          <Field label={t('common:fields.shortName')}>
             <input value={slug} onChange={(e) => setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))} />
           </Field>
           <Field
-            label="Adres"
-            hint={state.domainSuffix ? `Boş bırakırsan ${slug || 'kisa-ad'}.${state.domainSuffix}` : undefined}
+            label={t('common:fields.address')}
+            hint={
+              state.domainSuffix
+                ? t('clone.addressHint', { domain: `${slug || t('create.slugExample')}.${state.domainSuffix}` })
+                : undefined
+            }
           >
             <input
               value={domain}
@@ -803,14 +831,14 @@ function CloneSection({ p, id }: { p: Project; id?: string }) {
             )}
             server={p.serverName ?? ''}
           />
-          <Notice>Veritabanı boyutuna göre birkaç dakika sürer. Kaynak proje çalışmaya devam eder.</Notice>
+          <Notice>{t('clone.note')}</Notice>
           <ErrorBox error={err} />
           <div className="flex justify-end gap-2">
             <Button type="button" onClick={() => setOpen(false)}>
-              Vazgeç
+              {t('common:actions.cancel')}
             </Button>
             <Button variant="primary" type="submit" loading={busy}>
-              Kopyala
+              {t('clone.submit')}
             </Button>
           </div>
         </form>

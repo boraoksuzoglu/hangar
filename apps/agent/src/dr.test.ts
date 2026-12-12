@@ -201,16 +201,18 @@ test('install: what it replaces is saved first; an interrupted one is rolled bac
   assert.equal(fs.readFileSync(path.join(home, 'apps', 'web', 'source', 'index.html'), 'utf8'), 'live code');
   assert.ok(!fs.existsSync(data('.restore-installing')));
   assert.equal(drRun('pending').stdout.trim(), 'no');
+  const firstCopy = /a copy stays in (\S+)\)/.exec(rb.stdout)![1];
 
   // Interrupted again, then finished: the saved copy is still the live
   // generation (not the half-installed one), and the result is complete.
   restage();
   fs.chmodSync(path.join(home, 'apps', 'web'), 0o500);
-  assert.notEqual(drRun('install', '--rehearsal').status, 0);
+  const cut2 = drRun('install', '--rehearsal');
   fs.chmodSync(path.join(home, 'apps', 'web'), 0o700);
+  assert.notEqual(cut2.status, 0);
   const done = drRun('install');
   assert.equal(done.status, 0, done.stderr);
-  assert.match(done.stderr, /finishing the install interrupted/);
+  assert.match(done.stderr, /finishing the install interrupted/, cut2.stderr);
   const previous = /kept in (\S+)\)/.exec(done.stdout)![1];
   assert.deepEqual(emails(path.join(previous, 'data', 'hangar.db')), ['live@example.com']);
   assert.equal(fs.readFileSync(path.join(previous, 'data', 'secret.key'), 'utf8'), 'LIVE KEY');
@@ -243,4 +245,7 @@ test('install: what it replaces is saved first; an interrupted one is rolled bac
     reg2.close();
   }
   assert.match(drRun('rollback').stderr, /no install to roll back/);
+  // Each install saved into a folder of its own; none was removed.
+  assert.notEqual(previous, firstCopy);
+  assert.deepEqual(emails(path.join(firstCopy, 'data', 'hangar.db')), ['live@example.com']);
 });

@@ -293,10 +293,11 @@ async function savePrevious(rehearsal: boolean): Promise<Journal> {
     .toISOString()
     .replace(/[-:]/g, '')
     .replace(/\.\d+Z$/, 'Z');
-  const previous = path.join(W, `previous-${stamp}`);
+  let previous = '';
   const saved: string[] = [];
   try {
-    await fs.mkdir(previous, { mode: 0o700 });
+    // A folder of its own (0700): never one an earlier install left.
+    previous = await fs.mkdtemp(path.join(W, `previous-${stamp}-`));
     const keep = async (file: string) => {
       if (!(await isFile(file))) return;
       const to = path.join(previous, rel(file));
@@ -309,7 +310,7 @@ async function savePrevious(rehearsal: boolean): Promise<Journal> {
     for (const a of await stagedApps()) await keep(path.join(HANGAR_HOME, 'apps', a, 'env'));
     await run('sync', [], { timeoutMs: 120_000 });
   } catch (e) {
-    await fs.rm(previous, { recursive: true, force: true });
+    if (previous) await fs.rm(previous, { recursive: true, force: true });
     throw new Error(
       `could not save the current registry before replacing it; nothing was changed: ${(e as Error).message}`,
     );

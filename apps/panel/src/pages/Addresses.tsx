@@ -1,13 +1,16 @@
-// i18n-pending: domains — strings here are not translated yet; translate them, then delete this line.
-// Alan adları: every address Hangar serves in one list (one card per host),
+// Domains: every address Hangar serves in one list (one card per host),
 // adding and changing them, and the DNS automation settings. The server
 // decides what an address becomes (apps/server/src/domains.ts); redirects to
-// any URL live in apps/server/src/redirects.ts.
+// any URL live in apps/server/src/redirects.ts. The server's own texts (the
+// message after a change, certificate and DNS states, row notes) are shown
+// as they are sent.
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { Link, NavLink, Navigate, Route, Routes, useSearchParams } from 'react-router';
-import { api } from '../api.ts';
+import { api, errorText } from '../api.ts';
 import { useAppState } from '../App.tsx';
 import { DomainCheck } from '../DomainCheck.tsx';
+import { formatDuration } from '../i18n/format.ts';
 import {
   ask,
   Button,
@@ -107,7 +110,8 @@ export const domainsLink = (kind: Kind, slug: string) => `/domains?resource=${ki
 // The same reading of an address as the server's (parseAddress).
 const HOST_RE = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const PATH_RE = /^\/(?:[A-Za-z0-9._~-]+\/)+$/;
-function readAddress(raw: string, suffix: string): { host: string; path: string | null; error: string | null } {
+type AddressError = 'queryInAddress' | 'badHost' | 'badPath';
+function readAddress(raw: string, suffix: string): { host: string; path: string | null; error: AddressError | null } {
   const s = raw.trim().replace(/^https?:\/\//i, '');
   const i = s.indexOf('/');
   let host = (i < 0 ? s : s.slice(0, i)).toLowerCase().replace(/\.$/, '');
@@ -115,80 +119,48 @@ function readAddress(raw: string, suffix: string): { host: string; path: string 
   let path: string | null = (i < 0 ? '' : s.slice(i)).replace(/\/+$/, '') || null;
   if (path) path = `${path}/`;
   if (!host) return { host, path, error: null };
-  if (/[?#]/.test(s)) return { host, path, error: 'Adreste ? ya da # olamaz; yalnızca alan adı ve yol.' };
-  if (!HOST_RE.test(host)) return { host, path, error: 'Geçersiz alan adı.' };
-  if (path && !PATH_RE.test(path))
-    return { host, path, error: 'Yol yalnızca harf, rakam ve . _ ~ - içerebilir (ör. /eski-sayfa).' };
+  if (/[?#]/.test(s)) return { host, path, error: 'queryInAddress' };
+  if (!HOST_RE.test(host)) return { host, path, error: 'badHost' };
+  if (path && !PATH_RE.test(path)) return { host, path, error: 'badPath' };
   return { host, path, error: null };
 }
 
 // A redirect target as the server will store it (redirects.ts parseUrl).
 const URL_RE =
   /^https?:\/\/(?:(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}|(?:\d{1,3}\.){3}\d{1,3})(?::\d{1,5})?(?:[/?][A-Za-z0-9._~!*()+,=:@%&?/-]*)?$/;
-function readUrl(raw: string, keepPath: boolean): { url: string; error: string | null } {
+type UrlError = 'urlChars' | 'urlScheme' | 'badUrl' | 'queryWithKeepPath';
+function readUrl(raw: string, keepPath: boolean): { url: string; error: UrlError | null } {
   let s = raw.trim();
   if (!s) return { url: '', error: null };
-  if (/[\s"'`<>{}\\;$#^|]/.test(s))
-    return { url: s, error: 'Boşluk, tırnak, süslü parantez, < > \\ ; $ # ^ | olamaz.' };
+  if (/[\s"'`<>{}\\;$#^|]/.test(s)) return { url: s, error: 'urlChars' };
   if (!/^https?:\/\//i.test(s)) {
-    if (/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(s)) return { url: s, error: 'Yalnızca http:// ya da https:// adresi.' };
+    if (/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(s)) return { url: s, error: 'urlScheme' };
     s = `https://${s}`;
   }
   const m = /^(https?:\/\/)([^/?]*)(.*)$/i.exec(s)!;
   s = `${m[1].toLowerCase()}${m[2].toLowerCase()}${m[3]}`;
-  if (!URL_RE.test(s)) return { url: s, error: 'Geçersiz adres. Örnek: https://example.com/sayfa' };
-  if (keepPath && s.includes('?')) return { url: s, error: 'Yolun geri kalanı korunurken hedefte ? (sorgu) olamaz.' };
+  if (!URL_RE.test(s)) return { url: s, error: 'badUrl' };
+  if (keepPath && s.includes('?')) return { url: s, error: 'queryWithKeepPath' };
   return { url: s, error: null };
 }
 
-// "example.com'a", "example.net'e", "example.io'ya": the Turkish dative after a host name, by how its last label is read.
-const SAID: Record<string, string> = {
-  com: 'kom',
-  net: 'net',
-  org: 'org',
-  io: 'io',
-  dev: 'dev',
-  app: 'ep',
-  co: 'ko',
-  tr: 'tere',
-  me: 'mi',
-  ai: 'ey',
-  xyz: 'zed',
-  info: 'info',
-  tech: 'tek',
-  site: 'sayt',
-  online: 'onlayn',
-  cloud: 'klaud',
-  uk: 'yuke',
-  de: 'de',
-  eu: 'eu',
-};
-function dative(host: string) {
-  const last = host.split('.').pop() ?? '';
-  const said = SAID[last] ?? last;
-  const vowels = said.match(/[aeıioöuü]/g) ?? ['e'];
-  const v = vowels[vowels.length - 1];
-  const back = 'aıou'.includes(v);
-  const endsVowel = /[aeıioöuü]$/.test(said);
-  return `${host}'${endsVowel ? 'y' : ''}${back ? 'a' : 'e'}`;
-}
-
 export function DomainsPage() {
+  const { t } = useTranslation('domains');
   const { state } = useAppState();
   const admin = state.user?.role === 'admin';
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-4xl font-light tracking-tight">Alan adları</h1>
-        <p className="text-sm text-muted">Hangar'ın sunduğu her adres: siteler, yollar ve yönlendirmeler.</p>
+        <h1 className="text-4xl font-light tracking-tight">{t('page.title')}</h1>
+        <p className="text-sm text-muted">{t('page.desc')}</p>
       </div>
       {admin && (
         <Tabs>
           <NavLink end to="/domains" className={tabClass}>
-            Adresler
+            {t('tabs.addresses')}
           </NavLink>
           <NavLink to="/domains/dns" className={tabClass}>
-            DNS otomasyonu
+            {t('tabs.dns')}
           </NavLink>
         </Tabs>
       )}
@@ -203,28 +175,25 @@ export function DomainsPage() {
 
 // ---------------- status of a host ----------------
 
-type Issue = { tone: 'warn' | 'bad'; label: string; detail: string; dns?: boolean }; // dns: the DNS check below says it
+// label: an issue.* key. detail: the server's explanation (null: a default text). dns: the DNS check below says it.
+type Issue = {
+  tone: 'warn' | 'bad';
+  label: 'dnsFailed' | 'dnsWrong' | 'certFailed' | 'certPending';
+  detail: string | null;
+  dns?: boolean;
+};
 
 /** One status per host: nothing when all is fine, else the most useful thing to fix. */
 function issueOf(g: HostGroup, proxyMode: string): Issue | null {
   const dnsOff = g.check && (g.check.state === 'wrong' || g.check.state === 'missing') ? g.check : null;
-  if (g.dns?.state === 'error') return { tone: 'bad', label: 'DNS kaydı açılamadı', detail: g.dns.message };
+  if (g.dns?.state === 'error') return { tone: 'bad', label: 'dnsFailed', detail: g.dns.message };
   if (proxyMode === 'none')
-    return dnsOff ? { tone: 'warn', label: 'DNS bu sunucuyu göstermiyor', detail: dnsOff.message, dns: true } : null;
+    return dnsOff ? { tone: 'warn', label: 'dnsWrong', detail: dnsOff.message, dns: true } : null;
   if (g.tls?.state === 'ok') return null;
   if (dnsOff)
-    return {
-      tone: g.tls?.state === 'error' ? 'bad' : 'warn',
-      label: 'DNS bu sunucuyu göstermiyor',
-      detail: `${dnsOff.message} Kayıt düzelince sertifika otomatik alınır.`,
-      dns: true,
-    };
-  if (g.tls?.state === 'error') return { tone: 'bad', label: 'Sertifika alınamadı', detail: g.tls.message };
-  return {
-    tone: 'warn',
-    label: 'Sertifika bekleniyor',
-    detail: g.tls?.message || 'Sertifika birkaç dakika içinde alınır.',
-  };
+    return { tone: g.tls?.state === 'error' ? 'bad' : 'warn', label: 'dnsWrong', detail: dnsOff.message, dns: true };
+  if (g.tls?.state === 'error') return { tone: 'bad', label: 'certFailed', detail: g.tls.message };
+  return { tone: 'warn', label: 'certPending', detail: g.tls?.message || null };
 }
 
 const rowProblem = (r: Row) =>
@@ -238,6 +207,7 @@ type Filter = 'all' | 'served' | 'redirects' | 'issues';
 // ---------------- the list ----------------
 
 function AddressList() {
+  const { t } = useTranslation(['domains', 'common']);
   const { data, error, reload } = usePoll(() => api<Overview>('/domains'), 5000);
   const [params, setParams] = useSearchParams();
   const resource = params.get('resource') ?? '';
@@ -292,37 +262,34 @@ function AddressList() {
       setNote((await fn()).message);
       reload();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setBusy(null);
     }
   };
   const remove = async (r: Row) =>
     (await ask({
-      title: `${r.address} kaldırılsın mı?`,
-      body: r.type === 'main' ? 'Uygulamanın ana adresi boşalır.' : undefined,
-      confirm: 'Kaldır',
+      title: t('common:confirm.remove', { name: r.address }),
+      body: r.type === 'main' ? t('list.removeMainBody') : undefined,
+      confirm: t('common:actions.remove'),
     })) && act(`rm:${r.address}`, () => api(`/domains?address=${encodeURIComponent(r.address)}`, { method: 'DELETE' }));
   const makeMain = async (r: Row) =>
     (await ask({
-      title: `${r.address} ana adres yapılsın mı?`,
-      body:
-        r.type === 'supabase'
-          ? 'Auth ve Storage yeniden başlar; eskisi ek adres olarak kalır.'
-          : 'Eski ana adres buraya yönlendirir.',
-      confirm: 'Ana adres yap',
+      title: t('list.makeMainTitle', { address: r.address }),
+      body: r.type === 'supabase' ? t('list.makeMainProject') : t('list.makeMainOther'),
+      confirm: t('list.makeMain'),
       danger: false,
     })) &&
     act(`main:${r.address}`, () => api('/domains', { method: 'PATCH', body: { address: r.address, makeMain: true } }));
   const filters: { id: Filter; label: ReactNode }[] = [
-    { id: 'all', label: 'Tümü' },
-    { id: 'served', label: "Hangar'a gidenler" },
-    { id: 'redirects', label: 'Yönlendirmeler' },
+    { id: 'all', label: t('filters.all') },
+    { id: 'served', label: t('filters.served') },
+    { id: 'redirects', label: t('filters.redirects') },
     {
       id: 'issues',
       label: (
         <>
-          Sorunlu
+          {t('filters.issues')}
           {issueCount > 0 && (
             <span className="ml-1.5 rounded-pill bg-[var(--warn)]/20 px-1.5 text-[11px] text-[var(--warn)]">
               {issueCount}
@@ -341,11 +308,11 @@ function AddressList() {
           type="search"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Ara: adres, kaynak ya da hedef"
-          aria-label="Ara"
+          placeholder={t('list.search')}
+          aria-label={t('list.searchLabel')}
         />
         <Button variant="primary" className="shrink-0 sm:order-last sm:ml-auto" onClick={() => setDialog({})}>
-          + Adres ekle
+          {t('list.add')}
         </Button>
         <div className="w-full sm:w-auto">
           <Tabs>
@@ -363,8 +330,13 @@ function AddressList() {
           </Tabs>
         </div>
         {many && (
-          <select className="w-auto" value={server} onChange={(e) => setServer(e.target.value)} aria-label="Sunucu">
-            <option value="">Tüm sunucular</option>
+          <select
+            className="w-auto"
+            value={server}
+            onChange={(e) => setServer(e.target.value)}
+            aria-label={t('common:fields.server')}
+          >
+            <option value="">{t('list.allServers')}</option>
             {data.servers.map((s) => (
               <option key={s.id} value={String(s.id)}>
                 {s.name}
@@ -375,12 +347,12 @@ function AddressList() {
       </div>
       {resource && (
         <div className="flex items-center gap-2 text-sm">
-          <span className="text-muted">Yalnızca:</span>
+          <span className="text-muted">{t('list.only')}</span>
           <span className="inline-flex items-center gap-1.5 rounded-pill border border-line bg-surface-2 px-3 py-1">
             {resourceName}
             <button
               className="text-muted hover:text-strong"
-              aria-label="Filtreyi kaldır"
+              aria-label={t('list.clearResource')}
               onClick={() => setParams({}, { replace: true })}
             >
               ✕
@@ -390,11 +362,14 @@ function AddressList() {
       )}
       {data.catchAll.map((c) => (
         <p key={c.app} className="text-xs text-muted">
-          Tanımsız alan adları{many ? ` (${c.serverName})` : ''} →{' '}
-          <Link className="text-[var(--text)] underline-offset-2 hover:underline" to={`/apps/${c.app}`}>
-            {c.name}
-          </Link>
-          : sunucuda başka bir siteye ait olmayan her ad bu uygulamaya gider.
+          <Trans
+            t={t}
+            i18nKey={many ? 'list.catchAllOn' : 'list.catchAll'}
+            values={{ name: c.name, server: c.serverName }}
+            components={{
+              link: <Link className="text-[var(--text)] underline-offset-2 hover:underline" to={`/apps/${c.app}`} />,
+            }}
+          />
         </p>
       ))}
       <ErrorBox error={err} />
@@ -402,17 +377,17 @@ function AddressList() {
       {total === 0 ? (
         <EmptyState
           icon="globe"
-          title="Henüz adres yok"
-          description="Bir uygulamaya, web servisine ya da Supabase projesine adres ver, ya da bir adresi başka bir yere yönlendir. example.com/api gibi bir yol da olabilir."
-          action={{ label: '+ Adres ekle', onClick: () => setDialog({}) }}
+          title={t('list.emptyTitle')}
+          description={t('list.emptyDesc')}
+          action={{ label: t('list.add'), onClick: () => setDialog({}) }}
         />
       ) : groups.length === 0 ? (
         <EmptyState
           icon="search"
-          title="Eşleşen adres yok"
-          description={filter === 'issues' ? 'Sorunlu adres yok; hepsi çalışıyor.' : 'Aramayı ya da filtreyi değiştir.'}
+          title={t('list.noMatchTitle')}
+          description={filter === 'issues' ? t('list.noIssues') : t('list.noMatchDesc')}
           secondary={{
-            label: 'Filtreyi temizle',
+            label: t('list.clearFilter'),
             onClick: () => {
               setQ('');
               setFilter('all');
@@ -441,7 +416,7 @@ function AddressList() {
       <Modal
         open={!!dialog}
         onClose={() => (setDialog(null), reload())}
-        title={dialog?.edit ? 'Adresi düzenle' : 'Adres ekle'}
+        title={dialog?.edit ? t('list.editTitle') : t('list.addTitle')}
       >
         {dialog && (
           <AddressDialog
@@ -478,10 +453,11 @@ function HostCard({
   onRemove: (r: Row) => void;
   onMain: (r: Row) => void;
 }) {
+  const { t } = useTranslation('domains');
   const [open, setOpen] = useState(false);
   const dnsServer = o.servers.find((s) => s.id === (g.server ?? 0))?.dns ?? '';
   const hasRoot = g.rows.some((r) => !r.path);
-  const sub = [many ? g.serverName : null, g.pathOnly ? 'yalnızca yollar' : null].filter(Boolean).join(' · ');
+  const sub = [many ? g.serverName : null, g.pathOnly ? t('host.pathsOnly') : null].filter(Boolean).join(' · ');
   return (
     <div className="glass rounded-card">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pt-4 pb-3 sm:px-5">
@@ -499,17 +475,17 @@ function HostCard({
         </div>
         <HostStatus g={g} issue={issue} proxyMode={o.proxyMode} open={open} onToggle={() => setOpen((v) => !v)} />
         <Menu
-          label={`${g.host} işlemleri`}
+          label={t('host.menu', { name: g.host })}
           items={[
-            { label: 'Adresi aç ↗', href: `https://${g.host}` },
-            { label: 'Bu adrese yol ekle', onClick: onAddPath },
-            { label: open ? 'DNS bilgisini gizle' : 'DNS kaydını göster', onClick: () => setOpen((v) => !v) },
+            { label: t('host.open'), href: `https://${g.host}` },
+            { label: t('host.addPath'), onClick: onAddPath },
+            { label: open ? t('host.hideDns') : t('host.showDns'), onClick: () => setOpen((v) => !v) },
           ]}
         />
       </div>
       {open && (
         <div className="mx-4 mb-3 space-y-2 sm:mx-5">
-          {issue && !issue.dns && <p className="text-xs text-muted">{issue.detail}</p>}
+          {issue && !issue.dns && <p className="text-xs text-muted">{issue.detail ?? t('issue.certSoon')}</p>}
           <DomainCheck domain={g.host} server={dnsServer} />
         </div>
       )}
@@ -517,7 +493,7 @@ function HostCard({
         {!hasRoot && g.pathOnly && (
           <div className="flex items-baseline gap-x-4 px-4 py-2.5 text-[13px] sm:px-5">
             <span className="w-auto shrink-0 font-mono text-muted sm:w-36">/</span>
-            <span className="text-muted">Boş: kök adres 404 döner, yalnızca aşağıdaki yollar çalışır.</span>
+            <span className="text-muted">{t('host.emptyRoot')}</span>
           </div>
         )}
         {g.rows.map((r) => (
@@ -548,13 +524,14 @@ function HostStatus({
   open: boolean;
   onToggle: () => void;
 }) {
+  const { t } = useTranslation(['domains', 'common']);
   if (!issue) {
     if (proxyMode === 'none' || g.tls?.state !== 'ok') return null;
     return (
       <span
         className="h-2 w-2 shrink-0 rounded-full bg-[var(--ok)] shadow-[0_0_8px_color-mix(in_srgb,var(--ok)_var(--glow-strength),transparent)]"
-        title={`HTTPS hazır. ${g.tls.message}`}
-        aria-label="HTTPS hazır"
+        title={t('host.httpsReadyTitle', { message: g.tls.message })}
+        aria-label={t('host.httpsReady')}
         role="img"
       />
     );
@@ -567,7 +544,7 @@ function HostStatus({
         style={{ borderColor: `color-mix(in srgb, ${color} 35%, transparent)`, color }}
       >
         <span className="h-1.5 w-1.5 rounded-full" style={{ background: color }} />
-        {issue.label}
+        {t(`issue.${issue.label}`)}
       </span>
       <button
         type="button"
@@ -575,7 +552,7 @@ function HostStatus({
         onClick={onToggle}
         aria-expanded={open}
       >
-        {open ? 'Gizle' : 'Nasıl düzeltirim?'}
+        {open ? t('common:actions.hide') : t('host.howToFix')}
       </button>
     </div>
   );
@@ -600,6 +577,7 @@ const Arrow = () => (
 
 /** What an address does, as one sentence. */
 function RowSentence({ r, inResource = false }: { r: Row; inResource?: boolean }) {
+  const { t } = useTranslation('domains');
   const muted = (s: ReactNode, title?: string) => (
     <span className="text-muted" title={title}>
       {s}
@@ -613,10 +591,10 @@ function RowSentence({ r, inResource = false }: { r: Row; inResource?: boolean }
           {r.url}
         </a>
         {muted(
-          `(${r.permanent ? 'kalıcı' : 'geçici'})${r.keepPath ? ' · yolun devamı korunur' : ''}`,
-          r.permanent
-            ? '301: tarayıcılar ve arama motorları yeni adresi hatırlar.'
-            : '302: geçici; tarayıcılar hatırlamaz.',
+          [r.permanent ? t('row.permanent') : t('row.temporary'), r.keepPath ? t('row.keepsPath') : null]
+            .filter(Boolean)
+            .join(' · '),
+          r.permanent ? t('row.permanentTitle') : t('row.temporaryTitle'),
         )}
       </span>
     );
@@ -625,18 +603,19 @@ function RowSentence({ r, inResource = false }: { r: Row; inResource?: boolean }
       <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
         <Arrow />
         {r.redirectTo ? (
-          <span className="min-w-0 truncate">{dative(r.redirectTo)} yönlendirir</span>
+          <span className="min-w-0 truncate">{t('row.redirectsTo', { host: r.redirectTo })}</span>
         ) : (
-          <span className="text-[var(--warn)]">yönlendirecek ana adres yok</span>
+          <span className="text-[var(--warn)]">{t('row.noMain')}</span>
         )}
         {!inResource && r.target && muted(<>· {r.target.name}</>)}
       </span>
     );
   const parts: string[] = [];
-  if (r.type === 'path' && r.strip) parts.push('/users olarak iletilir');
-  if (r.type === 'path' && r.timeout && r.timeout !== 60) parts.push(`zaman aşımı ${r.timeout} sn`);
-  if (r.type === 'supabase') parts.push(r.primary ? 'Supabase ana adresi' : 'ek adres');
-  if (inResource && r.type === 'path' && !parts.length) parts.push('yol');
+  if (r.type === 'path' && r.strip) parts.push(t('row.stripped'));
+  if (r.type === 'path' && r.timeout && r.timeout !== 60)
+    parts.push(t('row.timeout', { duration: formatDuration(r.timeout * 1000) }));
+  if (r.type === 'supabase') parts.push(r.primary ? t('row.supabaseMain') : t('row.extra'));
+  if (inResource && r.type === 'path' && !parts.length) parts.push(t('row.path'));
   return (
     <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
       {!inResource && r.target && <TargetLink t={r.target} />}
@@ -644,7 +623,7 @@ function RowSentence({ r, inResource = false }: { r: Row; inResource?: boolean }
         muted(
           `${inResource ? '' : '· '}${parts.join(' · ')}`,
           r.type === 'path' && r.strip && r.path
-            ? `${r.host}${r.path}users isteği uygulamaya /users olarak gelir (yol çıkarılır).`
+            ? t('row.strippedTitle', { url: `${r.host}${r.path}users` })
             : undefined,
         )}
     </span>
@@ -664,6 +643,7 @@ function AddressRow({
   onRemove: () => void;
   onMain: () => void;
 }) {
+  const { t } = useTranslation(['domains', 'common']);
   const problem = r.type === 'path' && r.state && r.state !== 'ok';
   const canMain = (r.type === 'redirect' && !r.url && !!r.redirectTo) || (r.type === 'supabase' && !r.primary);
   const canEdit = r.type === 'path' || r.type === 'redirect' || r.type === 'main';
@@ -688,13 +668,13 @@ function AddressRow({
       </div>
       {(canEdit || canMain || canRemove) && (
         <Menu
-          label={`${r.address} işlemleri`}
+          label={t('host.menu', { name: r.address })}
           disabled={!!busy}
           items={[
-            canEdit ? { label: 'Düzenle', onClick: onEdit } : null,
-            canMain ? { label: 'Ana adres yap', onClick: onMain } : null,
-            { label: 'Adresi aç ↗', href: `https://${r.address}` },
-            canRemove ? { label: 'Kaldır', onClick: onRemove, danger: true } : null,
+            canEdit ? { label: t('common:actions.edit'), onClick: onEdit } : null,
+            canMain ? { label: t('list.makeMain'), onClick: onMain } : null,
+            { label: t('host.open'), href: `https://${r.address}` },
+            canRemove ? { label: t('common:actions.remove'), onClick: onRemove, danger: true } : null,
           ]}
         />
       )}
@@ -720,6 +700,7 @@ function AddressDialog({
   onDone: () => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation(['domains', 'common']);
   const { state } = useAppState();
   const [step, setStep] = useState<1 | 2>(edit ? 2 : 1);
   const [address, setAddress] = useState(edit?.address ?? prefill ?? '');
@@ -753,13 +734,13 @@ function AddressDialog({
     ...o.targets.services.map((t) => ({ ...t, kind: 'service' as Kind })),
     ...o.targets.projects.map((t) => ({ ...t, kind: 'project' as Kind })),
   ];
-  const target = pick ? all.find((t) => t.kind === pick.kind && t.slug === pick.slug) : undefined;
-  const unusable = (t: (typeof all)[number]) =>
-    isPath ? (t.kind !== 'app' ? 'yalnızca tüm alan adı' : t.static ? 'statik site: yol olamaz' : null) : null;
+  const target = pick ? all.find((x) => x.kind === pick.kind && x.slug === pick.slug) : undefined;
+  const unusable = (x: (typeof all)[number]) =>
+    isPath ? (x.kind !== 'app' ? t('dialog.wholeOnly') : x.static ? t('dialog.staticNoPath') : null) : null;
   const needle = search.trim().toLowerCase();
   const shown = all.filter(
-    (t) =>
-      !needle || t.name.toLowerCase().includes(needle) || t.slug.includes(needle) || (t.domain ?? '').includes(needle),
+    (x) =>
+      !needle || x.name.toLowerCase().includes(needle) || x.slug.includes(needle) || (x.domain ?? '').includes(needle),
   );
 
   // What will happen, in one line (the server decides the same way).
@@ -767,22 +748,28 @@ function AddressDialog({
   let blocked: string | null = null;
   if (a.host && !a.error && mode === 'redirect') {
     if (isPath && root && (root.type === 'supabase' || root.type === 'service'))
-      blocked = `${a.host} bir ${root.type === 'supabase' ? 'Supabase projesinin' : 'servisin'} adresi; yol yönlendirmesi yalnızca bir uygulamanın adresine, yalnızca yollardan oluşan ya da yönlendirilen bir adrese eklenebilir.`;
+      blocked = t(root.type === 'supabase' ? 'blocked.redirectOnProject' : 'blocked.redirectOnService', {
+        host: a.host,
+      });
     if (u.url && !u.error)
-      summary = (
-        <>
-          {text} → {u.url} ({permanent ? 'kalıcı' : 'geçici'}
-          {keep ? ', yolun devamı korunur' : ''})
-        </>
+      summary = t(
+        permanent
+          ? keep
+            ? 'summary.permanentKeep'
+            : 'summary.permanent'
+          : keep
+            ? 'summary.temporaryKeep'
+            : 'summary.temporary',
+        { from: text, to: u.url },
       );
   } else if (a.host && !a.error && mode === 'show' && target) {
     if (isPath) {
-      if (target.kind !== 'app')
-        blocked =
-          'Yol yalnızca bir uygulamaya verilebilir: Supabase projeleri ve web servisleri alan adının tamamında çalışır.';
-      else if (target.static) blocked = 'Statik site yol olarak sunulamaz; yolu çalışan bir uygulama karşılamalı.';
+      if (target.kind !== 'app') blocked = t('blocked.pathNotApp');
+      else if (target.static) blocked = t('blocked.staticPath');
       else if (root && !(root.type === 'main' && root.target?.kind === 'app') && !(edit && edit.type === 'path'))
-        blocked = `${a.host} ${root.url || root.type === 'redirect' ? 'başka bir adrese yönlendiriyor' : 'bir Supabase projesinin ya da servisin adresi'}; uygulama yolu yalnızca bir uygulamanın adresine ya da boş bir adrese eklenebilir.`;
+        blocked = t(root.url || root.type === 'redirect' ? 'blocked.pathOnRedirect' : 'blocked.pathOnResource', {
+          host: a.host,
+        });
       summary = (
         <>
           {text} → {target.name}
@@ -790,31 +777,15 @@ function AddressDialog({
         </>
       );
     } else if (!target.domain || target.domain === a.host)
-      summary = (
-        <>
-          {text} → {target.name} (ana adresi olur)
-        </>
-      );
+      summary = t('summary.becomesMain', { from: text, name: target.name });
     else if (target.kind === 'project')
-      summary = makeMain ? (
-        <>
-          {text} → {target.name} (ana adres olur; {target.domain} ek adres kalır)
-        </>
-      ) : (
-        <>
-          {text} → {target.name} (ek adres: API ve Studio burada da açılır)
-        </>
-      );
+      summary = makeMain
+        ? t('summary.projectMain', { from: text, name: target.name, domain: target.domain })
+        : t('summary.projectExtra', { from: text, name: target.name });
     else
-      summary = makeMain ? (
-        <>
-          {text} → {target.name} (ana adres olur; {target.domain} buraya yönlendirir)
-        </>
-      ) : (
-        <>
-          {text} ↪ {dative(target.domain)} yönlendirir
-        </>
-      );
+      summary = makeMain
+        ? t('summary.appMain', { from: text, name: target.name, domain: target.domain })
+        : t('summary.redirectsTo', { from: text, domain: target.domain });
   }
 
   const changed =
@@ -877,7 +848,7 @@ function AddressDialog({
       } else setDone({ ...(await api<AddResult>('/domains', { method: 'POST', body })), newHost: !group });
       onDone();
     } catch (e2) {
-      setErr((e2 as Error).message);
+      setErr(errorText(e2));
     } finally {
       setBusy(false);
     }
@@ -894,12 +865,12 @@ function AddressDialog({
           if (a.host && !a.error && !exists) setStep(2);
         }}
       >
-        <StepHead n={1} title="Adres" />
-        <Field label="Adres" hint="example.com, www.example.com ya da example.com/eski-sayfa">
+        <StepHead n={1} title={t('common:fields.address')} />
+        <Field label={t('common:fields.address')} hint={t('dialog.addressHint')}>
           <input
             value={address}
             onChange={(e) => setAddress(e.target.value)}
-            placeholder="example.com/eski-sayfa"
+            placeholder={t('dialog.addressPlaceholder')}
             autoFocus
             autoCapitalize="off"
             autoCorrect="off"
@@ -910,23 +881,28 @@ function AddressDialog({
         {address.trim() && (
           <div className="space-y-1 text-[13px]">
             {a.error ? (
-              <div className="text-[var(--warn)]">{a.error}</div>
+              <div className="text-[var(--warn)]">{t(`validate.${a.error}`)}</div>
             ) : (
               a.host && (
                 <>
                   <div>
-                    <span className="font-mono">{a.host}</span> alan adının{' '}
-                    {a.path ? <span className="font-mono">{a.path.replace(/\/$/, '')}</span> : null}{' '}
-                    {a.path ? 'yolu' : 'tamamı'}
+                    <Trans
+                      t={t}
+                      i18nKey={a.path ? 'dialog.pathOf' : 'dialog.whole'}
+                      values={{ host: a.host, path: a.path?.replace(/\/$/, '') }}
+                      components={{ mono: <span className="font-mono" /> }}
+                    />
                   </div>
                   <div className="text-xs text-muted">
                     {exists
-                      ? 'Bu adres zaten var; değiştirmek için listede ⋯ → Düzenle.'
+                      ? t('dialog.exists')
                       : group
                         ? root
-                          ? `${a.host} Hangar'da: kökünde ${root.url ? 'bir yönlendirme' : (root.target?.name ?? 'bir yönlendirme')} var.`
-                          : `${a.host} Hangar'da: yalnızca yollardan oluşuyor.`
-                        : `${a.host} Hangar'da henüz yok: DNS kaydı ve sertifika gerekecek.`}
+                          ? root.url || !root.target
+                            ? t('dialog.rootRedirect', { host: a.host })
+                            : t('dialog.rootTarget', { host: a.host, name: root.target.name })
+                          : t('dialog.pathsOnly', { host: a.host })
+                        : t('dialog.newHost', { host: a.host })}
                   </div>
                 </>
               )
@@ -935,10 +911,10 @@ function AddressDialog({
         )}
         <div className="flex justify-end gap-2">
           <Button type="button" onClick={onClose}>
-            Vazgeç
+            {t('common:actions.cancel')}
           </Button>
           <Button variant="primary" type="submit" disabled={!a.host || !!a.error || !!exists}>
-            Devam
+            {t('dialog.continue')}
           </Button>
         </div>
       </form>
@@ -948,7 +924,7 @@ function AddressDialog({
     <form className="space-y-4" onSubmit={submit}>
       <div className="flex items-baseline justify-between gap-3">
         <div className="min-w-0">
-          {!edit && <StepHead n={2} title="Ne yapsın?" />}
+          {!edit && <StepHead n={2} title={t('dialog.what')} />}
           <div className="mt-1 truncate font-mono text-[13px] text-muted" title={text}>
             {text}
           </div>
@@ -959,12 +935,12 @@ function AddressDialog({
             className="shrink-0 text-xs text-muted underline-offset-2 hover:text-strong hover:underline"
             onClick={() => setStep(1)}
           >
-            Değiştir
+            {t('dialog.change')}
           </button>
         )}
       </div>
       <OptionCards
-        label="Ne yapsın?"
+        label={t('dialog.what')}
         columns={2}
         value={mode}
         onChange={(v) => {
@@ -974,13 +950,13 @@ function AddressDialog({
         options={[
           {
             id: 'show',
-            label: "Hangar'daki bir şeyi göster",
-            hint: 'Bir uygulama, web servisi ya da Supabase projesi.',
+            label: t('dialog.show'),
+            hint: t('dialog.showHint'),
           },
           {
             id: 'redirect',
-            label: 'Başka bir adrese yönlendir',
-            hint: 'Ziyaretçiler girdiğin adrese gider (301/302).',
+            label: t('dialog.redirect'),
+            hint: t('dialog.redirectHint'),
           },
         ]}
       />
@@ -992,65 +968,60 @@ function AddressDialog({
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Ara: uygulama, servis ya da proje"
-              aria-label="Kaynak ara"
+              placeholder={t('dialog.search')}
+              aria-label={t('dialog.searchLabel')}
             />
           )}
           <div
             role="radiogroup"
-            aria-label="Kaynak"
+            aria-label={t('dialog.resource')}
             className="max-h-60 space-y-0.5 overflow-y-auto rounded-inner border border-line p-1"
           >
             {shown.length === 0 && (
               <div className="px-3 py-4 text-center text-xs text-muted">
-                {all.length ? 'Eşleşen kaynak yok.' : 'Henüz uygulama, servis ya da proje yok.'}
+                {all.length ? t('dialog.noMatch') : t('dialog.noResources')}
               </div>
             )}
-            {shown.map((t) => {
-              const why = unusable(t);
-              const on = pick?.kind === t.kind && pick.slug === t.slug;
+            {shown.map((x) => {
+              const why = unusable(x);
+              const on = pick?.kind === x.kind && pick.slug === x.slug;
               return (
                 <button
-                  key={`${t.kind}:${t.slug}`}
+                  key={`${x.kind}:${x.slug}`}
                   type="button"
                   role="radio"
                   aria-checked={on}
                   disabled={!!why}
                   onClick={() => {
-                    setPick({ kind: t.kind, slug: t.slug });
+                    setPick({ kind: x.kind, slug: x.slug });
                     setMakeMain(false);
                   }}
                   className={`flex w-full items-center gap-2.5 rounded-row px-2.5 py-2 text-left text-sm transition disabled:cursor-not-allowed disabled:opacity-40 ${on ? 'bg-[var(--accent)]/10 ring-1 ring-[var(--focus-ring)]' : 'hover:bg-surface-2'}`}
                 >
-                  <span className="shrink-0" style={{ color: KIND_HUE[t.kind] }}>
-                    <KindIcon kind={KIND_ICON[t.kind]} size={15} />
+                  <span className="shrink-0" style={{ color: KIND_HUE[x.kind] }}>
+                    <KindIcon kind={KIND_ICON[x.kind]} size={15} />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate">{t.name}</span>
+                    <span className="block truncate">{x.name}</span>
                     <span className="block truncate text-xs text-muted">
-                      {why ?? t.domain ?? 'adresi yok'}
-                      {many ? ` · ${t.serverName}` : ''}
+                      {why ?? x.domain ?? t('dialog.noAddress')}
+                      {many ? ` · ${x.serverName}` : ''}
                     </span>
                   </span>
                 </button>
               );
             })}
           </div>
-          {isPath && (
-            <p className="text-xs text-muted">
-              Yol yalnızca çalışan bir uygulamaya verilebilir: Supabase projeleri ve web servisleri alan adının
-              tamamında çalışır.
-            </p>
-          )}
+          {isPath && <p className="text-xs text-muted">{t('dialog.pathNote')}</p>}
           {!isPath && target?.domain && target.domain !== a.host && !edit && (
             <Toggle
               checked={makeMain}
               onChange={setMakeMain}
-              label="Ana adres yap"
+              label={t('dialog.makeMain')}
               hint={
                 target.kind === 'project'
-                  ? `Şu an: ${target.domain}. Eskisi ek adres olarak kalır.`
-                  : `Şu an: ${target.domain}. Eskisi buraya yönlendirir.`
+                  ? t('dialog.makeMainProject', { domain: target.domain })
+                  : t('dialog.makeMainOther', { domain: target.domain })
               }
             />
           )}
@@ -1059,8 +1030,11 @@ function AddressDialog({
               <Toggle
                 checked={strip}
                 onChange={setStrip}
-                label="Yolu çıkararak ilet"
-                hint={`${a.host}${a.path}users → uygulamaya ${strip ? '/users' : `${a.path}users`} olarak gelir.`}
+                label={t('dialog.strip')}
+                hint={t('dialog.stripHint', {
+                  from: `${a.host}${a.path}users`,
+                  to: strip ? '/users' : `${a.path}users`,
+                })}
               />
               <button
                 type="button"
@@ -1068,13 +1042,10 @@ function AddressDialog({
                 onClick={() => setAdvanced((v) => !v)}
                 aria-expanded={advanced}
               >
-                {advanced ? '▾' : '▸'} Gelişmiş
+                {advanced ? '▾' : '▸'} {t('common:fields.advanced')}
               </button>
               {advanced && (
-                <Field
-                  label="Zaman aşımı (sn)"
-                  hint="Veri gelmeden bağlantının açık kalacağı süre, 10-86400. WebSocket ya da uzun istekler için artır."
-                >
+                <Field label={t('dialog.timeout')} hint={t('dialog.timeoutHint')}>
                   <input
                     value={timeout}
                     onChange={(e) => setTimeoutS(e.target.value.replace(/\D/g, ''))}
@@ -1090,7 +1061,7 @@ function AddressDialog({
 
       {mode === 'redirect' && (
         <div className="space-y-3">
-          <Field label="Hedef adres">
+          <Field label={t('dialog.target')}>
             <input
               value={url}
               onChange={(e) => setUrl(e.target.value)}
@@ -1102,26 +1073,28 @@ function AddressDialog({
               autoFocus={!edit}
             />
           </Field>
-          {u.error && url.trim() && <div className="-mt-1.5 text-xs text-[var(--warn)]">{u.error}</div>}
+          {u.error && url.trim() && (
+            <div className="-mt-1.5 text-xs text-[var(--warn)]">{t(`validate.${u.error}`)}</div>
+          )}
           <OptionCards
-            label="Yönlendirme türü"
+            label={t('dialog.redirectType')}
             columns={2}
             compact
             value={permanent ? '301' : '302'}
             onChange={(v) => setPermanent(v === '301')}
             options={[
-              { id: '301', label: 'Kalıcı', tag: '301', hint: 'Tarayıcılar ve arama motorları yeni adresi öğrenir.' },
-              { id: '302', label: 'Geçici', tag: '302', hint: 'Kampanya ya da bakım gibi geçici durumlar için.' },
+              { id: '301', label: t('dialog.permanent'), tag: '301', hint: t('dialog.permanentHint') },
+              { id: '302', label: t('dialog.temporary'), tag: '302', hint: t('dialog.temporaryHint') },
             ]}
           />
           <Toggle
             checked={keep}
             onChange={setKeepPath}
-            label="Yolun geri kalanını koru"
+            label={t('dialog.keepPath')}
             hint={`${a.host}${a.path ?? '/'}a?x=1 → ${keep ? `${(u.url && !u.error ? u.url : 'https://example.com').replace(/\/+$/, '')}/a?x=1` : u.url && !u.error ? u.url : 'https://example.com'}`}
           />
           {many && !group && !edit && (
-            <Field label="Sunucu" hint="Bu adresin DNS kaydı bu sunucuyu göstermeli.">
+            <Field label={t('common:fields.server')} hint={t('dialog.serverHint')}>
               <select value={server} onChange={(e) => setServer(e.target.value)}>
                 {o.servers.map((s) => (
                   <option key={s.id} value={s.id ? String(s.id) : ''}>
@@ -1143,10 +1116,10 @@ function AddressDialog({
       <ErrorBox error={err} />
       <div className="flex justify-end gap-2">
         <Button type="button" onClick={edit ? onClose : () => setStep(1)}>
-          {edit ? 'Vazgeç' : 'Geri'}
+          {edit ? t('common:actions.cancel') : t('common:actions.back')}
         </Button>
         <Button variant="primary" type="submit" loading={busy} disabled={!ready}>
-          {edit ? 'Kaydet' : 'Ekle'}
+          {edit ? t('common:actions.save') : t('common:actions.add')}
         </Button>
       </div>
     </form>
@@ -1165,6 +1138,7 @@ function StepHead({ n, title }: { n: number; title: string }) {
 
 // After saving: what was done, the DNS record for a new host and the certificate, live.
 function AddedView({ r, o, onClose }: { r: AddResult & { newHost: boolean }; o: Overview; onClose: () => void }) {
+  const { t } = useTranslation(['domains', 'common']);
   const live = usePoll(() => api<{ hosts: HostGroup[]; proxyMode?: string }>('/domains'), 4000);
   const g = (live.data?.hosts ?? o.hosts).find((x) => x.host === r.host);
   const tls = g?.tls ?? null;
@@ -1175,23 +1149,25 @@ function AddedView({ r, o, onClose }: { r: AddResult & { newHost: boolean }; o: 
         <>
           {r.newHost && (
             <div className="space-y-1.5">
-              <div className="eyebrow">DNS</div>
-              {o.cloudflare && (
-                <div className="text-xs text-muted">Alan adı Cloudflare'deyse kayıt otomatik açılır.</div>
-              )}
+              <div className="eyebrow">{t('added.dns')}</div>
+              {o.cloudflare && <div className="text-xs text-muted">{t('added.cloudflare')}</div>}
               <DomainCheck domain={r.host} server={r.dnsServer} />
             </div>
           )}
           {o.proxyMode !== 'none' && (
             <div className="flex flex-wrap items-center gap-2 text-sm">
-              <span className="eyebrow">Sertifika</span>
+              <span className="eyebrow">{t('added.certificate')}</span>
               <span
                 className="text-[13px]"
                 style={{
                   color: tls?.state === 'ok' ? 'var(--ok)' : tls?.state === 'error' ? 'var(--bad)' : 'var(--warn)',
                 }}
               >
-                {tls?.state === 'ok' ? 'HTTPS hazır' : tls?.state === 'error' ? 'Alınamadı' : 'Bekleniyor'}
+                {tls?.state === 'ok'
+                  ? t('host.httpsReady')
+                  : tls?.state === 'error'
+                    ? t('added.failed')
+                    : t('added.pending')}
               </span>
               {tls?.state && tls.state !== 'ok' && <span className="text-xs text-muted">{tls.message}</span>}
             </div>
@@ -1200,7 +1176,7 @@ function AddedView({ r, o, onClose }: { r: AddResult & { newHost: boolean }; o: 
       )}
       <div className="flex justify-end">
         <Button variant="primary" onClick={onClose}>
-          Tamam
+          {t('common:actions.ok')}
         </Button>
       </div>
     </div>
@@ -1209,12 +1185,10 @@ function AddedView({ r, o, onClose }: { r: AddResult & { newHost: boolean }; o: 
 
 // ---------------- on resource pages ----------------
 
-const KIND_NAME: Record<Kind, string> = { project: 'Projenin', app: 'Uygulamanın', service: 'Servisin' };
-
 /**
  * A resource's addresses on its main page: each address (a link), what it
  * does when it is not the main one, and its certificate state. Managed on
- * the Alan adları page.
+ * the Domains page.
  */
 export function AddressesSection({
   kind,
@@ -1227,6 +1201,7 @@ export function AddressesSection({
   id?: string;
   hideEmpty?: boolean;
 }) {
+  const { t } = useTranslation('domains');
   const { data } = usePoll(
     () => api<{ hosts: HostGroup[] }>(`/domains?resource=${kind}:${encodeURIComponent(slug)}`),
     15000,
@@ -1238,24 +1213,19 @@ export function AddressesSection({
   return (
     <SettingsSection
       id={id}
-      title="Adresler"
-      desc={`${KIND_NAME[kind]} yayınlandığı adresler ve sertifika durumu.`}
+      title={t('section.title')}
+      desc={t(`section.desc.${kind}`)}
       aside={
         <Link
           to={domainsLink(kind, slug)}
           className="text-sm text-muted underline-offset-2 hover:text-strong hover:underline"
         >
-          Alan adlarında yönet →
+          {t('section.manage')}
         </Link>
       }
     >
       {rows.length === 0 ? (
-        <EmptyState
-          size="compact"
-          icon="globe"
-          title="Adres yok"
-          description="Alan adları sayfasından bir adres ekleyebilirsin."
-        />
+        <EmptyState size="compact" icon="globe" title={t('section.emptyTitle')} description={t('section.emptyDesc')} />
       ) : (
         <ul className="-my-1 divide-y divide-[var(--line)]">
           {rows.map((r) => {
@@ -1269,10 +1239,10 @@ export function AddressesSection({
                     : 'var(--idle)';
             const tlsText =
               r.tls?.state === 'ok'
-                ? 'sertifika geçerli'
+                ? t('section.certOk')
                 : r.tls?.state === 'error'
-                  ? 'sertifika alınamadı'
-                  : 'sertifika bekleniyor';
+                  ? t('section.certFailed')
+                  : t('section.certPending');
             return (
               <li
                 key={`${r.address}:${r.type}`}

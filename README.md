@@ -94,21 +94,21 @@ From a demo install (example data). The images follow your GitHub theme; every s
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="apps/website/public/screenshots/overview-light.png">
-  <img src="apps/website/public/screenshots/overview.png" alt="Hangar overview: server CPU, memory and disk, and the resources running on it" width="1440" height="900">
+  <img src="apps/website/public/screenshots/overview.png" alt="Hangar overview: server CPU, memory and disk, and the resources running on it" width="100%">
 </picture>
 
 **A Supabase project:** its address, Studio and connection details.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="apps/website/public/screenshots/project-light.png">
-  <img src="apps/website/public/screenshots/project.png" alt="A Supabase project page in Hangar" width="1440" height="900">
+  <img src="apps/website/public/screenshots/project.png" alt="A Supabase project page in Hangar" width="100%">
 </picture>
 
 **A group:** an app with the Supabase project and the services it uses.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="apps/website/public/screenshots/groups-light.png">
-  <img src="apps/website/public/screenshots/groups.png" alt="A group canvas linking an app to a Supabase project, Redis and Postgres" width="1440" height="900">
+  <img src="apps/website/public/screenshots/groups.png" alt="A group canvas linking an app to a Supabase project, Redis and Postgres" width="100%">
 </picture>
 
 More screens (deploys, domains, backups) are in [apps/website/public/screenshots](apps/website/public/screenshots).

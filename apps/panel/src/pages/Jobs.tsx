@@ -1,7 +1,8 @@
-// i18n-pending: jobs — strings here are not translated yet; translate them, then delete this line.
-// App jobs tab: cron jobs and background workers.
+// The app's Jobs tab: cron jobs and background workers.
 import { useEffect, useState, type FormEvent } from 'react';
-import { api } from '../api.ts';
+import { useTranslation } from 'react-i18next';
+import { api, errorText } from '../api.ts';
+import { formatDate } from '../i18n/format.ts';
 import {
   ask,
   Button,
@@ -35,17 +36,23 @@ type Job = {
 };
 type Worker = { name: string; state: string; status: string };
 
-const PRESETS = [
-  { label: 'Her gece 03:00', expr: '0 3 * * *' },
-  { label: 'Saatte bir', expr: '0 * * * *' },
-  { label: '15 dakikada bir', expr: '*/15 * * * *' },
-  { label: 'Pazartesi 09:00', expr: '0 9 * * 1' },
-  { label: "Ayın 1'i 00:00", expr: '0 0 1 * *' },
+type Preset = 'nightly' | 'hourly' | 'quarterHour' | 'monday' | 'monthly';
+const PRESETS: { id: Preset; expr: string }[] = [
+  { id: 'nightly', expr: '0 3 * * *' },
+  { id: 'hourly', expr: '0 * * * *' },
+  { id: 'quarterHour', expr: '*/15 * * * *' },
+  { id: 'monday', expr: '0 9 * * 1' },
+  { id: 'monthly', expr: '0 0 1 * *' },
 ];
 const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-const fmt = (s: string) => new Date(s.includes('T') ? s : s.replace(' ', 'T') + 'Z').toLocaleString('tr-TR');
+const fmt = (s: string) => formatDate(s);
+
+// The server's result of the last run: ok, timeout, error or "exit <code>".
+type KnownResult = 'ok' | 'timeout' | 'error';
+const isKnownResult = (s: string): s is KnownResult => s === 'ok' || s === 'timeout' || s === 'error';
 
 export function JobsTab({ slug, live }: { slug: string; live: boolean }) {
+  const { t } = useTranslation(['jobs', 'common']);
   const { data, error, reload } = usePoll(() => api<{ jobs: Job[]; workers: Worker[] }>(`/apps/${slug}/jobs`), 10_000, [
     slug,
   ]);
@@ -61,7 +68,7 @@ export function JobsTab({ slug, live }: { slug: string; live: boolean }) {
       await fn();
       reload();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setBusy(null);
     }
@@ -69,31 +76,32 @@ export function JobsTab({ slug, live }: { slug: string; live: boolean }) {
   const crons = data.jobs.filter((j) => j.kind === 'cron');
   const workers = data.jobs.filter((j) => j.kind === 'worker');
   const wstate = (name: string) => data.workers.find((w) => w.name === name);
+  const result = (s: string) => {
+    if (s === 'running') return t('result.running');
+    if (isKnownResult(s)) return t(`result.${s}`);
+    const exit = /^exit (-?\d+)$/.exec(s);
+    return exit ? t('result.exit', { code: exit[1] }) : s;
+  };
   return (
     <div className="space-y-8">
-      {!live && <Notice tone="warn">İşler ilk başarılı deploy'dan sonra çalışır.</Notice>}
+      {!live && <Notice tone="warn">{t('notLive')}</Notice>}
       <ErrorBox error={err} />
       <SettingsSection
         wide
         plain
-        title="Zamanlanmış işler"
-        desc="Uygulamanın yayındaki sürümü ve ortam değişkenleriyle çalışır."
+        title={t('cron.title')}
+        desc={t('cron.desc')}
         aside={
           <Button
             onClick={() => setEdit({ kind: 'cron', schedule: '0 3 * * *', tz: localTz, memory: '256m', enabled: 1 })}
           >
-            + İş
+            {t('cron.add')}
           </Button>
         }
       >
         <Card className="divide-y divide-[var(--line)]">
           {crons.length === 0 && (
-            <EmptyState
-              size="compact"
-              icon="clock"
-              title="Henüz zamanlanmış iş yok"
-              description="Yedek, temizlik, rapor gibi işleri belli saatlerde çalıştır."
-            />
+            <EmptyState size="compact" icon="clock" title={t('cron.empty')} description={t('cron.emptyHint')} />
           )}
           {crons.map((j) => (
             <div key={j.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm">
@@ -102,14 +110,14 @@ export function JobsTab({ slug, live }: { slug: string; live: boolean }) {
                   {j.name} <code className="ml-2 text-xs text-muted">{j.schedule}</code>{' '}
                   <span className="text-xs text-muted">{j.tz}</span>
                   {!j.enabled && (
-                    <span className="ml-2 rounded-pill bg-surface-4 px-1.5 text-[10px] text-muted">kapalı</span>
+                    <span className="ml-2 rounded-pill bg-surface-4 px-1.5 text-[10px] text-muted">{t('off')}</span>
                   )}
                 </div>
                 <div className="truncate font-mono text-xs text-muted">$ {j.command}</div>
                 <div className="text-xs text-muted">
                   {j.last_run ? (
                     <>
-                      son: {fmt(j.last_run)} ·{' '}
+                      {t('lastRun', { time: fmt(j.last_run) })} ·{' '}
                       <button
                         type="button"
                         className={
@@ -120,16 +128,16 @@ export function JobsTab({ slug, live }: { slug: string; live: boolean }) {
                               : 'text-[var(--bad)]'
                         }
                         onClick={() =>
-                          setLogs({ title: `${j.name} · son çıktı`, text: j.last_output || '(çıktı yok)' })
+                          setLogs({ title: t('lastOutput', { name: j.name }), text: j.last_output || t('noOutput') })
                         }
                       >
-                        {j.last_status === 'running' ? 'çalışıyor…' : j.last_status} ↗
+                        {result(j.last_status)} ↗
                       </button>
                     </>
                   ) : (
-                    'henüz çalışmadı'
+                    t('neverRun')
                   )}
-                  {j.next[0] && <> · sıradaki: {fmt(j.next[0])}</>}
+                  {j.next[0] && <> · {t('nextRun', { time: fmt(j.next[0]) })}</>}
                 </div>
               </div>
               <div className="flex gap-1">
@@ -139,19 +147,21 @@ export function JobsTab({ slug, live }: { slug: string; live: boolean }) {
                   disabled={!live || j.last_status === 'running'}
                   onClick={() => act(`r${j.id}`, () => api(`/apps/${slug}/jobs/${j.id}/run`, { method: 'POST' }))}
                 >
-                  Şimdi çalıştır
+                  {t('cron.runNow')}
                 </Button>
                 <Button variant="ghost" onClick={() => setEdit(j)}>
-                  Düzenle
+                  {t('common:actions.edit')}
                 </Button>
                 <Button
                   variant="ghost"
                   onClick={async () =>
-                    (await ask({ title: `${j.name} silinsin mi?`, confirm: 'Sil' })) &&
-                    act(`d${j.id}`, () => api(`/apps/${slug}/jobs/${j.id}`, { method: 'DELETE' }))
+                    (await ask({
+                      title: t('common:confirm.delete', { name: j.name }),
+                      confirm: t('common:actions.delete'),
+                    })) && act(`d${j.id}`, () => api(`/apps/${slug}/jobs/${j.id}`, { method: 'DELETE' }))
                   }
                 >
-                  Sil
+                  {t('common:actions.delete')}
                 </Button>
               </div>
             </div>
@@ -161,18 +171,15 @@ export function JobsTab({ slug, live }: { slug: string; live: boolean }) {
       <SettingsSection
         wide
         plain
-        title="Arka plan işçileri"
-        desc="Kuyruk işleyici, bot gibi sürekli çalışan süreçler. Her deploy'da yeniden başlar."
-        aside={<Button onClick={() => setEdit({ kind: 'worker', memory: '256m', enabled: 1 })}>+ İşçi</Button>}
+        title={t('workers.title')}
+        desc={t('workers.desc')}
+        aside={
+          <Button onClick={() => setEdit({ kind: 'worker', memory: '256m', enabled: 1 })}>{t('workers.add')}</Button>
+        }
       >
         <Card className="divide-y divide-[var(--line)]">
           {workers.length === 0 && (
-            <EmptyState
-              size="compact"
-              icon="layers"
-              title="Henüz işçi yok"
-              description="Kuyruk işleyici, bot gibi sürekli çalışan bir süreç ekle."
-            />
+            <EmptyState size="compact" icon="layers" title={t('workers.empty')} description={t('workers.emptyHint')} />
           )}
           {workers.map((j) => {
             const w = wstate(j.name);
@@ -182,7 +189,7 @@ export function JobsTab({ slug, live }: { slug: string; live: boolean }) {
                   <div className="font-medium">
                     <span style={{ color: w?.state === 'running' ? 'var(--ok)' : 'var(--bad)' }}>●</span> {j.name}
                     <span className="ml-2 text-xs text-muted">
-                      {!j.enabled ? 'kapalı' : w ? w.status : 'başlamadı'}
+                      {!j.enabled ? t('off') : w ? w.status : t('workers.notStarted')}
                     </span>
                   </div>
                   <div className="truncate font-mono text-xs text-muted">$ {j.command}</div>
@@ -193,27 +200,29 @@ export function JobsTab({ slug, live }: { slug: string; live: boolean }) {
                     onClick={() =>
                       act(`l${j.id}`, async () =>
                         setLogs({
-                          title: `${j.name} · loglar`,
+                          title: t('workers.logsTitle', { name: j.name }),
                           text:
                             (await api<{ text: string }>(`/apps/${slug}/workers/${j.name}/logs?lines=300`)).text ||
-                            '(boş)',
+                            t('emptyOutput'),
                         }),
                       )
                     }
                   >
-                    Loglar
+                    {t('common:fields.logs')}
                   </Button>
                   <Button variant="ghost" onClick={() => setEdit(j)}>
-                    Düzenle
+                    {t('common:actions.edit')}
                   </Button>
                   <Button
                     variant="ghost"
                     onClick={async () =>
-                      (await ask({ title: `${j.name} silinsin mi?`, confirm: 'Sil' })) &&
-                      act(`d${j.id}`, () => api(`/apps/${slug}/jobs/${j.id}`, { method: 'DELETE' }))
+                      (await ask({
+                        title: t('common:confirm.delete', { name: j.name }),
+                        confirm: t('common:actions.delete'),
+                      })) && act(`d${j.id}`, () => api(`/apps/${slug}/jobs/${j.id}`, { method: 'DELETE' }))
                     }
                   >
-                    Sil
+                    {t('common:actions.delete')}
                   </Button>
                 </div>
               </div>
@@ -243,6 +252,7 @@ function JobForm({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const { t } = useTranslation(['jobs', 'common']);
   const [f, setF] = useState({
     name: job.name ?? '',
     command: job.command ?? '',
@@ -257,7 +267,7 @@ function JobForm({
   const cron = job.kind === 'cron';
   useEffect(() => {
     if (!cron) return;
-    const t = setTimeout(
+    const timer = setTimeout(
       () =>
         api<{ valid: boolean; next: string[] }>(
           `/cron/preview?expr=${encodeURIComponent(f.schedule)}&tz=${encodeURIComponent(f.tz)}`,
@@ -266,7 +276,7 @@ function JobForm({
           .catch(() => {}),
       300,
     );
-    return () => clearTimeout(t);
+    return () => clearTimeout(timer);
   }, [f.schedule, f.tz, cron]);
   const save = async (e: FormEvent) => {
     e.preventDefault();
@@ -278,29 +288,33 @@ function JobForm({
       else await api(`/apps/${slug}/jobs`, { method: 'POST', body });
       onSaved();
     } catch (e2) {
-      setErr((e2 as Error).message);
+      setErr(errorText(e2));
     } finally {
       setBusy(false);
     }
   };
   return (
-    <Modal open onClose={onClose} title={job.id ? `${job.name} düzenle` : cron ? 'Yeni zamanlanmış iş' : 'Yeni işçi'}>
+    <Modal
+      open
+      onClose={onClose}
+      title={job.id ? t('form.editTitle', { name: job.name }) : cron ? t('form.newCron') : t('form.newWorker')}
+    >
       <form className="space-y-4" onSubmit={save}>
         {!job.id && (
-          <Field label="Ad">
+          <Field label={t('common:fields.name')}>
             <input
               value={f.name}
               onChange={(e) => setF({ ...f, name: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '') })}
-              placeholder={cron ? 'gece-temizlik' : 'kuyruk'}
+              placeholder={cron ? t('form.namePlaceholderCron') : t('form.namePlaceholderWorker')}
             />
           </Field>
         )}
-        <Field label="Komut" hint="Uygulamanın klasöründe sh -c ile çalışır.">
+        <Field label={t('form.command')} hint={t('form.commandHint')}>
           <input
             className="font-mono"
             value={f.command}
             onChange={(e) => setF({ ...f, command: e.target.value })}
-            placeholder={cron ? 'npm run cleanup' : 'node worker.js'}
+            placeholder={cron ? 'npm run cleanup' : 'node worker.js'} // i18n-ignore
           />
         </Field>
         {cron && (
@@ -314,46 +328,46 @@ function JobForm({
                   aria-pressed={f.schedule === p.expr}
                   className={chipClass(f.schedule === p.expr)}
                 >
-                  {p.label}
+                  {t(`presets.${p.id}`)}
                 </button>
               ))}
             </div>
             <div className="grid gap-3 sm:grid-cols-[1fr_200px]">
-              <Field label="Zamanlama (cron)" hint="dakika saat gün ay haftanın-günü">
+              <Field label={t('form.schedule')} hint={t('form.scheduleHint')}>
                 <input
                   className="font-mono"
                   value={f.schedule}
                   onChange={(e) => setF({ ...f, schedule: e.target.value })}
                 />
               </Field>
-              <Field label="Saat dilimi">
+              <Field label={t('form.timezone')}>
                 <input value={f.tz} onChange={(e) => setF({ ...f, tz: e.target.value.trim() })} />
               </Field>
             </div>
             {preview && (
               <div className={`text-xs ${preview.valid ? 'text-muted' : 'text-[var(--bad)]'}`}>
                 {preview.valid
-                  ? `Sıradaki: ${preview.next.map((n) => new Date(n).toLocaleString('tr-TR')).join(' · ')}`
-                  : 'Geçersiz zamanlama'}
+                  ? t('form.next', { times: preview.next.map((n) => fmt(n)).join(' · ') })
+                  : t('form.invalid')}
               </div>
             )}
           </>
         )}
-        <Field label="Bellek">
+        <Field label={t('common:fields.memory')}>
           <select value={f.memory} onChange={(e) => setF({ ...f, memory: e.target.value })}>
             {['128m', '256m', '512m', '1g', '2g'].map((m) => (
               <option key={m}>{m}</option>
             ))}
           </select>
         </Field>
-        <Toggle checked={f.enabled} onChange={(v) => setF({ ...f, enabled: v })} label="Açık" />
+        <Toggle checked={f.enabled} onChange={(v) => setF({ ...f, enabled: v })} label={t('form.enabled')} />
         <ErrorBox error={err} />
         <div className="flex justify-end gap-2">
           <Button type="button" onClick={onClose}>
-            Vazgeç
+            {t('common:actions.cancel')}
           </Button>
           <Button variant="primary" type="submit" loading={busy}>
-            Kaydet
+            {t('common:actions.save')}
           </Button>
         </div>
       </form>

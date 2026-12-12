@@ -1,1 +1,56 @@
-{}
+{
+  "notLive": "İşler ilk başarılı deploy'dan sonra çalışır.",
+  "off": "kapalı",
+  "lastRun": "son: {{time}}",
+  "lastOutput": "{{name}} · son çıktı",
+  "noOutput": "(çıktı yok)",
+  "emptyOutput": "(boş)",
+  "neverRun": "henüz çalışmadı",
+  "nextRun": "sıradaki: {{time}}",
+  "result": {
+    "running": "çalışıyor…",
+    "ok": "ok",
+    "timeout": "zaman aşımı",
+    "error": "hata",
+    "exit": "çıkış kodu {{code}}"
+  },
+  "cron": {
+    "title": "Zamanlanmış işler",
+    "desc": "Uygulamanın yayındaki sürümü ve ortam değişkenleriyle çalışır.",
+    "add": "+ İş",
+    "empty": "Henüz zamanlanmış iş yok",
+    "emptyHint": "Yedek, temizlik, rapor gibi işleri belli saatlerde çalıştır.",
+    "runNow": "Şimdi çalıştır"
+  },
+  "workers": {
+    "title": "Arka plan işçileri",
+    "desc": "Kuyruk işleyici, bot gibi sürekli çalışan süreçler. Her deploy'da yeniden başlar.",
+    "add": "+ İşçi",
+    "empty": "Henüz işçi yok",
+    "emptyHint": "Kuyruk işleyici, bot gibi sürekli çalışan bir süreç ekle.",
+    "notStarted": "başlamadı",
+    "logsTitle": "{{name}} · loglar"
+  },
+  "presets": {
+    "nightly": "Her gece 03:00",
+    "hourly": "Saatte bir",
+    "quarterHour": "15 dakikada bir",
+    "monday": "Pazartesi 09:00",
+    "monthly": "Ayın 1'i 00:00"
+  },
+  "form": {
+    "editTitle": "{{name}} düzenle",
+    "newCron": "Yeni zamanlanmış iş",
+    "newWorker": "Yeni işçi",
+    "namePlaceholderCron": "gece-temizlik",
+    "namePlaceholderWorker": "kuyruk",
+    "command": "Komut",
+    "commandHint": "Uygulamanın klasöründe sh -c ile çalışır.",
+    "schedule": "Zamanlama (cron)",
+    "scheduleHint": "dakika saat gün ay haftanın-günü",
+    "timezone": "Saat dilimi",
+    "next": "Sıradaki: {{times}}",
+    "invalid": "Geçersiz zamanlama",
+    "enabled": "Açık"
+  }
+}

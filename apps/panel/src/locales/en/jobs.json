@@ -1,1 +1,56 @@
-{}
+{
+  "notLive": "Jobs run after the first successful deploy.",
+  "off": "off",
+  "lastRun": "last: {{time}}",
+  "lastOutput": "{{name}} · last output",
+  "noOutput": "(no output)",
+  "emptyOutput": "(empty)",
+  "neverRun": "not run yet",
+  "nextRun": "next: {{time}}",
+  "result": {
+    "running": "running…",
+    "ok": "ok",
+    "timeout": "timed out",
+    "error": "error",
+    "exit": "exit {{code}}"
+  },
+  "cron": {
+    "title": "Scheduled jobs",
+    "desc": "They run with the app's live version and its environment variables.",
+    "add": "+ Job",
+    "empty": "No scheduled jobs yet",
+    "emptyHint": "Run backups, cleanups, reports and similar tasks at set times.",
+    "runNow": "Run now"
+  },
+  "workers": {
+    "title": "Background workers",
+    "desc": "Processes that run all the time, such as a queue consumer or a bot. They restart on every deploy.",
+    "add": "+ Worker",
+    "empty": "No workers yet",
+    "emptyHint": "Add a process that runs all the time, such as a queue consumer or a bot.",
+    "notStarted": "not started",
+    "logsTitle": "{{name}} · logs"
+  },
+  "presets": {
+    "nightly": "Every night at 03:00",
+    "hourly": "Every hour",
+    "quarterHour": "Every 15 minutes",
+    "monday": "Mondays at 09:00",
+    "monthly": "1st of the month, 00:00"
+  },
+  "form": {
+    "editTitle": "Edit {{name}}",
+    "newCron": "New scheduled job",
+    "newWorker": "New worker",
+    "namePlaceholderCron": "nightly-cleanup",
+    "namePlaceholderWorker": "queue",
+    "command": "Command",
+    "commandHint": "Runs with sh -c in the app's folder.",
+    "schedule": "Schedule (cron)",
+    "scheduleHint": "minute hour day month weekday",
+    "timezone": "Time zone",
+    "next": "Next: {{times}}",
+    "invalid": "Invalid schedule",
+    "enabled": "Enabled"
+  }
+}

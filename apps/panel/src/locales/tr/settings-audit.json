@@ -193,6 +193,7 @@
     "serverRename": "Sunucuyu yeniden adlandırdı",
     "serviceMove": "Servisi başka sunucuya taşıdı",
     "serviceSize": "Servisin boyutunu değiştirdi",
-    "uptimeAuto": "Otomatik uptime izlemelerini değiştirdi"
+    "uptimeAuto": "Otomatik uptime izlemelerini değiştirdi",
+    "hangarRehearsalEnd": "Tatbikat modunu bitirdi"
   }
 }

@@ -193,6 +193,7 @@
     "serverRename": "Renamed a server",
     "serviceMove": "Moved a service to another server",
     "serviceSize": "Changed a service's size",
-    "uptimeAuto": "Changed automatic uptime monitors"
+    "uptimeAuto": "Changed automatic uptime monitors",
+    "hangarRehearsalEnd": "Ended rehearsal mode"
   }
 }

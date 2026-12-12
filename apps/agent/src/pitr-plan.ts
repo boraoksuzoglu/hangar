@@ -10,7 +10,11 @@ export type Base = { prefix: string; startedAt: string; generation?: string };
  * The newest base backup that FINISHED at or before `when` (Postgres can only
  * recover to a moment after the end of its base backup; one that started
  * before the moment but finished after it cannot reach it). `finishedOf`
- * reads a base's manifest; a base whose end is unknown is skipped.
+ * reads a base's manifest: null when the base is conclusively not usable (it
+ * belongs to another project); it throws when that cannot be told (the
+ * manifest cannot be read, or its identity is incomplete). Such a base is
+ * never silently stepped over: when one is newer than the base that would be
+ * chosen (or none is chosen), the choice is ambiguous and this throws.
  */
 export async function pickBase<B extends Base>(
   bases: B[],
@@ -20,10 +24,23 @@ export async function pickBase<B extends Base>(
   const candidates = bases
     .filter((b) => new Date(b.startedAt) <= when)
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  const unsure: string[] = [];
   for (const b of candidates) {
-    const fin = await finishedOf(b).catch(() => null);
-    if (fin && !Number.isNaN(Date.parse(fin)) && new Date(fin) <= when) return { ...b, finishedAt: fin };
+    let fin: string | null;
+    try {
+      fin = await finishedOf(b);
+    } catch (e) {
+      unsure.push(`${b.prefix}: ${(e as Error).message}`);
+      continue;
+    }
+    if (!fin || Number.isNaN(Date.parse(fin)) || new Date(fin) > when) continue;
+    if (unsure.length) break;
+    return { ...b, finishedAt: fin };
   }
+  if (unsure.length)
+    throw new Error(
+      `a newer base backup cannot be checked (${unsure[0].slice(0, 300)}), so an older one is not used in its place: try again later, or choose its archive period explicitly`,
+    );
   return null;
 }
 
@@ -38,6 +55,48 @@ export async function pickBase<B extends Base>(
 // (<slug>/pitr/{base,wal}) are read as the generation "legacy".
 
 export const LEGACY = 'legacy';
+
+/** When a generation started (from its name); "" for the legacy layout (older than any). */
+export function generationStart(id: string): string {
+  const m = /-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(id);
+  return m ? `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z` : '';
+}
+
+/**
+ * The generations a restore may take its base from. `explicit`: that one
+ * only (the legacy layout, whose archives lack identity information, only
+ * this way). Otherwise every generation but the legacy one, and for the
+ * newest state (`latest`) only the newest generation, which must be the one
+ * the project archives into now (`current`, when PITR is on): the newest
+ * state of an earlier period is never taken for the newest state without
+ * being asked for.
+ */
+export function chooseGenerations(
+  generations: Generation[],
+  opts: { explicit?: string; latest: boolean; current?: string },
+): { use: Generation[] } | { error: string } {
+  if (opts.explicit) {
+    const g = generations.find((x) => x.id === opts.explicit);
+    return g ? { use: [g] } : { error: `there is no archive period ${opts.explicit.slice(0, 60)}` };
+  }
+  const auto = generations.filter((g) => g.id !== LEGACY);
+  const legacy = generations.some((g) => g.id === LEGACY && (g.bases.length || g.wal.length));
+  const pick = legacy ? ` An archive in the old format (period "${LEGACY}") is only used when chosen explicitly.` : '';
+  if (!auto.length) return { error: `no archive period with complete identity information.${pick}` };
+  if (!opts.latest) return { use: auto };
+  const newest = [...auto].sort(
+    (a, b) => generationStart(a.id).localeCompare(generationStart(b.id)) || a.id.localeCompare(b.id),
+  )[auto.length - 1];
+  if (opts.current && opts.current !== newest.id)
+    return {
+      error: `the current archive period (${opts.current}) has nothing recoverable in the backup storage yet; the newest state of another period (${newest.id}) is only restored when that period is chosen explicitly`,
+    };
+  if (!newest.bases.length)
+    return {
+      error: `the newest archive period (${newest.id}) has no base backup yet; the newest state of an earlier period is only restored when that period is chosen explicitly`,
+    };
+  return { use: [newest] };
+}
 
 export function newGeneration(systemId: string, at = new Date()): string {
   if (!/^[0-9]{1,20}$/.test(systemId)) throw new Error(`invalid database system identifier ${systemId.slice(0, 40)}`);

@@ -44,9 +44,11 @@ import {
   backupConfig,
   type S3,
 } from './backup.ts';
-import { inside, WAL_NAME_RE, walObjectName } from './safe-names.ts';
+import { GENERATION_RE, inside, WAL_NAME_RE, walObjectName } from './safe-names.ts';
 import {
   DEFAULT_SEG_SIZE,
+  chooseGenerations,
+  LEGACY,
   newGeneration,
   parsePitrListing,
   pickBase,
@@ -58,6 +60,7 @@ import {
 } from './pitr-plan.ts';
 import { stampNewProject } from './upgrade.ts';
 import { agentConfig } from './config.ts';
+import { log } from './log.ts';
 
 const TEMPLATES = agentConfig().templates;
 const ARCHIVE = 'hangar_wal';
@@ -108,18 +111,53 @@ type Manifest = {
 
 const archivePrefix = (slug: string, m: Marker) => (m.generation ? `${slug}/pitr/${m.generation}` : `${slug}/pitr`);
 const msgOf = (e: unknown) => (e as Error).message.slice(0, 300);
+const MARKER_DAMAGED =
+  'the point-in-time recovery marker (.hangar/pitr.json) is damaged, so it is unknown which archive the waiting WAL belongs to; nothing is uploaded or removed until it is repaired (see the PITR documentation)';
 const errCode = (e: unknown) => (e as NodeJS.ErrnoException).code;
 
+// The marker says which archive (generation, database) the waiting WAL goes
+// to. Only a confirmed absence (no file) means "off": a marker that cannot
+// be read or makes no sense throws, and everything that needs it (shipping,
+// switching off, deleting the project) stops with that error until it is
+// repaired; the WAL stays on the server. It is written to a temporary file
+// and renamed, so a crash leaves the old or the new marker, never half of one.
 async function readMarker(slug: string): Promise<Marker | null> {
+  let text: string;
   try {
-    return JSON.parse(await fs.readFile(marker(slug), 'utf8')) as Marker;
-  } catch {
-    return null;
+    text = await fs.readFile(marker(slug), 'utf8');
+  } catch (e) {
+    if (errCode(e) === 'ENOENT') return null;
+    throw new AgentError(409, `${MARKER_DAMAGED}: it cannot be read (${msgOf(e)})`);
   }
+  let m: Marker;
+  try {
+    m = JSON.parse(text) as Marker;
+  } catch {
+    throw new AgentError(409, `${MARKER_DAMAGED}: it is not valid JSON`);
+  }
+  if (
+    !m ||
+    typeof m !== 'object' ||
+    typeof m.enabledAt !== 'string' ||
+    (m.generation !== undefined && !GENERATION_RE.test(String(m.generation))) ||
+    (m.systemId !== undefined && !/^[0-9]{1,20}$/.test(String(m.systemId))) ||
+    // A generation is always written with its database.
+    (m.generation !== undefined && m.systemId === undefined)
+  )
+    throw new AgentError(409, `${MARKER_DAMAGED}: its contents are not a marker`);
+  return m;
 }
 async function writeMarker(slug: string, m: Marker) {
   await fs.mkdir(path.dirname(marker(slug)), { recursive: true });
-  await fs.writeFile(marker(slug), JSON.stringify(m, null, 2));
+  const tmp = `${marker(slug)}.tmp`;
+  const fh = await fs.open(tmp, 'w', 0o600);
+  try {
+    await fh.writeFile(JSON.stringify(m, null, 2));
+    await fh.sync();
+  } finally {
+    await fh.close();
+  }
+  await fs.rename(tmp, marker(slug));
 }
 async function patchMarker(slug: string, patch: Partial<Marker>) {
   const m = await readMarker(slug);
@@ -234,9 +272,13 @@ export async function enablePitr(slug: string) {
 // and the marker says "disabling": pitrTick uploads them and finishes.
 export async function disablePitr(slug: string) {
   return withLock(slug, async () => {
+    // A damaged marker refuses before anything changes (readMarker).
+    const m = await readMarker(slug);
     for (const k of ['archive_mode', 'archive_command', 'archive_timeout']) await psql(slug, `alter system reset ${k}`);
     await restartDb(slug);
-    const m = (await readMarker(slug)) ?? { enabledAt: new Date().toISOString() };
+    // No marker: nothing says which archive WAL left on the server belongs
+    // to, so none is uploaded (or removed).
+    if (!m) return { enabled: false };
     await writeMarker(slug, { ...m, disabling: true });
     try {
       await shipOne(slug, true);
@@ -321,7 +363,9 @@ async function shipOne(slug: string, all = false) {
       throw new Error(`cannot read ${f} in the local WAL archive: ${msgOf(e)}`);
     }
     if (!all && Date.now() - st.mtimeMs < 30_000) continue;
-    const m = (await readMarker(slug)) ?? { enabledAt: new Date().toISOString() };
+    // No marker: which archive this WAL belongs to is unknown; it stays.
+    const m = await readMarker(slug);
+    if (!m) throw new Error('point-in-time recovery has no marker; the waiting WAL is kept and not uploaded');
     await checkWalIdentity(m, file, f);
     const gz = spawnLogged('gzip', ['-c', file]);
     gz.child.stdin!.end();
@@ -543,9 +587,10 @@ export async function pitrTick() {
   shipping = true;
   try {
     for (const slug of await fs.readdir(path.join(HANGAR_HOME, 'projects')).catch(() => [] as string[])) {
-      const m = await readMarker(slug);
-      if (!m) continue;
       try {
+        // Cheap check outside the lock; a damaged marker is an error (logged,
+        // and shown by the status), never "PITR is off".
+        if (!(await readMarker(slug))) continue;
         await withLock(slug, async () => {
           let cur = await readMarker(slug);
           if (!cur) return;
@@ -575,7 +620,7 @@ export async function pitrTick() {
           if (olderThan(cur.lastBase, DAY) && olderThan(cur.lastBaseAttempt, 30 * 60_000)) await baseBackupLocked(slug);
         });
       } catch (e) {
-        await patchMarker(slug, { lastError: msgOf(e) });
+        await patchMarker(slug, { lastError: msgOf(e) }).catch(() => log.error('pitr', `${slug}: ${msgOf(e)}`));
       }
     }
   } finally {
@@ -583,31 +628,38 @@ export async function pitrTick() {
   }
 }
 
-// Manifests never change once written: read each once.
+// Manifests never change once written: read each once. One that cannot be
+// read (storage error) or is damaged throws: it is unknown, not absent (the
+// listing showed it), and a base is never skipped for that without a word.
 const manifests = new Map<string, Manifest>();
-async function readManifest(s3: S3, prefix: string): Promise<Manifest | null> {
+async function readManifest(s3: S3, prefix: string): Promise<Manifest> {
   const hit = manifests.get(prefix);
   if (hit) return hit;
   const r = await run('rclone', ['cat', `${REMOTE}:${s3.bucket}/${prefix}/manifest.json`], {
     timeoutMs: 60_000,
     env: rcloneEnv(s3),
   });
-  if (r.code !== 0) return null;
+  if (r.code !== 0) throw new Error(`its manifest cannot be read (${tail(r.stderr, 2) || `exit ${r.code}`})`);
+  let m: Manifest;
   try {
-    const m = JSON.parse(r.stdout) as Manifest;
-    if (!m || typeof m !== 'object' || typeof m.startedAt !== 'string') return null;
-    if (manifests.size > 5000) manifests.clear();
-    manifests.set(prefix, m);
-    return m;
+    m = JSON.parse(r.stdout) as Manifest;
   } catch {
-    return null;
+    throw new Error('its manifest is damaged');
   }
+  if (!m || typeof m !== 'object' || typeof m.startedAt !== 'string') throw new Error('its manifest is damaged');
+  if (manifests.size > 5000) manifests.clear();
+  manifests.set(prefix, m);
+  return m;
 }
 
 // A base of an earlier project that had this name (other keys) is not this
-// project's past. Older manifests have no keyId and count.
-const sameProject = (man: Manifest | null, keyId: string | undefined) =>
-  !!man && (!man.keyId || !keyId || man.keyId === keyId);
+// project's past.
+const otherProject = (man: Manifest, keyId: string | undefined) => !!man.keyId && !!keyId && man.keyId !== keyId;
+// Bases from before Hangar recorded the database and the keys in the
+// manifest (and the legacy layout): which project and database they belong
+// to cannot be checked, so they are only used when chosen explicitly.
+const fullIdentity = (man: Manifest, keyId: string | undefined) =>
+  !!man.systemId && !!man.generation && !!man.keyId && !!keyId;
 
 async function listPitr(slug: string) {
   const { s3 } = requireConfig();
@@ -616,27 +668,57 @@ async function listPitr(slug: string) {
 
 // Per generation: from the end of its oldest base to the newest WAL of the
 // unbroken run after its newest base (by upload time).
-async function windowsOf(s3: S3, generations: Generation[], keyId: string | undefined) {
-  const out: { generation: string; from: string | null; to: string | null; bases: number }[] = [];
+// A manifest that cannot be read throws (the status shows it as a listing
+// problem): a period is never left out because it could not be checked.
+// `legacy`: its identity is incomplete, so a restore uses it only when it is
+// chosen explicitly. `current`: the period the project archives into now.
+async function windowsOf(s3: S3, generations: Generation[], keyId: string | undefined, current?: string) {
+  const out: {
+    generation: string;
+    from: string | null;
+    to: string | null;
+    bases: number;
+    legacy: boolean;
+    current: boolean;
+  }[] = [];
   for (const g of generations) {
     if (!g.bases.length) continue;
-    const oldest = await readManifest(s3, g.bases[0].prefix);
-    const newest = g.bases.length > 1 ? await readManifest(s3, g.bases.at(-1)!.prefix) : oldest;
-    if (!sameProject(newest, keyId)) continue;
-    out.push({ generation: g.id, ...windowOf(g.wal, oldest, newest), bases: g.bases.length });
+    const read = (prefix: string) =>
+      readManifest(s3, prefix).catch((e) => {
+        throw new Error(`base backup ${prefix}: ${msgOf(e)}`);
+      });
+    const oldest = await read(g.bases[0].prefix);
+    const newest = g.bases.length > 1 ? await read(g.bases.at(-1)!.prefix) : oldest;
+    if (otherProject(newest, keyId)) continue;
+    out.push({
+      generation: g.id,
+      ...windowOf(g.wal, oldest, newest),
+      bases: g.bases.length,
+      legacy: g.id === LEGACY || !fullIdentity(newest, keyId),
+      current: g.id === current,
+    });
   }
   return out.sort((a, b) => (a.from ?? '').localeCompare(b.from ?? ''));
 }
 
-export type PitrIssue = 'storage' | 'list' | 'local' | 'error' | 'backlog' | 'base';
+export type PitrIssue = 'storage' | 'list' | 'local' | 'error' | 'backlog' | 'base' | 'marker';
 
 // The state as it is, failures included: `state` is disabled, enabled,
 // degraded (on, but something needs attention: `issues`) or disabling
 // (off, WAL still being uploaded). `range.to` is the newest moment the
 // bucket is known to reach; `lastShippedAt` is the last upload.
 export async function pitrStatus(slug: string) {
-  const m = await readMarker(slug);
   const issues: PitrIssue[] = [];
+  // A damaged marker: on (protection is not taken for off), needs attention.
+  let markerError: string | null = null;
+  let m: Marker | null;
+  try {
+    m = await readMarker(slug);
+  } catch (e) {
+    markerError = (e as Error).message;
+    issues.push('marker');
+    m = { enabledAt: '' };
+  }
   let pending: number | null;
   let oldestPendingAt: string | null = null;
   let localError: string | null = null;
@@ -665,7 +747,7 @@ export async function pitrStatus(slug: string) {
   if (m && !s3) issues.push('storage');
   if (m && s3) {
     try {
-      windows = await windowsOf(s3, (await listPitr(slug)).generations, await keyIdOf(slug));
+      windows = await windowsOf(s3, (await listPitr(slug)).generations, await keyIdOf(slug), m.generation);
       range = {
         from: windows[0]?.from ?? null,
         to: windows.at(-1)?.to ?? null,
@@ -680,7 +762,7 @@ export async function pitrStatus(slug: string) {
     if (localError) issues.push('local');
     if (m.lastError) issues.push('error');
     if (oldestPendingAt && Date.now() - new Date(oldestPendingAt).getTime() > 15 * 60_000) issues.push('backlog');
-    if (!m.disabling && olderThan(m.lastBase, DAY + 2 * 3600_000)) issues.push('base');
+    if (!m.disabling && !markerError && olderThan(m.lastBase, DAY + 2 * 3600_000)) issues.push('base');
   }
   const state = !m ? 'disabled' : m.disabling ? 'disabling' : issues.length ? 'degraded' : 'enabled';
   return {
@@ -695,15 +777,29 @@ export async function pitrStatus(slug: string) {
     windows,
     listError,
     localError,
+    markerError,
   };
 }
 
+// Postgres wants "2026-12-09 10:39:27.9+00" in recovery_target_time (not the
+// ISO "T…Z" form); the fraction of a second is kept (a moment at .900 is
+// not .000: the commits in between belong to it).
+export const recoveryTargetTime = (when: Date) => when.toISOString().replace('T', ' ').replace(/Z$/, '+00');
+
 // A new project <target> = <source> at <time>, or (`latest`, an explicit
-// choice) at the newest state its archive reaches.
+// choice) at the newest state its archive reaches. `generation`: the archive
+// period to take it from, chosen explicitly (otherwise see chooseGenerations).
 export async function pitrRestore(
   source: string,
   target: string,
-  input: { time?: string; latest?: boolean; identity?: string; gwPort?: number; publicUrl?: string },
+  input: {
+    time?: string;
+    latest?: boolean;
+    generation?: string;
+    identity?: string;
+    gwPort?: number;
+    publicUrl?: string;
+  },
 ) {
   const { s3 } = requireConfig();
   const src = projectDir(source);
@@ -722,25 +818,44 @@ export async function pitrRestore(
       400,
       `unexpected object in the WAL archive: ${JSON.stringify(l.unexpected[0].slice(0, 80))}; restore refused`,
     );
+  if (input.generation !== undefined && !(input.generation === LEGACY || GENERATION_RE.test(input.generation)))
+    throw new AgentError(400, 'invalid archive period');
   const keyId = await keyIdOf(source);
-  // The newest base (of any generation) that had FINISHED by then.
-  const bases = l.generations.flatMap((g) => g.bases);
-  const base = await pickBase(bases, when, async (b) => {
-    const man = await readManifest(s3, b.prefix);
-    return sameProject(man, keyId) ? (man!.finishedAt ?? null) : null;
-  });
+  // The period the project archives into now (none when PITR is off; a
+  // damaged marker only loses this check's help, the restore reads the bucket).
+  const current = (await readMarker(source).catch(() => null))?.generation;
+  const chosen = chooseGenerations(l.generations, { explicit: input.generation, latest, current });
+  if ('error' in chosen) throw new AgentError(400, chosen.error);
+  const explicit = !!input.generation;
+  // The newest base (of the generations in question) that had FINISHED by
+  // then. One that cannot be read, or (unless its period was chosen
+  // explicitly) has incomplete identity, is not stepped over: refused.
+  const bases = chosen.use.flatMap((g) => g.bases);
+  let base;
+  try {
+    base = await pickBase(bases, when, async (b) => {
+      const man = await readManifest(s3, b.prefix);
+      if (otherProject(man, keyId)) return null;
+      if (!explicit && !fullIdentity(man, keyId))
+        throw new Error(
+          `it was made before Hangar recorded which database and project a base backup belongs to; choose its archive period (${b.generation}) explicitly to use it`,
+        );
+      return man.finishedAt ?? null;
+    });
+  } catch (e) {
+    throw new AgentError(409, `restore refused: ${(e as Error).message}`);
+  }
   if (!base)
     throw new AgentError(
       400,
       `no base backup finished before ${when.toISOString()} (earliest started: ${bases.map((b) => b.startedAt).sort()[0] ?? 'none'})`,
     );
-  const man = (await readManifest(s3, base.prefix))!;
-  const gen = l.generations.find((g) => g.id === base.generation)!;
+  const man = await readManifest(s3, base.prefix);
+  const gen = chosen.use.find((g) => g.id === base.generation)!;
   const segSize = man.walSegSize ?? DEFAULT_SEG_SIZE;
   if (!man.startFile) throw new AgentError(400, `the base backup ${base.prefix} has no start WAL file in its manifest`);
   // Only this generation's WAL, from the base's first segment on, without
   // holes up to the moment: otherwise refused before anything is made.
-  const current = (await readMarker(source))?.generation;
   const plan = planWal(gen.wal, man.startFile, { when: latest ? null : when, segSize });
   if ('error' in plan) {
     const closed = !latest && gen.id !== current && gen.wal.length > 0;
@@ -754,7 +869,9 @@ export async function pitrRestore(
 
   return withLock(target, () =>
     withIdentity(input.identity ?? '', async (idFile) => {
-      const report: string[] = [`base backup ${base.startedAt} (finished ${base.finishedAt})`];
+      const report: string[] = [
+        `base backup ${base.startedAt} (finished ${base.finishedAt}) of the archive period ${gen.id}${explicit ? ' (chosen explicitly)' : ''}`,
+      ];
       try {
         await fs.mkdir(dst, { recursive: true, mode: 0o700 });
         await fs.cp(path.join(TEMPLATES, 'supabase/upstream'), dst, { recursive: true });
@@ -817,15 +934,7 @@ export async function pitrRestore(
         const conf = [
           '',
           `restore_command = 'cp /var/lib/postgresql/data/${RESTORE_WAL}/%f %p'`,
-          // Postgres wants "2026-12-09 10:39:27+00" here (not the ISO "T…Z" form).
-          ...(latest
-            ? []
-            : [
-                `recovery_target_time = '${when
-                  .toISOString()
-                  .replace('T', ' ')
-                  .replace(/\.\d+Z$/, '+00')}'`,
-              ]),
+          ...(latest ? [] : [`recovery_target_time = '${recoveryTargetTime(when)}'`]),
           `recovery_target_action = 'promote'`,
           `archive_mode = 'off'`,
           '',
@@ -889,7 +998,11 @@ export async function pitrRestore(
         }
         if (!done) throw new Error('recovery did not finish in an hour');
         const at = (await psql(target, `select coalesce(pg_last_xact_replay_timestamp()::text, now()::text)`)).trim();
-        report.push(latest ? `recovered to the newest archived moment (${at})` : `recovered to ${when.toISOString()}`);
+        report.push(
+          latest
+            ? `recovered to the newest archived moment of that period (${at})`
+            : `recovered to ${when.toISOString()}`,
+        );
         for (const k of [
           'restore_command',
           'recovery_target_time',

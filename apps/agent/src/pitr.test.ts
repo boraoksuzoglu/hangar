@@ -13,6 +13,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  chooseGenerations,
+  generationStart,
   newGeneration,
   parsePitrListing,
   pickBase,
@@ -188,10 +190,65 @@ test('the base must have finished before the moment', async () => {
   // 10:05 on the 10th: the base of that day was still running; the one before.
   assert.equal((await pickBase(bases, new Date('2026-12-10T10:05:00Z'), fin))?.prefix, bases[0].prefix);
   assert.equal((await pickBase(bases, new Date('2026-12-10T10:30:00Z'), fin))?.prefix, bases[1].prefix);
-  // A base whose end cannot be read is not used.
+  // A base that conclusively is not usable (another project's) is passed over.
   finished[bases[1].prefix] = null;
   assert.equal((await pickBase(bases, new Date('2026-12-10T10:30:00Z'), fin))?.prefix, bases[0].prefix);
   assert.equal(await pickBase(bases, new Date('2026-12-09T10:10:00Z'), fin), null);
+  // One that cannot be checked (its manifest unreadable) is never stepped
+  // over for an older one: the choice is refused, not made silently.
+  const unsure = async (b: { prefix: string }) => {
+    if (b.prefix === bases[1].prefix) throw new Error('its manifest cannot be read (timeout)');
+    return finished[b.prefix];
+  };
+  await assert.rejects(
+    pickBase(bases, new Date('2026-12-10T10:30:00Z'), unsure),
+    /newer base backup cannot be checked .*timeout.* an older one is not used/,
+  );
+  // Not a candidate for the moment (started after it): no effect.
+  assert.equal((await pickBase(bases, new Date('2026-12-09T10:30:00Z'), unsure))?.prefix, bases[0].prefix);
+});
+
+test('which archive periods a restore may use: never an older one for the newest state', () => {
+  const g = (id: string, bases = 1, wal = 1) => ({
+    id,
+    prefix: `demo/pitr/${id}`,
+    bases: Array.from({ length: bases }, (_, i) => ({
+      prefix: `demo/pitr/${id}/base/2026-12-0${i + 1}/030000Z`,
+      startedAt: `2026-12-0${i + 1}T03:00:00Z`,
+      generation: id,
+    })),
+    wal: Array.from({ length: wal }, () => ({ Path: `wal/${SEG1}.gz.age`, Size: 1, ModTime: '', name: SEG1 })),
+  });
+  const older = g(`${OTHER}-20261205T000000Z`);
+  const newer = g(`${SYSID}-20261101T000000Z`);
+  // Ordered by when they started, not by name (the system identifier comes first).
+  assert.equal(generationStart(older.id), '2026-12-05T00:00:00Z');
+  const ids = (r: ReturnType<typeof chooseGenerations>) => ('use' in r ? r.use.map((x) => x.id) : r.error);
+  assert.deepEqual(ids(chooseGenerations([newer, older], { latest: true })), [older.id]);
+  // The project archives into a period with nothing in storage yet: the
+  // newest state of the period before is not passed off as the newest.
+  const cur = `${SYSID}-20261210T000000Z`;
+  assert.match(
+    ids(chooseGenerations([newer, older], { latest: true, current: cur })) as string,
+    /current archive period .* nothing recoverable .* only restored when that period is chosen explicitly/,
+  );
+  // The newest period has WAL but no base yet: refused as well.
+  assert.match(
+    ids(chooseGenerations([older, g(cur, 0)], { latest: true, current: cur })) as string,
+    /newest archive period .* has no base backup yet/,
+  );
+  // A moment: every complete period (the WAL decides which one reaches it).
+  assert.deepEqual(ids(chooseGenerations([newer, older, g('legacy')], { latest: false })), [newer.id, older.id]);
+  // The legacy layout only when chosen.
+  assert.match(ids(chooseGenerations([g('legacy')], { latest: true })) as string, /old format .* chosen explicitly/);
+  assert.deepEqual(ids(chooseGenerations([g('legacy'), older], { latest: true, explicit: 'legacy' })), ['legacy']);
+  assert.deepEqual(ids(chooseGenerations([newer, older], { latest: true, explicit: newer.id })), [newer.id]);
+  assert.match(ids(chooseGenerations([older], { latest: false, explicit: newer.id })) as string, /no archive period/);
+});
+
+test('the moment keeps its fraction of a second in the recovery target', () => {
+  assert.equal(P.recoveryTargetTime(new Date('2026-12-09T10:39:27.900Z')), '2026-12-09 10:39:27.900+00');
+  assert.equal(P.recoveryTargetTime(new Date('2026-12-09T10:39:27Z')), '2026-12-09 10:39:27.000+00');
 });
 
 test('holes in the WAL archive are found, also across a log file rollover', () => {
@@ -438,8 +495,8 @@ test('a base backup is published only once the WAL it needs is in the bucket', a
   assert.equal(st.range.from, m.finishedAt);
   assert.ok(st.range.to, 'the newest WAL in the bucket');
   assert.deepEqual(
-    st.windows.map((w) => w.generation),
-    [GEN],
+    st.windows.map((w) => [w.generation, w.current, w.legacy]),
+    [[GEN, true, false]],
   );
 });
 
@@ -534,9 +591,130 @@ test('a restore to a moment the archive does not reach is refused before anythin
   // A later project with the same name (other keys) does not get this one's past.
   fs.writeFileSync(path.join(proj, '.env'), 'HANGAR_SLUG=demo\nJWT_SECRET=a-new-project-with-the-same-name\n');
   try {
-    await assert.rejects(P.pitrRestore('demo', 'demo-copy', { ...req, latest: true }), /no base backup finished/);
+    await assert.rejects(
+      P.pitrRestore('demo', 'demo-copy', { ...req, latest: true, generation: GEN }),
+      /no base backup finished/,
+    );
     assert.deepEqual((await P.pitrStatus('demo')).windows, []);
   } finally {
     fs.writeFileSync(path.join(proj, '.env'), 'HANGAR_SLUG=demo\nJWT_SECRET=one-secret-for-the-tests-only\n');
+  }
+});
+
+test('a damaged marker stops shipping, switching off and deleting; it is never taken for "off"', async () => {
+  reset();
+  fs.rmSync(path.join(bucket, 'b', 'demo', 'pitr', 'wal'), { recursive: true, force: true });
+  fs.writeFileSync(path.join(wal, SEG1), segment());
+  old(path.join(wal, SEG1));
+  // A write cut off half-way (before markers were written atomically).
+  fs.writeFileSync(markerFile, '{"enabledAt": "2026-12-01T00:00:00Z", "generati');
+  await P.pitrTick();
+  assert.ok(fs.existsSync(path.join(wal, SEG1)), 'kept on the server');
+  assert.equal(shipped(SEG1, 'legacy'), false);
+  assert.ok(!fs.existsSync(path.join(bucket, 'b', 'demo', 'pitr', 'wal', `${SEG1}.gz.age`)), 'not in the old layout');
+  const st = await P.pitrStatus('demo');
+  assert.equal(st.state, 'degraded');
+  assert.equal(st.enabled, true);
+  assert.ok(st.issues.includes('marker'));
+  assert.match(st.markerError ?? '', /marker .* is damaged/);
+  await assert.rejects(P.pitrBeforeDelete('demo'), /marker .* is damaged/);
+  await assert.rejects(P.disablePitr('demo'), /marker .* is damaged/);
+  await assert.rejects(P.enablePitr('demo'), /marker .* is damaged/);
+  assert.ok(fs.existsSync(path.join(wal, SEG1)));
+  // Readable JSON that is not a marker (a generation without its database) is damaged too.
+  fs.writeFileSync(markerFile, JSON.stringify({ enabledAt: '2026-12-01T00:00:00Z', generation: GEN }));
+  assert.ok((await P.pitrStatus('demo')).issues.includes('marker'));
+  // Given up explicitly, a delete may go on.
+  await P.pitrBeforeDelete('demo', true);
+  // Markers are replaced in one step: no temporary file is left.
+  setMarker({});
+  await P.pitrTick();
+  assert.equal(shipped(SEG1), true);
+  assert.deepEqual(
+    fs.readdirSync(path.dirname(markerFile)).filter((f) => f.startsWith('pitr.json.')),
+    [],
+  );
+});
+
+test('the newest state is never taken from an older period when a newer one cannot be read', async () => {
+  reset();
+  // Two periods with a base each: an older one (another database before a
+  // move) and the current one, whose manifest cannot be read right now.
+  const NEW = `${SYSID}-20271201T000000Z`;
+  const OLD = `${OTHER}-20261101T000000Z`;
+  const keyId = JSON.parse(
+    fs.readFileSync(
+      path.join(
+        genDir(),
+        'base',
+        ...fs
+          .readdirSync(path.join(genDir(), 'base'), { recursive: true })
+          .map(String)
+          .find((f) => f.endsWith('manifest.json'))!
+          .split(path.sep),
+      ),
+      'utf8',
+    ),
+  ).keyId;
+  const put = (g: string, rel: string, body: string | Buffer) => {
+    const f = path.join(genDir(g), rel);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, body);
+  };
+  const base = (g: string, sysid: string, manifest?: string) => {
+    const at = '2026-12-11/030000Z';
+    for (const f of ['base.tar.gz.age', 'label.age']) put(g, `base/${at}/${f}`, 'x');
+    put(
+      g,
+      `base/${at}/manifest.json`,
+      manifest ??
+        JSON.stringify({
+          format: 2,
+          generation: g,
+          systemId: sysid,
+          keyId,
+          startedAt: '2026-12-11T03:00:00Z',
+          finishedAt: '2026-12-11T03:10:00Z',
+          startFile: SEG1,
+        }),
+    );
+    put(g, `wal/${SEG1}.gz.age`, 'x');
+  };
+  try {
+    base(OLD, OTHER);
+    base(NEW, SYSID, '{"format": 2, "startedAt": "2026-12-11T03:00:00Z", "finish');
+    setMarker({ generation: NEW });
+    const req = { identity: 'AGE-SECRET-KEY-1X', gwPort: 54321, publicUrl: 'https://copy.example.com' };
+    await assert.rejects(
+      P.pitrRestore('demo', 'demo-copy', { ...req, latest: true }),
+      /restore refused: a newer base backup cannot be checked .*manifest is damaged/,
+    );
+    assert.ok(!fs.existsSync(path.join(home, 'projects', 'demo-copy')), 'nothing made');
+    // The status shows the period it cannot check, rather than leaving it out.
+    const st = await P.pitrStatus('demo');
+    assert.ok(st.issues.includes('list'));
+    assert.match(st.listError ?? '', /manifest is damaged/);
+    // A base whose manifest does not record the database and the keys is
+    // used only when its period is chosen explicitly.
+    fs.rmSync(genDir(NEW), { recursive: true });
+    setMarker({ generation: OLD, systemId: OTHER });
+    for (const f of ['base.tar.gz.age', 'label.age']) put(OLD, `base/2026-12-11/040000Z/${f}`, 'x');
+    put(
+      OLD,
+      'base/2026-12-11/040000Z/manifest.json',
+      JSON.stringify({ format: 1, startedAt: '2026-12-11T04:00:00Z', finishedAt: '2026-12-11T04:10:00Z' }),
+    );
+    await assert.rejects(
+      P.pitrRestore('demo', 'demo-copy', { ...req, time: '2026-12-11T04:20:00Z' }),
+      new RegExp(`made before Hangar recorded .* choose its archive period \\(${OLD}\\) explicitly`),
+    );
+    await assert.rejects(
+      P.pitrRestore('demo', 'demo-copy', { ...req, time: '2026-12-11T04:20:00Z', generation: 'nope' }),
+      /invalid archive period/,
+    );
+    assert.ok(!fs.existsSync(path.join(home, 'projects', 'demo-copy')));
+  } finally {
+    for (const g of [NEW, OLD]) fs.rmSync(genDir(g), { recursive: true, force: true });
+    setMarker({});
   }
 });

@@ -75,15 +75,17 @@ wait_core() {
   return 1
 }
 
-# A joined server: the agent is up and the panel accepted it (its log says so).
+# A joined server: the agent is up and the panel accepted it. Asked from the
+# agent itself (its /health over the socket), not read from its log, so a
+# quieter HANGAR_LOG_LEVEL or JSON logs do not hide it.
 wait_agent() {
   i=0
   while [ $i -lt 90 ]; do
-    last="$(dc logs --no-log-prefix --tail 300 agent 2>/dev/null |
-      grep -E 'connected to |refused this server.s token|connection to the panel closed' | tail -n 1 || true)"
-    case "$last" in
-      *"connected to "*) return 0 ;;
-      *refused*)
+    rc=0
+    dc exec -T agent node --disable-warning=ExperimentalWarning apps/agent/src/link-check.ts >/dev/null 2>&1 || rc=$?
+    case "$rc" in
+      0) return 0 ;;
+      3)
         echo "the panel refused this server's token; join again with a new command from the panel (Settings -> Servers)" >&2
         return 1
         ;;

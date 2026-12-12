@@ -79,7 +79,7 @@ import {
   updateLog,
   versionInfo,
 } from './maintenance.ts';
-import { connectPanel, panelLinked, takeFile } from './node.ts';
+import { connectPanel, panelLinked, panelLinkState, takeFile } from './node.ts';
 import { probe } from './uptime.ts';
 import { startPanelWatch, writeAlertSettings } from './watch.ts';
 import {
@@ -128,7 +128,8 @@ function route(method: string, pattern: string, fn: Handler) {
   routes.push({ method, re, keys, fn });
 }
 
-route('GET', '/health', async () => ({ ok: true, proxyMode: PROXY_MODE }));
+// panel: a joined server's link to the panel (null otherwise); see link-check.ts.
+route('GET', '/health', async () => ({ ok: true, proxyMode: PROXY_MODE, panel: panelLinkState() }));
 route('GET', '/projects', async () => ({ projects: await listProjects() }));
 route('GET', '/stats', async () => stats());
 route('GET', '/system', async () => systemOverview());

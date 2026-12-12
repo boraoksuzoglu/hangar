@@ -53,8 +53,18 @@ function publicIps() {
 }
 
 let linked = false;
+let refused = false;
 /** Whether the WebSocket to the panel is up (the panel welcomed this server). */
 export const panelLinked = () => linked;
+/**
+ * A joined server's link to the panel, for /health (./hangar up waits on it):
+ * 'linked' once welcomed, 'refused' after the panel rejected the token,
+ * 'connecting' otherwise; null on a server that is not joined.
+ */
+export function panelLinkState(): 'linked' | 'refused' | 'connecting' | null {
+  if (!agentConfig().panelUrl || !agentConfig().nodeToken) return null;
+  return linked ? 'linked' : refused ? 'refused' : 'connecting';
+}
 
 export type Dispatch = (method: string, path: string, body: unknown) => Promise<{ status: number; body: unknown }>;
 
@@ -108,6 +118,7 @@ export function connectPanel(dispatch: Dispatch, proxyMode: string) {
       if (m.t === 'welcome') {
         welcomed = true;
         linked = true;
+        refused = false;
         delay = 1_000;
         log.info('node', `connected to ${panel} as "${m.name}"`);
       } else if (m.t === 'ping') ws.send(JSON.stringify({ t: 'pong' }));
@@ -123,6 +134,7 @@ export function connectPanel(dispatch: Dispatch, proxyMode: string) {
     ws.onclose = (ev) => {
       clearInterval(watch);
       linked = false;
+      refused = ev.code === 4401;
       if (ev.code === 4401)
         log.error(
           'node',

@@ -1,0 +1,85 @@
+name: Bug report
+description: Something in Hangar does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. Please search the [existing issues](https://github.com/boraoksuzoglu/hangar/issues?q=is%3Aissue) first.
+
+        **Security problems** go to a [private vulnerability report](https://github.com/boraoksuzoglu/hangar/security/advisories/new), never to a public issue.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+      placeholder: |
+        1. Open …
+        2. Click …
+        3. Expected … but saw …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Hangar version
+      description: Shown in the panel (Settings → System) or by `./hangar version`. Add the commit if you follow `main`.
+      placeholder: 0.1.0 (abc1234)
+    validations:
+      required: true
+  - type: dropdown
+    id: proxy-mode
+    attributes:
+      label: Proxy mode
+      description: '`HANGAR_PROXY_MODE` in hangar.env.'
+      options:
+        - caddy (built-in Caddy)
+        - nginx (the server's existing nginx)
+        - none (behind my own proxy)
+        - I don't know
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Installation
+      options:
+        - Single server
+        - Several servers (joined servers)
+        - Local development (dev-fake-agent)
+    validations:
+      required: true
+  - type: dropdown
+    id: arch
+    attributes:
+      label: Server architecture
+      options:
+        - amd64 (x86_64)
+        - arm64 (aarch64)
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Server OS and Docker version
+      placeholder: Ubuntu 24.04, Docker 29.1
+  - type: input
+    id: area
+    attributes:
+      label: Area
+      description: Supabase projects, apps, services, backups, domains, servers, panel, MCP, install/update …
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Relevant output of `docker logs hangar-core-1` / `docker logs hangar-agent-1`, or the browser console.
+        **Remove secrets first:** passwords, API keys and tokens, JWTs, backup keys, `hangar.env` values, cookies, e-mail addresses, IP addresses and domain names you don't want public.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I removed secrets and personal data from everything above.
+          required: true

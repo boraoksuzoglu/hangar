@@ -175,6 +175,8 @@ const serviceBackupFails = new Set<string>();
 const noServiceBackups = new Set<string>();
 const serviceBackupTimes = new Map<string, string[]>();
 const serviceListFails = new Set<string>(); // fake agent: the bucket cannot be listed for these
+// Project backups only the bucket has (no registry rows): slug -> times, newest first.
+const bucketOnly = new Map<string, string[]>();
 const drillResult = (level: 'ok' | 'error', extra: Record<string, unknown> = {}) => ({
   level,
   checks: [
@@ -238,6 +240,19 @@ before(async () => {
     };
     let m: RegExpExecArray | null;
     if (url === '/health') return send({ ok: true });
+    if (url === '/backups') return send({ slugs: [...bucketOnly.keys()] });
+    if ((m = /^\/backups\/([^/]+)$/.exec(url)) && bucketOnly.has(m[1]))
+      return send({
+        backups: bucketOnly.get(m[1])!.map((t) => ({
+          prefix: `${m![1]}/${t}`,
+          complete: true,
+          objects: { 'db.dump.age': 100, 'manifest.json': 1 },
+        })),
+      });
+    if ((m = /^\/projects\/([^/]+)\/restore$/.exec(url)) && req.method === 'POST') {
+      created.add(m[1]);
+      return send({ slug: m[1], report: ['database restored'], warnings: '' });
+    }
     if (url === '/disk/usage') return send({ bytes: fakeDisk, at: new Date().toISOString() });
     // A little slow, like a real check: concurrent creations overlap here.
     if (url.startsWith('/ports/')) return void setTimeout(() => send({ free: true }), 25);
@@ -2873,6 +2888,48 @@ test('restore-all: a service without a backup is created empty but not counted a
       await call(`/api/services/${slug}`, { method: 'DELETE', cookie: member, body: { confirm: slug } });
       await waitFor(() => !fakeServices.has(slug));
     }
+  }
+});
+
+test('without the registry backup: admins see and restore project backups only the bucket has', async () => {
+  bucketOnly.set('lostproj', ['2026-12-11/003000Z', '2026-12-10/003000Z']);
+  try {
+    const sources = (await call('/api/backups/sources', { cookie: admin })).json.sources;
+    assert.deepEqual(
+      sources.find((x: { slug: string }) => x.slug === 'lostproj'),
+      { slug: 'lostproj', n: 2, last: '2026-12-11 00:30:00', bucket: true },
+    );
+    assert.ok(
+      !(await call('/api/backups/sources', { cookie: member })).json.sources.some(
+        (x: { slug: string }) => x.slug === 'lostproj',
+      ),
+      'admins only',
+    );
+    assert.equal((await call('/api/backups/source/lostproj', { cookie: member })).status, 404);
+    const list = (await call('/api/backups/source/lostproj', { cookie: admin })).json.backups;
+    assert.deepEqual(
+      list.map((b: { prefix: string; trigger: string; bytes: number }) => [b.prefix, b.trigger, b.bytes]),
+      [
+        ['lostproj/2026-12-11/003000Z', 'bucket', 101],
+        ['lostproj/2026-12-10/003000Z', 'bucket', 101],
+      ],
+    );
+    // A backup the bucket does not have is still refused.
+    const missing = await cli(
+      ['backup', 'restore', 'admin', 'lostproj/2026-12-01/003000Z', 'Lost', 'lostback', 'lost.example.com'],
+      'AGE-SECRET-KEY-1LOST\n',
+    );
+    assert.equal(missing.code, 1, missing.out);
+    assert.match(missing.out, /backup not found/i);
+    const r = await cli(
+      ['backup', 'restore', 'admin', 'lostproj/2026-12-10/003000Z', 'Lost', 'lostback', 'lost.example.com'],
+      'AGE-SECRET-KEY-1LOST\n',
+    );
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /project lostback: running/);
+  } finally {
+    bucketOnly.clear();
+    await call('/api/projects/lostback', { method: 'DELETE', cookie: admin, body: { confirm: 'lostback' } });
   }
 });
 

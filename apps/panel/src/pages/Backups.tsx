@@ -26,7 +26,8 @@ export type Backup = {
   project_slug: string;
   prefix: string | null;
   status: 'running' | 'ok' | 'error';
-  trigger: 'nightly' | 'manual' | 'before-delete';
+  // bucket: only in the bucket (restoring without the registry backup).
+  trigger: 'nightly' | 'manual' | 'before-delete' | 'bucket';
   started_at: string;
   finished_at: string | null;
   bytes: number;
@@ -34,7 +35,7 @@ export type Backup = {
 };
 
 // What started a backup → its key under backups:trigger.
-const TRIGGER = { nightly: 'nightly', manual: 'manual', 'before-delete': 'beforeDelete' } as const;
+const TRIGGER = { nightly: 'nightly', manual: 'manual', 'before-delete': 'beforeDelete', bucket: 'bucket' } as const;
 const isTrigger = (s: string): s is keyof typeof TRIGGER => Object.hasOwn(TRIGGER, s);
 
 export function ProjectBackups({ p }: { p: Project }) {

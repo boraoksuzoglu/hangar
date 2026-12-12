@@ -577,6 +577,25 @@ export async function backupFile(relPath: string, name: string) {
   return { prefix, bytes };
 }
 
+/**
+ * Projects that have a folder of backups in the bucket (their slugs). For
+ * restoring without the registry backup (server/backups.ts backupSources):
+ * a new installation knows none of them.
+ */
+export async function listBackupSlugs(): Promise<{ slugs: string[] }> {
+  const { s3 } = requireConfig();
+  const r = await run('rclone', ['lsf', '--dirs-only', '--max-depth', '1', `${REMOTE}:${s3.bucket}`], {
+    timeoutMs: 120_000,
+    env: rcloneEnv(s3),
+  });
+  if (r.code !== 0) throw new AgentError(502, `cannot list the bucket: ${tail(r.stderr, 2)}`);
+  const slugs = r.stdout
+    .split('\n')
+    .map((l) => l.trim().replace(/\/$/, ''))
+    .filter((n) => SLUG_RE.test(n));
+  return { slugs: [...new Set(slugs)].sort() };
+}
+
 export async function listBackups(slug: string, s3: S3 = requireConfig().s3) {
   if (slug !== '_hangar' && !SLUG_RE.test(slug)) throw new AgentError(400, 'invalid slug');
   // Only <date>/<time>Z/<object>: not the PITR archive (pitr/…) nor what

@@ -137,6 +137,7 @@ import {
   backupProject,
   backupSettings,
   backupSources,
+  bucketBackups,
   backupStatus,
   backupsConfigured,
   freqOf,
@@ -2030,11 +2031,14 @@ api.delete('/domains', async (c) =>
 
 api.get('/backups/status', async (c) => c.json(await backupStatus()));
 
-api.get('/backups/sources', (c) => c.json({ sources: backupSources(c.get('user')) }));
+api.get('/backups/sources', async (c) => c.json({ sources: await backupSources(c.get('user')) }));
 
-api.get('/backups/source/:slug', (c) => {
+api.get('/backups/source/:slug', async (c) => {
   const slug = c.req.param('slug') ?? '';
-  if (!backupSources(c.get('user')).some((s) => s.slug === slug)) throw new HttpError(404, 'BACKUP_NOT_FOUND');
+  const src = (await backupSources(c.get('user'))).find((s) => s.slug === slug);
+  if (!src) throw new HttpError(404, 'BACKUP_NOT_FOUND');
+  // Only in the bucket (admins): its backups as the bucket lists them.
+  if (src.bucket) return c.json({ backups: await bucketBackups(slug) });
   return c.json({ backups: backupHistory(slug).filter((b) => b.status === 'ok') });
 });
 

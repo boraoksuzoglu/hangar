@@ -37,6 +37,7 @@ import {
   backupStatus,
   backupTarget,
   listBackups,
+  listBackupSlugs,
   restoreProject,
   setBackupTarget,
   sweepStaging,
@@ -269,6 +270,7 @@ route('POST', '/restore/server-env/from-backup', async (_p, b) => serverRestoreF
 route('POST', '/backup/app-sources', async (_p, b) => backupAppSources(b ?? {}));
 route('POST', '/restore/app-sources', async (_p, b) => restoreAppSources(b ?? {}));
 route('POST', '/projects/:slug/backup', async (p) => backupProject(p.slug));
+route('GET', '/backups', async () => listBackupSlugs());
 route('GET', '/backups/:slug', async (p) => listBackups(p.slug));
 route('POST', '/backup-file', async (_p, b) => backupFile(b?.path ?? '', b?.name ?? ''));
 route('POST', '/projects/:slug/restore', async (p, b) => restoreProject(p.slug, b ?? {}));

@@ -16,7 +16,8 @@
   "trigger": {
     "nightly": "Nightly",
     "manual": "Manual",
-    "beforeDelete": "Before delete"
+    "beforeDelete": "Before delete",
+    "bucket": "In the bucket"
   },
   "restore": {
     "title": "Restore from backup",

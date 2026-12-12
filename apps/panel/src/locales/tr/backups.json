@@ -16,7 +16,8 @@
   "trigger": {
     "nightly": "Gece",
     "manual": "Elle",
-    "beforeDelete": "Silmeden önce"
+    "beforeDelete": "Silmeden önce",
+    "bucket": "Depoda"
   },
   "restore": {
     "title": "Yedekten geri yükle",

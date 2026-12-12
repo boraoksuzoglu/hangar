@@ -33,7 +33,8 @@ export type BackupRow = {
   project_slug: string;
   prefix: string | null;
   status: 'running' | 'ok' | 'error';
-  trigger: 'nightly' | 'manual' | 'before-delete' | 'before-upgrade';
+  // bucket: found in the bucket, not in this registry (bucketBackups).
+  trigger: 'nightly' | 'manual' | 'before-delete' | 'before-upgrade' | 'bucket';
   started_at: string;
   finished_at: string | null;
   bytes: number;
@@ -130,17 +131,57 @@ export function lastBackups(): Record<string, BackupRow> {
 }
 
 // Slugs that have backups, including deleted projects (admin restore page).
-export function backupSources(user: User) {
+// Admins also see projects whose backups are only in the bucket: after a
+// disaster without a registry backup, a new installation knows none of them
+// (bucketBackups), and they can still be restored one by one.
+export async function backupSources(user: User) {
   const rows = db
     .prepare(
       `SELECT project_slug AS slug, count(*) AS n, max(finished_at) AS last FROM backups
        WHERE status = 'ok' AND project_slug NOT LIKE 'svc:%' AND project_slug != '_hangar' GROUP BY project_slug ORDER BY project_slug`,
     )
-    .all() as { slug: string; n: number; last: string }[];
-  return rows.filter((r) => {
+    .all() as { slug: string; n: number; last: string | null }[];
+  const out: { slug: string; n: number; last: string | null; bucket?: boolean }[] = rows.filter((r) => {
     const p = getProject(r.slug);
     return user.role === 'admin' || (p && canAccess(user, p));
   });
+  if (user.role !== 'admin') return out;
+  const known = new Set(out.map((r) => r.slug));
+  const inBucket = await agent<{ slugs: string[] }>('GET', '/backups', undefined, 120_000)
+    .then((r) => r.slugs ?? [])
+    .catch(() => [] as string[]);
+  for (const slug of inBucket.filter((x) => !known.has(x)).slice(0, 200)) {
+    const list = await bucketBackups(slug).catch(() => [] as BackupRow[]);
+    if (list.length) out.push({ slug, n: list.length, last: list[0].finished_at, bucket: true });
+  }
+  return out.sort((a, b) => a.slug.localeCompare(b.slug));
+}
+
+/** A project's complete backups as the bucket has them (newest first), in the shape of registry rows. */
+export async function bucketBackups(slug: string): Promise<BackupRow[]> {
+  const l = await agent<{ backups: { prefix: string; complete: boolean; objects: Record<string, number> }[] }>(
+    'GET',
+    `/backups/${slug}`,
+    undefined,
+    120_000,
+  );
+  return l.backups
+    .filter((b) => b.complete)
+    .map((b, i) => {
+      const m = /(\d{4}-\d{2}-\d{2})\/(\d{2})(\d{2})(\d{2})Z$/.exec(b.prefix);
+      const at = m ? `${m[1]} ${m[2]}:${m[3]}:${m[4]}` : '';
+      return {
+        id: -(i + 1),
+        project_slug: slug,
+        prefix: b.prefix,
+        status: 'ok' as const,
+        trigger: 'bucket' as const,
+        started_at: at,
+        finished_at: at,
+        bytes: Object.values(b.objects ?? {}).reduce((x, y) => x + Number(y || 0), 0),
+        message: '',
+      };
+    });
 }
 
 // ---------------- settings and schedule ----------------
@@ -671,7 +712,15 @@ export async function restoreFromBackup(
   const srcProject = getProject(m[1]);
   if (user.role !== 'admin' && !(srcProject && canAccess(user, srcProject)))
     throw new HttpError(404, 'BACKUP_NOT_FOUND');
-  if (!db.prepare(`SELECT 1 FROM backups WHERE prefix = ? AND status = 'ok'`).get(source))
+  // A backup this registry recorded; for an admin also one only the bucket
+  // has (restoring without the registry backup), if it is complete there.
+  if (
+    !db.prepare(`SELECT 1 FROM backups WHERE prefix = ? AND status = 'ok'`).get(source) &&
+    !(
+      user.role === 'admin' &&
+      (await bucketBackups(m[1]).catch(() => [] as BackupRow[])).some((b) => b.prefix === source)
+    )
+  )
     throw new HttpError(404, 'BACKUP_NOT_FOUND');
   if (typeof input.identity !== 'string' || !input.identity.includes('AGE-SECRET-KEY-1'))
     throw new HttpError(400, 'BACKUP_KEY_REQUIRED');

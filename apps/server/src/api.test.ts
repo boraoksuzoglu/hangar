@@ -207,6 +207,7 @@ const workerSyncs: { slug: string; body: any }[] = [];
 const jobRuns: any[] = [];
 let fakeLimits: Record<string, string> = {};
 let pitrOn = false;
+let pitrStatusFails = false;
 const sourceWrites: { slug: string; body: any }[] = [];
 const CLOUD_REF = 'abcdefghijklmnopqrst';
 const CF_TOKEN = 'cf_good_token_0123456789abcdefghijklmnop';
@@ -739,6 +740,7 @@ before(async () => {
     }
     if (/^\/projects\/([^/]+)\/sizes$/.test(url)) return send({ db: 12_000_000, storage: 3_000_000 });
     if (/^\/projects\/([^/]+)\/pitr$/.test(url)) {
+      if (pitrStatusFails && req.method === 'GET') return send({ error: 'agent busy' }, 500);
       if (req.method === 'PUT') pitrOn = !!body.enabled;
       return send({ enabled: pitrOn, pending: 0, range: { from: null, to: null, bases: 0 } });
     }
@@ -4909,6 +4911,19 @@ test('uptime, limits, app jobs (cron + workers), stats, backup verify settings',
     (await call('/api/projects/demo/pitr/restore', { method: 'POST', cookie: member, body: { time: 'nope' } })).status,
     400,
   );
+  // Recovery runs to the millisecond: a finer moment is refused, not cut to an earlier one.
+  const fine = await call('/api/projects/demo/pitr/restore', {
+    method: 'POST',
+    cookie: member,
+    body: { time: '2026-12-09T10:39:27.123456Z' },
+  });
+  assert.equal(fine.json.code, 'PITR_TIME_PRECISION');
+  const period = await call('/api/projects/demo/pitr/restore', {
+    method: 'POST',
+    cookie: member,
+    body: { time: '2026-12-09T10:39:27.123000Z', generation: '../x' },
+  });
+  assert.equal(period.json.code, 'PITR_GENERATION_INVALID', 'trailing zeros are fine; the period is checked');
 });
 
 test('restore drill: guards, key handling, report, cancel, history, monthly schedule, MCP', async () => {
@@ -6297,6 +6312,7 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
     cookie: admin,
     body: {
       time: new Date(Date.now() - 60_000).toISOString(),
+      generation: '7451234567890123456-20261201T000000Z',
       identity: 'AGE-SECRET-KEY-1PITRTESTKEY',
       name: 'Far DB then',
       slug: 'farproj-then',
@@ -6317,6 +6333,9 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
   );
   assert.ok(bodies.get('POST /projects/farproj/pitr/restore').time);
   assert.equal(bodies.get('POST /projects/farproj/pitr/restore').latest, undefined);
+  // The archive period chosen explicitly goes along (the milliseconds too).
+  assert.equal(bodies.get('POST /projects/farproj/pitr/restore').generation, '7451234567890123456-20261201T000000Z');
+  assert.match(bodies.get('POST /projects/farproj/pitr/restore').time, /\.\d{3}Z$/);
   // The newest archived state is an explicit choice: no time is sent then.
   seen.length = 0;
   const newest = await call('/api/projects/farproj/pitr/restore', {
@@ -9138,6 +9157,8 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   let nodeDeployFails = false;
   let nodeProxyFails = false;
   let restoreFails = false;
+  let nodePitrFails = false;
+  let nodePitrOn = false;
   const ws = new WebSocket(`ws://127.0.0.1:${CORE_PORT}/api/nodes/connect`);
   const welcome = new Promise<void>((ok) => {
     ws.onmessage = (ev) => {
@@ -9151,7 +9172,16 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
       const res = /^\/(services|projects)\/([^/]+)(\/restore)?$/.exec(m.path);
       const app = /^\/apps\/([^/]+)\/deploy$/.exec(m.path);
       let bk: RegExpExecArray | null;
-      if (m.path.startsWith('/ports/')) body = { free: true };
+      if (/^\/projects\/[^/]+\/pitr$/.test(m.path)) {
+        if (m.method === 'PUT' && nodePitrFails) [status, body] = [502, { error: 'backup storage unreachable' }];
+        else {
+          if (m.method === 'PUT') nodePitrOn = !!m.body.enabled;
+          body =
+            m.method === 'PUT'
+              ? { enabled: nodePitrOn, base: { finishedAt: '2026-12-12T10:00:00.000Z' } }
+              : { enabled: nodePitrOn, windows: nodePitrOn ? [{ generation: 'g', current: true, bases: 1 }] : [] };
+        }
+      } else if (m.path.startsWith('/ports/')) body = { free: true };
       else if (m.path === '/restore/env-files') {
         for (const [x, text] of Object.entries((m.body.services ?? {}) as Record<string, string>))
           nodeStaged.set(x, text);
@@ -9481,9 +9511,20 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   assert.equal(r.json.code, 'MOVE_DESTINATION_EXISTS');
   assert.ok(!agentCalls.slice(pAt).some((c) => /mvproj\/(actions|backup)/.test(c)));
   nodeHas.delete('projects:mvproj');
+  // PITR state that cannot be read: refused before anything changes ("unknown" is not "off").
+  pitrOn = true;
+  pitrStatusFails = true;
+  const pUnknown = agentCalls.length;
+  r = await pmove();
+  pitrStatusFails = false;
+  assert.equal(r.status, 409, r.text);
+  assert.equal(r.json.code, 'MOVE_PITR_UNKNOWN');
+  assert.ok(!agentCalls.slice(pUnknown).some((c) => /mvproj\/(actions|backup)/.test(c)));
   // Restored on the target, but the target's proxy does not take its
-  // address: the original stays (stopped) until a later sync confirms it.
+  // address, and PITR cannot be turned on there: the original stays
+  // (stopped) until a later sync confirms the address and PITR runs there.
   nodeProxyFails = true;
+  nodePitrFails = true;
   const pOk = agentCalls.length;
   r = await pmove();
   assert.equal(r.status, 202, r.text);
@@ -9491,12 +9532,13 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   const pm = moves()[0];
   assert.equal(pm.status, 'failed', JSON.stringify(pm));
   assert.equal(pm.waitingProxy, true);
+  assert.equal(pm.waitingPitr, true);
   assert.equal(pm.sourceDeleted, false);
   assert.ok(!agentCalls.slice(pOk).includes('DELETE /projects/mvproj'), 'the original stays');
   assert.match(
     (reg.prepare(`SELECT status_message FROM projects WHERE slug = 'mvproj'`).get() as { status_message: string })
       .status_message,
-    /its address did not follow yet: the proxy on mvnode did not take the change .*kept, stopped, until it does/,
+    /its address did not follow yet: the proxy on mvnode did not take the change .*kept, stopped, until it does\. Point-in-time recovery could not be turned on on mvnode: .*backup storage unreachable.* earlier archive period/,
   );
   // The proxy works again; the next settling (here: after an app's deletion) removes it.
   nodeProxyFails = false;
@@ -9513,6 +9555,16 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   await waitApp('mvtmp', admin, (j) => j.app.status === 'live');
   assert.equal(
     (await call('/api/apps/mvtmp', { method: 'DELETE', cookie: admin, body: { confirm: 'mvtmp' } })).status,
+    200,
+  );
+  // The address followed, but PITR does not run on the target yet: still kept.
+  await waitFor(() => moves().find((x: { id: string }) => x.id === pm.id).waitingProxy === false, 20_000);
+  assert.equal(moves().find((x: { id: string }) => x.id === pm.id).sourceDeleted, false);
+  assert.ok(!agentCalls.slice(pOk).includes('DELETE /projects/mvproj'));
+  // Turned on there (with its base): then the original goes.
+  nodePitrFails = false;
+  assert.equal(
+    (await call('/api/projects/mvproj/pitr', { method: 'PUT', cookie: admin, body: { enabled: true } })).status,
     200,
   );
   await waitFor(() => moves().find((x: { id: string }) => x.id === pm.id).sourceDeleted === true, 20_000);

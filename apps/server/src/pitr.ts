@@ -15,19 +15,43 @@ export async function setPitr(user: User, p: Project, enabled: boolean) {
   if (p.status !== 'running') throw new HttpError(409, 'PROJECT_NOT_RUNNING');
   const r = await agent('PUT', `/projects/${p.slug}/pitr`, { enabled }, 60 * 60_000);
   audit(user.id, enabled ? 'pitr.enable' : 'pitr.disable', p.slug);
+  // A move that kept the original until PITR runs here can finish now.
+  if (enabled)
+    void import('./move.ts')
+      .then((m) => m.settleMoves())
+      .catch((e) => log.error('pitr', `settle moves: ${(e as Error).message}`));
   return r;
 }
+
+// Recovery runs to the millisecond (the agent keeps the fraction of a
+// second); a finer time is refused rather than silently cut to an earlier
+// moment, which would leave out the commits in between.
+const SUB_MS = /[T ]\d{2}:\d{2}:\d{2}\.\d{3}(\d+)/;
+// An archive period (generation) as the agent names it: "legacy" or "<system id>-<YYYYMMDDTHHMMSSZ>".
+const GENERATION = /^(?:legacy|[0-9]{1,20}-[0-9]{8}T[0-9]{6}Z)$/;
 
 export async function pitrRestore(
   user: User,
   src: Project,
-  input: { time?: unknown; latest?: unknown; identity?: unknown; name?: unknown; slug?: unknown; domain?: unknown },
+  input: {
+    time?: unknown;
+    latest?: unknown;
+    generation?: unknown;
+    identity?: unknown;
+    name?: unknown;
+    slug?: unknown;
+    domain?: unknown;
+  },
 ) {
   const latest = input.latest === true;
   const time = latest ? null : typeof input.time === 'string' ? new Date(input.time) : new Date(NaN);
   if (time && Number.isNaN(time.getTime())) throw new HttpError(400, 'PITR_TIME_INVALID');
+  if (time && /[1-9]/.test(SUB_MS.exec(String(input.time))?.[1] ?? '')) throw new HttpError(400, 'PITR_TIME_PRECISION');
   if (time && time.getTime() > Date.now() + 60_000) throw new HttpError(400, 'PITR_TIME_IN_FUTURE');
-  const moment = time ? `as it was at ${time.toISOString()}` : 'as of its newest archived state';
+  const generation = input.generation === undefined || input.generation === '' ? undefined : input.generation;
+  if (generation !== undefined && (typeof generation !== 'string' || !GENERATION.test(generation)))
+    throw new HttpError(400, 'PITR_GENERATION_INVALID');
+  const moment = `${time ? `as it was at ${time.toISOString()}` : 'as of its newest archived state'}${generation ? ` (archive period ${generation})` : ''}`;
   if (typeof input.identity !== 'string' || !input.identity.includes('AGE-SECRET-KEY-1'))
     throw new HttpError(400, 'BACKUP_KEY_REQUIRED');
   const v = validateNew(input);
@@ -63,7 +87,12 @@ export async function pitrRestore(
         cpus ?? null,
       ).lastInsertRowid,
   );
-  audit(user.id, 'pitr.restore', v.slug, `${src.slug} @ ${time ? time.toISOString() : 'latest'}`);
+  audit(
+    user.id,
+    'pitr.restore',
+    v.slug,
+    `${src.slug} @ ${time ? time.toISOString() : 'latest'}${generation ? ` from ${generation}` : ''}`,
+  );
   const identity = input.identity;
   trackJob(
     v.slug,
@@ -75,6 +104,7 @@ export async function pitrRestore(
           {
             target: v.slug,
             ...(time ? { time: time.toISOString() } : { latest: true }),
+            ...(generation ? { generation } : {}),
             identity,
             gwPort: port,
             publicUrl: publicUrl({ domain: v.domain, gw_port: port }),

@@ -41,6 +41,9 @@ export type MoveRecord = {
   // Switched, but the proxy had not taken its address over: the original on
   // `from` is kept until a later sync confirms it (move.ts settleMoves).
   waitingProxy?: boolean;
+  // Switched, but point-in-time recovery (on at `from`) could not be turned
+  // on at `to`: the original is kept until it runs there (move.ts settleMoves).
+  waitingPitr?: boolean;
   // App moves: the app's ports on `from`, and the deployment that builds it on `to`.
   ports?: { a: number | null; b: number | null };
   deploymentId?: number;

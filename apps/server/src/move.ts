@@ -623,7 +623,11 @@ function placeOf(r: MoveRecord): number | null | undefined {
 export async function settleMoves() {
   for (const r of readMoves(db)) {
     if (r.status === 'running' || !r.switched || r.sourceDeleted) continue;
-    if (!r.waitingApps?.length && !r.waitingProxy) continue;
+    if (!r.waitingApps?.length && !r.waitingProxy && !r.waitingPitr) continue;
+    if (r.waitingPitr && (await pitrEstablished(r))) {
+      r.waitingPitr = false;
+      writeMove(db, r);
+    }
     if (r.waitingApps?.length) {
       const still = r.waitingApps.filter((slug) => {
         const a = A.getApp(slug);
@@ -638,7 +642,7 @@ export async function settleMoves() {
       r.waitingProxy = false;
       writeMove(db, r);
     }
-    if (r.waitingApps?.length || r.waitingProxy) continue;
+    if (r.waitingApps?.length || r.waitingProxy || r.waitingPitr) continue;
     // Gone, or moved back to where the original is (that copy is the live one now).
     const at = placeOf(r);
     if (at === undefined || at === (r.from ?? null)) continue;
@@ -656,6 +660,37 @@ export async function settleMoves() {
 
 // ---------------- Supabase projects ----------------
 
+/**
+ * Whether point-in-time recovery is on for the project where it is now. A
+ * status that cannot be read (or a damaged PITR marker) refuses the move:
+ * "unknown" is never taken for "off", which would end the archive silently.
+ */
+async function pitrAtSource(slug: string, from: number | null): Promise<boolean> {
+  let st: { state?: string; enabled?: boolean; issues?: string[]; markerError?: string | null };
+  try {
+    st = await nodes.agentOn(from, 'GET', `/projects/${slug}/pitr`, undefined, 120_000);
+  } catch (e) {
+    throw new HttpError(409, 'MOVE_PITR_UNKNOWN', { detail: (e as Error).message.slice(0, 300) });
+  }
+  if (st?.issues?.includes('marker'))
+    throw new HttpError(409, 'MOVE_PITR_UNKNOWN', { detail: String(st.markerError ?? 'damaged marker').slice(0, 300) });
+  return st?.enabled === true;
+}
+
+/** A move kept the original until PITR runs on the target: does it now (on, with a base of its own period)? */
+async function pitrEstablished(r: MoveRecord): Promise<boolean> {
+  const st = await nodes
+    .agentOn<{ enabled?: boolean; windows?: { current?: boolean; bases?: number }[] }>(
+      r.to,
+      'GET',
+      `/projects/${r.slug}/pitr`,
+      undefined,
+      120_000,
+    )
+    .catch(() => null);
+  return !!st?.enabled && !!st.windows?.some((w) => w.current && (w.bases ?? 0) > 0);
+}
+
 export async function moveProject(user: User, p: Project, input: { server?: unknown; identity?: unknown }) {
   const to = target(input.server, p.server_id ?? null);
   const from = p.server_id ?? null;
@@ -665,6 +700,7 @@ export async function moveProject(user: User, p: Project, input: { server?: unkn
   if (p.status !== 'running') throw new HttpError(409, 'MOVE_PROJECT_NOT_RUNNING');
   if (!p.domain) throw new HttpError(400, 'MOVE_PROJECT_NO_DOMAIN');
   const left = await destination('project', p.slug, to);
+  const pitrOn = await pitrAtSource(p.slug, from);
   const done = once(`project:${p.slug}`);
   const r = begin('project', p.slug, from, to);
   audit(user.id, 'project.move', p.slug, `${label(from)} → ${label(to)}`);
@@ -673,14 +709,6 @@ export async function moveProject(user: User, p: Project, input: { server?: unkn
     const { backupProject } = await import('./backups.ts');
     try {
       await removeLeftover('project', p.slug, to, left);
-      // Point-in-time recovery: the copy on the target is a new database, so
-      // it gets its own archive there (a new generation with a new base);
-      // the old archive stays in the bucket, its waiting WAL is uploaded
-      // before the old copy is deleted (or the old copy stays).
-      const pitrOn = await nodes
-        .agentOn<{ enabled?: boolean }>(from, 'GET', `/projects/${p.slug}/pitr`, undefined, 120_000)
-        .then((x) => x.enabled === true)
-        .catch(() => false);
       // Write freeze: the whole project stops (no API, no clients); the
       // backup starts its database alone for the dump and stops it again.
       step(r, 'stop-source', { sourceStopped: true });
@@ -708,24 +736,56 @@ export async function moveProject(user: User, p: Project, input: { server?: unkn
       step(r, 'switch', { switched: true });
       setProjectStatus(p.id, 'running', `Moved ${label(from)} → ${label(to)}. ${(res.report ?? []).join('; ')}`);
       const proxy = await addressFollowed(p.domain, from, to);
-      if (pitrOn)
-        await nodes.agentOn(to, 'PUT', `/projects/${p.slug}/pitr`, { enabled: true }, 60 * 60_000).catch((e) => {
-          log.error('move', `move ${p.slug}: point-in-time recovery: ${e.message}`);
-          setProjectStatus(
-            p.id,
-            'running',
-            `Moved ${label(from)} → ${label(to)}, but point-in-time recovery could not be turned on there: ${e.message}`,
+      // Point-in-time recovery: the copy on the target is a new database, so
+      // it gets its own archive there (a new archive period with a new base);
+      // the old period stays in the bucket, its waiting WAL is uploaded
+      // before the old copy is deleted. Until the new base is there, the old
+      // copy stays (stopped): continuity is not given up without a word.
+      let pitrNote = '';
+      let pitrFailed: string | null = null;
+      if (pitrOn) {
+        const on = await nodes
+          .agentOn<{ base?: { finishedAt?: string } }>(
+            to,
+            'PUT',
+            `/projects/${p.slug}/pitr`,
+            { enabled: true },
+            60 * 60_000,
+          )
+          .then(
+            (x) => ({ ok: true as const, at: x?.base?.finishedAt ?? null }),
+            (e: Error) => ({ ok: false as const, error: e.message }),
           );
-        });
+        if (on.ok)
+          pitrNote = ` Point-in-time recovery: moments up to the stop on ${label(from)} come from the earlier archive period, moments from ${on.at ?? 'the new base backup'} on from the new one on ${label(to)} (the project was stopped in between).`;
+        else {
+          log.error('move', `move ${p.slug}: point-in-time recovery: ${on.error}`);
+          pitrFailed = `Point-in-time recovery could not be turned on on ${label(to)}: ${on.error}. Moments up to the stop on ${label(from)} can still be restored from the earlier archive period; nothing after the move is archived until it is on. Turn it on for the project; the old copy on ${label(from)} is kept, stopped, until then.`;
+        }
+      }
       step(r, 'cleanup');
-      if (proxy) {
-        // Kept (stopped) until the address is served on the target (settleMoves).
-        step(r, 'cleanup', { waitingProxy: true });
-        const text = `Moved ${label(from)} → ${label(to)}, but its address did not follow yet: ${proxy}. The old copy on ${label(from)} is kept, stopped, until it does.`;
+      if (proxy || pitrFailed) {
+        // Kept (stopped) until the address is served on the target and PITR
+        // runs there (settleMoves).
+        step(r, 'cleanup', { waitingProxy: !!proxy, waitingPitr: !!pitrFailed });
+        const text = [
+          proxy
+            ? `Moved ${label(from)} → ${label(to)}, but its address did not follow yet: ${proxy}. The old copy on ${label(from)} is kept, stopped, until it does.`
+            : `Moved ${label(from)} → ${label(to)}.`,
+          pitrFailed ?? pitrNote.trim(),
+        ]
+          .filter(Boolean)
+          .join(' ');
         setProjectStatus(p.id, 'running', text);
         end(r, 'failed', text);
         return;
       }
+      if (pitrNote)
+        setProjectStatus(
+          p.id,
+          'running',
+          `Moved ${label(from)} → ${label(to)}. ${(res.report ?? []).join('; ')}${pitrNote}`,
+        );
       await nodes
         .agentOn(from, 'DELETE', `/projects/${p.slug}`, { confirm: p.slug }, 10 * 60_000)
         .then(() => step(r, 'cleanup', { sourceDeleted: true }))

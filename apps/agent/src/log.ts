@@ -109,9 +109,11 @@ const TEXT_FIELDS = new Set([
 ]);
 
 /**
- * A successful result as it may leave the agent: every string under a text
- * field (TEXT_FIELDS, at any depth, also in arrays) goes through
- * publicDetail. Everything else is left as it is (data the caller asked for).
+ * An operator-facing result as it may leave the agent: every string under a
+ * text field (TEXT_FIELDS, at any depth, also in arrays) goes through
+ * publicDetail. Everything else is left as it is. Only for results that are
+ * reports (REPORT_ROUTES): in data, a key can be anything (a service named
+ * `report`, an env variable named `message`, a query column named `error`).
  */
 export function publicResult<T>(value: T, inText = false, depth = 0): T {
   if (depth > 12) return value;
@@ -123,6 +125,37 @@ export function publicResult<T>(value: T, inText = false, depth = 0): T {
     return out as T;
   }
   return value;
+}
+
+// The agent's routes (main.ts, "METHOD pattern") whose successful result is
+// a report for the operator: a restore's or upgrade's report, warnings,
+// check details, PITR, proxy and probe states, cleanup steps. Their text
+// fields carry subprocess output, so they get what an error's text gets.
+// Every other result is data the caller uses or stores (env files, backup
+// settings, credentials, file contents, query rows) and leaves the agent
+// exactly as it was read: a sanitizer that rewrites it corrupts it.
+export const REPORT_ROUTES: ReadonlySet<string> = new Set([
+  'POST /projects/:slug/restore',
+  'POST /projects/:slug/clone',
+  'GET /projects/:slug/pitr',
+  'POST /projects/:slug/pitr/restore',
+  'GET /projects/:slug/upgrade',
+  'POST /projects/:slug/upgrade',
+  'POST /backup/verify',
+  'POST /service-backup/verify',
+  'POST /drill/item',
+  'POST /drill/registry',
+  'POST /maintenance/cleanup',
+  'PUT /proxy/sites',
+  'GET /proxy/status',
+  'POST /uptime/probe',
+  'POST /services/:slug',
+  'POST /services/:slug/restore',
+]);
+
+/** A route's successful result as it leaves the agent: cleaned if it is a report (REPORT_ROUTES), untouched otherwise. */
+export function routeResult<T>(method: string, pattern: string, value: T): T {
+  return REPORT_ROUTES.has(`${method} ${pattern}`) ? publicResult(value) : value;
 }
 
 const SECRET_KEY = /token|secret|password|passwd|authorization|cookie|api[-_]?key|private[-_]?key/i;

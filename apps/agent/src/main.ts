@@ -125,7 +125,7 @@ import {
   runImage,
   writeAppEnv,
 } from './apps.ts';
-import { log, publicDetail, publicResult } from './log.ts';
+import { log, publicDetail, routeResult } from './log.ts';
 
 // Validated configuration; an empty HANGAR_AGENT_TOKEN (or any invalid
 // value) stops the agent here with the list of problems.
@@ -135,11 +135,11 @@ const TOKEN = CONFIG.agentToken;
 const PROXY_MODE = CONFIG.proxyMode;
 
 type Handler = (p: Record<string, string>, body: any, url: URL) => Promise<unknown>;
-const routes: { method: string; re: RegExp; keys: string[]; fn: Handler }[] = [];
+const routes: { method: string; pattern: string; re: RegExp; keys: string[]; fn: Handler }[] = [];
 function route(method: string, pattern: string, fn: Handler) {
   const keys: string[] = [];
   const re = new RegExp('^' + pattern.replace(/:([a-z]+)/g, (_, k) => (keys.push(k), '([^/]+)')) + '$');
-  routes.push({ method, re, keys, fn });
+  routes.push({ method, pattern, re, keys, fn });
 }
 
 // panel: a joined server's link to the panel (null otherwise); see link-check.ts.
@@ -384,9 +384,11 @@ async function dispatch(method: string, rawPath: string, body: unknown): Promise
     const out = await r.fn(params, body, url);
     // Log the operation, never bodies or results (they can hold secrets).
     if (method !== 'GET') log.info('agent', `${method} ${url.pathname} ok ${Date.now() - started}ms`);
-    // Reports, warnings and check details of a success carry subprocess
-    // output as an error does: the same cleaning (log.ts publicResult).
-    return { status: 200, body: publicResult(out) };
+    // The reports, warnings and check details of an operator-facing result
+    // carry subprocess output as an error does: the same cleaning. Every
+    // other result (env files, settings, file contents, query rows) is data
+    // and leaves as it is (log.ts routeResult).
+    return { status: 200, body: routeResult(method, r.pattern, out) };
   } catch (e) {
     const status = e instanceof AgentError ? e.status : 500;
     log.error('agent', `${method} ${url.pathname} -> ${status}: ${(e as Error).message}`);

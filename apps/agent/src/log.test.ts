@@ -120,3 +120,55 @@ test('publicResult cleans the text fields of a successful result, and only those
   assert.equal(out.count, 3);
   assert.equal(out.when, null);
 });
+
+test('data results leave the agent byte for byte: env files, settings, values, rows (only reports are cleaned)', async () => {
+  const { routeResult, REPORT_ROUTES } = await import('./log.ts');
+  // Slugs, env names and columns that are also diagnostic field names, values
+  // that look like secrets and diagnostics, longer than the 1000-character cap.
+  const env = (name: string) =>
+    `  POSTGRES_PASSWORD=SYNTH-DATA-${name}\nJWT_SECRET="keep me"\nDATABASE_URL=postgres://u:SYNTH-URL@db/x\n` +
+    `--- not a log tail ---\nSMTP_PASS=${'x'.repeat(1200)}\n`;
+  const names = ['report', 'error', 'message', 'detail', 'warnings', 'lastError', 'problems'];
+  const files = Object.fromEntries(names.map((n) => [n, env(n)]));
+  const cases: [string, unknown][] = [
+    ['POST /backup/env-files', { apps: files, services: files }],
+    ['PUT /restore/env-files', { services: Object.fromEntries(names.map((n) => [n, 'staged'])) }],
+    ['GET /restore/server-env', { servers: [{ name: 'report', apps: files, services: files }] }],
+    ['POST /restore/server-env/from-backup', { servers: [{ name: 'error', apps: files, services: files }] }],
+    ['GET /apps/:slug/env', { values: { message: 'password=SYNTH-1', error: env('app'), report: ' x ' } }],
+    ['GET /apps/:slug/secret-files', { files: [{ path: 'report', content: env('file') }] }],
+    ['GET /backup/target/file', { text: env('target'), message: env('target') }],
+    ['POST /projects/:slug/values', { values: { detail: env('values'), message: 'token=SYNTH-2' } }],
+    ['GET /projects/:slug/functions-secrets/values', { values: { error: env('fn') } }],
+    [
+      'POST /projects/:slug/sql',
+      { rows: [{ message: env('row'), error: 'password=SYNTH-3', detail: 'y'.repeat(5000) }] },
+    ],
+    ['GET /services/:slug/connection', { password: 'SYNTH-4', url: 'postgres://u:SYNTH-5@h/db', message: env('c') }],
+  ];
+  for (const [route, value] of cases) {
+    assert.ok(!REPORT_ROUTES.has(route), route);
+    const [method, pattern] = route.split(' ');
+    const before = structuredClone(value);
+    assert.deepEqual(routeResult(method, pattern, value), before, route);
+  }
+});
+
+test('report results are cleaned; every report route exists in the agent', async () => {
+  const { routeResult, REPORT_ROUTES } = await import('./log.ts');
+  const out = routeResult('POST', '/projects/:slug/restore', {
+    slug: 'report',
+    report: ['restored', 'retried (password=SYNTH-6)'],
+    warnings: 'pg_restore: warning\n--- db log ---\nFATAL: SYNTH-7',
+  });
+  assert.doesNotMatch(JSON.stringify(out), /SYNTH-/);
+  assert.equal(out.slug, 'report');
+  assert.equal(out.report[0], 'restored');
+  // A route name that is not registered would leave its report uncleaned.
+  const fs = await import('node:fs/promises');
+  const main = await fs.readFile(new URL('./main.ts', import.meta.url), 'utf8');
+  for (const r of REPORT_ROUTES) {
+    const [method, pattern] = r.split(' ');
+    assert.ok(main.includes(`route('${method}', '${pattern}',`), `${r} is a route in main.ts`);
+  }
+});

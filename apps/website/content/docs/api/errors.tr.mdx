@@ -47,6 +47,7 @@ Sunucu kodundaki hata kataloğundan üretilir. `code` dile ve sürüme göre de�
 | `APP_NO_RUNNING_VERSION` | Çalışan bir sürüm yok. Önce deploy et. |
 | `APP_PATH_ADDRESS_NO_REDIRECTS` | Yol adresiyle oluşturulan uygulamanın ana adresi yok; yönlendirme eklenemez. |
 | `APP_PROJECT_OTHER_SERVER` | Alan adı olmayan bir Supabase projesine yalnızca aynı sunucudaki uygulamalar bağlanabilir. |
+| `APP_RECOVERY_INCOMPLETE` | Başlatılmadı: &#123;&#123;what&#125;&#125; geri yükleniyor ya da felaket kurtarma onu geri getirmedi (boş olabilir). Verisini geri yükle ya da olduğu gibi kabul etmek için başlat. |
 | `APP_REDIRECT_DOMAINS_NOT_LIST` | Yönlendirme alan adları bir liste olmalı. |
 | `APP_REDIRECT_DOMAINS_TOO_MANY` | En fazla &#123;&#123;max&#125;&#125; yönlendirme alan adı eklenebilir. |
 | `APP_REDIRECT_DOMAIN_IS_MAIN` | Ana alan adı yönlendirme listesinde olamaz. |
@@ -188,14 +189,17 @@ Sunucu kodundaki hata kataloğundan üretilir. `code` dile ve sürüme göre de�
 | `MOVE_APP_SERVICE_ELSEWHERE` | Bu uygulama &#123;&#123;server&#125;&#125; sunucusundaki "&#123;&#123;service&#125;&#125;" servisini kullanıyor. Servisi taşı; uygulama onunla birlikte taşınır. |
 | `MOVE_BACKUPS_REQUIRED` | Taşıma yedekler üzerinden yapılır. Önce yedeklemeyi ayarla: Ayarlar → Yedekler. |
 | `MOVE_BACKUP_KEY_REQUIRED` | Taşıma için AGE-SECRET-KEY-1… ile başlayan yedek anahtarı gerekli. |
+| `MOVE_CHANGED_MEANWHILE` | Taşıma denetlenirken değişti (sunucusu, adresi ya da onu kullanan uygulamalar). Hiçbir şey değiştirilmedi: taşımayı yeniden dene. |
 | `MOVE_DESTINATION_EXISTS` | &#123;&#123;server&#125;&#125; sunucusunda Hangar'ın önceki bir taşımada bırakmadığı bir "&#123;&#123;slug&#125;&#125;" zaten var. Hiçbir şey değiştirilmedi; önce sunucudaki o kopyayı kaldır. |
 | `MOVE_DESTINATION_KEPT` | &#123;&#123;server&#125;&#125; sunucusunda önceki bir taşımanın sakladığı "&#123;&#123;slug&#125;&#125;" hâlâ duruyor. Önce o kopyayı kaldır (ya da yeniden başlat): kaynağın sayfasında, Başka sunucuya taşı bölümünde. |
 | `MOVE_IN_PROGRESS` | Bu taşıma zaten sürüyor. |
+| `MOVE_KEPT_ACTIVE` | Hangar şu anda &#123;&#123;server&#125;&#125; sunucusundaki bu kopyayı kullanıyor; kullanımdaki kopya olduğu için kaldırılamaz. |
 | `MOVE_KEPT_APPS_BEHIND` | Onu kullanan şu uygulamalar hâlâ &#123;&#123;server&#125;&#125; sunucusunda: &#123;&#123;apps&#125;&#125;. Önce onları taşı ya da sil. |
 | `MOVE_KEPT_APPS_DEPLOYING` | Onu kullanan şu uygulamalar deploy ediliyor: &#123;&#123;apps&#125;&#125;. Deploy'lar bitince yeniden dene. |
 | `MOVE_KEPT_CONFIRM_MISMATCH` | Onaylamak için adı (&#123;&#123;slug&#125;&#125;) yaz. |
 | `MOVE_KEPT_MOVING` | Şu anda taşınıyor ya da üzerinde bir değişiklik sürüyor. Bitince yeniden dene. |
 | `MOVE_KEPT_NOT_FOUND` | Bu taşımanın sakladığı bir kopya artık yok (kaldırıldı ya da taşıma henüz bitmedi). |
+| `MOVE_KEPT_ORIGINAL_NOT_RUNNING` | Hangar'ın yeniden kullandığı &#123;&#123;server&#125;&#125; sunucusundaki asıl kopya çalışmıyor. O çalışana kadar geri dönülecek kopya bu taşınmış kopyadır: önce asıl kopyayı başlat. |
 | `MOVE_KEPT_PITR` | Zamanda geri dönüş (PITR) bunun için açıktı, ama &#123;&#123;server&#125;&#125; sunucusunda henüz çalışmıyor (orada kendine ait bir temel yedeği yok). Çalışana kadar taşımadan sonraki anlar arşivlenmez ve geri dönülecek tek kopya asıl kopyadır: önce proje için zamanda geri dönüşü aç. |
 | `MOVE_KEPT_PROXY` | Adresi henüz &#123;&#123;server&#125;&#125; sunucusundan sunulmuyor (oradaki proxy henüz onaylamadı). Hangar birkaç dakikada bir yeniden dener. |
 | `MOVE_KEPT_TARGET_NOT_RUNNING` | &#123;&#123;server&#125;&#125; sunucusundaki taşınmış kopya çalışmıyor. O çalışana kadar geri dönülecek kopya asıl kopyadır. |
@@ -205,6 +209,7 @@ Sunucu kodundaki hata kataloğundan üretilir. `code` dile ve sürüme göre de�
 | `MOVE_ORIGINAL_NOT_LATEST` | O zamandan beri yeniden taşındı. Yalnızca son taşımasının asıl kopyası yeniden başlatılabilir. |
 | `MOVE_ORIGINAL_PART_OF_SERVICE` | Bu uygulama "&#123;&#123;service&#125;&#125;" servisiyle birlikte taşındı. O servisin asıl kopyasını yeniden başlat; uygulamaları da onunla geri döner. |
 | `MOVE_ORIGINAL_SERVICES_ELSEWHERE` | &#123;&#123;server&#125;&#125; sunucusunda olmayan servisleri kullanıyor: &#123;&#123;services&#125;&#125;. Önce onları geri taşı. |
+| `MOVE_ORIGINAL_UNVERIFIED` | &#123;&#123;server&#125;&#125; sunucusundaki asıl kopyanın bu taşımanın sakladığı kopya olduğu doğrulanamadı (yok, bu taşımanın işaretini taşımıyor ya da oradaki Hangar bunu denetleyemeyecek kadar eski); bu yüzden hiçbir şey durdurulmadı ya da değiştirilmedi. (&#123;&#123;detail&#125;&#125;) |
 | `MOVE_ORIGIN_MARK_FAILED` | &#123;&#123;server&#125;&#125; sunucusundaki asıl kopya taşıma için işaretlenemedi; hiçbir şey değiştirilmedi. O sunucudaki Hangar'ı güncelleyip yeniden dene. (&#123;&#123;detail&#125;&#125;) |
 | `MOVE_ORIGIN_MISMATCH` | Sunucudaki bu kopya, bu taşımanın sakladığı asıl kopya değil (bu taşımanın işaretini taşımıyor ya da başka bir işaret taşıyor); bu yüzden kaldırılmadı. Sunucuda kontrol et; gerekmiyorsa orada elle kaldır. |
 | `MOVE_PITR_UNKNOWN` | Bu projenin belirli bir ana dönüş (PITR) durumu okunamadı (&#123;&#123;detail&#125;&#125;). Hiçbir şey değiştirilmedi: açıksa taşıma, arşivini haber vermeden bitirirdi. Önce Yedekler → Belirli bir ana dönüş bölümünden kontrol et. |
@@ -403,6 +408,7 @@ Sunucu kodundaki hata kataloğundan üretilir. `code` dile ve sürüme göre de�
 | `SERVICE_NOT_FOUND_NAMED` | Servis bulunamadı: &#123;&#123;service&#125;&#125; |
 | `SERVICE_NOT_LINKABLE` | &#123;&#123;service&#125;&#125; bir uygulamaya bağlanamaz. |
 | `SERVICE_NO_WEB_UI` | Bu servisin web arayüzü yok; adres verilemez. |
+| `SERVICE_RECOVERY_INCOMPLETE` | Bu servis geri yükleniyor ya da felaket kurtarmada geri gelmedi: verisi geri yüklenene ya da olduğu gibi kabul etmek için sen başlatana kadar internete açılmaz. |
 | `SERVICE_SIZE_INVALID` | Boyut şunlardan biri olmalı: &#123;&#123;sizes&#125;&#125;. |
 | `SERVICE_SIZE_NOT_CHANGEABLE` | Bu servisin boyutu değiştirilemez. |
 | `SERVICE_SIZE_NOT_SUPPORTED` | &#123;&#123;type&#125;&#125; için boyut seçilemez. |

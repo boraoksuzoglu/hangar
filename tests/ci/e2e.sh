@@ -237,7 +237,7 @@ fi
 # best-effort restore lets up to 5 rows go, a move's lets none.
 BAD_SRC="$(sr tamper "$STRICT_SRC" < "$KEY" || true)"
 out="$(sr restore "$BAD_SRC" strictbad < "$KEY" 2>&1 || true)"; echo "$out"
-check "strict: one missing row is refused" grep -q '^REFUSED .*missing rows.*public.notes: 4 in the backup, 3 restored' <<<"$out"
+check "strict: one missing row is refused" grep -qE '^REFUSED .*(missing rows|row counts do not match).*public.notes: 4 in the backup, 3 restored' <<<"$out"
 check "strict: the refused copy is gone" test ! -e "$HANGAR_HOME/projects/strictbad"
 sr call POST /projects/demo2/actions/start >/dev/null
 for _ in $(seq 1 60); do

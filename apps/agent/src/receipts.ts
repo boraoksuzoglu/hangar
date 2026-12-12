@@ -32,3 +32,27 @@ export async function requireReceipt(dir: string, receipt: string | undefined) {
   const have = (await fs.readFile(path.join(dir, FILE), 'utf8').catch(() => '')).trim();
   if (have !== receipt) throw new AgentError(409, 'this copy was not made by that move', 'MOVE_RECEIPT_MISMATCH');
 }
+
+// The original a move leaves behind (the core keeps it, stopped, until an
+// admin removes it) is marked with the move's id before the move stops it.
+// Removing it later in that move's name removes exactly that folder: not a
+// copy that replaced it under the same name (a rebuilt server, a manual
+// recovery), which has no mark or another one.
+const ORIGIN = '.hangar-origin';
+
+/** Marks an existing folder as the original of that move. */
+export async function markOrigin(dir: string, mark: unknown) {
+  const id = receiptOf(mark);
+  if (!id) throw new AgentError(400, 'invalid mark');
+  const st = await fs.stat(dir).catch(() => null);
+  if (!st?.isDirectory()) throw new AgentError(404, 'not found on this server');
+  await fs.writeFile(path.join(dir, ORIGIN), `${id}\n`, { mode: 0o600 });
+  return { marked: id };
+}
+
+/** Refuses (409) unless the folder is the original of that move. */
+export async function requireOrigin(dir: string, mark: string | undefined) {
+  if (!mark) return;
+  const have = (await fs.readFile(path.join(dir, ORIGIN), 'utf8').catch(() => '')).trim();
+  if (have !== mark) throw new AgentError(409, 'this copy is not the original that move kept', 'MOVE_ORIGIN_MISMATCH');
+}

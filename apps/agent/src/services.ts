@@ -19,7 +19,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { run, runOk, tail, withLock } from './exec.ts';
 import { formatValue, parseEnv, patchEnv } from './project-env.ts';
-import { receiptOf, requireReceipt, writeReceipt } from './receipts.ts';
+import { receiptOf, requireOrigin, requireReceipt, writeReceipt } from './receipts.ts';
 import { AgentError, HANGAR_HOME, readDirsOrNone } from './projects.ts';
 import {
   REMOTE,
@@ -118,7 +118,7 @@ export async function templateManifest(id: string): Promise<Manifest> {
   return { ...(JSON.parse(await fs.readFile(path.join(TPL, id, 'service.json'), 'utf8')) as Manifest), id };
 }
 
-function serviceDir(slug: string) {
+export function serviceDir(slug: string) {
   if (!SERVICE_SLUG_RE.test(slug)) throw new AgentError(400, 'invalid service slug');
   return path.join(SERVICES, slug);
 }
@@ -426,12 +426,14 @@ export async function serviceAction(slug: string, act: string) {
   });
 }
 
-export async function deleteService(slug: string, confirm: string, receipt?: unknown) {
+export async function deleteService(slug: string, confirm: string, receipt?: unknown, origin?: unknown) {
   if (confirm !== slug) throw new AgentError(400, 'confirmation does not match the service slug');
   const own = receiptOf(receipt);
+  const kept = receiptOf(origin);
   await readEnv(slug);
   return withLock(`svc:${slug}`, async () => {
     await requireReceipt(serviceDir(slug), own);
+    await requireOrigin(serviceDir(slug), kept);
     await composeOk(slug, ['down', '-v', '--remove-orphans']);
     // Copies a failed restore could not put back (restoreService) go with it.
     for (const v of await restoreCopies(slug)) await run('docker', ['volume', 'rm', '-f', v], { timeoutMs: 120_000 });

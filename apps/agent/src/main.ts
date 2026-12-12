@@ -26,7 +26,7 @@ import {
   reapMeta,
   projectDir,
 } from './projects.ts';
-import { receiptOf, requireReceipt } from './receipts.ts';
+import { markOrigin, receiptOf, requireOrigin, requireReceipt } from './receipts.ts';
 import { siteStatus, syncSites, type Site } from './proxy-nginx.ts';
 import { caddyStatus, syncCaddy } from './proxy-caddy.ts';
 import { executeSql, generateTypes, lints } from './sql.ts';
@@ -103,6 +103,7 @@ import {
   restoreService,
   serviceAction,
   serviceConnection,
+  serviceDir,
   serviceLogs,
   serviceStatus,
   setServicePublic,
@@ -114,6 +115,7 @@ import { listSecretFiles, writeSecretFiles } from './secret-files.ts';
 import {
   activate,
   appAction,
+  appDir,
   appLogs,
   buildLog,
   deleteApp,
@@ -155,6 +157,8 @@ route('GET', '/projects/:slug', async (p) => status(p.slug));
 route('DELETE', '/projects/:slug', async (p, b) => {
   // A move's cleanup removes only its own copy (receipts.ts): checked first.
   if (b?.receipt !== undefined) await requireReceipt(projectDir(p.slug), receiptOf(b.receipt));
+  // The original a move kept: only the one carrying that move's mark.
+  if (b?.origin !== undefined) await requireOrigin(projectDir(p.slug), receiptOf(b.origin));
   // WAL still waiting for point-in-time recovery is uploaded first (or the
   // delete is refused), unless the caller gives it up (discardWal).
   if (b?.confirm === p.slug) await pitrBeforeDelete(p.slug, b?.discardWal === true);
@@ -318,7 +322,7 @@ route('GET', '/service-templates', async () => ({ templates: await listTemplates
 route('GET', '/services', async () => ({ services: await listServices() }));
 route('POST', '/services/:slug', async (p, b) => createService(p.slug, b ?? {}));
 route('GET', '/services/:slug', async (p) => serviceStatus(p.slug));
-route('DELETE', '/services/:slug', async (p, b) => deleteService(p.slug, b?.confirm, b?.receipt));
+route('DELETE', '/services/:slug', async (p, b) => deleteService(p.slug, b?.confirm, b?.receipt, b?.origin));
 route('POST', '/services/:slug/actions/:act', async (p) => serviceAction(p.slug, p.act));
 route('GET', '/services/:slug/connection', async (p) => serviceConnection(p.slug));
 route('PUT', '/services/:slug/public', async (p, b) => setServicePublic(p.slug, b?.public === true));
@@ -337,7 +341,20 @@ route('POST', '/apps/:slug/activate', async (p, b) =>
 );
 route('POST', '/apps/:slug/static/prepare', async (p, b) => prepareStatic(p.slug, String(b?.image ?? '')));
 route('POST', '/apps/:slug/containers/:container/:act', async (p) => appAction(p.slug, p.act, p.container));
-route('DELETE', '/apps/:slug', async (p, b) => deleteApp(p.slug, b?.receipt));
+route('DELETE', '/apps/:slug', async (p, b) => deleteApp(p.slug, b?.receipt, b?.origin));
+// A move marks the original it leaves behind before it stops it (receipts.ts).
+route('PUT', '/origins/:kind/:slug', async (p, b) => {
+  const dir =
+    p.kind === 'projects'
+      ? projectDir(p.slug)
+      : p.kind === 'services'
+        ? serviceDir(p.slug)
+        : p.kind === 'apps'
+          ? appDir(p.slug)
+          : null;
+  if (!dir) throw new AgentError(404, 'not found');
+  return markOrigin(dir, b?.mark);
+});
 route('GET', '/apps/:slug/env', async (p) => ({ values: await readAppEnv(p.slug) }));
 route('GET', '/apps/:slug/secret-files', async (p) => listSecretFiles(p.slug));
 route('PUT', '/apps/:slug/secret-files', async (p, b) => writeSecretFiles(p.slug, b ?? {}));

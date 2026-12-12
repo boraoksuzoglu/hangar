@@ -8,7 +8,7 @@ import path from 'node:path';
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hangar-receipts-'));
 process.env.HANGAR_HOME = home;
-const { receiptOf, requireReceipt, writeReceipt } = await import('./receipts.ts');
+const { markOrigin, receiptOf, requireOrigin, requireReceipt, writeReceipt } = await import('./receipts.ts');
 const { writeAppEnv, deleteApp } = await import('./apps.ts');
 
 test.after(() => fs.rmSync(home, { recursive: true, force: true }));
@@ -48,4 +48,26 @@ test("an app move's first write needs a new folder; its removal needs the same r
   assert.equal(fs.readFileSync(path.join(home, 'apps', 'moved', 'env'), 'utf8'), 'A=3\n');
   await assert.rejects(deleteApp('moved', 'app-moved-k2-cc22dd'), refused('MOVE_RECEIPT_MISMATCH'));
   assert.ok(fs.existsSync(path.join(home, 'apps', 'moved')));
+});
+
+test("the original a move keeps is marked with the move's id; only that mark removes it", async () => {
+  const dir = path.join(home, 'apps', 'kept');
+  fs.mkdirSync(dir, { recursive: true });
+  await markOrigin(dir, 'app-kept-k1-aa11bb');
+  await requireOrigin(dir, 'app-kept-k1-aa11bb');
+  await requireOrigin(dir, undefined); // ordinary deletes do not ask
+  await assert.rejects(requireOrigin(dir, 'app-kept-k9-ffffff'), refused('MOVE_ORIGIN_MISMATCH'));
+  await assert.rejects(deleteApp('kept', undefined, 'app-kept-k9-ffffff'), refused('MOVE_ORIGIN_MISMATCH'));
+  assert.ok(fs.existsSync(dir));
+  // A folder of that name that replaced the original (a rebuilt server) has no mark.
+  fs.rmSync(dir, { recursive: true });
+  fs.mkdirSync(dir);
+  await assert.rejects(requireOrigin(dir, 'app-kept-k1-aa11bb'), refused('MOVE_ORIGIN_MISMATCH'));
+  // Nothing to mark: refused, nothing created.
+  await assert.rejects(
+    markOrigin(path.join(home, 'apps', 'nothing'), 'app-nothing-k1-aa11bb'),
+    (e: Error & { status?: number }) => e.status === 404,
+  );
+  assert.ok(!fs.existsSync(path.join(home, 'apps', 'nothing')));
+  await assert.rejects(markOrigin(dir, '../x'), (e: Error & { status?: number }) => e.status === 400);
 });

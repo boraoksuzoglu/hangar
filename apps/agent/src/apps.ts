@@ -22,7 +22,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { run, tail } from './exec.ts';
 import { AgentError, HANGAR_HOME } from './projects.ts';
-import { receiptOf, requireReceipt, writeReceipt } from './receipts.ts';
+import { receiptOf, requireOrigin, requireReceipt, writeReceipt } from './receipts.ts';
 import { deleteSites, ensureSite, extractSite, pruneSites } from './static-sites.ts';
 import { pruneSecretFiles, secretMounts } from './secret-files.ts';
 import { cpusArgs, parseCpus } from './cpus.ts';
@@ -893,9 +893,10 @@ export async function appAction(slug: string, act: string, container: string) {
   return { ok: true };
 }
 
-export async function deleteApp(slug: string, receipt?: unknown) {
+export async function deleteApp(slug: string, receipt?: unknown, origin?: unknown) {
   const dir = appDir(slug);
   await requireReceipt(dir, receiptOf(receipt));
+  await requireOrigin(dir, receiptOf(origin));
   // A build still running would start its container after the removal (a
   // move that gave up on a slow deploy asks again later).
   if (building.has(slug)) throw new AgentError(409, 'a deploy of this app is still running', 'APP_DEPLOY_RUNNING');

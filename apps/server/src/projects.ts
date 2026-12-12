@@ -65,11 +65,12 @@ export const PRIMARY_DOMAIN_TEXT = 'The main domain is now ';
  * How the panel shows a status text. The texts are English sentences, stored
  * once (i18n.ts); the panel gets this tone instead of matching their words:
  * 'warn' when a running resource reports a warning or a failed job (a move
- * or an upgrade that failed and left it as it was, a service started with
- * warnings), else 'info'.
+ * or an upgrade that failed and left it as it was, a move that finished
+ * with something left to sort out, a service started with warnings), else
+ * 'info'.
  */
 export const statusTone = (message: string | null | undefined): 'warn' | 'info' =>
-  message && /^Warning: |\bfailed\b|\bincomplete\b/i.test(message) ? 'warn' : 'info';
+  message && /^Warning: |^Moved .*, but |\bfailed\b|\bincomplete\b/i.test(message) ? 'warn' : 'info';
 
 export function setStatus(id: number, status: string, message = '') {
   db.prepare('UPDATE projects SET status = ?, status_message = ? WHERE id = ?').run(status, message.slice(0, 2000), id);

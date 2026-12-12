@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { composeImages } from './upgrade.ts';
-import { fill, listTemplates } from './services.ts';
+import { fill, freezeStops, listTemplates } from './services.ts';
 import { renderSize } from './service-sizes.ts';
 import { composeVolumes } from './compose-volumes.ts';
 
@@ -102,4 +102,24 @@ test('named volumes of each template (the group canvas lists them under the serv
   const text =
     'services:\n  app:\n    image: x\n    volumes:\n      - ./conf:/etc/conf:ro\n      - cache:/cache\n      - other:/other\n    environment:\n      - A=1:/x\nvolumes:\n  cache:\n';
   assert.deepEqual(composeVolumes(text), [{ name: 'cache', service: 'app', path: '/cache' }]);
+});
+
+test('freezeStops: a frozen backup stops the writers, keeps what the steps read', async () => {
+  const t = Object.fromEntries((await listTemplates()).map((x) => [x.id, x]));
+  const services = (id: string) =>
+    [
+      ...fs
+        .readFileSync(path.resolve(import.meta.dirname, `../../../templates/services/${id}/compose.yml`), 'utf8')
+        .split('\nvolumes:')[0]
+        .matchAll(/^ {2}([a-z_]+):$/gm),
+    ].map((m) => m[1]);
+  // Databases: the only container is the one dumped.
+  assert.deepEqual(freezeStops(services('postgres'), t.postgres.backup), []);
+  assert.deepEqual(freezeStops(services('redis'), t.redis.backup), []);
+  assert.deepEqual(freezeStops(services('mongodb'), t.mongodb.backup), []);
+  // Web apps: the app stops, its database stays up for pg_dump.
+  assert.deepEqual(freezeStops(services('umami'), t.umami.backup), ['umami']);
+  assert.deepEqual(freezeStops(services('plausible'), t.plausible.backup).sort(), ['plausible', 'plausible_events_db']);
+  assert.deepEqual(freezeStops(services('uptime-kuma'), t['uptime-kuma'].backup), ['kuma']);
+  assert.deepEqual(freezeStops(['', 'db'], t.umami.backup), []);
 });

@@ -47,7 +47,7 @@ const SERVICES = path.join(HANGAR_HOME, 'services');
 export const SERVICE_SLUG_RE = SLUG_RE;
 const HELPER_IMAGE = 'alpine:3';
 
-type Step =
+export type Step =
   | { type: 'pg_dump'; service: string; user: string; db: string; file: string }
   | { type: 'mongodump'; service: string; user: string; password: string; file: string }
   | { type: 'redis'; service: string; file: string }
@@ -507,7 +507,21 @@ export async function setServiceUrl(slug: string, url: string) {
 
 const volumeName = (slug: string, volume: string) => `hangar_svc_${slug}_${volume}`;
 
-export async function backupService(slug: string) {
+/**
+ * A frozen backup (the last one before a move): the compose services that
+ * write to the data but are not read by a backup step (a web app such as
+ * Umami) stop first, so nothing is written after the snapshot. The
+ * databases the steps read from keep running for the dump.
+ */
+export function freezeStops(services: string[], steps: Step[]): string[] {
+  const read = new Set(steps.flatMap((st) => ('service' in st ? [st.service] : [])));
+  return services.filter((x) => x && !read.has(x));
+}
+
+// freeze: a move's last backup (freezeStops). Nothing it stops is started
+// again; the move stops the rest of the service right after, or starts it
+// all again when it gives up.
+export async function backupService(slug: string, opts: { freeze?: boolean } = {}) {
   const { s3, recipient } = requireConfig();
   const [env, m] = await Promise.all([readEnv(slug), readManifest(slug)]);
   return withLock(`svc:${slug}`, async () => {
@@ -515,6 +529,11 @@ export async function backupService(slug: string) {
     const started = Date.now();
     const objects: Record<string, number> = {};
     const dir = serviceDir(slug);
+    if (opts.freeze) {
+      const all = (await composeOk(slug, ['config', '--services'], 60_000)).split('\n').map((x) => x.trim());
+      const stop = freezeStops(all, m.backup);
+      if (stop.length) await composeOk(slug, ['stop', ...stop], 300_000);
+    }
     for (const step of m.backup) {
       const key = `${prefix}/${step.file}.age`;
       if (step.type === 'pg_dump') {
@@ -595,7 +614,8 @@ export async function backupService(slug: string) {
           p.child.stdin!.end();
           objects[`${step.file}.age`] = await upload(s3, recipient, key, { stdout: p.child.stdout!, done: p.done });
         } finally {
-          if (step.stop?.length) await composeOk(slug, ['up', '-d', '--wait', '--wait-timeout', '600'], 15 * 60_000);
+          if (step.stop?.length && !opts.freeze)
+            await composeOk(slug, ['up', '-d', '--wait', '--wait-timeout', '600'], 15 * 60_000);
         }
       }
     }

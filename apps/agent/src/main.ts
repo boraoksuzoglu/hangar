@@ -306,7 +306,7 @@ route('PUT', '/services/:slug/size', async (p, b) => setServiceSize(p.slug, b ??
 route('GET', '/services/:slug/logs/:service', async (p, _b, u) =>
   serviceLogs(p.slug, p.service, Number(u.searchParams.get('lines') ?? 200)),
 );
-route('POST', '/services/:slug/backup', async (p) => backupService(p.slug));
+route('POST', '/services/:slug/backup', async (p, b) => backupService(p.slug, { freeze: b?.freeze === true }));
 route('GET', '/service-backups/:slug', async (p) => listServiceBackups(p.slug));
 route('POST', '/services/:slug/restore', async (p, b) => restoreService(p.slug, b ?? {}));
 route('POST', '/apps/:slug/deploy', async (p, b) => deployApp(p.slug, b ?? {}));

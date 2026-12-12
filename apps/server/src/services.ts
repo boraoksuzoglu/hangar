@@ -481,10 +481,13 @@ export async function validateLinks(user: User, raw: unknown): Promise<string[]>
 
 // ---------------- backups ----------------
 
+// freeze: a move's last backup; the agent stops the service's writers first
+// and leaves them stopped (agent services.ts freezeStops).
 export async function backupService(
   slug: string,
   trigger: 'nightly' | 'manual' | 'before-delete',
   userId: number | null = null,
+  opts: { freeze?: boolean } = {},
 ) {
   const key = `svc:${slug}`;
   const id = Number(
@@ -495,7 +498,7 @@ export async function backupService(
     const m = await agent<{ prefix: string; objects: Record<string, number> }>(
       'POST',
       `/services/${slug}/backup`,
-      undefined,
+      opts.freeze ? { freeze: true } : undefined,
       6 * 3600_000,
     );
     const bytes = Object.values(m.objects).reduce((a, b) => a + b, 0);

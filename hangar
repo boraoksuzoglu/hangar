@@ -6,7 +6,7 @@
 #   ./hangar restart
 #   ./hangar update        rebuild from this checkout and restart Hangar
 #                          (the panel's Ayarlar → Sistem pulls from GitHub first)
-#   ./hangar status        Hangar containers + all projects
+#   ./hangar status        Hangar containers + every project, app and service
 #   ./hangar version       version and commit of this checkout and of the running image
 #   ./hangar logs [core|agent]
 #   ./hangar setup-link    show the one-time link for the first admin
@@ -152,8 +152,16 @@ case "${1:-}" in
   status)
     dc ps --format 'table {{.Service}}\t{{.Status}}'
     echo
-    docker ps --filter 'label=com.docker.compose.project' --format '{{.Label "com.docker.compose.project"}}' |
-      grep '^hangar-' | sort | uniq -c | awk '{printf "%-30s %s containers\n", substr($2, 8), $1}'
+    # Every project, app and service with its server and state (the core's
+    # registry); on a joined server, or with the core down, what runs here.
+    if [ "$ROLE" = node ] || ! docker exec hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts status 2>/dev/null; then
+      echo "Running on this server:"
+      docker ps --format '{{.Label "com.docker.compose.project"}}\t{{.Names}}' | awk -F '\t' '
+        $1 ~ /^hangar-/ { n["supabase\t" substr($1, 8)]++; next }
+        $1 ~ /^hangar_svc_/ { n["service\t" substr($1, 12)]++; next }
+        $2 ~ /^hangar-app-/ { s = substr($2, 12); sub(/-[0-9]+$/, "", s); n["app\t" s]++ }
+        END { for (k in n) { split(k, a, "\t"); printf "%-9s %-32s %d containers\n", a[1], a[2], n[k] } }' | sort
+    fi
     ;;
   logs) dc logs --tail 200 -f "${2:-core}" ;;
   setup-link)

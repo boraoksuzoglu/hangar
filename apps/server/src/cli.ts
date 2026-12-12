@@ -26,9 +26,10 @@
 //   pitr restore <user> <slug> <ISO-time> <new-name> <new-slug>   (age private key on stdin; waits)
 //   dr apply [--at <date/time>]    (used by ./hangar restore-all; age private key on stdin)
 //   user reset-2fa <user-email>    (removes TOTP, passkeys, recovery codes; signs the user out)
+//   status                         (every project, app and service: server and state; used by ./hangar status)
 
 import fs from 'node:fs';
-import { db, type User } from './db.ts';
+import { db, kvGet, type User } from './db.ts';
 import { createToken } from './mcp.ts';
 import {
   addDomain,
@@ -81,7 +82,28 @@ function findUser(w: string | undefined): User {
   return row;
 }
 
+// ./hangar status: what the registry knows, without asking any agent (fast, works while one is down).
+function status() {
+  const rows = db
+    .prepare(
+      `SELECT 1 AS o, 'supabase' AS kind, x.slug, x.status, s.name AS server FROM projects x LEFT JOIN servers s ON s.id = x.server_id
+       UNION ALL SELECT 2, 'app', x.slug, x.status, s.name FROM apps x LEFT JOIN servers s ON s.id = x.server_id
+       UNION ALL SELECT 3, 'service:' || x.template, x.slug, x.status, s.name FROM services x LEFT JOIN servers s ON s.id = x.server_id
+       ORDER BY 1, 3`,
+    )
+    .all() as { kind: string; slug: string; status: string; server: string | null }[];
+  if (!rows.length) return console.log('No projects, apps or services yet.');
+  const main = kvGet('server.main.name') || 'main';
+  const table = [
+    ['KIND', 'NAME', 'SERVER', 'STATUS'],
+    ...rows.map((r) => [r.kind, r.slug, r.server ?? main, r.status]),
+  ];
+  const w = [0, 1, 2].map((i) => Math.max(...table.map((r) => r[i].length)));
+  for (const r of table) console.log(r.map((c, i) => (i < 3 ? c.padEnd(w[i]) : c)).join('  '));
+}
+
 async function main() {
+  if (group === 'status') return status();
   if (group === 'dr' && cmd === 'apply') {
     // ./hangar restore-all, after the old registry is in place.
     let identity = '';

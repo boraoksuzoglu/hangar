@@ -1968,6 +1968,12 @@ test('static sites: no container, proxy rules, settings, redirect domains, stop,
   const boxView = (await call('/api/apps/boxapp', { cookie: admin })).json.app;
   assert.equal(boxView.localAddress, info.local_address);
   assert.deepEqual(boxView.localAddresses, info.local_addresses);
+  // ./hangar status: projects, apps and services from the registry, with their server.
+  const st = await cli(['status']);
+  assert.equal(st.code, 0, st.out);
+  assert.match(st.out, /^KIND +NAME +SERVER +STATUS$/m);
+  assert.match(st.out, /^supabase +demo +main +running$/m);
+  assert.match(st.out, /^app +boxapp +main +\S+$/m);
   assert.equal(sitesOf('box.example.com')[0].kind, 'app');
   assert.deepEqual(sitesOf('www.box.example.com'), [
     { domain: 'www.box.example.com', kind: 'redirect', target: 'box.example.com' },

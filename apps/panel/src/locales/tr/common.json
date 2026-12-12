@@ -1,0 +1,80 @@
+{
+  "loading": "Yükleniyor…",
+  "loadFailed": "Yüklenemedi",
+  "actions": {
+    "back": "Geri",
+    "cancel": "Vazgeç",
+    "close": "Kapat",
+    "confirm": "Onayla",
+    "copied": "Kopyalandı",
+    "copy": "Kopyala",
+    "hide": "Gizle",
+    "restart": "Yeniden başlat",
+    "retry": "Tekrar dene",
+    "save": "Kaydet",
+    "show": "Göster",
+    "start": "Başlat",
+    "stop": "Durdur"
+  },
+  "status": {
+    "creating": "Oluşturuluyor",
+    "deleting": "Siliniyor",
+    "error": "Hata",
+    "restoring": "Geri yükleniyor",
+    "running": "Çalışıyor",
+    "starting": "Başlatılıyor",
+    "stopped": "Durdu",
+    "stopping": "Durduruluyor",
+    "upgrading": "Güncelleniyor"
+  },
+  "roles": {
+    "admin": "Yönetici",
+    "member": "Üye"
+  },
+  "units": {
+    "b": "B",
+    "kb": "KB",
+    "mb": "MB",
+    "gb": "GB",
+    "tb": "TB"
+  },
+  "theme": {
+    "label": "Tema",
+    "system": "Sistem",
+    "light": "Açık",
+    "dark": "Koyu"
+  },
+  "language": {
+    "label": "Dil"
+  },
+  "validation": {
+    "passwordMismatch": "Şifreler aynı değil."
+  },
+  "secret": {
+    "showValue": "Değeri göster",
+    "hideValue": "Değeri gizle"
+  },
+  "sideNav": {
+    "sections": "{{label}} bölümleri",
+    "unsaved": "Kaydedilmemiş değişiklik"
+  },
+  "saveBar": {
+    "unsaved": "Kaydedilmemiş değişiklikler"
+  },
+  "runActions": {
+    "stopTitle": {
+      "app": "Uygulama durdurulsun mu?",
+      "project": "Proje durdurulsun mu?",
+      "service": "Servis durdurulsun mu?"
+    },
+    "stopTitleNoun": "{{noun}} durdurulsun mu?",
+    "stopNote": "Durunca erişilemez olur; bellek kullanmaz, veriler korunur. İstediğin zaman yeniden başlatabilirsin."
+  },
+  "readyBadge": {
+    "label": "hazır",
+    "title": "Hazır uygulama: tek tıkla kurulur, Hangar günceller ve yedekler."
+  },
+  "serverPicker": {
+    "label": "Sunucu"
+  }
+}

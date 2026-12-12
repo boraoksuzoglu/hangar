@@ -1,0 +1,80 @@
+{
+  "loading": "Loading…",
+  "loadFailed": "Couldn't load",
+  "actions": {
+    "back": "Back",
+    "cancel": "Cancel",
+    "close": "Close",
+    "confirm": "Confirm",
+    "copied": "Copied",
+    "copy": "Copy",
+    "hide": "Hide",
+    "restart": "Restart",
+    "retry": "Try again",
+    "save": "Save",
+    "show": "Show",
+    "start": "Start",
+    "stop": "Stop"
+  },
+  "status": {
+    "creating": "Creating",
+    "deleting": "Deleting",
+    "error": "Error",
+    "restoring": "Restoring",
+    "running": "Running",
+    "starting": "Starting",
+    "stopped": "Stopped",
+    "stopping": "Stopping",
+    "upgrading": "Updating"
+  },
+  "roles": {
+    "admin": "Admin",
+    "member": "Member"
+  },
+  "units": {
+    "b": "B",
+    "kb": "KB",
+    "mb": "MB",
+    "gb": "GB",
+    "tb": "TB"
+  },
+  "theme": {
+    "label": "Theme",
+    "system": "System",
+    "light": "Light",
+    "dark": "Dark"
+  },
+  "language": {
+    "label": "Language"
+  },
+  "validation": {
+    "passwordMismatch": "The passwords don't match."
+  },
+  "secret": {
+    "showValue": "Show value",
+    "hideValue": "Hide value"
+  },
+  "sideNav": {
+    "sections": "{{label}} sections",
+    "unsaved": "Unsaved change"
+  },
+  "saveBar": {
+    "unsaved": "Unsaved changes"
+  },
+  "runActions": {
+    "stopTitle": {
+      "app": "Stop this app?",
+      "project": "Stop this project?",
+      "service": "Stop this service?"
+    },
+    "stopTitleNoun": "Stop {{noun}}?",
+    "stopNote": "While stopped it can't be reached and uses no memory; its data is kept. You can start it again at any time."
+  },
+  "readyBadge": {
+    "label": "ready-made",
+    "title": "Ready-made app: installs in one click; Hangar keeps it updated and backed up."
+  },
+  "serverPicker": {
+    "label": "Server"
+  }
+}

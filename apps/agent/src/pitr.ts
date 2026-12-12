@@ -4,22 +4,29 @@
 // every 5 minutes) into $PGDATA/hangar_wal; the agent ships them to the
 // bucket (gzip + age) and deletes them locally. Once a day the agent takes a
 // base backup (pg_backup_start/stop + a tar of the data directory; the
-// projects have no replication access). In the bucket:
+// projects have no replication access). In the bucket, one folder per
+// archive generation (see pitr-plan.ts: a new one each time PITR is switched
+// on, named after the database's system identifier):
 //
-//   <slug>/pitr/base/<YYYY-MM-DD>/<HHMMSS>Z/{base.tar.gz.age, label.age, manifest.json}
-//   <slug>/pitr/wal/<segment>.gz.age
+//   <slug>/pitr/<generation>/base/<YYYY-MM-DD>/<HHMMSS>Z/{base.tar.gz.age, label.age, manifest.json}
+//   <slug>/pitr/<generation>/wal/<segment>.gz.age
 //
-// Recovery never touches the live project: it makes a NEW project from the
-// newest base backup before the chosen moment and replays WAL up to it. The
+// A base is published (its manifest written) only after the WAL it needs is
+// in the bucket. Recovery never touches the live project: it makes a NEW
+// project from the newest base backup before the chosen moment and replays
+// that generation's WAL up to it; a moment the archive cannot reach is
+// refused (the newest archived state is a separate, explicit choice). The
 // copy keeps the source's keys (it is the same project, earlier); Storage
 // files and Edge Functions come from the source as it is now.
 
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { run, runOk, tail, withLock } from './exec.ts';
-import { patchEnv, urlValues } from './project-env.ts';
+import { parseEnv, patchEnv, urlValues } from './project-env.ts';
 import { AgentError, HANGAR_HOME, projectDir, status } from './projects.ts';
 import {
   download,
@@ -35,10 +42,20 @@ import {
   uploadPlain,
   withIdentity,
   backupConfig,
-  type ListedObject,
+  type S3,
 } from './backup.ts';
 import { inside, WAL_NAME_RE, walObjectName } from './safe-names.ts';
-import { pickBase, walGaps } from './pitr-plan.ts';
+import {
+  DEFAULT_SEG_SIZE,
+  newGeneration,
+  parsePitrListing,
+  pickBase,
+  planWal,
+  walHeader,
+  walRange,
+  windowOf,
+  type Generation,
+} from './pitr-plan.ts';
 import { stampNewProject } from './upgrade.ts';
 import { agentConfig } from './config.ts';
 
@@ -47,18 +64,51 @@ const ARCHIVE = 'hangar_wal';
 const RESTORE_WAL = 'hangar_restore_wal';
 const marker = (slug: string) => path.join(projectDir(slug), '.hangar', 'pitr.json');
 const dataDir = (slug: string) => path.join(projectDir(slug), 'volumes', 'db', 'data');
+const archiveDir = (slug: string) => path.join(dataDir(slug), ARCHIVE);
 const SEG_RE = WAL_NAME_RE;
 
 type Marker = {
   enabledAt: string;
+  // The archive generation WAL and bases go to, and the database it belongs
+  // to. A marker from before generations has none: it ships to the old
+  // layout until pitrTick starts a generation for it.
+  generation?: string;
+  systemId?: string;
+  timeline?: number;
+  walSegSize?: number;
   // Switched off, but archived WAL was not uploaded yet: it is kept and
   // shipped by pitrTick, which removes the marker once nothing is left.
   disabling?: boolean;
   lastBase?: string;
+  lastBaseAttempt?: string;
   lastShipped?: string;
   lastShippedAt?: string;
   lastError?: string;
 };
+
+type Manifest = {
+  format: number;
+  slug?: string;
+  prefix?: string;
+  generation?: string;
+  systemId?: string;
+  timeline?: number;
+  walSegSize?: number;
+  // A fingerprint of the project's JWT secret: a later project with the same
+  // name (new keys) never gets an earlier one's bases.
+  keyId?: string;
+  startedAt: string;
+  finishedAt?: string;
+  startLsn?: string;
+  startFile?: string;
+  stopFile?: string;
+  bytes?: number;
+  walVerified?: boolean;
+};
+
+const archivePrefix = (slug: string, m: Marker) => (m.generation ? `${slug}/pitr/${m.generation}` : `${slug}/pitr`);
+const msgOf = (e: unknown) => (e as Error).message.slice(0, 300);
+const errCode = (e: unknown) => (e as NodeJS.ErrnoException).code;
 
 async function readMarker(slug: string): Promise<Marker | null> {
   try {
@@ -70,6 +120,10 @@ async function readMarker(slug: string): Promise<Marker | null> {
 async function writeMarker(slug: string, m: Marker) {
   await fs.mkdir(path.dirname(marker(slug)), { recursive: true });
   await fs.writeFile(marker(slug), JSON.stringify(m, null, 2));
+}
+async function patchMarker(slug: string, patch: Partial<Marker>) {
+  const m = await readMarker(slug);
+  if (m) await writeMarker(slug, { ...m, ...patch });
 }
 
 const psql = (slug: string, sql: string, timeoutMs = 120_000) =>
@@ -99,6 +153,28 @@ async function restartDb(slug: string) {
   await runOk('docker', ['compose', 'up', '-d', '--wait', '--wait-timeout', '300'], { cwd: dir, timeoutMs: 600_000 });
 }
 
+// The database's system identifier (new for every initdb: a moved,
+// restored or re-created project has another one), timeline and WAL
+// segment size.
+async function dbIdentity(slug: string) {
+  const out = (
+    await psql(
+      slug,
+      `select system_identifier::text || ' ' || (select timeline_id from pg_control_checkpoint())::text || ' ' || current_setting('wal_segment_size') from pg_control_system()`,
+    )
+  ).trim();
+  const m = /^([0-9]{1,20}) ([0-9]+) ([0-9]+)(B|kB|MB|GB)$/.exec(out);
+  if (!m) throw new AgentError(500, `cannot read the database's identity (${out.slice(0, 80) || 'no answer'})`);
+  const unit = { B: 1, kB: 1024, MB: 1024 ** 2, GB: 1024 ** 3 }[m[4] as 'B' | 'kB' | 'MB' | 'GB'];
+  return { systemId: m[1], timeline: Number(m[2]), segSize: Number(m[3]) * unit };
+}
+
+async function keyIdOf(slug: string): Promise<string | undefined> {
+  const env = parseEnv(await fs.readFile(path.join(projectDir(slug), '.env'), 'utf8').catch(() => ''));
+  const secret = env.get('JWT_SECRET');
+  return secret ? createHash('sha256').update(`hangar-pitr:${secret}`).digest('hex').slice(0, 16) : undefined;
+}
+
 // Postgres copies each finished WAL segment under a temporary name and
 // renames it: the shipper (which only takes WAL names) never sees a file
 // that is still being written.
@@ -109,16 +185,47 @@ export async function enablePitr(slug: string) {
   if (!existsSync(path.join(projectDir(slug), '.env'))) throw new AgentError(404, `project ${slug} not found`);
   requireConfig();
   return withLock(slug, async () => {
+    const prev = await readMarker(slug);
+    // Switched off but not all uploaded yet: that WAL belongs to the old
+    // generation, so it goes there before a new one starts.
+    if (prev?.disabling) {
+      try {
+        await shipOne(slug, true);
+        await finishDisable(slug);
+      } catch (e) {
+        throw new AgentError(
+          409,
+          `the previous point-in-time archive still has WAL to upload (${msgOf(e)}); try again when the backup storage is reachable`,
+        );
+      }
+    }
     await psql(slug, `alter system set archive_mode = 'on'`);
     await psql(slug, `alter system set archive_command = '${ARCHIVE_COMMAND}'`);
     await psql(slug, `alter system set archive_timeout = '300'`);
     await restartDb(slug);
     const mode = (await psql(slug, 'show archive_mode')).trim();
     if (mode !== 'on') throw new AgentError(500, `archive_mode is ${mode}`);
-    await writeMarker(slug, { enabledAt: new Date().toISOString() });
+    const id = await dbIdentity(slug);
+    // Already on for this database: same generation. Otherwise a new one.
+    const keep = prev && !prev.disabling && prev.generation && prev.systemId === id.systemId;
+    const m: Marker = keep
+      ? prev
+      : {
+          enabledAt: new Date().toISOString(),
+          generation: newGeneration(id.systemId),
+          systemId: id.systemId,
+          timeline: id.timeline,
+          walSegSize: id.segSize,
+        };
+    await writeMarker(slug, m);
     // A base backup right away, so recovery works from now on.
-    const base = await baseBackupLocked(slug);
-    return { enabled: true, base };
+    try {
+      const base = await baseBackupLocked(slug);
+      return { enabled: true, generation: m.generation, base };
+    } catch (e) {
+      await patchMarker(slug, { lastError: msgOf(e) });
+      throw e;
+    }
   });
 }
 
@@ -133,62 +240,133 @@ export async function disablePitr(slug: string) {
     await writeMarker(slug, { ...m, disabling: true });
     try {
       await shipOne(slug, true);
+      await finishDisable(slug);
     } catch (e) {
-      const left = (await pendingWal(slug)).length;
-      await writeMarker(slug, {
-        ...((await readMarker(slug)) ?? m),
-        disabling: true,
-        lastError: (e as Error).message.slice(0, 300),
-      });
+      const left = await pendingWal(slug).then(
+        (l) => String(l.length),
+        () => 'some',
+      );
+      await patchMarker(slug, { disabling: true, lastError: msgOf(e) });
       throw new AgentError(
         502,
-        `archiving is off, but ${left} archived WAL file(s) could not be uploaded yet (${(e as Error).message.slice(0, 200)}); they are kept and uploaded within minutes, then point-in-time recovery is off`,
+        `archiving is off, but ${left} archived WAL file(s) could not be uploaded yet (${msgOf(e).slice(0, 200)}); they are kept and uploaded within minutes, then point-in-time recovery is off`,
       );
     }
-    await finishDisable(slug);
     return { enabled: false };
   });
 }
 
+// The local archive goes only when it is readable and empty: a listing or a
+// file that cannot be read is an error, never "nothing left".
 async function finishDisable(slug: string) {
+  const left = await pendingWal(slug);
+  if (left.length) throw new Error(`${left.length} archived WAL file(s) are not uploaded yet`);
   await fs.rm(marker(slug), { force: true });
-  await fs.rm(path.join(dataDir(slug), ARCHIVE), { recursive: true, force: true });
+  await fs.rm(archiveDir(slug), { recursive: true, force: true });
 }
 
-const pendingWal = async (slug: string) =>
-  (await fs.readdir(path.join(dataDir(slug), ARCHIVE)).catch(() => [] as string[]))
-    .filter((f) => SEG_RE.test(f))
-    .sort();
+// The WAL files waiting in the local archive. No folder yet: none. Any other
+// failure to read it throws (an unreadable archive is not an empty one).
+async function pendingWal(slug: string): Promise<string[]> {
+  let names: string[];
+  try {
+    names = await fs.readdir(archiveDir(slug));
+  } catch (e) {
+    if (errCode(e) === 'ENOENT') return [];
+    throw new Error(`cannot read the local WAL archive: ${msgOf(e)}`);
+  }
+  return names.filter((f) => SEG_RE.test(f)).sort();
+}
+
+// A segment of another database never goes into this archive (the
+// generation is one database's history): it is kept and reported.
+async function checkWalIdentity(m: Marker, file: string, name: string) {
+  if (!m.systemId || !/^[0-9A-F]{24}(?:\.partial)?$/.test(name)) return;
+  const fh = await fs.open(file, 'r');
+  const buf = Buffer.alloc(40);
+  const n = await fh.read(buf, 0, 40, 0).then(
+    (r) => r.bytesRead,
+    async (e) => {
+      await fh.close();
+      throw e;
+    },
+  );
+  await fh.close();
+  const h = walHeader(buf.subarray(0, n), os.endianness() === 'LE');
+  if (!h)
+    throw new AgentError(409, `${name} in the local WAL archive is not a WAL segment; it is kept and not uploaded`);
+  if (h.systemId !== m.systemId)
+    throw new AgentError(
+      409,
+      `${name} in the local WAL archive belongs to another database (system identifier ${h.systemId}, this archive: ${m.systemId}); it is kept and not uploaded. Move it out of ${ARCHIVE} by hand, then turn point-in-time recovery off and on`,
+    );
+}
 
 // Upload and delete the archived WAL files of one project (a file is only
 // deleted after its upload succeeded). A file changed in the last 30 seconds
 // is left for the next run (archive commands from before the rename above
-// write in place), unless `all` (archiving is already off).
+// write in place), unless `all` (archiving is already off). A file that
+// cannot be read stops the run with an error.
 async function shipOne(slug: string, all = false) {
   const { s3, recipient } = requireConfig();
-  const dir = path.join(dataDir(slug), ARCHIVE);
+  const dir = archiveDir(slug);
   let shipped = 0;
   for (const f of await pendingWal(slug)) {
-    const st = await fs.stat(path.join(dir, f)).catch(() => null);
-    if (!st || (!all && Date.now() - st.mtimeMs < 30_000)) continue;
-    const gz = spawnLogged('gzip', ['-c', path.join(dir, f)]);
-    gz.child.stdin!.end();
-    await upload(s3, recipient, `${slug}/pitr/wal/${f}.gz.age`, { stdout: gz.child.stdout!, done: gz.done });
-    await fs.rm(path.join(dir, f), { force: true });
-    shipped++;
+    const file = path.join(dir, f);
+    let st;
+    try {
+      st = await fs.stat(file);
+    } catch (e) {
+      if (errCode(e) === 'ENOENT') continue;
+      throw new Error(`cannot read ${f} in the local WAL archive: ${msgOf(e)}`);
+    }
+    if (!all && Date.now() - st.mtimeMs < 30_000) continue;
     const m = (await readMarker(slug)) ?? { enabledAt: new Date().toISOString() };
-    await writeMarker(slug, { ...m, lastShipped: f, lastShippedAt: new Date().toISOString(), lastError: undefined });
+    await checkWalIdentity(m, file, f);
+    const gz = spawnLogged('gzip', ['-c', file]);
+    gz.child.stdin!.end();
+    await upload(s3, recipient, `${archivePrefix(slug, m)}/wal/${f}.gz.age`, {
+      stdout: gz.child.stdout!,
+      done: gz.done,
+    });
+    await fs.rm(file, { force: true });
+    shipped++;
+    await patchMarker(slug, { lastShipped: f, lastShippedAt: new Date().toISOString(), lastError: undefined });
   }
   return shipped;
 }
 
+// WAL names in the bucket under one generation.
+async function remoteWal(s3: S3, genPrefix: string) {
+  const listed = (await listObjects(s3, `${genPrefix}/wal`)) ?? [];
+  return new Set(
+    listed.flatMap((o) => {
+      const n = walObjectName(`wal/${o.Path}`);
+      return n ? [n] : [];
+    }),
+  );
+}
+
 // Base backup without replication access: pg_backup_start in a psql
 // session, tar of the data directory from the host, pg_backup_stop (waits
-// until the WAL it needs is archived) gives the backup_label.
+// until the WAL it needs is archived locally) gives the backup_label. That
+// WAL is then uploaded and checked in the bucket; only then is the manifest
+// written, which is what makes the base usable.
 async function baseBackupLocked(slug: string) {
   const { s3, recipient } = requireConfig();
+  const m = await readMarker(slug);
+  if (!m?.generation) throw new AgentError(409, 'point-in-time recovery is not on');
+  await patchMarker(slug, { lastBaseAttempt: new Date().toISOString() });
+  const id = await dbIdentity(slug);
+  if (id.systemId !== m.systemId)
+    throw new AgentError(
+      409,
+      `the database is not the one this archive belongs to (system identifier ${id.systemId}, archive: ${m.systemId}); turn point-in-time recovery off and on`,
+    );
+  await upgradeArchiveCommand(slug).catch(() => {});
   const dir = projectDir(slug);
-  const prefix = `${slug}/pitr/base/${stamp()}`;
+  const gen = archivePrefix(slug, m);
+  const prefix = `${gen}/base/${stamp()}`;
   const started = new Date();
   const sess = spawn(
     'docker',
@@ -197,23 +375,37 @@ async function baseBackupLocked(slug: string) {
   );
   let buf = '';
   let err = '';
-  const waiters: ((l: string) => void)[] = [];
+  let ended = false;
+  const waiters: { answer: (l: string) => void; fail: (e: Error) => void }[] = [];
   sess.stdout.on('data', (d) => {
     buf += d;
     let i;
     while ((i = buf.indexOf('\n')) >= 0) {
       const line = buf.slice(0, i);
       buf = buf.slice(i + 1);
-      waiters.shift()?.(line);
+      waiters.shift()?.answer(line);
     }
   });
   sess.stderr.on('data', (d) => (err += d));
+  sess.stdin.on('error', () => {});
+  // psql gone (container down, connection lost): no answer will come.
+  sess.on('close', () => {
+    ended = true;
+    for (const w of waiters.splice(0)) w.fail(new Error(`psql ended: ${tail(err, 3) || 'no answer'}`));
+  });
   const ask = (sql: string, ms: number) =>
     new Promise<string>((resolve, reject) => {
+      if (ended) return reject(new Error(`psql ended: ${tail(err, 3) || 'no answer'}`));
       const t = setTimeout(() => reject(new Error(`psql: no answer (${tail(err, 3)})`)), ms);
-      waiters.push((l) => {
-        clearTimeout(t);
-        resolve(l);
+      waiters.push({
+        answer: (l) => {
+          clearTimeout(t);
+          resolve(l);
+        },
+        fail: (e) => {
+          clearTimeout(t);
+          reject(e);
+        },
       });
       sess.stdin.write(sql + '\n');
     });
@@ -250,29 +442,51 @@ async function baseBackupLocked(slug: string) {
       stdout: gz.child.stdout!,
       done: Promise.all([tar.done, gz.done]).then(() => {}),
     });
-    const label64 = await ask(
-      `select translate(encode(convert_to(labelfile, 'UTF8'), 'base64'), E'\\n', '') from pg_backup_stop(true);`,
-      60 * 60_000,
-    );
-    const label = Buffer.from(label64.trim(), 'base64').toString('utf8');
+    // "<stop WAL file> <label in base64>"
+    const stop = (
+      await ask(
+        `select pg_walfile_name(lsn) || ' ' || translate(encode(convert_to(labelfile, 'UTF8'), 'base64'), E'\\n', '') from pg_backup_stop(true);`,
+        60 * 60_000,
+      )
+    ).trim();
+    const finishedAt = new Date().toISOString();
+    const [stopFile = '', label64 = ''] = stop.split(' ');
+    const label = Buffer.from(label64, 'base64').toString('utf8');
     if (!label.includes('START WAL LOCATION')) throw new Error(`no backup label: ${tail(err, 3)}`);
+    const startFile = /\(file ([0-9A-F]{24})\)/.exec(label)?.[1] ?? '';
+    // Throws on a stop file that is not a segment after the start one.
+    const required = walRange(startFile, stopFile, id.segSize);
     const lab = spawnLogged('cat', []);
     lab.child.stdin!.end(label);
     await upload(s3, recipient, `${prefix}/label.age`, { stdout: lab.child.stdout!, done: lab.done });
-    const startFile = /\(file ([0-9A-F]{24})\)/.exec(label)?.[1] ?? '';
-    const manifest = {
-      format: 1,
+    // The WAL from the start to the end of the backup must be in the bucket
+    // before the base counts: archived locally is not enough.
+    await shipOne(slug, true);
+    const have = await remoteWal(s3, gen);
+    const missing = required.filter((n) => !have.has(n));
+    if (missing.length)
+      throw new Error(
+        `the WAL this base backup needs is not in the backup storage (${missing.slice(0, 3).join(', ')}); the base backup is not used`,
+      );
+    const manifest: Manifest = {
+      format: 2,
       slug,
       prefix,
+      generation: m.generation,
+      systemId: id.systemId,
+      timeline: id.timeline,
+      walSegSize: id.segSize,
+      keyId: await keyIdOf(slug),
       startedAt: started.toISOString(),
-      finishedAt: new Date().toISOString(),
+      finishedAt,
       startLsn,
       startFile,
+      stopFile,
       bytes,
+      walVerified: true,
     };
     await uploadPlain(s3, `${prefix}/manifest.json`, JSON.stringify(manifest, null, 2));
-    const m = (await readMarker(slug)) ?? { enabledAt: started.toISOString() };
-    await writeMarker(slug, { ...m, lastBase: started.toISOString() });
+    await patchMarker(slug, { lastBase: started.toISOString(), lastError: undefined });
     return manifest;
   } finally {
     sess.stdin.end('\\q\n');
@@ -281,6 +495,28 @@ async function baseBackupLocked(slug: string) {
 }
 
 export const pitrBaseBackup = (slug: string) => withLock(slug, () => baseBackupLocked(slug));
+
+// Before a project's files are deleted (or a move removes the old copy),
+// the WAL still waiting locally goes to the bucket: the archive keeps its
+// tail. If that fails the project is not deleted, unless `discard`.
+export async function pitrBeforeDelete(slug: string, discard = false) {
+  if (discard || !backupConfig().s3) return;
+  await withLock(slug, async () => {
+    if (!(await readMarker(slug))) return;
+    try {
+      await shipOne(slug, true);
+    } catch (e) {
+      const left = await pendingWal(slug).then(
+        (l) => String(l.length),
+        () => 'some',
+      );
+      throw new AgentError(
+        502,
+        `${left} archived WAL file(s) of point-in-time recovery could not be uploaded (${msgOf(e).slice(0, 200)}); the project was not deleted. Try again when the backup storage is reachable`,
+      );
+    }
+  });
+}
 
 // Projects switched on before the archive command renamed its files get the
 // new command (a reload is enough), once per agent start.
@@ -295,8 +531,12 @@ async function upgradeArchiveCommand(slug: string) {
   commandChecked.add(slug);
 }
 
-// Every minute: ship WAL; once a day: a new base backup. Under the
-// project's lock, so a disable (or a restore of it) never runs alongside.
+const DAY = 24 * 3600_000;
+const olderThan = (iso: string | undefined, ms: number) => !iso || Date.now() - new Date(iso).getTime() > ms;
+
+// Every minute: ship WAL; once a day: a new base backup (after a failed one,
+// the next try is 30 minutes later). Under the project's lock, so a disable
+// (or a restore of it) never runs alongside.
 let shipping = false;
 export async function pitrTick() {
   if (shipping || !backupConfig().s3) return;
@@ -307,20 +547,35 @@ export async function pitrTick() {
       if (!m) continue;
       try {
         await withLock(slug, async () => {
-          const cur = await readMarker(slug);
+          let cur = await readMarker(slug);
           if (!cur) return;
           if (cur.disabling) {
             await shipOne(slug, true);
-            if (!(await pendingWal(slug)).length) await finishDisable(slug);
+            await finishDisable(slug);
             return;
+          }
+          // Switched on before generations: what is waiting goes to the old
+          // layout, then a generation starts with a new base backup.
+          if (!cur.generation) {
+            await shipOne(slug);
+            const id = await dbIdentity(slug);
+            cur = {
+              ...((await readMarker(slug)) ?? cur),
+              generation: newGeneration(id.systemId),
+              systemId: id.systemId,
+              timeline: id.timeline,
+              walSegSize: id.segSize,
+              lastBase: undefined,
+              lastBaseAttempt: undefined,
+            };
+            await writeMarker(slug, cur);
           }
           await upgradeArchiveCommand(slug).catch(() => {});
           await shipOne(slug);
-          if (!cur.lastBase || Date.now() - new Date(cur.lastBase).getTime() > 24 * 3600_000)
-            await baseBackupLocked(slug);
+          if (olderThan(cur.lastBase, DAY) && olderThan(cur.lastBaseAttempt, 30 * 60_000)) await baseBackupLocked(slug);
         });
       } catch (e) {
-        await writeMarker(slug, { ...((await readMarker(slug)) ?? m), lastError: (e as Error).message.slice(0, 300) });
+        await patchMarker(slug, { lastError: msgOf(e) });
       }
     }
   } finally {
@@ -328,70 +583,135 @@ export async function pitrTick() {
   }
 }
 
-type Obj = ListedObject;
-// `wal`: only objects named like a WAL file (walObjectName); anything else
-// under wal/ is in `unexpected` (the bucket is not trusted, see safe-names.ts).
-async function listPitr(
-  slug: string,
-): Promise<{ bases: { prefix: string; startedAt: string }[]; wal: (Obj & { name: string })[]; unexpected: string[] }> {
-  const { s3 } = requireConfig();
-  const all = await listObjects(s3, `${slug}/pitr`);
-  if (!all) return { bases: [], wal: [], unexpected: [] };
-  const bases = new Map<string, { prefix: string; files: Set<string> }>();
-  for (const o of all) {
-    const m = /^base\/(\d{4}-\d{2}-\d{2})\/(\d{2})(\d{2})(\d{2})Z\/(.+)$/.exec(o.Path);
-    if (!m) continue;
-    const key = `${m[1]}T${m[2]}:${m[3]}:${m[4]}Z`;
-    const b = bases.get(key) ?? { prefix: `${slug}/pitr/base/${m[1]}/${m[2]}${m[3]}${m[4]}Z`, files: new Set() };
-    b.files.add(m[5]);
-    bases.set(key, b);
+// Manifests never change once written: read each once.
+const manifests = new Map<string, Manifest>();
+async function readManifest(s3: S3, prefix: string): Promise<Manifest | null> {
+  const hit = manifests.get(prefix);
+  if (hit) return hit;
+  const r = await run('rclone', ['cat', `${REMOTE}:${s3.bucket}/${prefix}/manifest.json`], {
+    timeoutMs: 60_000,
+    env: rcloneEnv(s3),
+  });
+  if (r.code !== 0) return null;
+  try {
+    const m = JSON.parse(r.stdout) as Manifest;
+    if (!m || typeof m !== 'object' || typeof m.startedAt !== 'string') return null;
+    if (manifests.size > 5000) manifests.clear();
+    manifests.set(prefix, m);
+    return m;
+  } catch {
+    return null;
   }
+}
+
+// A base of an earlier project that had this name (other keys) is not this
+// project's past. Older manifests have no keyId and count.
+const sameProject = (man: Manifest | null, keyId: string | undefined) =>
+  !!man && (!man.keyId || !keyId || man.keyId === keyId);
+
+async function listPitr(slug: string) {
+  const { s3 } = requireConfig();
+  return parsePitrListing(slug, (await listObjects(s3, `${slug}/pitr`)) ?? []);
+}
+
+// Per generation: from the end of its oldest base to the newest WAL of the
+// unbroken run after its newest base (by upload time).
+async function windowsOf(s3: S3, generations: Generation[], keyId: string | undefined) {
+  const out: { generation: string; from: string | null; to: string | null; bases: number }[] = [];
+  for (const g of generations) {
+    if (!g.bases.length) continue;
+    const oldest = await readManifest(s3, g.bases[0].prefix);
+    const newest = g.bases.length > 1 ? await readManifest(s3, g.bases.at(-1)!.prefix) : oldest;
+    if (!sameProject(newest, keyId)) continue;
+    out.push({ generation: g.id, ...windowOf(g.wal, oldest, newest), bases: g.bases.length });
+  }
+  return out.sort((a, b) => (a.from ?? '').localeCompare(b.from ?? ''));
+}
+
+export type PitrIssue = 'storage' | 'list' | 'local' | 'error' | 'backlog' | 'base';
+
+// The state as it is, failures included: `state` is disabled, enabled,
+// degraded (on, but something needs attention: `issues`) or disabling
+// (off, WAL still being uploaded). `range.to` is the newest moment the
+// bucket is known to reach; `lastShippedAt` is the last upload.
+export async function pitrStatus(slug: string) {
+  const m = await readMarker(slug);
+  const issues: PitrIssue[] = [];
+  let pending: number | null;
+  let oldestPendingAt: string | null = null;
+  let localError: string | null = null;
+  try {
+    const files = await pendingWal(slug);
+    pending = files.length;
+    const times = await Promise.all(
+      files.map((f) =>
+        fs.stat(path.join(archiveDir(slug), f)).then(
+          (s) => s.mtimeMs,
+          () => Infinity,
+        ),
+      ),
+    );
+    const oldest = Math.min(...times);
+    if (Number.isFinite(oldest)) oldestPendingAt = new Date(oldest).toISOString();
+  } catch (e) {
+    pending = null;
+    localError = msgOf(e);
+  }
+  let range: { from: string | null; to: string | null; bases: number } = { from: null, to: null, bases: 0 };
+  let windows: Awaited<ReturnType<typeof windowsOf>> = [];
+  // A listing that fails is shown (listError), not taken for an empty archive.
+  let listError: string | null = null;
+  const s3 = backupConfig().s3;
+  if (m && !s3) issues.push('storage');
+  if (m && s3) {
+    try {
+      windows = await windowsOf(s3, (await listPitr(slug)).generations, await keyIdOf(slug));
+      range = {
+        from: windows[0]?.from ?? null,
+        to: windows.at(-1)?.to ?? null,
+        bases: windows.reduce((n, w) => n + w.bases, 0),
+      };
+    } catch (e) {
+      listError = msgOf(e);
+      issues.push('list');
+    }
+  }
+  if (m) {
+    if (localError) issues.push('local');
+    if (m.lastError) issues.push('error');
+    if (oldestPendingAt && Date.now() - new Date(oldestPendingAt).getTime() > 15 * 60_000) issues.push('backlog');
+    if (!m.disabling && olderThan(m.lastBase, DAY + 2 * 3600_000)) issues.push('base');
+  }
+  const state = !m ? 'disabled' : m.disabling ? 'disabling' : issues.length ? 'degraded' : 'enabled';
   return {
-    bases: [...bases.entries()]
-      .filter(([, b]) => ['manifest.json', 'label.age', 'base.tar.gz.age'].every((f) => b.files.has(f)))
-      .map(([at, b]) => ({ prefix: b.prefix, startedAt: at }))
-      .sort((a, b) => a.startedAt.localeCompare(b.startedAt)),
-    wal: all
-      .filter((o) => o.Path.startsWith('wal/'))
-      .flatMap((o) => {
-        const name = walObjectName(o.Path);
-        return name ? [{ ...o, name }] : [];
-      })
-      .sort((a, b) => a.Path.localeCompare(b.Path)),
-    unexpected: all.filter((o) => o.Path.startsWith('wal/') && !walObjectName(o.Path)).map((o) => o.Path),
+    ...(m ?? {}),
+    state,
+    enabled: !!m && !m.disabling,
+    disabling: !!m?.disabling,
+    issues,
+    pending,
+    oldestPendingAt,
+    range,
+    windows,
+    listError,
+    localError,
   };
 }
 
-export async function pitrStatus(slug: string) {
-  const m = await readMarker(slug);
-  const pending = (await fs.readdir(path.join(dataDir(slug), ARCHIVE)).catch(() => [] as string[])).filter((f) =>
-    SEG_RE.test(f),
-  ).length;
-  let range: { from: string | null; to: string | null; bases: number } = { from: null, to: null, bases: 0 };
-  // A listing that fails is shown (listError), not taken for an empty archive.
-  let listError: string | null = null;
-  if (m && backupConfig().s3) {
-    const l = await listPitr(slug).catch((e) => {
-      listError = (e as Error).message.slice(0, 300);
-      return null;
-    });
-    if (l) range = { from: l.bases[0]?.startedAt ?? null, to: l.wal.at(-1)?.ModTime ?? null, bases: l.bases.length };
-  }
-  return { ...(m ?? {}), enabled: !!m && !m.disabling, disabling: !!m?.disabling, pending, range, listError };
-}
-
-// A new project <target> = <source> at <time>.
+// A new project <target> = <source> at <time>, or (`latest`, an explicit
+// choice) at the newest state its archive reaches.
 export async function pitrRestore(
   source: string,
   target: string,
-  input: { time?: string; identity?: string; gwPort?: number; publicUrl?: string },
+  input: { time?: string; latest?: boolean; identity?: string; gwPort?: number; publicUrl?: string },
 ) {
   const { s3 } = requireConfig();
   const src = projectDir(source);
   const dst = projectDir(target);
   if (!existsSync(path.join(src, '.env'))) throw new AgentError(404, `project ${source} not found`);
   if (existsSync(dst)) throw new AgentError(409, `project ${target} already exists`);
-  const when = new Date(input.time ?? '');
+  const latest = input.latest === true;
+  const when = latest ? new Date() : new Date(input.time ?? '');
   if (Number.isNaN(when.getTime())) throw new AgentError(400, 'invalid time');
   if (!Number.isInteger(input.gwPort)) throw new AgentError(400, 'invalid port');
   if (!/^https?:\/\/[^\s/']+$/.test(input.publicUrl ?? '')) throw new AgentError(400, 'invalid public URL');
@@ -402,21 +722,35 @@ export async function pitrRestore(
       400,
       `unexpected object in the WAL archive: ${JSON.stringify(l.unexpected[0].slice(0, 80))}; restore refused`,
     );
-  // The newest base that had FINISHED by then (its manifest says when).
-  const base = await pickBase(l.bases, when, async (b) => {
-    const r = await run('rclone', ['cat', `${REMOTE}:${s3.bucket}/${b.prefix}/manifest.json`], {
-      timeoutMs: 60_000,
-      env: rcloneEnv(s3),
-    });
-    return r.code === 0 ? ((JSON.parse(r.stdout) as { finishedAt?: string }).finishedAt ?? null) : null;
+  const keyId = await keyIdOf(source);
+  // The newest base (of any generation) that had FINISHED by then.
+  const bases = l.generations.flatMap((g) => g.bases);
+  const base = await pickBase(bases, when, async (b) => {
+    const man = await readManifest(s3, b.prefix);
+    return sameProject(man, keyId) ? (man!.finishedAt ?? null) : null;
   });
   if (!base)
     throw new AgentError(
       400,
-      `no base backup finished before ${when.toISOString()} (earliest started: ${l.bases[0]?.startedAt ?? 'none'})`,
+      `no base backup finished before ${when.toISOString()} (earliest started: ${bases.map((b) => b.startedAt).sort()[0] ?? 'none'})`,
     );
-  const lastWal = l.wal.at(-1) ? new Date(l.wal.at(-1)!.ModTime) : null;
-  let toEnd = !lastWal || when >= lastWal;
+  const man = (await readManifest(s3, base.prefix))!;
+  const gen = l.generations.find((g) => g.id === base.generation)!;
+  const segSize = man.walSegSize ?? DEFAULT_SEG_SIZE;
+  if (!man.startFile) throw new AgentError(400, `the base backup ${base.prefix} has no start WAL file in its manifest`);
+  // Only this generation's WAL, from the base's first segment on, without
+  // holes up to the moment: otherwise refused before anything is made.
+  const current = (await readMarker(source))?.generation;
+  const plan = planWal(gen.wal, man.startFile, { when: latest ? null : when, segSize });
+  if ('error' in plan) {
+    const closed = !latest && gen.id !== current && gen.wal.length > 0;
+    throw new AgentError(
+      400,
+      closed
+        ? `the archive of that period ends at ${gen.wal.at(-1)!.ModTime} (point-in-time recovery was off after it, or the database was replaced): ${when.toISOString()} cannot be reached; choose an earlier moment`
+        : plan.error,
+    );
+  }
 
   return withLock(target, () =>
     withIdentity(input.identity ?? '', async (idFile) => {
@@ -457,6 +791,8 @@ export async function pitrRestore(
         const label = await fs.readFile(path.join(data, 'backup_label'), 'utf8');
         const startFile = /\(file ([0-9A-F]{24})\)/.exec(label)?.[1];
         if (!startFile) throw new Error('backup label has no start WAL file');
+        if (startFile !== man.startFile)
+          throw new Error(`the backup label starts at ${startFile}, its manifest at ${man.startFile}`);
         const st = await fs.stat(path.join(data, 'PG_VERSION'));
         await fs.rm(path.join(data, ARCHIVE), { recursive: true, force: true });
         const walDir = path.join(data, RESTORE_WAL);
@@ -466,27 +802,23 @@ export async function pitrRestore(
         // WAL from the base backup's start up to a little after the moment
         // (by upload time, which can lag behind when shipping was held up:
         // what is left out here is fetched if the replay runs short).
-        const limit = when.getTime() + 15 * 60_000;
-        const needed = l.wal.filter((o) => o.name.endsWith('.history') || o.name.slice(0, 24) >= startFile);
-        let later = toEnd
-          ? []
-          : needed.filter((o) => !o.name.endsWith('.history') && new Date(o.ModTime).getTime() > limit);
-        const fetch = async (list: typeof needed) => {
-          for (const o of list)
+        let later = plan.later;
+        const fetch = async (names: string[]) => {
+          for (const name of names)
             await download(
               s3,
               idFile,
-              `${source}/pitr/wal/${o.name}.gz.age`,
-              spawnToFile('gunzip', ['-c'], inside(walDir, o.name)),
+              `${gen.prefix}/wal/${name}.gz.age`,
+              spawnToFile('gunzip', ['-c'], inside(walDir, name)),
             );
         };
-        await fetch(needed.filter((o) => !later.includes(o)));
-        report.push(`${needed.length - later.length} WAL file(s)`);
+        await fetch(plan.fetch);
+        report.push(`${plan.fetch.length} WAL file(s)`);
         const conf = [
           '',
           `restore_command = 'cp /var/lib/postgresql/data/${RESTORE_WAL}/%f %p'`,
           // Postgres wants "2026-12-09 10:39:27+00" here (not the ISO "T…Z" form).
-          ...(toEnd
+          ...(latest
             ? []
             : [
                 `recovery_target_time = '${when
@@ -531,10 +863,7 @@ export async function pitrRestore(
               timeoutMs: 30_000,
             });
             const text = logs.stdout + logs.stderr;
-            // Nothing was committed between the last archived change and the
-            // chosen moment (or it was not archived yet): the newest archived
-            // state is the closest there is. Recover to the end instead.
-            if (!toEnd && /recovery ended before configured recovery target was reached/.test(text)) {
+            if (!latest && /recovery ended before configured recovery target was reached/.test(text)) {
               await runOk('docker', ['compose', 'stop', 'db'], { cwd: dst, timeoutMs: 120_000 });
               // WAL left out by upload time first: replay on with the same target.
               if (later.length) {
@@ -546,33 +875,21 @@ export async function pitrRestore(
                 i = 0;
                 continue;
               }
-              // A hole in the archive stops the replay early: the newest
-              // reachable state is then not "the latest", so no fallback.
-              const gaps = walGaps(needed.map((o) => o.name));
-              if (gaps.length)
-                throw new Error(
-                  `the WAL archive is missing segments (${gaps.slice(0, 3).join(', ')}): ${when.toISOString()} cannot be reached`,
-                );
-              const auto = path.join(data, 'postgresql.auto.conf');
-              await fs.writeFile(
-                auto,
-                (await fs.readFile(auto, 'utf8'))
-                  .split('\n')
-                  .filter((l) => !l.startsWith('recovery_target_time'))
-                  .join('\n'),
+              // Nothing archived shows a change after the moment (the WAL
+              // fetched is one unbroken run): the newest archived state may
+              // be older than it (WAL not uploaded yet), so it is not taken
+              // in its place without being asked for.
+              throw new AgentError(
+                400,
+                `the archive has no change after ${when.toISOString()} yet, so that moment cannot be confirmed: wait a few minutes and try again, or restore the newest archived state`,
               );
-              await runOk('docker', ['compose', 'up', '-d', 'db'], { cwd: dst, timeoutMs: 300_000 });
-              toEnd = true;
-              report.push(`no archived change after ${when.toISOString()}; using the newest archived state`);
-              i = 0;
-              continue;
             }
             throw new Error(`recovery failed: ${tail(text, 8)}`);
           }
         }
         if (!done) throw new Error('recovery did not finish in an hour');
         const at = (await psql(target, `select coalesce(pg_last_xact_replay_timestamp()::text, now()::text)`)).trim();
-        report.push(toEnd ? `recovered to the last archived moment (${at})` : `recovered to ${when.toISOString()}`);
+        report.push(latest ? `recovered to the newest archived moment (${at})` : `recovered to ${when.toISOString()}`);
         for (const k of [
           'restore_command',
           'recovery_target_time',
@@ -606,7 +923,7 @@ export async function pitrRestore(
           cwd: dst,
           timeoutMs: 600_000,
         });
-        return { slug: target, report, recoveredTo: toEnd ? at : when.toISOString() };
+        return { slug: target, report, recoveredTo: latest ? at : when.toISOString() };
       } catch (e) {
         await run('docker', ['compose', '--profile', '*', 'down', '-v', '--remove-orphans'], {
           cwd: dst,

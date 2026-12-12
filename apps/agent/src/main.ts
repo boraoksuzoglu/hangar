@@ -57,7 +57,15 @@ import { runJob, syncWorkers, workerLogs, workerStatus } from './jobs.ts';
 import { deleteSource, getArchive, listSource, putArchive, readSource, writeSource } from './source.ts';
 import { applyDiff, planDiff } from './schemadiff.ts';
 import { digests } from './baseimages.ts';
-import { disablePitr, enablePitr, pitrBaseBackup, pitrRestore, pitrStatus, pitrTick } from './pitr.ts';
+import {
+  disablePitr,
+  enablePitr,
+  pitrBaseBackup,
+  pitrBeforeDelete,
+  pitrRestore,
+  pitrStatus,
+  pitrTick,
+} from './pitr.ts';
 import { checkEndpoint, cleanMigration, dumpDatabase, loadDatabase } from './migrate.ts';
 import { secretValues } from './functions.ts';
 import {
@@ -140,7 +148,12 @@ route('POST', '/projects/:slug', async (p, b) => createProject(p.slug, b));
 route('GET', '/projects/:slug/features', async (p) => features(p.slug));
 route('PUT', '/projects/:slug/features', async (p, b) => setFeatures(p.slug, b ?? {}));
 route('GET', '/projects/:slug', async (p) => status(p.slug));
-route('DELETE', '/projects/:slug', async (p, b) => destroyProject(p.slug, b?.confirm));
+route('DELETE', '/projects/:slug', async (p, b) => {
+  // WAL still waiting for point-in-time recovery is uploaded first (or the
+  // delete is refused), unless the caller gives it up (discardWal).
+  if (b?.confirm === p.slug) await pitrBeforeDelete(p.slug, b?.discardWal === true);
+  return destroyProject(p.slug, b?.confirm);
+});
 route('POST', '/projects/:slug/actions/:act', async (p) => action(p.slug, p.act));
 route('POST', '/projects/:slug/values', async (p, b) => readValues(p.slug, b?.keys ?? []));
 route('PATCH', '/projects/:slug/settings', async (p, b) => writeSettings(p.slug, b?.values ?? {}));

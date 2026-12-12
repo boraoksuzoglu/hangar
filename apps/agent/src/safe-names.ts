@@ -8,7 +8,9 @@ import path from 'node:path';
 
 // WAL segment, timeline history, backup history file, and a partial segment.
 export const WAL_NAME_RE = /^(?:[0-9A-F]{24}(?:\.partial)?|[0-9A-F]{8}\.history|[0-9A-F]{24}\.[0-9A-F]{8}\.backup)$/;
-// What the PITR shipper uploads: <slug>/pitr/wal/<segment>.gz.age (listed relative to <slug>/pitr).
+// A PITR archive generation folder: <Postgres system identifier>-<YYYYMMDDTHHMMSSZ> (pitr-plan.ts).
+export const GENERATION_RE = /^[0-9]{1,20}-[0-9]{8}T[0-9]{6}Z$/;
+// What the PITR shipper uploads: <slug>/pitr/<generation>/wal/<segment>.gz.age (listed relative to the generation).
 const WAL_OBJECT_RE = /^wal\/([^/]+)\.gz\.age$/;
 
 /** The WAL file name inside a listed `wal/<name>.gz.age` object, or null when the object is anything else. */

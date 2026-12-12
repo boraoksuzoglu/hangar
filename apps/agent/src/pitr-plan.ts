@@ -1,7 +1,10 @@
-// Point-in-time recovery decisions (pitr.ts), pure: which base backup can
-// reach a moment, and whether the WAL archive has holes.
+// Point-in-time recovery decisions (pitr.ts), pure: archive layout and
+// generations, which base backup can reach a moment, which WAL a restore
+// needs, whether the archive has holes, and the identity in a WAL header.
 
-export type Base = { prefix: string; startedAt: string };
+import { GENERATION_RE, walObjectName } from './safe-names.ts';
+
+export type Base = { prefix: string; startedAt: string; generation?: string };
 
 /**
  * The newest base backup that FINISHED at or before `when` (Postgres can only
@@ -9,11 +12,11 @@ export type Base = { prefix: string; startedAt: string };
  * before the moment but finished after it cannot reach it). `finishedOf`
  * reads a base's manifest; a base whose end is unknown is skipped.
  */
-export async function pickBase(
-  bases: Base[],
+export async function pickBase<B extends Base>(
+  bases: B[],
   when: Date,
-  finishedOf: (b: Base) => Promise<string | null>,
-): Promise<(Base & { finishedAt: string }) | null> {
+  finishedOf: (b: B) => Promise<string | null>,
+): Promise<(B & { finishedAt: string }) | null> {
   const candidates = bases
     .filter((b) => new Date(b.startedAt) <= when)
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
@@ -24,26 +27,233 @@ export async function pickBase(
   return null;
 }
 
+// ---------------- archive generations ----------------
+//
+// Every time PITR is switched on, the archive starts a new generation:
+//   <slug>/pitr/<system id>-<YYYYMMDDTHHMMSSZ>/{base,wal}/…
+// A generation holds the WAL of one database (its Postgres system
+// identifier) from one continuous stretch of archiving, so a project that
+// was moved, re-created or switched off and on never mixes WAL from two
+// histories, and nothing is overwritten. Archives from before generations
+// (<slug>/pitr/{base,wal}) are read as the generation "legacy".
+
+export const LEGACY = 'legacy';
+
+export function newGeneration(systemId: string, at = new Date()): string {
+  if (!/^[0-9]{1,20}$/.test(systemId)) throw new Error(`invalid database system identifier ${systemId.slice(0, 40)}`);
+  const id = `${systemId}-${at.toISOString().slice(0, 19).replace(/[-:]/g, '')}Z`;
+  if (!GENERATION_RE.test(id)) throw new Error(`invalid archive generation ${id}`);
+  return id;
+}
+
+export type Listed = { Path: string; Size: number; ModTime: string };
+export type WalObject = Listed & { name: string };
+export type Generation = { id: string; prefix: string; bases: (Base & { generation: string })[]; wal: WalObject[] };
+
+/**
+ * A listing of <slug>/pitr (paths relative to it) as generations. A base
+ * counts only when its three objects are there (the manifest is written
+ * last). Anything else under a wal/ folder is `unexpected`: Hangar only
+ * writes WAL names there, so someone else wrote to the bucket.
+ */
+export function parsePitrListing(slug: string, all: Listed[]): { generations: Generation[]; unexpected: string[] } {
+  const gens = new Map<string, { bases: Map<string, Set<string>>; wal: WalObject[] }>();
+  const unexpected: string[] = [];
+  const gen = (id: string) => {
+    let g = gens.get(id);
+    if (!g) gens.set(id, (g = { bases: new Map(), wal: [] }));
+    return g;
+  };
+  for (const o of all) {
+    const parts = o.Path.split('/');
+    const id = GENERATION_RE.test(parts[0]) ? parts.shift()! : LEGACY;
+    const rel = parts.join('/');
+    const b = /^base\/(\d{4}-\d{2}-\d{2})\/(\d{2})(\d{2})(\d{2})Z\/([^/]+)$/.exec(rel);
+    if (b) {
+      const at = `${b[1]}T${b[2]}:${b[3]}:${b[4]}Z`;
+      const files = gen(id).bases.get(at) ?? new Set<string>();
+      files.add(b[5]);
+      gen(id).bases.set(at, files);
+      continue;
+    }
+    if (rel.startsWith('wal/')) {
+      const name = walObjectName(rel);
+      if (name) gen(id).wal.push({ ...o, name });
+      else unexpected.push(o.Path);
+    }
+  }
+  const generations = [...gens.entries()].map(([id, g]) => {
+    const prefix = id === LEGACY ? `${slug}/pitr` : `${slug}/pitr/${id}`;
+    return {
+      id,
+      prefix,
+      bases: [...g.bases.entries()]
+        .filter(([, f]) => ['manifest.json', 'label.age', 'base.tar.gz.age'].every((x) => f.has(x)))
+        .map(([at]) => ({
+          prefix: `${prefix}/base/${at.slice(0, 10)}/${at.slice(11, 19).replace(/:/g, '')}Z`,
+          startedAt: at,
+          generation: id,
+        }))
+        .sort((a, b) => a.startedAt.localeCompare(b.startedAt)),
+      wal: g.wal.sort((a, b) => a.name.localeCompare(b.name)),
+    };
+  });
+  return { generations: generations.sort((a, b) => a.id.localeCompare(b.id)), unexpected };
+}
+
+// ---------------- WAL segments ----------------
+
+export const DEFAULT_SEG_SIZE = 16 * 1024 * 1024;
 const SEGMENT_RE = /^([0-9A-F]{8})([0-9A-F]{8})([0-9A-F]{8})$/;
+type Seg = { tli: number; log: number; seg: number };
+
+export function parseSegment(name: string): Seg | null {
+  const m = SEGMENT_RE.exec(name);
+  return m ? { tli: parseInt(m[1], 16), log: parseInt(m[2], 16), seg: parseInt(m[3], 16) } : null;
+}
+
+const hex8 = (n: number) => n.toString(16).toUpperCase().padStart(8, '0');
+export const segmentName = (s: Seg) => `${hex8(s.tli)}${hex8(s.log)}${hex8(s.seg)}`;
+
+// Segments per "log file" (4 GiB of WAL): 256 for the default 16 MB.
+const perLog = (segSize: number) => {
+  if (!Number.isInteger(segSize) || segSize < 1024 * 1024 || 0x100000000 % segSize)
+    throw new Error(`invalid WAL segment size ${segSize}`);
+  return 0x100000000 / segSize;
+};
+
+/** True when `b` is the segment right after `a` on the same timeline. */
+function follows(a: Seg, b: Seg, segSize: number) {
+  if (a.tli !== b.tli) return false;
+  const last = perLog(segSize) - 1;
+  return (
+    (b.log === a.log && b.seg === a.seg + 1 && b.seg <= last) || (b.log === a.log + 1 && a.seg === last && b.seg === 0)
+  );
+}
 
 /**
  * Missing WAL segments in a sorted list of WAL file names (timeline history
  * and backup files are ignored; a new timeline starts a new run). Within one
- * log file the segments must follow each other; the next log file must start
- * at segment 0. Returns "<last present> -> <next present>" for each hole.
+ * log file the segments must follow each other; the next log file starts at
+ * segment 0 only after the last segment of the previous one. Returns
+ * "<last present> -> <next present>" for each hole.
  */
-export function walGaps(names: string[]): string[] {
+export function walGaps(names: string[], segSize = DEFAULT_SEG_SIZE): string[] {
   const gaps: string[] = [];
-  let prev: { tli: number; log: number; seg: number; name: string } | null = null;
+  let prev: (Seg & { name: string }) | null = null;
   for (const name of names) {
-    const m = SEGMENT_RE.exec(name);
-    if (!m) continue;
-    const cur = { tli: parseInt(m[1], 16), log: parseInt(m[2], 16), seg: parseInt(m[3], 16), name };
-    if (prev && prev.tli === cur.tli) {
-      const next = (cur.log === prev.log && cur.seg === prev.seg + 1) || (cur.log === prev.log + 1 && cur.seg === 0);
-      if (!next) gaps.push(`${prev.name} -> ${cur.name}`);
-    }
-    prev = cur;
+    const cur = parseSegment(name);
+    if (!cur) continue;
+    if (prev && prev.tli === cur.tli && !follows(prev, cur, segSize)) gaps.push(`${prev.name} -> ${name}`);
+    prev = { ...cur, name };
   }
   return gaps;
+}
+
+/** Every segment name from `start` to `stop` (inclusive, one timeline). */
+export function walRange(start: string, stop: string, segSize = DEFAULT_SEG_SIZE, max = 100_000): string[] {
+  const a = parseSegment(start);
+  const b = parseSegment(stop);
+  if (!a || !b || a.tli !== b.tli || stop < start) throw new Error(`invalid WAL range ${start}..${stop}`);
+  const out = [start];
+  let cur = a;
+  while (segmentName(cur) !== stop) {
+    if (out.length >= max) throw new Error(`WAL range ${start}..${stop} is too long`);
+    cur = cur.seg === perLog(segSize) - 1 ? { ...cur, log: cur.log + 1, seg: 0 } : { ...cur, seg: cur.seg + 1 };
+    out.push(segmentName(cur));
+  }
+  return out;
+}
+
+/**
+ * The unbroken run of segments that starts at a base backup's first segment
+ * (same timeline only: timeline history and other files are not used), and
+ * the first hole after it, if any.
+ */
+export function walRun(
+  wal: WalObject[],
+  startFile: string,
+  segSize = DEFAULT_SEG_SIZE,
+): { run: WalObject[]; hole: string | null } {
+  const start = parseSegment(startFile);
+  if (!start) return { run: [], hole: null };
+  const segs = wal
+    .filter((o) => parseSegment(o.name)?.tli === start.tli && o.name >= startFile)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  if (segs[0]?.name !== startFile) return { run: [], hole: null };
+  let i = 1;
+  while (i < segs.length && follows(parseSegment(segs[i - 1].name)!, parseSegment(segs[i].name)!, segSize)) i++;
+  return { run: segs.slice(0, i), hole: i < segs.length ? `${segs[i - 1].name} -> ${segs[i].name}` : null };
+}
+
+/**
+ * Which WAL a restore downloads. `when` null: the newest archived state (no
+ * hole is allowed after the base: the replay would stop there and leave the
+ * rest out without saying so). Otherwise the run must reach past `when`
+ * (by upload time); segments uploaded later than `lateMs` after it are kept
+ * for a second round (`later`) in case the replay runs short. An archive
+ * that cannot reach the moment is an error, never a silent "as far as it
+ * goes".
+ */
+export function planWal(
+  wal: WalObject[],
+  startFile: string,
+  opts: { when: Date | null; segSize?: number; lateMs?: number },
+): { fetch: string[]; later: string[]; end: string } | { error: string } {
+  const { run, hole } = walRun(wal, startFile, opts.segSize);
+  if (!run.length) return { error: `the WAL archive has no ${startFile}, the first segment the base backup needs` };
+  const end = run.at(-1)!.ModTime;
+  if (!opts.when) {
+    if (hole) return { error: `the WAL archive is missing segments (${hole}): its newest state cannot be reached` };
+    return { fetch: run.map((o) => o.name), later: [], end };
+  }
+  const when = opts.when;
+  if (new Date(end) < when)
+    return {
+      error: hole
+        ? `the WAL archive is missing segments (${hole}): ${when.toISOString()} cannot be reached`
+        : `the WAL archive does not reach ${when.toISOString()} yet (newest segment uploaded ${end}): choose an earlier moment, wait a few minutes, or restore the newest archived state`,
+    };
+  const limit = when.getTime() + (opts.lateMs ?? 15 * 60_000);
+  let cut = run.findIndex((o) => new Date(o.ModTime).getTime() > limit);
+  if (cut < 0) cut = run.length;
+  // At least one segment past the moment is fetched at once.
+  cut = Math.max(cut, run.findIndex((o) => new Date(o.ModTime) >= when) + 1);
+  return { fetch: run.slice(0, cut).map((o) => o.name), later: run.slice(cut).map((o) => o.name), end };
+}
+
+/**
+ * The recoverable stretch of one generation: from the end of its oldest
+ * base backup to the newest segment (by upload time) of the unbroken run
+ * after its newest base.
+ */
+export function windowOf(
+  wal: WalObject[],
+  oldest: { finishedAt?: string } | null,
+  newest: { startFile?: string; finishedAt?: string; walSegSize?: number } | null,
+): { from: string | null; to: string | null } {
+  const from = oldest?.finishedAt ?? null;
+  if (!newest?.startFile) return { from, to: null };
+  const { run } = walRun(wal, newest.startFile, newest.walSegSize ?? DEFAULT_SEG_SIZE);
+  return { from, to: run.at(-1)?.ModTime ?? null };
+}
+
+// ---------------- WAL header ----------------
+
+/**
+ * The identity in the long page header at the start of every WAL segment:
+ * xlp_info (offset 2; XLP_LONG_HEADER = 0x0002), xlp_tli (4), xlp_sysid
+ * (24, 8 bytes), xlp_seg_size (32). Native byte order (the database runs on
+ * this machine). null when the bytes are not a WAL segment's first page.
+ */
+export function walHeader(
+  buf: Buffer,
+  littleEndian = true,
+): { systemId: string; timeline: number; segSize: number } | null {
+  if (buf.length < 40) return null;
+  const u16 = (o: number) => (littleEndian ? buf.readUInt16LE(o) : buf.readUInt16BE(o));
+  const u32 = (o: number) => (littleEndian ? buf.readUInt32LE(o) : buf.readUInt32BE(o));
+  if (!(u16(2) & 0x0002)) return null;
+  const sysid = littleEndian ? buf.readBigUInt64LE(24) : buf.readBigUInt64BE(24);
+  return { systemId: sysid.toString(), timeline: u32(4), segSize: u32(32) };
 }

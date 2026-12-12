@@ -1,11 +1,29 @@
 {
   "types": {
-    "telegram": { "label": "Telegram", "hint": "To a chat or group, with your own bot" },
-    "email": { "label": "Email", "hint": "To addresses you choose, through the shared SMTP" },
-    "discord": { "label": "Discord", "hint": "Channel webhook, colored cards" },
-    "slack": { "label": "Slack", "hint": "To a channel with an incoming webhook" },
-    "ntfy": { "label": "ntfy", "hint": "Push notifications to your phone" },
-    "webhook": { "label": "Webhook", "hint": "JSON to your own system (n8n, Zapier…)" }
+    "telegram": {
+      "label": "Telegram",
+      "hint": "To a chat or group, with your own bot"
+    },
+    "email": {
+      "label": "Email",
+      "hint": "To addresses you choose, through the shared SMTP"
+    },
+    "discord": {
+      "label": "Discord",
+      "hint": "Channel webhook, colored cards"
+    },
+    "slack": {
+      "label": "Slack",
+      "hint": "To a channel with an incoming webhook"
+    },
+    "ntfy": {
+      "label": "ntfy",
+      "hint": "Push notifications to your phone"
+    },
+    "webhook": {
+      "label": "Webhook",
+      "hint": "JSON to your own system (n8n, Zapier…)"
+    }
   },
   "groups": {
     "server": "Server",
@@ -142,5 +160,10 @@
     },
     "groupAll": "{{group}}: all",
     "weeklyHint": "The weekly report is a long message; if you have an email channel, it's easier to read there."
+  },
+  "language": {
+    "title": "Message language",
+    "desc": "The language of channel notifications, the weekly report and mail sent to everyone. Mail to one person uses that person's language.",
+    "saved": "Notifications are now sent in {{language}}."
   }
 }

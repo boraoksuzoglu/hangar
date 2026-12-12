@@ -1,11 +1,29 @@
 {
   "types": {
-    "telegram": { "label": "Telegram", "hint": "Kendi botunla bir sohbete ya da gruba" },
-    "email": { "label": "E-posta", "hint": "Ortak SMTP ile seçtiğin adreslere" },
-    "discord": { "label": "Discord", "hint": "Kanal webhook’u, renkli kartlar" },
-    "slack": { "label": "Slack", "hint": "Incoming webhook ile bir kanala" },
-    "ntfy": { "label": "ntfy", "hint": "Telefona anlık bildirim" },
-    "webhook": { "label": "Webhook", "hint": "Kendi sistemine JSON (n8n, Zapier…)" }
+    "telegram": {
+      "label": "Telegram",
+      "hint": "Kendi botunla bir sohbete ya da gruba"
+    },
+    "email": {
+      "label": "E-posta",
+      "hint": "Ortak SMTP ile seçtiğin adreslere"
+    },
+    "discord": {
+      "label": "Discord",
+      "hint": "Kanal webhook’u, renkli kartlar"
+    },
+    "slack": {
+      "label": "Slack",
+      "hint": "Incoming webhook ile bir kanala"
+    },
+    "ntfy": {
+      "label": "ntfy",
+      "hint": "Telefona anlık bildirim"
+    },
+    "webhook": {
+      "label": "Webhook",
+      "hint": "Kendi sistemine JSON (n8n, Zapier…)"
+    }
   },
   "groups": {
     "server": "Sunucu",
@@ -142,5 +160,10 @@
     },
     "groupAll": "{{group}}: hepsi",
     "weeklyHint": "Haftalık rapor uzun bir mesajdır; e-posta kanalın varsa orada okumak daha rahat."
+  },
+  "language": {
+    "title": "Mesaj dili",
+    "desc": "Kanal bildirimlerinin, haftalık raporun ve herkese giden e-postaların dili. Tek bir kişiye giden e-posta o kişinin dilini kullanır.",
+    "saved": "Bildirimler artık {{language}} gönderiliyor."
   }
 }

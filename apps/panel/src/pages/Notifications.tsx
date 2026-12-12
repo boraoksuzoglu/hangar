@@ -29,6 +29,8 @@ import {
   usePoll,
 } from '../ui.tsx';
 import { CodeBlock } from '../CodeBlock.tsx';
+import { Segmented } from '../Segmented.tsx';
+import { localeInfo } from '../i18n/locales.ts';
 
 // What a webhook receives (apps/agent/src/notify-format.ts, webhookPayload),
 // with the texts in the panel's language.
@@ -89,6 +91,9 @@ type Settings = {
   defaults: Record<ChannelType, string[]>;
   smtp: { configured: boolean };
   weeklyReport?: { tz: string; hour: number; lastSent: string | null };
+  /** The language of channel notifications and instance-wide mail (admin setting). */
+  locale?: string;
+  locales?: string[];
 };
 
 const TYPES: ChannelType[] = ['telegram', 'email', 'discord', 'slack', 'ntfy', 'webhook'];
@@ -416,6 +421,23 @@ export function NotificationsPage() {
           </Button>
         </div>
       </SettingsSection>
+
+      {data.locale && (data.locales?.length ?? 0) > 1 && (
+        <SettingsSection title={t('language.title')} desc={t('language.desc')}>
+          <Segmented
+            label={t('language.title')}
+            options={(data.locales ?? []).map((code) => ({ id: code, label: localeInfo(code).name }))}
+            value={data.locale}
+            onChange={(locale) =>
+              act(
+                'locale',
+                () => api('/notifications/locale', { method: 'PUT', body: { locale } }),
+                t('language.saved', { language: localeInfo(locale).name }),
+              )
+            }
+          />
+        </SettingsSection>
+      )}
 
       {dialog && (
         <ChannelDialog

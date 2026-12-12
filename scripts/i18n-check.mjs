@@ -2,7 +2,7 @@
 // Translation checks for the panel (`pnpm i18n:check`). No dependencies of
 // its own: the TypeScript compiler the panel already has parses the sources.
 //
-//   node scripts/i18n-check.mjs [--verbose] [--locale <code>]
+//   node scripts/i18n-check.mjs [--verbose] [--locale <code>] [--pending [<file>]]
 //
 // Errors (exit code 1):
 //   - invalid JSON, duplicate keys, a value that is not a string
@@ -11,7 +11,8 @@
 //   - an unexpected key (not in English) in any locale
 //   - interpolation: a {{variable}} English does not have, a missing one,
 //     or <tags> that differ from English
-//   - a hard-coded user-facing string or a Turkish character in a source
+//   - a hard-coded user-facing string, a Turkish character or a hard-coded
+//     locale (toLocaleString('tr-TR'); use src/i18n/format.ts) in a source
 //     file that is translated (no `i18n-pending` marker)
 // Warnings (reported, exit code 0):
 //   - keys missing from a partial (community) locale; English fills in
@@ -38,6 +39,12 @@ const SERVER_ERRORS = path.join(ROOT, 'apps/server/src/errors.ts');
 const args = process.argv.slice(2);
 const VERBOSE = args.includes('--verbose');
 const ONLY_LOCALE = args.includes('--locale') ? args[args.indexOf('--locale') + 1] : null;
+// --pending [path part]: list the strings of the pending files (those whose path contains it).
+const SHOW_PENDING = args.includes('--pending');
+const PENDING_FILTER =
+  SHOW_PENDING && args[args.indexOf('--pending') + 1]?.startsWith('--') === false
+    ? args[args.indexOf('--pending') + 1]
+    : '';
 const LIST_LIMIT = VERBOSE ? Infinity : 15;
 
 const ts = createRequire(path.join(PANEL, 'package.json'))('typescript');
@@ -237,6 +244,7 @@ function walk(dir, out = []) {
 }
 
 const TURKISH = /[ğüşıöçİĞÜŞÖÇ]/;
+const LOCALE_TAG = /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/;
 // Attributes and object properties whose string value is shown to people.
 const USER_ATTRS = new Set([
   'title',
@@ -392,6 +400,19 @@ function scanSources(allow) {
             a.elements.forEach((e) => ts.isStringLiteral(e) && namespaces.add(e.text));
         }
         if (USER_CALLS.test(callee.split('.').pop()) && node.arguments[0]) checkValue(node.arguments[0], 'call');
+        // A hard-coded locale: toLocaleString('tr-TR'), localeCompare(x, 'tr').
+        if (/(^|\.)(toLocale\w*|localeCompare)$/.test(callee) && !relFile.startsWith('src/i18n/'))
+          for (const a of node.arguments)
+            if (ts.isStringLiteral(a) && LOCALE_TAG.test(a.text))
+              report(a, `${callee.split('.').pop()}('${a.text}')`, 'locale');
+      } else if (
+        ts.isNewExpression(node) &&
+        /^Intl\./.test(node.expression.getText(sf)) &&
+        !relFile.startsWith('src/i18n/')
+      ) {
+        const a = node.arguments?.[0];
+        if (a && ts.isStringLiteral(a) && LOCALE_TAG.test(a.text))
+          report(a, `${node.expression.getText(sf)}('${a.text}')`, 'locale');
       } else if (ts.isTypeReferenceNode(node) && node.typeName.getText(sf) === 'TFunction' && node.typeArguments?.[0]) {
         for (const m of node.typeArguments[0].getText(sf).matchAll(/'([\w-]+)'/g)) namespaces.add(m[1]);
       }
@@ -598,6 +619,10 @@ if (pendingCounts.size) {
   console.log(`\npending · not translated yet (${pendingCounts.size} files marked "i18n-pending", ${total} strings)`);
   const rows = [...pendingCounts].sort((a, b) => b[1] - a[1]);
   for (const [file, n] of rows) console.log(`  ${String(n).padStart(4)}  ${file}  (${scan.pendingFiles.get(file)})`);
+  if (SHOW_PENDING)
+    for (const f of scan.findings.filter((x) => x.pending && x.file.includes(PENDING_FILTER)))
+      console.log(`    ${f.file}:${f.line} [${f.kind}] ${JSON.stringify(f.text.slice(0, 90))}`);
+  else console.log('  (list them: pnpm i18n:check --pending <file>)');
 }
 print(warnings, 'warning');
 print(errors, 'ERROR');

@@ -1,0 +1,150 @@
+name: Supabase update
+
+# Weekly: copy the latest official Supabase self-hosted release (the
+# self-hosted/vX.Y.Z tag of supabase/supabase, its docker/ directory) into
+# templates/supabase/upstream with scripts/sync-upstream.sh, rewrite
+# supabase-versions.yaml with scripts/update-versions.mjs, check that every
+# image is multi-arch, and open (or update) a pull request. After it is
+# merged, `./hangar update` on a server makes the new version available and
+# each project is upgraded from its page in the panel.
+#
+# Repository setting needed: Settings → Actions → General → "Allow GitHub
+# Actions to create and approve pull requests".
+
+on:
+  schedule:
+    - cron: '0 6 * * 1' # Mondays 06:00 UTC
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Self-hosted release, e.g. 0.8.7 (default: the latest)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-update
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync upstream and open a PR
+    if: github.event_name != 'schedule' || github.repository == 'boraoksuzoglu/hangar'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write # push the update branch
+      pull-requests: write # open or update the pull request
+    outputs:
+      branch: ${{ steps.pr.outputs.pull-request-branch }}
+      operation: ${{ steps.pr.outputs.pull-request-operation }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Copy the upstream docker setup
+        id: sync
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          repo=https://github.com/supabase/supabase.git
+          version="$INPUT_VERSION"
+          if [ -n "$version" ] && ! grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' <<<"$version"; then
+            echo "::error::bad version: $version (expected X.Y.Z)"; exit 1
+          fi
+          if [ -z "$version" ]; then
+            version=$(git ls-remote --tags --refs "$repo" 'self-hosted/v*' | sed 's|.*refs/tags/self-hosted/v||' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          fi
+          [ -n "$version" ] || { echo "::error::no self-hosted release tag found"; exit 1; }
+          commit=$(git ls-remote "$repo" "refs/tags/self-hosted/v$version^{}" | cut -f1)
+          [ -n "$commit" ] || commit=$(git ls-remote "$repo" "refs/tags/self-hosted/v$version" | cut -f1)
+          [ -n "$commit" ] || { echo "::error::tag self-hosted/v$version not found"; exit 1; }
+          echo "Latest release: v$version ($commit)"
+          if grep -q "^  version: $version\$" supabase-versions.yaml; then
+            echo "Already at v$version."
+            echo "changed=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          scripts/sync-upstream.sh "$commit"
+          git clone --quiet --filter=blob:none --no-checkout "$repo" "$RUNNER_TEMP/sb"
+          date=$(git -C "$RUNNER_TEMP/sb" show -s --format=%cs "$commit")
+          node scripts/update-versions.mjs "$commit" "$date" "$version" > "$RUNNER_TEMP/summary.md"
+          if git diff --quiet -- templates/supabase/upstream supabase-versions.yaml; then
+            echo "Nothing changed since the pinned release."
+            echo "changed=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          {
+            echo "changed=true"
+            echo "commit=$commit"
+            echo "version=$version"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check that every image has amd64 and arm64
+        if: steps.sync.outputs.changed == 'true'
+        run: |
+          fail=0
+          while read -r img; do
+            archs=$(docker buildx imagetools inspect "$img" --format '{{range .Manifest.Manifests}}{{.Platform.Architecture}} {{end}}' 2>/dev/null || true)
+            case "$archs" in
+              *amd64*arm64* | *arm64*amd64*) echo "ok      $img" ;;
+              *) echo "MISSING $img: [$archs]"; fail=1 ;;
+            esac
+          done < <(sed -n '/^images:/,$p' supabase-versions.yaml | awk '/^  [a-z0-9-]+: /{print $2}')
+          if [ "$fail" = 1 ]; then
+            printf '\n> [!WARNING]\n> Some images are not multi-arch (amd64 + arm64); see the workflow log.\n' >> "$RUNNER_TEMP/summary.md"
+          fi
+
+      - name: Write the pull request body
+        if: steps.sync.outputs.changed == 'true'
+        run: |
+          {
+            cat "$RUNNER_TEMP/summary.md"
+            echo
+            echo "CI and the clean-install E2E test are started on this branch by the workflow; see the checks."
+            echo
+            echo "After merging: run \`./hangar update\` on the server, then upgrade each project from its page in the panel. A backup is taken first."
+          } > "$RUNNER_TEMP/body.md"
+
+      - name: Open or update the pull request
+        id: pr
+        if: steps.sync.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+        with:
+          branch: supabase-update/v${{ steps.sync.outputs.version }}
+          base: main
+          add-paths: |
+            templates/supabase/upstream
+            supabase-versions.yaml
+          commit-message: |
+            chore(templates): update Supabase self-hosted to v${{ steps.sync.outputs.version }}
+
+            Upstream commit ${{ steps.sync.outputs.commit }}.
+          committer: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>
+          author: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>
+          title: 'chore(templates): update Supabase self-hosted to v${{ steps.sync.outputs.version }}'
+          body-path: ${{ runner.temp }}/body.md
+          delete-branch: true
+
+  checks:
+    name: Start CI and E2E on the update branch
+    needs: sync
+    if: needs.sync.outputs.operation == 'created' || needs.sync.outputs.operation == 'updated'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # dispatch ci.yml and e2e.yml
+    steps:
+      # Commits pushed with GITHUB_TOKEN do not start workflows, so the pull
+      # request would have no checks; a workflow_dispatch does start them.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ needs.sync.outputs.branch }}
+        run: |
+          gh workflow run ci.yml --ref "$BRANCH"
+          gh workflow run e2e.yml --ref "$BRANCH"

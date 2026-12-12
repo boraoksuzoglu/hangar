@@ -1,0 +1,51 @@
+# Dependabot version updates. Security updates are turned on in the
+# repository settings and use the same configuration.
+# templates/supabase/upstream is a verbatim copy of Supabase's docker setup,
+# updated as a whole by .github/workflows/supabase-update.yml, so Dependabot
+# leaves it alone.
+version: 2
+
+updates:
+  - package-ecosystem: npm # pnpm workspace: root package.json + pnpm-lock.yaml
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    exclude-paths:
+      - templates/supabase/upstream/**
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/*
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: ci
+    groups:
+      actions-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker # the Hangar image (Dockerfile)
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    exclude-paths:
+      - templates/supabase/upstream/**
+    commit-message:
+      prefix: chore
+      include: scope
+    ignore:
+      # Node 24 is the supported runtime (package.json engines); move to a new
+      # major on purpose, not through a bot PR.
+      - dependency-name: node
+        update-types: [version-update:semver-major]

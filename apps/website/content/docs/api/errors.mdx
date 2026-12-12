@@ -189,6 +189,7 @@ Generated from the error catalog in the server code. `code` never changes with t
 | `MOVE_BACKUP_KEY_REQUIRED` | Moving needs the backup private key (starting with AGE-SECRET-KEY-1…). |
 | `MOVE_DESTINATION_EXISTS` | Server &#123;&#123;server&#125;&#125; already has a "&#123;&#123;slug&#125;&#125;" that an earlier move of Hangar did not leave there. Nothing was changed; remove that copy on the server first. |
 | `MOVE_IN_PROGRESS` | This move is already in progress. |
+| `MOVE_PITR_UNKNOWN` | The point-in-time recovery state of this project could not be read (&#123;&#123;detail&#125;&#125;). Nothing was changed: if it is on, a move would end its archive without a word. Check it under Backups → Point-in-time recovery first. |
 | `MOVE_PROJECT_NOT_RUNNING` | The project must be running. |
 | `MOVE_PROJECT_NO_DOMAIN` | A project without a domain cannot be moved. |
 | `MOVE_RECEIPT_MISMATCH` | That copy on the server was not made by this move of Hangar, so it was not removed. |
@@ -242,8 +243,10 @@ Generated from the error catalog in the server code. `code` never changes with t
 | `PASSWORD_REQUIRED` | A password is required. |
 | `PASSWORD_TOO_LONG` | The password is too long. |
 | `PASSWORD_TOO_SHORT` | The password must be at least &#123;&#123;min&#125;&#125; characters. |
+| `PITR_GENERATION_INVALID` | Invalid archive period. |
 | `PITR_TIME_INVALID` | Invalid date or time. |
 | `PITR_TIME_IN_FUTURE` | You cannot restore to a point in the future. |
+| `PITR_TIME_PRECISION` | Choose the moment to the millisecond at most: a finer time would be cut to an earlier moment. |
 | `PORTS_EXHAUSTED` | No free ports left. Widen HANGAR_PORT_RANGE. |
 | `PORT_INVALID` | Invalid port. |
 | `PRE_CHANGE_BACKUP_FAILED` | The backup taken first failed, so the change was not applied: &#123;&#123;detail&#125;&#125; |

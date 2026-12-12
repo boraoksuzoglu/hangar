@@ -189,6 +189,7 @@ Sunucu kodundaki hata kataloğundan üretilir. `code` dile ve sürüme göre de�
 | `MOVE_BACKUP_KEY_REQUIRED` | Taşıma için AGE-SECRET-KEY-1… ile başlayan yedek anahtarı gerekli. |
 | `MOVE_DESTINATION_EXISTS` | &#123;&#123;server&#125;&#125; sunucusunda Hangar'ın önceki bir taşımada bırakmadığı bir "&#123;&#123;slug&#125;&#125;" zaten var. Hiçbir şey değiştirilmedi; önce sunucudaki o kopyayı kaldır. |
 | `MOVE_IN_PROGRESS` | Bu taşıma zaten sürüyor. |
+| `MOVE_PITR_UNKNOWN` | Bu projenin belirli bir ana dönüş (PITR) durumu okunamadı (&#123;&#123;detail&#125;&#125;). Hiçbir şey değiştirilmedi: açıksa taşıma, arşivini haber vermeden bitirirdi. Önce Yedekler → Belirli bir ana dönüş bölümünden kontrol et. |
 | `MOVE_PROJECT_NOT_RUNNING` | Proje çalışır durumda olmalı. |
 | `MOVE_PROJECT_NO_DOMAIN` | Alan adı olmayan bir proje taşınamaz. |
 | `MOVE_RECEIPT_MISMATCH` | Sunucudaki bu kopyayı Hangar'ın bu taşıması oluşturmadı; bu yüzden kaldırılmadı. |
@@ -242,8 +243,10 @@ Sunucu kodundaki hata kataloğundan üretilir. `code` dile ve sürüme göre de�
 | `PASSWORD_REQUIRED` | Şifre gerekli. |
 | `PASSWORD_TOO_LONG` | Şifre çok uzun. |
 | `PASSWORD_TOO_SHORT` | Şifre en az &#123;&#123;min&#125;&#125; karakter olmalı. |
+| `PITR_GENERATION_INVALID` | Geçersiz arşiv dönemi. |
 | `PITR_TIME_INVALID` | Geçersiz tarih ya da saat. |
 | `PITR_TIME_IN_FUTURE` | Gelecekteki bir ana dönülemez. |
+| `PITR_TIME_PRECISION` | Anı en fazla milisaniye hassasiyetinde seç: daha ince bir zaman daha erken bir ana kırpılırdı. |
 | `PORTS_EXHAUSTED` | Boş port kalmadı. HANGAR_PORT_RANGE aralığını genişlet. |
 | `PORT_INVALID` | Geçersiz port. |
 | `PRE_CHANGE_BACKUP_FAILED` | Önce alınan yedek başarısız oldu, değişiklik uygulanmadı: &#123;&#123;detail&#125;&#125; |

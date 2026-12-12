@@ -5,7 +5,7 @@ description: S3 uyumlu depoya şifreli yedekler, zamanlama, doğrulama, geri dö
 
 ## Ne, nereye yedeklenir
 
-Yedekler herhangi bir S3 uyumlu depoya (Cloudflare R2, AWS S3, Backblaze B2, MinIO…) gider; sunucuda [age](https://age-encryption.org/) ile bir **açık anahtara** şifrelenir. **Özel anahtar sunucuda yoktur**, aşağıdaki otomatik doğrulama için saklamayı seçmedikçe; bu yüzden varsayılan olarak ele geçirilmiş bir sunucu eski yedekleri okuyamaz. Geri yükleme, tatbikat ve doğrulama, yapıştırılan anahtarı yalnızca o çalıştırma için kullanır: bellekte tutulur, işi yapan sunucuda (ana sunucu, ya da kendi servisleri ve tatbikatları için katılmış bir sunucu) geçici bir dosyaya (0600, varsa `/dev/shm` içinde) yazılır ve ardından silinir. Hangar depodaki hiçbir şeyi silmez ve her yedek yeni bir klasördür. Bir nesnenin aynı adla yeniden yazılabildiği tek yer, zamanda geri dönüşün WAL arşividir (`<proje>/pitr/wal/`): bir segment Postgres'teki dosya adıyla saklanır; bu yüzden yeniden yüklenirse (yarıda kalan bir yüklemeden sonra ya da bir projenin veritabanı aynı adla yeniden oluşturulduğunda) depon sürümleri saklamıyorsa önceki nesnenin yerini alır. Saklama süresini deponun **yaşam döngüsü kuralı**, silinmeye karşı korumayı **nesne kilidi** (object lock) belirler.
+Yedekler herhangi bir S3 uyumlu depoya (Cloudflare R2, AWS S3, Backblaze B2, MinIO…) gider; sunucuda [age](https://age-encryption.org/) ile bir **açık anahtara** şifrelenir. **Özel anahtar sunucuda yoktur**, aşağıdaki otomatik doğrulama için saklamayı seçmedikçe; bu yüzden varsayılan olarak ele geçirilmiş bir sunucu eski yedekleri okuyamaz. Geri yükleme, tatbikat ve doğrulama, yapıştırılan anahtarı yalnızca o çalıştırma için kullanır: bellekte tutulur, işi yapan sunucuda (ana sunucu, ya da kendi servisleri ve tatbikatları için katılmış bir sunucu) geçici bir dosyaya (0600, varsa `/dev/shm` içinde) yazılır ve ardından silinir. Hangar depodaki hiçbir şeyi silmez ve her yedek yeni bir klasördür. Bir nesnenin aynı adla yeniden yazılabildiği tek yer, zamanda geri dönüşün WAL arşividir (`<proje>/pitr/<dönem>/wal/`): bir segment Postgres'teki dosya adıyla saklanır; bu yüzden yarıda kalan bir yüklemeden sonra yeniden yüklenirse aynı segmentin önceki kopyasının yerini alır. PITR her açıldığında (ve bir taşımadan sonra) yeni bir dönem klasörü başlar; bu yüzden aynı adla yeniden oluşturulan bir veritabanı öncekinin WAL'inin üzerine asla yazmaz. Dönemlerden önceki arşivler (`<proje>/pitr/base/…`, `<proje>/pitr/wal/…`) eski biçimdeki `legacy` dönemi olarak okunur (bkz. [belirli bir ana geri dönüş](/docs/supabase#yedekler-ve-belirli-bir-ana-geri-dönüş)). Saklama süresini deponun **yaşam döngüsü kuralı**, silinmeye karşı korumayı **nesne kilidi** (object lock) belirler.
 
 ```text
 <proje>/<YYYY-AA-GG>/<SSddss>Z/
@@ -15,9 +15,9 @@ Yedekler herhangi bir S3 uyumlu depoya (Cloudflare R2, AWS S3, Backblaze B2, Min
   config.tar.age    .env, Hangar'ın override'ı ve Edge Functions (anahtarlar ve ayarlar)
   counts.json.age   tablo başına satır sayıları, geri yüklemeleri karşılaştırmak için
   manifest.json     nesne adları ve boyutları, sürümler (şifresiz, aşağıya bak)
-<proje>/pitr/base/<YYYY-AA-GG>/<SSddss>Z/   zamanda geri dönüş açıksa
-  base.tar.gz.age, label.age, manifest.json
-<proje>/pitr/wal/<segment>.gz.age
+<proje>/pitr/<veritabanı kimliği>-<zaman>/   zamanda geri dönüş açıksa: arşiv dönemi başına bir
+  base/<YYYY-AA-GG>/<SSddss>Z/{base.tar.gz.age, label.age, manifest.json}
+  wal/<segment>.gz.age
 _services/<servis>/<YYYY-AA-GG>/<SSddss>Z/
   …                 servisin dökümü ya da veri diski
   manifest.json     nesne adları ve boyutları, şablon (şifresiz)

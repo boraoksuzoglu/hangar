@@ -5,7 +5,7 @@ description: Encrypted backups to S3-compatible storage, schedules, verification
 
 ## What is backed up, and where
 
-Backups go to any S3-compatible bucket (Cloudflare R2, AWS S3, Backblaze B2, MinIO…), encrypted on the server with [age](https://age-encryption.org/) to a **public key**. The **private key is not on the server** unless you store it for automatic verification (below), so by default a compromised server cannot read old backups. Restores, drills and verification runs use a pasted key for that run only: it is held in memory, written to a temporary file (0600, in `/dev/shm` where there is one) on the server that does the work (the main server, or a joined server for its own services and drills) and removed afterwards. Hangar never deletes or overwrites anything in the bucket: every backup is a new folder. Retention is set by your bucket's **lifecycle rule**, protection against deletion by **object lock**.
+Backups go to any S3-compatible bucket (Cloudflare R2, AWS S3, Backblaze B2, MinIO…), encrypted on the server with [age](https://age-encryption.org/) to a **public key**. The **private key is not on the server** unless you store it for automatic verification (below), so by default a compromised server cannot read old backups. Restores, drills and verification runs use a pasted key for that run only: it is held in memory, written to a temporary file (0600, in `/dev/shm` where there is one) on the server that does the work (the main server, or a joined server for its own services and drills) and removed afterwards. Hangar never deletes anything in the bucket, and every backup is a new folder. The one place where an object can be written again under the same name is point-in-time recovery's WAL archive (`<project>/pitr/wal/`): a segment is stored under its Postgres file name, so uploading it again (after an interrupted upload, or when a project's database was created again under the same name) replaces the earlier object unless your bucket keeps versions. Retention is set by your bucket's **lifecycle rule**, protection against deletion by **object lock**.
 
 ```text
 <project>/<YYYY-MM-DD>/<HHMMSS>Z/
@@ -13,19 +13,38 @@ Backups go to any S3-compatible bucket (Cloudflare R2, AWS S3, Backblaze B2, Min
   roles.sql.age     Postgres roles you created (without passwords)
   storage.tar.age   Storage files
   config.tar.age    .env, Hangar's override and Edge Functions (keys and settings)
-  manifest.json     sizes and versions (not encrypted, no secrets)
+  counts.json.age   row counts per table, to check restores against
+  manifest.json     object names and sizes, versions (not encrypted, see below)
+<project>/pitr/base/<YYYY-MM-DD>/<HHMMSS>Z/   with point-in-time recovery on
+  base.tar.gz.age, label.age, manifest.json
+<project>/pitr/wal/<segment>.gz.age
 _services/<service>/<YYYY-MM-DD>/<HHMMSS>Z/
   …                 the service's dump or data volume
+  manifest.json     object names and sizes, the template (not encrypted)
 _hangar/<YYYY-MM-DD>/<HHMMSS>Z/
   hangar.tar.age    the registry (users, projects, apps, token hashes), settings,
                     the env files of apps and services (joined servers' too),
                     uploaded app source on the main server
   servers/<server>/apps/<app>/source.tar.age
                     uploaded app source on a joined server (encrypted there)
-  manifest.json     file names only
+  manifest.json     file names, joined servers' names (not encrypted)
 ```
 
-The `_hangar` backup is what makes [disaster recovery](/docs/disaster-recovery) possible: without it, projects can still be restored one by one, but users and settings cannot.
+### What the bucket shows without the key
+
+Everything with `.age` at the end is encrypted: the data, the files, keys and settings, and the row counts. Anyone who can list or read the bucket but lacks the private key still sees:
+
+- **Object names**: the names (slugs) of projects and services, the names of joined servers and of the upload apps on them, the date and time of every backup and point-in-time recovery's WAL segment names.
+- **Object sizes**, and so how large each backup is over time.
+- **`manifest.json`** of each backup, in plain JSON:
+  - project: its name, folder, start time and duration, the object names and sizes, the public key (`age1…`), and the Supabase version (the upstream commit and the project's version);
+  - service: its name and template (`postgres`, `redis`…), time and duration, the object names and sizes, the public key;
+  - point-in-time base backup: the project's name, folder, start and end time, the WAL position and file it starts at, its size;
+  - `_hangar`: the time, the paths of the files inside `hangar.tar.age` (such as `apps/<app>/env` and `services/<service>/.env`, so the names of every app and service), and each joined server's name with the names of its apps and services.
+
+No passwords, keys, table names or row counts are in it. Backups made before row counts were encrypted have them (each schema and table with its number of rows) in their `manifest.json`; Hangar does not rewrite old backups, so they stay there until your lifecycle rule removes those folders.
+
+The `_hangar` backup is what makes [disaster recovery](/docs/disaster-recovery) possible. Without it a new Hangar does not know your project backups: **Restore from backup** lists only backups that this Hangar recorded itself, so it cannot restore them. The data is still yours: every object decrypts with the private key (`age -d -i hangar-backup.agekey -o db.dump db.dump.age`), `db.dump` is a standard `pg_dump` custom-format file for `pg_restore`, and `config.tar` holds the project's `.env` with its keys. Hangar does not automate this; keep **Also back up Hangar settings** on.
 
 ## Setting up
 

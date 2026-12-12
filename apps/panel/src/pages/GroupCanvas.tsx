@@ -1,13 +1,12 @@
-// i18n-pending: groups — strings here are not translated yet; translate them, then delete this line.
 // A group as an architecture canvas (/groups/:slug): one card per member
 // (apps, services with their volumes, Supabase projects; a ready-made web app
 // such as Umami is a service shown as an app) and per worker or
 // cron job, dashed arrows for how they depend on each other (from the
 // consumer to what it uses), laid out in layers (canvas-layout.ts). Pan by
 // dragging the background, zoom with the wheel or the buttons, drag cards to
-// arrange them; positions are kept on the group for everyone ("Düzeni
-// sıfırla" goes back to the automatic layout). A card opens a side panel with
-// details and actions (also "Gruptan çıkar"); "Üye ekle" adds resources.
+// arrange them; positions are kept on the group for everyone ("Reset
+// layout" goes back to the automatic layout). A card opens a side panel with
+// details and actions (also "Remove from group"); "Add members" adds resources.
 // Loaded on demand (lazy) so the main bundle stays small.
 
 import {
@@ -21,8 +20,10 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router';
-import { api, ApiError, fmtMem } from '../api.ts';
+import { api, ApiError, errorText, fmtMem } from '../api.ts';
+import { formatDate, formatNumber, formatPercent, formatRelativeTime, toDate } from '../i18n/format.ts';
 import { BrandLogo, hasBrand } from '../brands.tsx';
 import { AddMembersModal, GroupIcon } from '../Groups.tsx';
 import {
@@ -112,26 +113,34 @@ const ORDER: Record<NodeType, number> = { app: 0, worker: 1, cron: 2, project: 3
 const isReady = (n: GNode) => n.type === 'service' && isReadyApp(n);
 const orderOf = (n: GNode) => (isReady(n) ? ORDER.app : ORDER[n.type]);
 
-const STATUS: Record<string, { label: string; color: string; pulse?: boolean }> = {
-  live: { label: 'Çalışıyor', color: 'var(--ok)' },
-  running: { label: 'Çalışıyor', color: 'var(--ok)' },
-  stopped: { label: 'Durduruldu', color: 'var(--muted)' },
-  failed: { label: 'Hata', color: 'var(--bad)' },
-  error: { label: 'Hata', color: 'var(--bad)' },
-  building: { label: 'Derleniyor', color: 'var(--warn)', pulse: true },
-  new: { label: 'Yeni', color: 'var(--muted)' },
-  creating: { label: 'Oluşturuluyor', color: 'var(--warn)', pulse: true },
-  starting: { label: 'Başlatılıyor', color: 'var(--warn)', pulse: true },
-  stopping: { label: 'Durduruluyor', color: 'var(--warn)', pulse: true },
-  restoring: { label: 'Geri yükleniyor', color: 'var(--warn)', pulse: true },
-  upgrading: { label: 'Güncelleniyor', color: 'var(--warn)', pulse: true },
-  deleting: { label: 'Siliniyor', color: 'var(--bad)', pulse: true },
-  scheduled: { label: 'Zamanlandı', color: 'var(--cyan)' },
-  disabled: { label: 'Kapalı', color: 'var(--muted)' },
-  unknown: { label: 'Bilinmiyor', color: 'var(--muted)' },
-};
-const statusOf = (s: string) => STATUS[s] ?? { label: s, color: 'var(--muted)' };
+// The label is groups:status.<state>; an unknown state is shown as it is.
+const STATUS = {
+  live: { color: 'var(--ok)' },
+  running: { color: 'var(--ok)' },
+  stopped: { color: 'var(--muted)' },
+  failed: { color: 'var(--bad)' },
+  error: { color: 'var(--bad)' },
+  building: { color: 'var(--warn)', pulse: true },
+  new: { color: 'var(--muted)' },
+  creating: { color: 'var(--warn)', pulse: true },
+  starting: { color: 'var(--warn)', pulse: true },
+  stopping: { color: 'var(--warn)', pulse: true },
+  restoring: { color: 'var(--warn)', pulse: true },
+  upgrading: { color: 'var(--warn)', pulse: true },
+  deleting: { color: 'var(--bad)', pulse: true },
+  scheduled: { color: 'var(--cyan)' },
+  disabled: { color: 'var(--muted)' },
+  unknown: { color: 'var(--muted)' },
+} satisfies Record<string, { color: string; pulse?: boolean }>;
+type KnownStatus = keyof typeof STATUS;
+const isKnownStatus = (s: string): s is KnownStatus => Object.hasOwn(STATUS, s);
+function useStatusOf() {
+  const { t } = useTranslation('groups');
+  return (s: string): { label: string; color: string; pulse?: boolean } =>
+    isKnownStatus(s) ? { label: t(`status.${s}`), ...STATUS[s] } : { label: s, color: 'var(--muted)' };
+}
 
+// Same name in every language (Supabase component names).
 const COMPONENT_LABEL: Record<string, string> = {
   auth: 'Auth',
   rest: 'REST',
@@ -139,14 +148,8 @@ const COMPONENT_LABEL: Record<string, string> = {
   realtime: 'Realtime',
   imgproxy: 'imgproxy',
 };
-const TYPE_LABEL: Record<NodeType, string> = {
-  app: 'Uygulama',
-  service: 'Servis',
-  project: 'Supabase',
-  worker: 'Worker',
-  cron: 'Cron işi',
-};
-const typeLabel = (n: GNode) => (isReady(n) ? 'Hazır uygulama' : TYPE_LABEL[n.type]);
+// The type's label: groups:type.<type> (a ready-made app: type.ready).
+const typeKey = (n: GNode) => (isReady(n) ? 'ready' : n.type);
 // pathOf: the API path (and the page of most kinds); pageOf: the panel page.
 const pathOf = (n: GNode) =>
   n.type === 'app'
@@ -162,15 +165,18 @@ const appBrand = (n: GNode) =>
     ? n.framework
     : (({ dockerfile: 'docker', node: 'node', static: 'html' } as Record<string, string>)[n.buildType ?? ''] ?? null);
 
-const when = (s: string | null | undefined) => {
-  if (!s) return '—';
-  const d = new Date(s.includes('T') ? s : s.replace(' ', 'T') + 'Z');
-  const sec = Math.round((Date.now() - d.getTime()) / 1000);
-  if (sec < 60) return 'az önce';
-  if (sec < 3600) return `${Math.round(sec / 60)} dk önce`;
-  if (sec < 86400) return `${Math.round(sec / 3600)} sa önce`;
-  return d.toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-};
+// "just now", "5 minutes ago", "3 hours ago"; older: the day and time.
+function useWhen() {
+  const { t } = useTranslation('common');
+  return (s: string | null | undefined) => {
+    const d = toDate(s);
+    if (!d) return '—';
+    const sec = Math.round((Date.now() - d.getTime()) / 1000);
+    if (sec < 60) return t('values.justNow');
+    if (sec < 86400) return formatRelativeTime(d, { style: 'short' });
+    return formatDate(d, 'dayTime');
+  };
+}
 
 function NodeIcon({ n, size = 18 }: { n: GNode; size?: number }) {
   if (n.type === 'project') return <BrandLogo id="supabase" size={size} />;
@@ -240,7 +246,7 @@ function VolumeIcon() {
 }
 
 function StatusLine({ status, size = 7 }: { status: string; size?: number }) {
-  const s = statusOf(status);
+  const s = useStatusOf()(status);
   return (
     <span className="flex min-w-0 items-center gap-2">
       <Dot color={s.color} pulse={s.pulse} size={size} />
@@ -264,16 +270,18 @@ type CardProps = {
 };
 
 const Card = memo(function Card({ n, x, y, selected, dim, dragging, onPointerDown, onKey, onHover }: CardProps) {
+  const { t } = useTranslation('groups');
+  const status = useStatusOf()(n.status);
   const { w, h } = sizeOf(n);
   const mem =
-    n.type === 'app' && n.static ? 'statik' : n.memBytes != null && n.memBytes > 0 ? fmtMem(n.memBytes) : null;
+    n.type === 'app' && n.static ? t('card.static') : n.memBytes != null && n.memBytes > 0 ? fmtMem(n.memBytes) : null;
   const sub =
     n.type === 'app'
-      ? n.domain || 'alan adı yok'
+      ? n.domain || t('card.noDomain')
       : n.type === 'service'
         ? n.domain || (n.templateName && n.templateName !== n.name ? n.templateName : n.slug)
         : n.type === 'project'
-          ? n.domain || 'Supabase projesi'
+          ? n.domain || t('card.supabaseProject')
           : n.type === 'cron'
             ? n.schedule
             : n.command;
@@ -282,7 +290,7 @@ const Card = memo(function Card({ n, x, y, selected, dim, dragging, onPointerDow
       data-card={n.id}
       role="button"
       tabIndex={0}
-      aria-label={`${typeLabel(n)} ${n.name}, ${statusOf(n.status).label}`}
+      aria-label={t('card.label', { type: t(`type.${typeKey(n)}`), name: n.name, status: status.label })}
       aria-pressed={selected}
       onPointerDown={(e) => onPointerDown(e, n.id)}
       onKeyDown={(e) => onKey(e, n.id)}
@@ -323,8 +331,8 @@ const Card = memo(function Card({ n, x, y, selected, dim, dragging, onPointerDow
             </span>
             <span className="block truncate font-mono text-[11.5px] text-[var(--muted)]">{sub}</span>
           </span>
-          <span title={statusOf(n.status).label}>
-            <Dot color={statusOf(n.status).color} pulse={statusOf(n.status).pulse} size={7} />
+          <span title={status.label}>
+            <Dot color={status.color} pulse={status.pulse} size={7} />
           </span>
         </div>
       ) : (
@@ -348,7 +356,7 @@ const Card = memo(function Card({ n, x, y, selected, dim, dragging, onPointerDow
               {n.serverName && (
                 <span
                   className="max-w-[84px] shrink-0 truncate rounded-pill border border-[var(--line)] px-2 py-0.5 text-[10.5px] text-[var(--muted)]"
-                  title={`Sunucu: ${n.serverName}`}
+                  title={t('card.server', { name: n.serverName })}
                 >
                   {n.serverName}
                 </span>
@@ -394,6 +402,7 @@ const Card = memo(function Card({ n, x, y, selected, dim, dragging, onPointerDow
 // ---------------- the page ----------------
 
 export default function GroupCanvasPage() {
+  const { t } = useTranslation('groups');
   const { slug = '' } = useParams();
   const navigate = useNavigate();
   const { data, error, reload } = usePoll(() => api<Graph>(`/groups/${slug}/graph`), 10_000, [slug]);
@@ -419,9 +428,9 @@ export default function GroupCanvasPage() {
           <EmptyState
             className="w-full max-w-sm"
             icon={<GroupIcon size={20} />}
-            title="Grup bulunamadı"
-            description="Silinmiş olabilir."
-            action={{ label: 'Geri dön', onClick: back }}
+            title={t('canvas.notFound')}
+            description={t('canvas.notFoundHint')}
+            action={{ label: t('canvas.goBack'), onClick: back }}
           />
         </div>
       ) : error ? (
@@ -438,6 +447,7 @@ export default function GroupCanvasPage() {
 }
 
 function Canvas({ graph, reload, onBack }: { graph: Graph; reload: () => void; onBack: () => void }) {
+  const { t } = useTranslation(['groups', 'common']);
   const viewport = useRef<HTMLDivElement>(null);
   const [adding, setAdding] = useState(false);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -553,7 +563,7 @@ function Canvas({ graph, reload, onBack }: { graph: Graph; reload: () => void; o
         setSaved(r.layout);
         return r.layout;
       } catch (e) {
-        setSaveError((e as Error).message);
+        setSaveError(errorText(e));
         return null;
       } finally {
         pending.current--;
@@ -835,9 +845,9 @@ function Canvas({ graph, reload, onBack }: { graph: Graph; reload: () => void; o
             <EmptyState
               className="pointer-events-auto w-full max-w-sm"
               icon={<GroupIcon size={20} />}
-              title="Bu grupta henüz kaynak yok"
-              description="Uygulama, servis ya da Supabase projesi ekle."
-              action={{ label: '+ Üye ekle', onClick: () => setAdding(true) }}
+              title={t('canvas.empty')}
+              description={t('canvas.emptyHint')}
+              action={{ label: t('canvas.addMembers'), onClick: () => setAdding(true) }}
             />
           </div>
         )}
@@ -849,14 +859,15 @@ function Canvas({ graph, reload, onBack }: { graph: Graph; reload: () => void; o
           <button
             onClick={onBack}
             className="grid h-8 w-8 shrink-0 place-items-center rounded-control-sm text-[var(--muted)] hover:bg-[var(--panel-2)] hover:text-[var(--text)]"
-            aria-label="Geri"
+            aria-label={t('common:actions.back')}
           >
             ←
           </button>
           <GroupIcon size={15} />
           <span className="truncate text-[15px] font-semibold tracking-tight">{graph.group.name}</span>
           <span className="shrink-0 text-[12.5px] text-[var(--muted)]">
-            {members} kaynak{servers.size > 1 ? ` · ${servers.size} sunucu` : ''}
+            {t('resources', { count: members })}
+            {servers.size > 1 ? ` · ${t('common:counts.server', { count: servers.size })}` : ''}
           </span>
         </div>
         {/* Left of the side panel while it is open. */}
@@ -868,7 +879,7 @@ function Canvas({ graph, reload, onBack }: { graph: Graph; reload: () => void; o
             onClick={() => setAdding(true)}
             className="glass rounded-control px-3.5 py-2 text-[12.5px] font-medium text-[var(--text)] transition hover:border-[var(--accent-line)]/50 hover:text-[var(--accent-text)]"
           >
-            + Üye ekle
+            {t('canvas.addMembers')}
           </button>
           {nodes.length > 0 && (
             <>
@@ -876,22 +887,22 @@ function Canvas({ graph, reload, onBack }: { graph: Graph; reload: () => void; o
                 onClick={reset}
                 disabled={!hasSaved}
                 className="glass rounded-control px-3.5 py-2 text-[12.5px] text-[var(--muted)] transition hover:text-[var(--text)] disabled:opacity-40 disabled:hover:text-[var(--muted)]"
-                title={hasSaved ? 'Kartları otomatik yerleşime döndür' : 'Kartlar otomatik yerleşimde'}
+                title={hasSaved ? t('canvas.resetTitle') : t('canvas.resetDisabled')}
               >
-                <span className="sm:hidden">Sıfırla</span>
-                <span className="hidden sm:inline">Düzeni sıfırla</span>
+                <span className="sm:hidden">{t('canvas.reset')}</span>
+                <span className="hidden sm:inline">{t('canvas.resetLayout')}</span>
               </button>
               <div className="glass flex items-center rounded-control p-1 text-[13px]">
-                <ZoomBtn label="Uzaklaş" onClick={() => zoomAt(1 / 1.2)}>
+                <ZoomBtn label={t('canvas.zoomOut')} onClick={() => zoomAt(1 / 1.2)}>
                   −
                 </ZoomBtn>
                 <span className="hidden w-12 text-center text-[12px] text-[var(--muted)] tabular-nums sm:inline-block">
-                  {Math.round(k * 100)}%
+                  {formatPercent(k)}
                 </span>
-                <ZoomBtn label="Yakınlaş" onClick={() => zoomAt(1.2)}>
+                <ZoomBtn label={t('canvas.zoomIn')} onClick={() => zoomAt(1.2)}>
                   +
                 </ZoomBtn>
-                <ZoomBtn label="Sığdır" onClick={() => fit()}>
+                <ZoomBtn label={t('canvas.fit')} onClick={() => fit()}>
                   <svg
                     width="14"
                     height="14"
@@ -913,7 +924,7 @@ function Canvas({ graph, reload, onBack }: { graph: Graph; reload: () => void; o
       <AddMembersModal open={adding} onClose={() => setAdding(false)} group={graph.group} onAdded={reload} />
       {saveError && (
         <div className="absolute bottom-3 left-3 z-10 max-w-md">
-          <ErrorBox error={`Düzen kaydedilemedi: ${saveError}`} />
+          <ErrorBox error={t('canvas.saveFailed', { error: saveError })} />
         </div>
       )}
 
@@ -967,16 +978,19 @@ type JobsDetail = {
   workers: { name: string; state: string; status: string }[];
 };
 
-const DEPLOY_LABEL: Record<string, string> = {
-  live: 'yayında',
-  failed: 'başarısız',
-  building: 'derleniyor',
-  queued: 'sırada',
-  waiting: 'kontrolleri bekliyor',
-  superseded: 'eski sürüm',
-  cancelled: 'iptal',
-  skipped: 'atlandı',
-};
+// A deploy's state: groups:deploy.<state>; an unknown one is shown as it is.
+const DEPLOY_STATES = [
+  'live',
+  'failed',
+  'building',
+  'queued',
+  'waiting',
+  'superseded',
+  'cancelled',
+  'skipped',
+] as const;
+type DeployState = (typeof DEPLOY_STATES)[number];
+const isDeployState = (s: string): s is DeployState => (DEPLOY_STATES as readonly string[]).includes(s);
 
 function Inspector({
   n,
@@ -991,6 +1005,9 @@ function Inspector({
   onSelect: (id: string) => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation(['groups', 'common']);
+  const when = useWhen();
+  const deployLabel = (s: string) => (isDeployState(s) ? t(`deploy.${s}`) : s);
   const close = useRef<HTMLButtonElement>(null);
   useEffect(() => close.current?.focus(), []);
   const path =
@@ -1030,7 +1047,7 @@ function Inspector({
   return (
     <aside
       role="dialog"
-      aria-label={`${n.name} ayrıntıları`}
+      aria-label={t('inspector.label', { name: n.name })}
       className="glass-strong rise absolute top-3 right-3 bottom-3 z-20 flex w-[min(380px,calc(100%-24px))] flex-col overflow-hidden rounded-panel"
       onPointerDown={(e) => e.stopPropagation()}
     >
@@ -1043,16 +1060,24 @@ function Inspector({
         </span>
         <div className="min-w-0 flex-1">
           <div className="eyebrow">
-            {n.type === 'service' ? `${n.templateName}${isReady(n) ? ' · hazır uygulama' : ''}` : TYPE_LABEL[n.type]}
+            {n.type === 'service'
+              ? isReady(n)
+                ? t('inspector.readyEyebrow', { name: n.templateName })
+                : n.templateName
+              : t(`type.${n.type}`)}
           </div>
           <div className="truncate text-[19px] leading-tight font-semibold tracking-tight">{n.name}</div>
-          {n.serverName && <div className="truncate text-[12px] text-[var(--muted)]">sunucu: {n.serverName}</div>}
+          {n.serverName && (
+            <div className="truncate text-[12px] text-[var(--muted)]">
+              {t('inspector.server', { name: n.serverName })}
+            </div>
+          )}
         </div>
         <button
           ref={close}
           onClick={onClose}
           className="grid h-8 w-8 shrink-0 place-items-center rounded-control-sm text-[var(--muted)] hover:bg-[var(--panel-2)] hover:text-[var(--text)]"
-          aria-label="Kapat (Esc)"
+          aria-label={t('inspector.close')}
         >
           ✕
         </button>
@@ -1068,16 +1093,23 @@ function Inspector({
         {!isJob(n) && (
           <div className="grid grid-cols-2 gap-2">
             <Stat
-              label="Bellek"
-              value={n.type === 'app' && n.static ? 'statik' : fmtMem(n.memBytes)}
-              hint={n.memoryLimit ? `sınır ${n.memoryLimit}` : undefined}
+              label={t('common:fields.memory')}
+              value={n.type === 'app' && n.static ? t('card.static') : fmtMem(n.memBytes)}
+              hint={n.memoryLimit ? t('inspector.memoryLimit', { limit: n.memoryLimit }) : undefined}
             />
-            <Stat label="CPU" value={n.cpu != null ? `${n.cpu.toFixed(1)}%` : '—'} />
+            <Stat
+              label="CPU"
+              value={formatNumber(n.cpu != null ? n.cpu / 100 : null, {
+                style: 'percent',
+                minimumFractionDigits: 1,
+                maximumFractionDigits: 1,
+              })}
+            />
           </div>
         )}
 
         {isJob(n) && (
-          <Section title={n.type === 'cron' ? 'Zamanlama' : 'Komut'}>
+          <Section title={t(n.type === 'cron' ? 'inspector.schedule' : 'inspector.command')}>
             {n.type === 'cron' && (
               <div className="font-mono text-[12.5px]">
                 {n.schedule} <span className="text-[var(--muted)]">({n.tz})</span>
@@ -1091,19 +1123,21 @@ function Inspector({
             </div>
             {n.type === 'cron' && (
               <div className="text-[12px] text-[var(--muted)]">
-                son çalışma: {when(n.lastRun)}
-                {n.lastStatus ? ` · ${n.lastStatus}` : ''}
-                {next[0]
-                  ? ` · sıradaki: ${new Date(next[0]).toLocaleString('tr-TR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`
-                  : ''}
+                {[
+                  t('inspector.lastRun', { when: when(n.lastRun) }),
+                  ...(n.lastStatus ? [n.lastStatus] : []),
+                  ...(next[0] ? [t('inspector.nextRun', { when: formatDate(next[0], 'dayTime') })] : []),
+                ].join(' · ')}
               </div>
             )}
           </Section>
         )}
 
         {(domains.length > 0 || routesIn.length > 0 || n.type === 'app') && !isJob(n) && (
-          <Section title="Alan adları">
-            {domains.length === 0 && routesIn.length === 0 && <div className="text-[var(--muted)]">alan adı yok</div>}
+          <Section title={t('inspector.domains')}>
+            {domains.length === 0 && routesIn.length === 0 && (
+              <div className="text-[var(--muted)]">{t('inspector.noDomain')}</div>
+            )}
             {domains.map((d) => (
               <a
                 key={d}
@@ -1120,7 +1154,7 @@ function Inspector({
               <div
                 key={r}
                 className="truncate font-mono text-[12px] text-[var(--muted)]"
-                title="Yol (başka bir uygulamanın alan adında)"
+                title={t('inspector.routeTitle')}
               >
                 {r}
               </div>
@@ -1129,12 +1163,12 @@ function Inspector({
         )}
 
         {n.type === 'app' && (
-          <Section title="Son deploy">
+          <Section title={t('inspector.lastDeploy')}>
             {deploy ? (
               <div className="space-y-0.5">
                 <div className="flex items-center gap-2">
                   <span className="font-medium">#{deploy.id}</span>
-                  <span className="text-[var(--muted)]">{DEPLOY_LABEL[deploy.status] ?? deploy.status}</span>
+                  <span className="text-[var(--muted)]">{deployLabel(deploy.status)}</span>
                   <span className="ml-auto text-[12px] text-[var(--muted)]">
                     {when(deploy.finished_at ?? deploy.created_at)}
                   </span>
@@ -1150,19 +1184,19 @@ function Inspector({
               </div>
             ) : n.lastDeploy ? (
               <div className="text-[var(--muted)]">
-                #{n.lastDeploy.id} · {DEPLOY_LABEL[n.lastDeploy.status] ?? n.lastDeploy.status} ·{' '}
+                #{n.lastDeploy.id} · {deployLabel(n.lastDeploy.status)} ·{' '}
                 {when(n.lastDeploy.finishedAt ?? n.lastDeploy.createdAt)}
               </div>
             ) : (
-              <div className="text-[var(--muted)]">henüz deploy yok</div>
+              <div className="text-[var(--muted)]">{t('inspector.noDeploys')}</div>
             )}
           </Section>
         )}
 
         {!isJob(n) && !(n.type === 'app' && n.static) && (
-          <Section title="Container'lar">
+          <Section title={t('inspector.containers')}>
             {containers.length === 0 ? (
-              <div className="text-[var(--muted)]">çalışan container yok</div>
+              <div className="text-[var(--muted)]">{t('inspector.noContainers')}</div>
             ) : (
               containers.map((c) => (
                 <div key={c.name} className="flex items-center gap-2">
@@ -1183,7 +1217,7 @@ function Inspector({
         )}
 
         {(n.volumes?.length ?? 0) > 0 && (
-          <Section title="Veri">
+          <Section title={t('inspector.data')}>
             {n.volumes!.map((v) => (
               <div key={v.name} className="flex items-center gap-2 text-[var(--muted)]">
                 <VolumeIcon />
@@ -1195,7 +1229,7 @@ function Inspector({
         )}
 
         {(out.length > 0 || inc.length > 0) && (
-          <Section title="Bağlantılar">
+          <Section title={t('inspector.links')}>
             {[
               ...out.map((e) => ({ e, other: e.to, dir: '→' })),
               ...inc.map((e) => ({ e, other: e.from, dir: '←' })),
@@ -1204,20 +1238,18 @@ function Inspector({
               if (!o) return null;
               const what =
                 e.kind === 'route'
-                  ? dir === '→'
-                    ? `yol ${e.label}`
-                    : `yol ${e.label}`
+                  ? t('link.route', { path: e.label })
                   : e.kind === 'job'
                     ? dir === '→'
-                      ? 'uygulaması'
+                      ? t('link.jobApp')
                       : o.type === 'cron'
-                        ? 'cron işi'
-                        : 'worker'
+                        ? t('link.cron')
+                        : t('link.worker')
                     : e.kind === 'supabase'
-                      ? 'Supabase'
+                      ? t('link.supabase')
                       : dir === '→'
-                        ? 'kullanır'
-                        : 'kullanan';
+                        ? t('link.uses')
+                        : t('link.usedBy');
               return (
                 <button
                   key={`${e.id}:${dir}`}
@@ -1276,53 +1308,56 @@ function Actions({
   onDone: () => void;
   onRemoved: () => void;
 }) {
+  const { t } = useTranslation(['groups', 'common']);
   const [armed, setArmed] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [ok, setOk] = useState<string | null>(null);
-  const acts: { id: string; label: string; done: string; run: () => Promise<unknown> }[] = [];
+  // What the last action did: a key of groups:actions.done (shown in the language of the moment).
+  type Done = 'restarted' | 'restarting' | 'deployQueued' | 'ran' | 'ungrouped';
+  const [ok, setOk] = useState<Done | null>(null);
+  const acts: { id: string; label: string; done: Done; run: () => Promise<unknown> }[] = [];
   if (n.type === 'app') {
     if (!n.static && n.status !== 'new')
       acts.push({
         id: 'restart',
-        label: 'Yeniden başlat',
-        done: 'Yeniden başlatıldı.',
+        label: t('common:actions.restart'),
+        done: 'restarted',
         run: () => api(`/apps/${n.slug}/actions/restart`, { method: 'POST' }),
       });
     acts.push({
       id: 'deploy',
-      label: 'Yeniden deploy',
-      done: 'Deploy sıraya alındı.',
+      label: t('actions.redeploy'),
+      done: 'deployQueued',
       run: () => api(`/apps/${n.slug}/deploy`, { method: 'POST' }),
     });
   }
   if (n.type === 'service')
     acts.push({
       id: 'restart',
-      label: 'Yeniden başlat',
-      done: 'Yeniden başlatılıyor.',
+      label: t('common:actions.restart'),
+      done: 'restarting',
       run: () => api(`/services/${n.slug}/actions/restart`, { method: 'POST' }),
     });
   if (n.type === 'project')
     acts.push({
       id: 'restart',
-      label: 'Yeniden başlat',
-      done: 'Yeniden başlatılıyor.',
+      label: t('common:actions.restart'),
+      done: 'restarting',
       run: () => api(`/projects/${n.slug}/actions/restart`, { method: 'POST' }),
     });
   if (n.type === 'cron' && n.jobId)
     acts.push({
       id: 'run',
-      label: 'Şimdi çalıştır',
-      done: 'Çalıştırıldı.',
+      label: t('actions.runNow'),
+      done: 'ran',
       run: () => api(`/apps/${n.app}/jobs/${n.jobId}/run`, { method: 'POST' }),
     });
   // The resource stays as it is; only its group label goes.
   if (n.type === 'app' || n.type === 'service' || n.type === 'project')
     acts.push({
       id: 'ungroup',
-      label: 'Gruptan çıkar',
-      done: 'Gruptan çıkarıldı.',
+      label: t('actions.ungroup'),
+      done: 'ungrouped',
       run: () => api(`${path}/group`, { method: 'PUT', body: { group: null } }),
     });
   const go = async (a: (typeof acts)[number]) => {
@@ -1337,7 +1372,7 @@ function Actions({
       setOk(a.done);
       onDone();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setBusy(null);
     }
@@ -1345,13 +1380,13 @@ function Actions({
   return (
     <div className="space-y-2 border-t border-[var(--line)] p-4">
       <ErrorBox error={err} />
-      {ok && <div className="text-[12.5px] text-[var(--ok)]">{ok}</div>}
+      {ok && <div className="text-[12.5px] text-[var(--ok)]">{t(`actions.done.${ok}`)}</div>}
       <div className="flex flex-wrap gap-2">
         <Link
           to={page}
           className="inline-flex items-center gap-1.5 rounded-control bg-[var(--accent)] px-4 py-1.5 text-sm font-semibold text-[var(--accent-ink)] hover:brightness-110"
         >
-          {isJob(n) ? 'İşleri aç' : 'Sayfasını aç'} <span aria-hidden>↗</span>
+          {t(isJob(n) ? 'actions.openJobs' : 'actions.openPage')} <span aria-hidden>↗</span>
         </Link>
         {acts.map((a) => (
           <Button
@@ -1362,7 +1397,7 @@ function Actions({
             onBlur={() => setArmed((x) => (x === a.id ? null : x))}
             className={armed === a.id ? '!border-[var(--warn)] !text-[var(--warn)]' : ''}
           >
-            {armed === a.id ? 'Emin misin?' : a.label}
+            {armed === a.id ? t('areYouSure') : a.label}
           </Button>
         ))}
       </div>

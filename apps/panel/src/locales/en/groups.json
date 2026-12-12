@@ -1,1 +1,173 @@
-{}
+{
+  "title": "Groups",
+  "group": "Group",
+  "newGroup": "+ New group",
+  "hint": "Put resources that work together in one group.",
+  "areYouSure": "Are you sure?",
+  "resources_one": "{{count}} resource",
+  "resources_other": "{{count}} resources",
+  "linkKind": {
+    "service": "service",
+    "supabase": "Supabase",
+    "route": "path",
+    "repo": "same repo"
+  },
+  "tag": {
+    "title": "Group: {{name}} (open)"
+  },
+  "filter": {
+    "all": "All",
+    "ungrouped": "Ungrouped"
+  },
+  "picker": {
+    "current": "Group: {{name}}",
+    "currentLabel": "<muted>Group:</muted> {{name}}",
+    "addTitle": "Add to a group",
+    "add": "Add to group",
+    "none": "No group",
+    "open": "Open {{name}}",
+    "newName": "New group name",
+    "newWithOthers": "+ New group with other resources…"
+  },
+  "suggestion": {
+    "make": "Create group",
+    "dismiss": "Dismiss"
+  },
+  "manager": {
+    "suggestions": "Suggestions",
+    "empty": "No groups yet",
+    "emptyHint": "Accept a suggestion or create a new group."
+  },
+  "types": {
+    "app": "Apps",
+    "service": "Services",
+    "project": "Supabase projects"
+  },
+  "checklist": {
+    "readySub": "{{name}} · ready-made",
+    "search": "Search",
+    "searchLabel": "Search resources",
+    "currentGroup": "Currently in {{name}}",
+    "moves": "Moves from {{name}}",
+    "noMatch": "No matching resources",
+    "empty": "No resources yet",
+    "emptyHint": "Create a project, app or service first."
+  },
+  "create": {
+    "title": "New group",
+    "name": "Group name",
+    "namePlaceholder": "e.g. Shop",
+    "resources": "Resources",
+    "selected_one": "{{count}} resource selected",
+    "selected_other": "{{count}} resources selected",
+    "later": "You can add resources later too.",
+    "submit": "Create group"
+  },
+  "addMembers": {
+    "title": "Add to {{name}}",
+    "submit_one": "Add {{count}} resource",
+    "submit_other": "Add {{count}} resources"
+  },
+  "canvas": {
+    "notFound": "Group not found",
+    "notFoundHint": "It may have been deleted.",
+    "goBack": "Go back",
+    "empty": "No resources in this group yet",
+    "emptyHint": "Add an app, service or Supabase project.",
+    "addMembers": "+ Add members",
+    "resetTitle": "Return the cards to the automatic layout",
+    "resetDisabled": "The cards are in the automatic layout",
+    "reset": "Reset",
+    "resetLayout": "Reset layout",
+    "zoomOut": "Zoom out",
+    "zoomIn": "Zoom in",
+    "fit": "Fit to screen",
+    "saveFailed": "Couldn't save the layout: {{error}}"
+  },
+  "status": {
+    "live": "Running",
+    "running": "Running",
+    "stopped": "Stopped",
+    "failed": "Error",
+    "error": "Error",
+    "building": "Building",
+    "new": "New",
+    "creating": "Creating",
+    "starting": "Starting",
+    "stopping": "Stopping",
+    "restoring": "Restoring",
+    "upgrading": "Updating",
+    "deleting": "Deleting",
+    "scheduled": "Scheduled",
+    "disabled": "Off",
+    "unknown": "Unknown"
+  },
+  "type": {
+    "app": "App",
+    "service": "Service",
+    "project": "Supabase",
+    "worker": "Worker",
+    "cron": "Cron job",
+    "ready": "Ready-made app"
+  },
+  "card": {
+    "label": "{{type}} {{name}}, {{status}}",
+    "static": "static",
+    "noDomain": "no domain",
+    "supabaseProject": "Supabase project",
+    "server": "Server: {{name}}"
+  },
+  "inspector": {
+    "label": "{{name}} details",
+    "readyEyebrow": "{{name}} · ready-made app",
+    "server": "server: {{name}}",
+    "close": "Close (Esc)",
+    "memoryLimit": "limit {{limit}}",
+    "schedule": "Schedule",
+    "command": "Command",
+    "lastRun": "last run: {{when}}",
+    "nextRun": "next: {{when}}",
+    "domains": "Domains",
+    "noDomain": "no domain",
+    "routeTitle": "Path (on another app's domain)",
+    "lastDeploy": "Last deploy",
+    "noDeploys": "no deploys yet",
+    "containers": "Containers",
+    "noContainers": "no running containers",
+    "data": "Data",
+    "links": "Links"
+  },
+  "deploy": {
+    "live": "live",
+    "failed": "failed",
+    "building": "building",
+    "queued": "queued",
+    "waiting": "waiting for checks",
+    "superseded": "superseded",
+    "cancelled": "cancelled",
+    "skipped": "skipped"
+  },
+  "link": {
+    "route": "path {{path}}",
+    "jobApp": "app",
+    "cron": "cron job",
+    "worker": "worker",
+    "supabase": "Supabase",
+    "uses": "uses",
+    "usedBy": "used by"
+  },
+  "actions": {
+    "redeploy": "Redeploy",
+    "runNow": "Run now",
+    "ungroup": "Remove from group",
+    "openJobs": "Open jobs",
+    "openPage": "Open page",
+    "done": {
+      "restarted": "Restarted.",
+      "restarting": "Restarting…",
+      "deployQueued": "Deploy queued.",
+      "ran": "Started the run.",
+      "ungrouped": "Removed from the group."
+    }
+  }
+}

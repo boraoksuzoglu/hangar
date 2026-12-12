@@ -1,15 +1,16 @@
-// i18n-pending: groups — strings here are not translated yet; translate them, then delete this line.
-// Groups ("Proje grupları"): several resources that make up one product.
+// Groups: several resources that make up one product.
 // Tags and a filter for the lists, a picker for resource pages, a small
 // manager (rename / delete, suggested groups) used on the Overview and in a
-// dialog from the lists, and "Yeni grup" / "Üye ekle" with a checklist of
+// dialog from the lists, and "New group" / "Add members" with a checklist of
 // the user's apps, services and Supabase projects. A ready-made web app
 // (a template service with category "app") is shown as an app.
 
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { Trans, useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
-import { api } from './api.ts';
+import { api, errorText } from './api.ts';
+import { compareText, foldSearch, formatList } from './i18n/format.ts';
 import {
   Button,
   EmptyState,
@@ -53,12 +54,6 @@ export const memberPath = (m: { type: MemberType; slug: string; category?: strin
 /** How a member is shown: a ready-made web app as an app. */
 export const memberKind = (m: { type: MemberType; category?: string }) =>
   m.type === 'project' ? 'supabase' : m.type === 'service' && isReadyApp(m) ? 'app' : m.type;
-const LINK_LABEL: Record<GroupLink['kind'], string> = {
-  service: 'servis',
-  supabase: 'Supabase',
-  route: 'yol',
-  repo: 'aynı repo',
-};
 
 /** A stack of layers: the group's icon everywhere. */
 export function GroupIcon({ size = 14, color = 'currentColor' }: { size?: number; color?: string }) {
@@ -101,6 +96,7 @@ export const groupPath = (slug: string) => `/groups/${slug}`;
 
 /** A resource's group; opens the group's canvas (not a link: it sits inside the resource's card link). */
 export function GroupTag({ group }: { group: GroupRef | null | undefined }) {
+  const { t } = useTranslation('groups');
   const navigate = useNavigate();
   if (!group) return null;
   const open = (e: { preventDefault: () => void; stopPropagation: () => void }) => {
@@ -115,7 +111,7 @@ export function GroupTag({ group }: { group: GroupRef | null | undefined }) {
       onClick={open}
       onKeyDown={(e) => e.key === 'Enter' && open(e)}
       className="inline-flex max-w-[140px] cursor-pointer items-center gap-1 rounded-pill border border-[var(--line)] bg-surface-2 px-2 py-1 text-[11px] text-[var(--text)]/85 transition hover:border-[var(--line-strong)] hover:text-[var(--text)]"
-      title={`Grup: ${group.name} (aç)`}
+      title={t('tag.title', { name: group.name })}
     >
       <GroupIcon size={11} />
       <span className="truncate">{group.name}</span>
@@ -123,7 +119,7 @@ export function GroupTag({ group }: { group: GroupRef | null | undefined }) {
   );
 }
 
-/** Filter pills for a list: all, each group, ungrouped; plus "Gruplar" (manager). */
+/** Filter pills for a list: all, each group, ungrouped; plus "Groups" (manager). */
 export function GroupFilter({
   items,
   value,
@@ -135,10 +131,11 @@ export function GroupFilter({
   onChange: (v: string) => void;
   onGroupsChange?: () => void;
 }) {
+  const { t } = useTranslation('groups');
   const [manage, setManage] = useState(false);
   const groups = new Map<string, GroupRef>();
   for (const x of items) if (x.group) groups.set(x.group.slug, x.group);
-  const list = [...groups.values()].sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+  const list = [...groups.values()].sort((a, b) => compareText(a.name, b.name));
   const pill = (on: boolean) =>
     `flex items-center gap-1.5 rounded-control-sm px-3 py-1 transition ${on ? 'bg-tab font-semibold text-tab-ink' : 'text-muted hover:text-strong'}`;
   return (
@@ -146,7 +143,7 @@ export function GroupFilter({
       {list.length > 0 && (
         <div className="glass flex max-w-full flex-wrap items-center gap-0.5 rounded-control p-1 text-[12.5px]">
           <button className={pill(value === '')} onClick={() => onChange('')}>
-            Tümü
+            {t('filter.all')}
           </button>
           {list.map((g) => (
             <button
@@ -159,7 +156,7 @@ export function GroupFilter({
             </button>
           ))}
           <button className={pill(value === '-')} onClick={() => onChange(value === '-' ? '' : '-')}>
-            Grupsuz
+            {t('filter.ungrouped')}
           </button>
         </div>
       )}
@@ -167,10 +164,10 @@ export function GroupFilter({
         className="flex items-center gap-1.5 rounded-control px-3 py-1.5 text-[12.5px] text-muted transition hover:bg-surface-2 hover:text-strong"
         onClick={() => setManage(true)}
       >
-        <GroupIcon size={12} /> Gruplar
+        <GroupIcon size={12} /> {t('title')}
       </button>
       <NewGroupButton className="!px-3 !py-1 text-[12.5px]" />
-      <Modal open={manage} onClose={() => (setManage(false), onGroupsChange?.())} title="Gruplar">
+      <Modal open={manage} onClose={() => (setManage(false), onGroupsChange?.())} title={t('title')}>
         {manage && <GroupsManager onChange={onGroupsChange} />}
       </Modal>
     </div>
@@ -180,7 +177,7 @@ export function GroupFilter({
 export const matchGroup = (x: { group?: GroupRef | null }, filter: string) =>
   !filter || (filter === '-' ? !x.group : x.group?.slug === filter);
 
-/** "Grup" on a resource page: pick one, make a new one, or none. */
+/** "Group" on a resource page: pick one, make a new one, or none. */
 export function GroupPicker({
   type,
   slug,
@@ -192,6 +189,7 @@ export function GroupPicker({
   group: GroupRef | null | undefined;
   onChange?: () => void;
 }) {
+  const { t } = useTranslation(['groups', 'common']);
   const [open, setOpen] = useState(false);
   const [list, setList] = useState<GroupItem[] | null>(null);
   const [name, setName] = useState('');
@@ -206,7 +204,7 @@ export function GroupPicker({
     setName('');
     api<GroupsData>('/groups')
       .then((d) => setList(d.groups))
-      .catch((e) => setErr((e as Error).message));
+      .catch((e) => setErr(errorText(e)));
     const r = btn.current?.getBoundingClientRect();
     if (r) setPos({ left: Math.min(r.left, window.innerWidth - 300), top: r.bottom + 8 });
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
@@ -222,7 +220,7 @@ export function GroupPicker({
       setOpen(false);
       onChange?.();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -243,15 +241,18 @@ export function GroupPicker({
             ? 'border-[var(--line-strong)] bg-surface-2 hover:border-[var(--accent-line)]/50'
             : 'border-dashed border-[var(--line-strong)] text-[var(--text)]/80 hover:border-[var(--accent-line)]/60 hover:text-[var(--text)]'
         }`}
-        title={group ? `Grup: ${group.name}` : 'Bir gruba ekle'}
+        title={group ? t('picker.current', { name: group.name }) : t('picker.addTitle')}
       >
         <GroupIcon size={12} />
         {group ? (
-          <>
-            <span className="text-muted">Grup:</span> {group.name}
-          </>
+          <Trans
+            t={t}
+            i18nKey="picker.currentLabel"
+            values={{ name: group.name }}
+            components={{ muted: <span className="text-muted" /> }}
+          />
         ) : (
-          'Gruba ekle'
+          t('picker.add')
         )}
         <span className="text-muted">▾</span>
       </button>
@@ -270,7 +271,9 @@ export function GroupPicker({
               style={{ left: pos.left, top: pos.top }}
               onMouseDown={(e) => e.stopPropagation()}
             >
-              <div className="px-2 pt-1 text-[11px] font-semibold tracking-wider text-muted uppercase">Grup</div>
+              <div className="px-2 pt-1 text-[11px] font-semibold tracking-wider text-muted uppercase">
+                {t('group')}
+              </div>
               {!list ? (
                 <Loading variant="rows" count={2} className="px-2 py-1" />
               ) : (
@@ -297,7 +300,7 @@ export function GroupPicker({
                     <span
                       className={`h-3.5 w-3.5 shrink-0 rounded-full border ${!group ? 'border-[var(--accent-line)] bg-[var(--accent)]' : 'border-[var(--line-strong)]'}`}
                     />
-                    Grup yok
+                    {t('picker.none')}
                   </button>
                 </div>
               )}
@@ -306,7 +309,8 @@ export function GroupPicker({
                   to={groupPath(group.slug)}
                   className="flex items-center gap-2 rounded-row px-2 py-1.5 text-[13px] text-muted hover:bg-surface-3 hover:text-strong"
                 >
-                  <GroupIcon size={12} /> {group.name} grubunu aç <span className="ml-auto text-[var(--cyan)]">↗</span>
+                  <GroupIcon size={12} /> {t('picker.open', { name: group.name })}{' '}
+                  <span className="ml-auto text-[var(--cyan)]">↗</span>
                 </Link>
               )}
               <form onSubmit={create} className="flex gap-1.5 border-t border-[var(--line)] px-1 pt-2">
@@ -314,19 +318,19 @@ export function GroupPicker({
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   maxLength={40}
-                  placeholder="Yeni grup adı"
-                  aria-label="Yeni grup adı"
+                  placeholder={t('picker.newName')}
+                  aria-label={t('picker.newName')}
                   className="!py-1 text-sm"
                 />
                 <Button type="submit" disabled={!name.trim()} loading={busy}>
-                  Oluştur
+                  {t('common:actions.create')}
                 </Button>
               </form>
               <button
                 onClick={() => (setOpen(false), setWide(true))}
                 className="flex w-full items-center gap-2 rounded-row px-2 py-1.5 text-left text-[13px] text-muted hover:bg-surface-3 hover:text-strong"
               >
-                + Başka kaynaklarla yeni grup…
+                {t('picker.newWithOthers')}
               </button>
               <ErrorBox error={err} />
             </div>
@@ -338,6 +342,7 @@ export function GroupPicker({
 }
 
 function GroupRow({ g, reload }: { g: GroupItem; reload: () => void }) {
+  const { t } = useTranslation(['groups', 'common']);
   const [edit, setEdit] = useState(false);
   const [name, setName] = useState(g.name);
   const [confirm, setConfirm] = useState(false);
@@ -350,7 +355,7 @@ function GroupRow({ g, reload }: { g: GroupItem; reload: () => void }) {
       await fn();
       reload();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -375,10 +380,10 @@ function GroupRow({ g, reload }: { g: GroupItem; reload: () => void }) {
               className="!py-1 text-sm"
             />
             <Button type="submit" loading={busy} disabled={!name.trim()}>
-              Kaydet
+              {t('common:actions.save')}
             </Button>
             <Button type="button" variant="ghost" onClick={() => (setEdit(false), setName(g.name))}>
-              Vazgeç
+              {t('common:actions.cancel')}
             </Button>
           </form>
         ) : (
@@ -386,19 +391,19 @@ function GroupRow({ g, reload }: { g: GroupItem; reload: () => void }) {
             <Link to={groupPath(g.slug)} className="truncate font-medium hover:text-[var(--accent-text)]">
               {g.name}
             </Link>
-            <span className="text-[11px] text-muted">{g.members.length} kaynak</span>
+            <span className="text-[11px] text-muted">{t('resources', { count: g.members.length })}</span>
             <span className="ml-auto flex gap-1">
               <Link
                 to={groupPath(g.slug)}
                 className="inline-flex items-center rounded-control-sm px-2.5 py-1 text-xs text-muted transition hover:bg-surface-2 hover:text-[var(--text)]"
               >
-                Aç
+                {t('common:actions.open')}
               </Link>
             </span>
             {g.canEdit && (
               <span className="flex gap-1">
                 <Button variant="ghost" className="!px-2.5 !py-1 text-xs" onClick={() => setEdit(true)}>
-                  Yeniden adlandır
+                  {t('common:actions.rename')}
                 </Button>
                 <Button
                   variant="ghost"
@@ -409,7 +414,7 @@ function GroupRow({ g, reload }: { g: GroupItem; reload: () => void }) {
                   }
                   onBlur={() => setConfirm(false)}
                 >
-                  {confirm ? 'Emin misin?' : 'Sil'}
+                  {confirm ? t('areYouSure') : t('common:actions.delete')}
                 </Button>
               </span>
             )}
@@ -444,6 +449,7 @@ export function SuggestionRow({
   reload: () => void;
   compact?: boolean;
 }) {
+  const { t } = useTranslation('groups');
   const [busy, setBusy] = useState<'' | 'make' | 'skip'>('');
   const [err, setErr] = useState<string | null>(null);
   const run = async (kind: 'make' | 'skip') => {
@@ -458,11 +464,15 @@ export function SuggestionRow({
       else await api('/groups/suggestions/dismiss', { method: 'POST', body: { key: s.key } });
       reload();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
       setBusy('');
     }
   };
-  const why = [...new Set(s.links.map((l) => LINK_LABEL[l.kind]))].join(', ');
+  const why = formatList(
+    [...new Set(s.links.map((l) => l.kind))].map((k) => t(`linkKind.${k}`)),
+    'unit',
+    'short',
+  );
   return (
     <div className="space-y-2 rounded-inner border border-dashed border-[var(--line-strong)] p-3">
       <div className="flex items-center gap-2">
@@ -489,7 +499,7 @@ export function SuggestionRow({
           disabled={!!busy}
           onClick={() => run('make')}
         >
-          Grupla
+          {t('suggestion.make')}
         </Button>
         <Button
           variant="ghost"
@@ -498,7 +508,7 @@ export function SuggestionRow({
           disabled={!!busy}
           onClick={() => run('skip')}
         >
-          Önerme
+          {t('suggestion.dismiss')}
         </Button>
       </div>
       <ErrorBox error={err} />
@@ -508,6 +518,7 @@ export function SuggestionRow({
 
 /** Groups (rename / delete) and suggested groups. */
 export function GroupsManager({ onChange }: { onChange?: () => void }) {
+  const { t } = useTranslation('groups');
   const { data, error, reload } = usePoll(() => api<GroupsData>('/groups'), 0);
   const [adding, setAdding] = useState(false);
   const refresh = () => {
@@ -519,27 +530,27 @@ export function GroupsManager({ onChange }: { onChange?: () => void }) {
   return (
     <div className="space-y-4 text-sm">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-muted">Birlikte çalışan kaynakları tek grupta topla.</span>
+        <span className="text-muted">{t('hint')}</span>
         <Button variant="primary" className="!px-3 !py-1 text-xs" onClick={() => setAdding(true)}>
-          + Yeni grup
+          {t('newGroup')}
         </Button>
       </div>
       {data.suggestions.length > 0 && (
         <div className="space-y-2">
-          <div className="eyebrow">Öneriler</div>
+          <div className="eyebrow">{t('manager.suggestions')}</div>
           {data.suggestions.map((s) => (
             <SuggestionRow key={s.key} s={s} reload={refresh} />
           ))}
         </div>
       )}
       <div className="space-y-2">
-        <div className="eyebrow">Gruplar</div>
+        <div className="eyebrow">{t('title')}</div>
         {data.groups.length === 0 && (
           <EmptyState
             size="compact"
             icon={<GroupIcon size={16} />}
-            title="Henüz grup yok"
-            description={data.suggestions.length ? 'Bir öneriyi grupla ya da yeni bir grup oluştur.' : undefined}
+            title={t('manager.empty')}
+            description={data.suggestions.length ? t('manager.emptyHint') : undefined}
           />
         )}
         {data.groups.map((g) => (
@@ -561,11 +572,6 @@ type Candidate = {
   group: GroupRef | null;
   template?: string;
   category?: string;
-};
-const TYPE_TITLE: Record<MemberType, string> = {
-  app: 'Uygulamalar',
-  service: 'Servisler',
-  project: 'Supabase projeleri',
 };
 
 function useCandidates() {
@@ -599,16 +605,15 @@ function useCandidates() {
               template: r.template,
               category: r.category,
             }))
-            .sort((x, y) => x.name.localeCompare(y.name, 'tr'));
+            .sort((x, y) => compareText(x.name, y.name));
+        // A ready-made app's "· ready-made" is added when it is shown (in the language of the moment).
         setList([
           ...of('app', a.apps, (r) => r.domain ?? r.slug),
-          ...of('service', s.services, (r) =>
-            isReadyApp(r) ? `${r.templateName ?? r.slug} · hazır` : (r.templateName ?? r.slug),
-          ),
+          ...of('service', s.services, (r) => r.templateName ?? r.slug),
           ...of('project', p.projects, (r) => r.domain ?? r.slug),
         ]);
       })
-      .catch((e) => setErr((e as Error).message));
+      .catch((e) => setErr(errorText(e)));
   }, []);
   return { list, err };
 }
@@ -629,13 +634,19 @@ function ResourceChecklist({
   onChange: (s: Set<string>) => void;
   target?: string;
 }) {
+  const { t } = useTranslation('groups');
   const [q, setQ] = useState('');
+  // The line under the name; a ready-made app says so.
+  const subOf = useCallback(
+    (c: Candidate) => (c.type === 'service' && isReadyApp(c) ? t('checklist.readySub', { name: c.sub }) : c.sub),
+    [t],
+  );
   const shown = useMemo(() => {
-    const t = q.trim().toLocaleLowerCase('tr');
+    const needle = foldSearch(q.trim());
     return list
       .filter((c) => c.group?.slug !== target || !target)
-      .filter((c) => !t || `${c.name} ${c.slug} ${c.sub}`.toLocaleLowerCase('tr').includes(t));
-  }, [list, q, target]);
+      .filter((c) => !needle || foldSearch(`${c.name} ${c.slug} ${subOf(c)}`).includes(needle));
+  }, [list, q, target, subOf]);
   const toggle = (k: string) => {
     const n = new Set(selected);
     if (n.has(k)) n.delete(k);
@@ -649,8 +660,8 @@ function ResourceChecklist({
         type="search"
         value={q}
         onChange={(e) => setQ(e.target.value)}
-        placeholder="Ara"
-        aria-label="Kaynak ara"
+        placeholder={t('checklist.search')}
+        aria-label={t('checklist.searchLabel')}
         className="!py-1.5 text-sm"
       />
       <div className="h-[min(46vh,420px)] space-y-3 overflow-y-auto pr-1">
@@ -658,12 +669,12 @@ function ResourceChecklist({
           // Ready-made web apps are listed with the apps.
           const rows = shown
             .filter((c) => memberKind(c) === (type === 'project' ? 'supabase' : type))
-            .sort((x, y) => x.name.localeCompare(y.name, 'tr'));
+            .sort((x, y) => compareText(x.name, y.name));
           if (!rows.length) return null;
           return (
             <fieldset key={type} className="space-y-1">
               <legend className="eyebrow mb-1">
-                {TYPE_TITLE[type]} <span className="tabular-nums">· {rows.length}</span>
+                {t(`types.${type}`)} <span className="tabular-nums">· {rows.length}</span>
               </legend>
               {rows.map((c) => {
                 const on = selected.has(c.key);
@@ -677,15 +688,15 @@ function ResourceChecklist({
                     <MemberIcon m={c} size={13} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm">{c.name}</span>
-                      <span className="block truncate text-[11.5px] text-muted">{c.sub}</span>
+                      <span className="block truncate text-[11.5px] text-muted">{subOf(c)}</span>
                     </span>
                     {c.group && (
                       <span
                         className={`inline-flex shrink-0 items-center gap-1 rounded-pill border px-2 py-0.5 text-[11px] ${moves ? 'border-[var(--warn)]/40 text-[var(--warn)]' : 'border-[var(--line)] text-muted'}`}
-                        title={`Şu an ${c.group.name} grubunda`}
+                        title={t('checklist.currentGroup', { name: c.group.name })}
                       >
                         <GroupIcon size={10} />
-                        {moves ? `${c.group.name} grubundan taşınır` : c.group.name}
+                        {moves ? t('checklist.moves', { name: c.group.name }) : c.group.name}
                       </span>
                     )}
                   </label>
@@ -696,13 +707,13 @@ function ResourceChecklist({
         })}
         {!shown.length &&
           (list.length ? (
-            <EmptyState size="compact" icon="search" title="Eşleşen kaynak yok" />
+            <EmptyState size="compact" icon="search" title={t('checklist.noMatch')} />
           ) : (
             <EmptyState
               size="compact"
               icon="layers"
-              title="Henüz kaynak yok"
-              description="Önce bir proje, uygulama ya da servis oluştur."
+              title={t('checklist.empty')}
+              description={t('checklist.emptyHint')}
             />
           ))}
       </div>
@@ -723,6 +734,7 @@ export function NewGroupForm({
   onCancel: () => void;
   onCreated?: (slug: string) => void;
 }) {
+  const { t } = useTranslation(['groups', 'common']);
   const navigate = useNavigate();
   const { list, err: loadErr } = useCandidates();
   const [name, setName] = useState('');
@@ -742,24 +754,24 @@ export function NewGroupForm({
       onCreated?.(r.group.slug);
       navigate(groupPath(r.group.slug));
     } catch (e2) {
-      setErr((e2 as Error).message);
+      setErr(errorText(e2));
       setBusy(false);
     }
   };
   return (
     <form onSubmit={submit} className="space-y-4 text-sm">
       <label className="block space-y-1.5">
-        <span className="text-[13px] font-medium">Grup adı</span>
+        <span className="text-[13px] font-medium">{t('create.name')}</span>
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
           maxLength={40}
-          placeholder="ör. Mağaza"
+          placeholder={t('create.namePlaceholder')}
           autoFocus
         />
       </label>
       <div className="space-y-1.5">
-        <div className="text-[13px] font-medium">Kaynaklar</div>
+        <div className="text-[13px] font-medium">{t('create.resources')}</div>
         {list ? (
           <ResourceChecklist list={list} selected={selected} onChange={setSelected} />
         ) : (
@@ -769,13 +781,13 @@ export function NewGroupForm({
       <ErrorBox error={err} />
       <div className="flex items-center justify-end gap-2">
         <span className="mr-auto text-xs text-muted">
-          {selected.size ? `${selected.size} kaynak seçildi` : 'Kaynakları sonra da ekleyebilirsin.'}
+          {selected.size ? t('create.selected', { count: selected.size }) : t('create.later')}
         </span>
         <Button type="button" variant="ghost" onClick={onCancel}>
-          Vazgeç
+          {t('common:actions.cancel')}
         </Button>
         <Button type="submit" variant="primary" disabled={!name.trim()} loading={busy}>
-          Grubu oluştur
+          {t('create.submit')}
         </Button>
       </div>
     </form>
@@ -793,8 +805,9 @@ export function NewGroupModal({
   initial?: string[];
   onCreated?: (slug: string) => void;
 }) {
+  const { t } = useTranslation('groups');
   return (
-    <Modal open={open} onClose={onClose} title="Yeni grup">
+    <Modal open={open} onClose={onClose} title={t('create.title')}>
       {open && <NewGroupForm initial={initial} onCancel={onClose} onCreated={(s) => (onClose(), onCreated?.(s))} />}
     </Modal>
   );
@@ -807,18 +820,19 @@ export function NewGroupButton({
   className?: string;
   variant?: 'primary' | 'secondary' | 'ghost';
 }) {
+  const { t } = useTranslation('groups');
   const [open, setOpen] = useState(false);
   return (
     <>
       <Button variant={variant} className={className} onClick={() => setOpen(true)}>
-        + Yeni grup
+        {t('newGroup')}
       </Button>
       <NewGroupModal open={open} onClose={() => setOpen(false)} />
     </>
   );
 }
 
-/** "Üye ekle" on a group's page: the same checklist, without the group's own members. */
+/** "Add members" on a group's page: the same checklist, without the group's own members. */
 export function AddMembersModal({
   open,
   onClose,
@@ -830,8 +844,9 @@ export function AddMembersModal({
   group: { slug: string; name: string };
   onAdded: () => void;
 }) {
+  const { t } = useTranslation('groups');
   return (
-    <Modal open={open} onClose={onClose} title={`${group.name} grubuna ekle`}>
+    <Modal open={open} onClose={onClose} title={t('addMembers.title', { name: group.name })}>
       {open && <AddMembersForm group={group} onCancel={onClose} onAdded={() => (onClose(), onAdded())} />}
     </Modal>
   );
@@ -846,6 +861,7 @@ function AddMembersForm({
   onCancel: () => void;
   onAdded: () => void;
 }) {
+  const { t } = useTranslation(['groups', 'common']);
   const { list, err: loadErr } = useCandidates();
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [busy, setBusy] = useState(false);
@@ -858,7 +874,7 @@ function AddMembersForm({
       await api(`/groups/${group.slug}/members`, { method: 'POST', body: { members: membersOf(selected) } });
       onAdded();
     } catch (e2) {
-      setErr((e2 as Error).message);
+      setErr(errorText(e2));
       setBusy(false);
     }
   };
@@ -872,10 +888,10 @@ function AddMembersForm({
       <ErrorBox error={err} />
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" onClick={onCancel}>
-          Vazgeç
+          {t('common:actions.cancel')}
         </Button>
         <Button type="submit" variant="primary" disabled={!selected.size} loading={busy}>
-          {selected.size ? `${selected.size} kaynak ekle` : 'Ekle'}
+          {selected.size ? t('addMembers.submit', { count: selected.size }) : t('common:actions.add')}
         </Button>
       </div>
     </form>

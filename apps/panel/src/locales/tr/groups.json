@@ -1,1 +1,173 @@
-{}
+{
+  "title": "Gruplar",
+  "group": "Grup",
+  "newGroup": "+ Yeni grup",
+  "hint": "Birlikte çalışan kaynakları tek grupta topla.",
+  "areYouSure": "Emin misin?",
+  "resources_one": "{{count}} kaynak",
+  "resources_other": "{{count}} kaynak",
+  "linkKind": {
+    "service": "servis",
+    "supabase": "Supabase",
+    "route": "yol",
+    "repo": "aynı repo"
+  },
+  "tag": {
+    "title": "Grup: {{name}} (aç)"
+  },
+  "filter": {
+    "all": "Tümü",
+    "ungrouped": "Grupsuz"
+  },
+  "picker": {
+    "current": "Grup: {{name}}",
+    "currentLabel": "<muted>Grup:</muted> {{name}}",
+    "addTitle": "Bir gruba ekle",
+    "add": "Gruba ekle",
+    "none": "Grup yok",
+    "open": "{{name}} grubunu aç",
+    "newName": "Yeni grup adı",
+    "newWithOthers": "+ Başka kaynaklarla yeni grup…"
+  },
+  "suggestion": {
+    "make": "Grupla",
+    "dismiss": "Önerme"
+  },
+  "manager": {
+    "suggestions": "Öneriler",
+    "empty": "Henüz grup yok",
+    "emptyHint": "Bir öneriyi grupla ya da yeni bir grup oluştur."
+  },
+  "types": {
+    "app": "Uygulamalar",
+    "service": "Servisler",
+    "project": "Supabase projeleri"
+  },
+  "checklist": {
+    "readySub": "{{name}} · hazır",
+    "search": "Ara",
+    "searchLabel": "Kaynak ara",
+    "currentGroup": "Şu an {{name}} grubunda",
+    "moves": "{{name}} grubundan taşınır",
+    "noMatch": "Eşleşen kaynak yok",
+    "empty": "Henüz kaynak yok",
+    "emptyHint": "Önce bir proje, uygulama ya da servis oluştur."
+  },
+  "create": {
+    "title": "Yeni grup",
+    "name": "Grup adı",
+    "namePlaceholder": "ör. Mağaza",
+    "resources": "Kaynaklar",
+    "selected_one": "{{count}} kaynak seçildi",
+    "selected_other": "{{count}} kaynak seçildi",
+    "later": "Kaynakları sonra da ekleyebilirsin.",
+    "submit": "Grubu oluştur"
+  },
+  "addMembers": {
+    "title": "{{name}} grubuna ekle",
+    "submit_one": "{{count}} kaynak ekle",
+    "submit_other": "{{count}} kaynak ekle"
+  },
+  "canvas": {
+    "notFound": "Grup bulunamadı",
+    "notFoundHint": "Silinmiş olabilir.",
+    "goBack": "Geri dön",
+    "empty": "Bu grupta henüz kaynak yok",
+    "emptyHint": "Uygulama, servis ya da Supabase projesi ekle.",
+    "addMembers": "+ Üye ekle",
+    "resetTitle": "Kartları otomatik yerleşime döndür",
+    "resetDisabled": "Kartlar otomatik yerleşimde",
+    "reset": "Sıfırla",
+    "resetLayout": "Düzeni sıfırla",
+    "zoomOut": "Uzaklaş",
+    "zoomIn": "Yakınlaş",
+    "fit": "Sığdır",
+    "saveFailed": "Düzen kaydedilemedi: {{error}}"
+  },
+  "status": {
+    "live": "Çalışıyor",
+    "running": "Çalışıyor",
+    "stopped": "Durduruldu",
+    "failed": "Hata",
+    "error": "Hata",
+    "building": "Derleniyor",
+    "new": "Yeni",
+    "creating": "Oluşturuluyor",
+    "starting": "Başlatılıyor",
+    "stopping": "Durduruluyor",
+    "restoring": "Geri yükleniyor",
+    "upgrading": "Güncelleniyor",
+    "deleting": "Siliniyor",
+    "scheduled": "Zamanlandı",
+    "disabled": "Kapalı",
+    "unknown": "Bilinmiyor"
+  },
+  "type": {
+    "app": "Uygulama",
+    "service": "Servis",
+    "project": "Supabase",
+    "worker": "Worker",
+    "cron": "Cron işi",
+    "ready": "Hazır uygulama"
+  },
+  "card": {
+    "label": "{{type}} {{name}}, {{status}}",
+    "static": "statik",
+    "noDomain": "alan adı yok",
+    "supabaseProject": "Supabase projesi",
+    "server": "Sunucu: {{name}}"
+  },
+  "inspector": {
+    "label": "{{name}} ayrıntıları",
+    "readyEyebrow": "{{name}} · hazır uygulama",
+    "server": "sunucu: {{name}}",
+    "close": "Kapat (Esc)",
+    "memoryLimit": "sınır {{limit}}",
+    "schedule": "Zamanlama",
+    "command": "Komut",
+    "lastRun": "son çalışma: {{when}}",
+    "nextRun": "sıradaki: {{when}}",
+    "domains": "Alan adları",
+    "noDomain": "alan adı yok",
+    "routeTitle": "Yol (başka bir uygulamanın alan adında)",
+    "lastDeploy": "Son deploy",
+    "noDeploys": "henüz deploy yok",
+    "containers": "Container'lar",
+    "noContainers": "çalışan container yok",
+    "data": "Veri",
+    "links": "Bağlantılar"
+  },
+  "deploy": {
+    "live": "yayında",
+    "failed": "başarısız",
+    "building": "derleniyor",
+    "queued": "sırada",
+    "waiting": "kontrolleri bekliyor",
+    "superseded": "eski sürüm",
+    "cancelled": "iptal",
+    "skipped": "atlandı"
+  },
+  "link": {
+    "route": "yol {{path}}",
+    "jobApp": "uygulaması",
+    "cron": "cron işi",
+    "worker": "worker",
+    "supabase": "Supabase",
+    "uses": "kullanır",
+    "usedBy": "kullanan"
+  },
+  "actions": {
+    "redeploy": "Yeniden deploy",
+    "runNow": "Şimdi çalıştır",
+    "ungroup": "Gruptan çıkar",
+    "openJobs": "İşleri aç",
+    "openPage": "Sayfasını aç",
+    "done": {
+      "restarted": "Yeniden başlatıldı.",
+      "restarting": "Yeniden başlatılıyor.",
+      "deployQueued": "Deploy sıraya alındı.",
+      "ran": "Çalıştırıldı.",
+      "ungrouped": "Gruptan çıkarıldı."
+    }
+  }
+}

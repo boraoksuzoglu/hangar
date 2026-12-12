@@ -1,0 +1,55 @@
+name: E2E
+
+# Clean-install end-to-end test (tests/ci/e2e.sh): installs Hangar with the
+# built-in Caddy on the runner, creates real Supabase projects and services,
+# backs them up to a local S3-compatible store, restores them, and finally
+# wipes the machine and brings everything back with ./hangar restore-all.
+#
+# The script is destructive, so it only ever runs on a GitHub-hosted runner:
+# a fresh VM that is thrown away after the job. It needs no secrets (the
+# backup target is a RustFS container on the runner).
+#
+# Slow (about 30 minutes, ~6 GB of images), so it runs weekly and on demand
+# (Actions → E2E → Run workflow, on any branch), not on every push.
+
+on:
+  schedule:
+    - cron: '30 4 * * 1' # Mondays 04:30 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    name: Clean install (caddy) + e2e
+    # Scheduled runs only in the main repository, not in forks.
+    if: github.event_name != 'schedule' || github.repository == 'boraoksuzoglu/hangar'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Guard - GitHub-hosted (ephemeral) runner only
+        env:
+          RUNNER_ENV: ${{ runner.environment }}
+        run: |
+          if [ "$RUNNER_ENV" != github-hosted ]; then
+            echo "::error::tests/ci/e2e.sh wipes the machine it runs on; refusing to run on a '$RUNNER_ENV' runner."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Free disk space (the Supabase images are about 6 GB)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          docker system prune -af >/dev/null
+          df -h /
+      - name: Install Hangar from scratch and test everything
+        run: sudo env "PATH=$PATH" tests/ci/e2e.sh --throwaway-machine

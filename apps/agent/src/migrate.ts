@@ -226,14 +226,28 @@ export async function dumpDatabase(id: string, ep: Endpoint) {
   return { sizes };
 }
 
+// What a load ended with. psql runs with ON_ERROR_STOP=0, so SQL errors do
+// not change its exit status (0): they are counted. Any other failure (psql
+// killed, e.g. out of memory: 137; a lost connection: 2; the reader of the
+// dump failing) means the data did not all arrive, and the move stops.
+export function loadResult(failures: string[], stderr: string, secret = '') {
+  const hide = (s: string) => (secret ? s.split(secret).join('***') : s);
+  if (failures.length) throw new AgentError(502, hide(`the database load did not finish: ${failures.join('; ')}`));
+  const errors = stderr.split('\n').filter((l) => /ERROR:/.test(l));
+  return {
+    errors: errors.length,
+    sample: errors.slice(0, 15).map((l) => hide(l.replace(/^psql:[^ ]+ /, '').slice(0, 300))),
+  };
+}
+
 // Load the dump into the endpoint: roles, schema, then data with triggers
-// off. Errors do not stop the load (as with pg_restore, many are harmless,
-// e.g. "already exists"); they are counted and the first ones returned.
+// off. SQL errors do not stop the load (as with pg_restore, many are
+// harmless, e.g. "already exists"); they are counted and the first ones
+// returned. A process that fails is an error (loadResult).
 export async function loadDatabase(id: string, ep: Endpoint) {
   const dir = workDir(id);
   for (const f of ['roles.sql', 'schema.sql', 'data.sql'])
     if (!existsSync(path.join(dir, f))) throw new AgentError(400, `${f} is missing; dump first`);
-  let stderr: string;
   if (ep && 'project' in ep) {
     await connect(ep);
     const cat = spawnLogged('sh', [
@@ -247,8 +261,11 @@ export async function loadDatabase(id: string, ep: Endpoint) {
     );
     cat.child.stdin!.end();
     cat.child.stdout!.pipe(psql.child.stdin!);
-    await Promise.allSettled([cat.done, psql.done]);
-    stderr = psql.err.s;
+    const settled = await Promise.allSettled([cat.done, psql.done]);
+    return loadResult(
+      settled.flatMap((x) => (x.status === 'rejected' ? [String((x.reason as Error)?.message ?? x.reason)] : [])),
+      psql.err.s,
+    );
   } else {
     const { net, env } = await connect(ep);
     const image = await pgImage();
@@ -280,12 +297,8 @@ export async function loadDatabase(id: string, ep: Endpoint) {
         { timeoutMs: 3 * 3600_000 },
       ),
     );
-    stderr = r.stderr;
-    if (/could not connect|password authentication failed|Connection refused|could not translate host/i.test(r.stderr))
-      throw new AgentError(502, tail(r.stderr, 4));
+    return loadResult(r.code === 0 ? [] : [`psql exited ${r.code}: ${tail(r.stderr, 4)}`], r.stderr, env.PGPASSWORD);
   }
-  const errors = stderr.split('\n').filter((l) => /ERROR:/.test(l));
-  return { errors: errors.length, sample: errors.slice(0, 15).map((l) => l.replace(/^psql:[^ ]+ /, '').slice(0, 300)) };
 }
 
 export async function cleanMigration(id: string) {

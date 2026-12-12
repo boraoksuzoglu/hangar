@@ -28,7 +28,7 @@ type Job = {
   kind: 'import' | 'export';
   ref: string;
   project: string;
-  status: 'running' | 'done' | 'failed';
+  status: 'running' | 'done' | 'partial' | 'failed';
   startedAt: string;
   finishedAt?: string;
   steps: Step[];

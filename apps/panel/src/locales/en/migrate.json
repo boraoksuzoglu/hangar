@@ -40,6 +40,7 @@
     "status": {
       "running": "in progress",
       "done": "done",
+      "partial": "finished with warnings",
       "failed": "failed"
     },
     "importTitle": "supabase.com ({{ref}}) → Hangar “{{project}}”",

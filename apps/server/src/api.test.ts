@@ -142,6 +142,11 @@ const proxyState: Record<string, { state: string; message: string; at: string }>
 const settingsCalls: { slug: string; values: Record<string, string> }[] = [];
 const cloudCalls: { method: string; url: string; body: any }[] = [];
 const migrationCalls: { url: string; body: any }[] = [];
+// What the fake agent's database load answers ('killed': psql died half-way).
+let migrationLoad: { errors: number; sample: string[] } | 'killed' = {
+  errors: 1,
+  sample: ['ERROR:  role "x" already exists'],
+};
 let backupTarget: Record<string, unknown> | null = null;
 // Registry backups (bodies sent to /backup/hangar) and, after restore-all,
 // the joined servers' env files kept on the main server.
@@ -665,10 +670,10 @@ before(async () => {
     if (url === '/migrations/check') return send({ version: '17.6' });
     if ((m = /^\/migrations\/([^/]+)\/(dump|load)$/.exec(url))) {
       migrationCalls.push({ url, body });
+      if (m[2] === 'load' && migrationLoad === 'killed')
+        return send({ error: 'the database load did not finish: psql exited 137: Killed' }, 502);
       return send(
-        m[2] === 'dump'
-          ? { sizes: { 'roles.sql': 10, 'schema.sql': 2000, 'data.sql': 5000 } }
-          : { errors: 1, sample: ['ERROR:  role "x" already exists'] },
+        m[2] === 'dump' ? { sizes: { 'roles.sql': 10, 'schema.sql': 2000, 'data.sql': 5000 } } : migrationLoad,
       );
     }
     if (req.method === 'DELETE' && url.startsWith('/migrations/')) return send({ removed: true });
@@ -4123,7 +4128,10 @@ test('migration: token, import from supabase.com, export, MCP tools and prompts'
     await new Promise((x) => setTimeout(x, 100));
     job = (await call(`/api/migrate/jobs/${job.id}`, { cookie: admin })).json.job;
   }
-  assert.equal(job.status, 'done', JSON.stringify(job.steps));
+  // One SQL error in the load: it ran to the end, but it is not a clean move.
+  assert.equal(job.status, 'partial', JSON.stringify(job.steps));
+  assert.match(job.todo[0], /finished with warnings/);
+  assert.equal(job.steps.at(-1).text, 'Move finished with warnings.');
   const dump = migrationCalls.find((c) => c.url.endsWith('/dump'))!;
   assert.equal(dump.body.endpoint.host, 'aws-0-eu-central-1.pooler.supabase.com');
   assert.equal(dump.body.endpoint.port, 5432, 'session pooler');
@@ -4136,6 +4144,7 @@ test('migration: token, import from supabase.com, export, MCP tools and prompts'
   assert.ok(job.todo.some((t: string) => /Google/.test(t)));
 
   // Export the imported project back; the cloud target reports empty.
+  migrationLoad = { errors: 0, sample: [] };
   fakeSecrets.set('STRIPE_KEY', 'sk_live_x');
   const exp = await call('/api/migrate/export', {
     method: 'POST',
@@ -4155,6 +4164,23 @@ test('migration: token, import from supabase.com, export, MCP tools and prompts'
   assert.equal(patch.body.site_url, 'value-of-SITE_URL');
   assert.equal('jwt_exp' in patch.body, false, 'non-numeric values are skipped');
   fakeSecrets.clear();
+
+  // A load that dies half-way (psql killed) fails the move; it is never "done".
+  migrationLoad = 'killed';
+  const killed = await call('/api/migrate/export', {
+    method: 'POST',
+    cookie: admin,
+    body: { project: 'cloud-app', ref: CLOUD_REF, dbPassword: 'pw' },
+  });
+  assert.equal(killed.status, 202, killed.text);
+  job = killed.json.job;
+  for (let i = 0; i < 100 && job.status === 'running'; i++) {
+    await new Promise((x) => setTimeout(x, 100));
+    job = (await call(`/api/migrate/jobs/${job.id}`, { cookie: admin })).json.job;
+  }
+  assert.equal(job.status, 'failed', JSON.stringify(job.steps));
+  assert.match(job.error, /did not finish/);
+  migrationLoad = { errors: 1, sample: ['ERROR:  role "x" already exists'] };
 
   // MCP: admin token sees the migration tools and the prompts.
   const tok = (await call('/api/mcp/tokens', { method: 'POST', cookie: admin, body: { name: 'mig' } })).json.token;

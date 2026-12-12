@@ -107,7 +107,9 @@ export type Job = {
   kind: 'import' | 'export';
   ref: string;
   project: string;
-  status: 'running' | 'done' | 'failed';
+  // partial: it ran to the end, but with warnings (SQL errors in the load,
+  // files or functions that did not copy): not a clean move.
+  status: 'running' | 'done' | 'partial' | 'failed';
   startedAt: string;
   finishedAt?: string;
   steps: Step[];
@@ -165,15 +167,25 @@ function startJob(
   };
   jobs.set(id, job);
   persist(job);
+  let warned = false;
   const log = (text: string, tone?: Step['tone']) => {
+    if (tone === 'warn') warned = true;
     job.steps.push({ at: new Date().toISOString(), text, tone });
     persist(job);
   };
   void (async () => {
     try {
       await work(log, job);
-      job.status = 'done';
-      log('Move finished.', 'ok');
+      if (warned) {
+        job.status = 'partial';
+        job.todo.unshift(
+          'The move finished with warnings (see the steps). Check the data before you stop or delete the original project.',
+        );
+        log('Move finished with warnings.', 'warn');
+      } else {
+        job.status = 'done';
+        log('Move finished.', 'ok');
+      }
     } catch (e) {
       job.status = 'failed';
       job.error = (e as Error).message;

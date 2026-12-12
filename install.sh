@@ -16,8 +16,10 @@
 #   5. builds and starts Hangar, then shows the one-time setup link
 #      (the first admin chooses their own password there).
 #
-# Non-interactive: set the answers as environment variables, e.g.
-#   HANGAR_PANEL_URL=https://panel.example.com HANGAR_PROXY_MODE=nginx \
+# Non-interactive: set the answers as environment variables. The panel
+# address has no default and is required (example.com and other
+# documentation names are refused); e.g. with your own domain:
+#   HANGAR_PANEL_URL=https://hangar.your-domain HANGAR_PROXY_MODE=nginx \
 #   HANGAR_YES=1 sudo -E ./install.sh
 set -eu
 
@@ -33,14 +35,38 @@ render_host_file() {
 }
 # The panel address must be https: logins, session cookies and the join
 # command (curl … | sudo sh) would otherwise travel unencrypted. Plain http
-# only for this machine, or with HANGAR_ALLOW_INSECURE_PANEL=1.
+# only for this machine, or with HANGAR_ALLOW_INSECURE_PANEL=1. It is the
+# bare origin (scheme, host, optional port) the core reads with new URL():
+# the panel is served from the root of its own host name.
 check_panel_url() {
+  printf '%s\n' "$1" | grep -Eqx 'https?://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*)(:[0-9]{1,5})?/?' ||
+    die "panel address must look like https://hangar.your-domain (scheme and host name only, no path), got '$1'"
+  if placeholder_host "$(panel_url_host "$1")"; then
+    die "panel address '$1' is a documentation placeholder; use the real domain whose DNS record points at this server"
+  fi
   case "$1" in
     https://?*) ;;
     http://localhost | http://localhost[:/]* | http://127.0.0.1 | http://127.0.0.1[:/]* | "http://[::1]" | "http://[::1]"[:/]*) ;;
     http://?*) [ "${HANGAR_ALLOW_INSECURE_PANEL:-}" = 1 ] || die "panel address must start with https:// (plain http only for localhost/127.0.0.1/[::1], or set HANGAR_ALLOW_INSECURE_PANEL=1 to allow it anyway)" ;;
     *) die "panel address must start with https://" ;;
   esac
+}
+# The host name of a panel address, lower case, without port.
+panel_url_host() {
+  h="${1#*://}"; h="${h%%/*}"
+  case "$h" in
+    \[*) h="${h%%]*}]" ;;
+    *) h="${h%%:*}" ;;
+  esac
+  printf '%s' "$h" | tr 'A-Z' 'a-z'
+}
+# Names reserved for documentation and examples (RFC 2606/6761): the setup
+# link and every login would point at a host that is not this server.
+placeholder_host() {
+  case "${1%.}" in
+    example | *.example | example.com | *.example.com | example.net | *.example.net | example.org | *.example.org | invalid | *.invalid) return 0 ;;
+  esac
+  return 1
 }
 # A localhost port Hangar may bind (above 1024, like HANGAR_PORT_RANGE).
 valid_port() {
@@ -121,6 +147,13 @@ if [ "$ROLE" = node ]; then
 fi
 if [ -f "$ENV_FILE" ]; then
   say "$ENV_FILE exists: keeping its settings and secrets."
+  if [ "$ROLE" != node ]; then
+    kept="$(grep '^HANGAR_PANEL_URL=' "$ENV_FILE" | cut -d= -f2-)"
+    if [ -z "$kept" ] || placeholder_host "$(panel_url_host "$kept")"; then
+      say "warning: HANGAR_PANEL_URL in $ENV_FILE is '${kept:-empty}', not this server's real address."
+      say "         Set it to the panel's https:// address in $ENV_FILE, then run: sudo $SRC/hangar up"
+    fi
+  fi
   if [ "$ROLE" = node ]; then
     grep -q '^HANGAR_ROLE=node' "$ENV_FILE" || die "$ENV_FILE belongs to a main Hangar"
     # Joining again (new token): replace the token, keep the rest.
@@ -129,8 +162,18 @@ if [ -f "$ENV_FILE" ]; then
     chmod 600 "$tmp" && mv "$tmp" "$ENV_FILE"
   fi
 else
-  ask HANGAR_PANEL_URL "Panel address (https://...)" "https://panel.example.com"
+  # Required, no default: a guessed address would be saved and kept.
+  if [ -z "${HANGAR_PANEL_URL:-}" ]; then
+    if [ -n "${HANGAR_YES:-}" ] || [ ! -t 0 ]; then
+      die "set HANGAR_PANEL_URL to the panel's address (e.g. HANGAR_PANEL_URL=https://hangar.your-domain); it has no default"
+    fi
+    while [ -z "${HANGAR_PANEL_URL:-}" ]; do
+      printf 'Panel address, a domain whose DNS points here (https://...): '
+      read -r HANGAR_PANEL_URL || die "no panel address given"
+    done
+  fi
   check_panel_url "$HANGAR_PANEL_URL"
+  HANGAR_PANEL_URL="${HANGAR_PANEL_URL%/}"
   def_mode=caddy
   command -v nginx >/dev/null 2>&1 && def_mode=nginx
   ask HANGAR_PROXY_MODE "Proxy: 'caddy' (Hangar's own, ports 80/443), 'nginx' (the nginx already on this server) or 'none'" "$def_mode"
@@ -246,9 +289,29 @@ if [ "$ROLE" = node ]; then
   say "This server is joined to $(grep '^HANGAR_PANEL_URL=' "$ENV_FILE" | cut -d= -f2-) (panel: Settings -> Servers)."
   exit 0
 fi
-say "Panel: $(grep '^HANGAR_PANEL_URL=' "$ENV_FILE" | cut -d= -f2-)"
+panel="$(grep '^HANGAR_PANEL_URL=' "$ENV_FILE" | cut -d= -f2-)"
+say "Panel: $panel"
+# './hangar up' above checked the core on this machine (127.0.0.1). Whether
+# the public address works too (DNS, firewall, certificate) is a separate
+# question: ask it the way a browser would, and say which one failed.
+public=""
+case "$panel" in
+  http://localhost* | http://127.0.0.1* | "http://[::1]"*) public=ok ;;
+  *)
+    for _ in 1 2 3 4; do
+      if curl -fsS -o /dev/null --max-time 5 "$panel/api/state" 2>/dev/null; then public=ok; break; fi
+      sleep 3
+    done
+    if [ -z "$public" ] && curl -kfsS -o /dev/null --max-time 5 "$panel/api/state" 2>/dev/null; then public=untrusted; fi
+    ;;
+esac
+case "$public" in
+  ok) say "Ready: the core answers locally and the panel answers at $panel." ;;
+  untrusted) say "The core is running. $panel answers, but its certificate is not trusted yet (still being issued, or local certificates)." ;;
+  *) say "The core is running locally, but $panel does not answer from this server yet." ;;
+esac
 if [ "$mode" != none ]; then
-  say "Point the panel's DNS record at this server; the certificate is requested automatically."
+  [ "$public" = ok ] || say "Point the panel's DNS record at this server; the certificate is requested automatically."
 else
   port="$(grep '^HANGAR_CORE_PORT=' "$ENV_FILE" | cut -d= -f2)"
   say "Proxy mode 'none': the panel listens on 127.0.0.1:${port:-54000}. Point your reverse proxy at it"

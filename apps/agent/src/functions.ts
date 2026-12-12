@@ -12,6 +12,7 @@ import path from 'node:path';
 import { run, tail, withLock } from './exec.ts';
 import { formatValue, parseEnv, patchEnv } from './project-env.ts';
 import { AgentError, projectDir } from './projects.ts';
+import { agentConfig } from './config.ts';
 
 export const FN_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/;
 const RESERVED = new Set(['main', 'deno.json', 'deno.jsonc']);
@@ -30,7 +31,7 @@ type Meta = {
 export type FunctionInfo = Meta & { slug: string; files: number; bytes: number };
 
 const fnRoot = (slug: string) => path.join(projectDir(slug), 'volumes/functions');
-const TEMPLATES = process.env.HANGAR_TEMPLATES ?? path.resolve(import.meta.dirname, '../../../templates');
+const TEMPLATES = agentConfig().templates;
 
 // Hangar's compose layer (functions.env lives there) follows the installed version.
 async function refreshOverride(slug: string) {

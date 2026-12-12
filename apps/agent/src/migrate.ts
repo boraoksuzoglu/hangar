@@ -16,8 +16,9 @@ import { parseEnv } from './project-env.ts';
 import { AgentError, HANGAR_HOME, projectDir } from './projects.ts';
 import { spawnLogged } from './backup.ts';
 import { composeImages } from './upgrade.ts';
+import { agentConfig } from './config.ts';
 
-const TEMPLATES = process.env.HANGAR_TEMPLATES ?? path.resolve(import.meta.dirname, '../../../templates');
+const TEMPLATES = agentConfig().templates;
 const SCRIPTS = path.join(TEMPLATES, 'migrate');
 
 // Lists from the Supabase CLI (apps/cli/src/command-internal/pg-dump.env.ts).

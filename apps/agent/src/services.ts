@@ -34,8 +34,9 @@ import {
 import { composeVolumes, type ComposeVolume } from './compose-volumes.ts';
 import { isSize, renderSize, sizeForMemory, sizingOf, type ServiceSizing, type SizeId } from './service-sizes.ts';
 import { parseCpus } from './cpus.ts';
+import { agentConfig } from './config.ts';
 
-const TEMPLATES = process.env.HANGAR_TEMPLATES ?? path.resolve(import.meta.dirname, '../../../templates');
+const TEMPLATES = agentConfig().templates;
 const TPL = path.join(TEMPLATES, 'services');
 const SERVICES = path.join(HANGAR_HOME, 'services');
 export const SERVICE_SLUG_RE = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;

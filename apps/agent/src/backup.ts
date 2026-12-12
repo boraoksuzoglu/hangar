@@ -24,8 +24,9 @@ import { AgentError, HANGAR_HOME, projectDir, status, upgradeComponentEnv } from
 import { projectVersion, stampNewProject } from './upgrade.ts';
 import { COUNT_SQL } from './counts.ts';
 import { validateServers, withPrivateDir, writeServerEnvTree } from './envfiles.ts';
+import { agentConfig } from './config.ts';
 
-const TEMPLATES = process.env.HANGAR_TEMPLATES ?? path.resolve(import.meta.dirname, '../../../templates');
+const TEMPLATES = agentConfig().templates;
 export const REMOTE = 'hb';
 
 export type S3 = { endpoint: string; region: string; bucket: string; accessKeyId: string; secretAccessKey: string };
@@ -42,7 +43,7 @@ export function backupConfig(): { s3: S3 | null; recipient: string } {
   const e = readConfigFile();
   // The panel writes BACKUP_AGE_RECIPIENT next to the storage settings; older
   // installs have it in hangar.env.
-  const recipient = e?.get('BACKUP_AGE_RECIPIENT') || process.env.HANGAR_BACKUP_AGE_RECIPIENT || '';
+  const recipient = e?.get('BACKUP_AGE_RECIPIENT') || agentConfig().backupAgeRecipient;
   if (!e) return { s3: null, recipient };
   const pick = (...keys: string[]) => keys.map((k) => e.get(k)).find((v) => v) ?? '';
   const s3: S3 = {
@@ -74,7 +75,7 @@ export function backupConfigFile() {
 }
 
 export async function writeBackupConfigFile(input: { content?: unknown }) {
-  if (!process.env.HANGAR_NODE_TOKEN) throw new AgentError(409, 'only joined servers take the settings from the panel');
+  if (!agentConfig().nodeToken) throw new AgentError(409, 'only joined servers take the settings from the panel');
   const content = typeof input.content === 'string' ? input.content : '';
   if (!/^BACKUP_S3_ENDPOINT=/.test(content) || content.length > 4000)
     throw new AgentError(400, 'invalid backup settings');

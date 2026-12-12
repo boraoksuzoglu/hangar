@@ -23,10 +23,11 @@ import os from 'node:os';
 import { run, tail } from './exec.ts';
 import { AgentError, HANGAR_HOME } from './projects.ts';
 import { stopBuilder } from './apps.ts';
+import { agentConfig } from './config.ts';
 
-const TEMPLATES = process.env.HANGAR_TEMPLATES ?? path.resolve(import.meta.dirname, '../../../templates');
-const SRC = process.env.HANGAR_SRC ?? path.join(HANGAR_HOME, 'src');
-const BRANCH = process.env.HANGAR_UPDATE_BRANCH ?? 'main';
+const TEMPLATES = agentConfig().templates;
+const SRC = agentConfig().src;
+const BRANCH = agentConfig().updateBranch;
 
 // ---------------- disk ----------------
 
@@ -333,7 +334,7 @@ async function startUpdater(firstLine: string) {
   const running = id
     ? (await run('docker', ['inspect', '--format', '{{.Image}}', id], { timeoutMs: 20_000 })).stdout.trim()
     : '';
-  const candidates = [running, `hangar:${process.env.HANGAR_IMAGE_TAG || 'local'}`, 'hangar:local'].filter(Boolean);
+  const candidates = [running, `hangar:${agentConfig().imageTag}`, 'hangar:local'].filter(Boolean);
   let image = '';
   for (const c of candidates) {
     if ((await run('docker', ['image', 'inspect', '--format', '{{.Id}}', c], { timeoutMs: 20_000 })).code === 0) {
@@ -404,8 +405,8 @@ export async function sourceBundle() {
 
 /** On a joined server: download the panel's version and rebuild (the agent restarts). */
 export async function nodeUpdate() {
-  const panel = process.env.HANGAR_PANEL_URL ?? '';
-  const token = process.env.HANGAR_NODE_TOKEN ?? '';
+  const panel = agentConfig().panelUrl;
+  const token = agentConfig().nodeToken;
   if (!panel || !token) throw new AgentError(409, 'not a joined server');
   if (isRepo()) throw new AgentError(409, `${SRC} is a Git checkout; update it with git`);
   const running = await run('docker', ['ps', '-q', '--filter', 'name=^hangar-updater$'], { timeoutMs: 20_000 });

@@ -16,6 +16,8 @@ import path from 'node:path';
 import { AgentError, HANGAR_HOME } from './projects.ts';
 import { NTFY_TOPIC, TELEGRAM_TOKEN, deliver, type Message, type Target } from './notify-format.ts';
 import { parseAllow } from './net-guard.ts';
+import { agentConfig } from './config.ts';
+import { log } from './log.ts';
 
 type AlertEvent = 'servers' | 'down';
 export type AlertChannel = Target & { id: number; name: string; events: AlertEvent[] };
@@ -77,7 +79,7 @@ function channel(c: any): AlertChannel {
 }
 
 export async function writeAlertSettings(input: any, dir = defaultDir()) {
-  if (!process.env.HANGAR_NODE_TOKEN) throw new AgentError(409, 'only joined servers take the settings from the panel');
+  if (!agentConfig().nodeToken) throw new AgentError(409, 'only joined servers take the settings from the panel');
   // A panel before channels sent one Telegram chat and one webhook.
   const legacy = [
     ...(input?.telegram ? [{ type: 'telegram', ...input.telegram }] : []),
@@ -164,13 +166,13 @@ async function send(s: AlertSettings, event: AlertEvent, m: Message, telegramApi
         panelUrl: s.panelUrl,
         telegramApi,
         timeoutMs: 15_000,
-        allow: parseAllow(process.env.HANGAR_NOTIFY_ALLOW_PRIVATE),
+        allow: parseAllow(agentConfig().notifyAllowPrivate),
       }),
     ),
   );
   results.forEach((r, i) => {
     if (r.status === 'rejected')
-      console.error(`alert to ${list[i].name || list[i].type} failed: ${(r.reason as Error).message}`);
+      log.error('watch', `alert to ${list[i].name || list[i].type} failed: ${(r.reason as Error).message}`);
   });
   return results.some((r) => r.status === 'fulfilled');
 }
@@ -190,7 +192,7 @@ export function startPanelWatch(o: WatchOptions) {
   const everyMs = o.everyMs ?? 30_000;
   const downAfterMs = o.downAfterMs ?? 180_000;
   const remindMs = o.remindMs ?? 6 * 3600_000;
-  const telegramApi = o.telegramApi ?? process.env.HANGAR_TELEGRAM_API ?? 'https://api.telegram.org';
+  const telegramApi = o.telegramApi ?? agentConfig().telegramApi;
   const stateFile = path.join(dir, 'alerts-state.json');
   let fails = 0;
   let downSince: number | null = null;
@@ -218,7 +220,7 @@ export function startPanelWatch(o: WatchOptions) {
           ...(s.telegram ? [{ type: 'telegram' as const, ...s.telegram, id: 0, name: 'Telegram', events: [] }] : []),
           ...(s.webhook ? [{ type: 'webhook' as const, url: s.webhook.url, id: 0, name: 'Webhook', events: [] }] : []),
         ];
-      const panel = (o.panelUrl ?? process.env.HANGAR_PANEL_URL ?? s?.panelUrl ?? '').replace(/\/$/, '');
+      const panel = (o.panelUrl ?? (agentConfig().panelUrl || undefined) ?? s?.panelUrl ?? '').replace(/\/$/, '');
       if (!panel) return;
       const now = Date.now();
       const name = s?.mainName || new URL(panel).host;
@@ -267,7 +269,7 @@ export function startPanelWatch(o: WatchOptions) {
         if (await send(s, 'servers', again, telegramApi)) await save({ ...state, notifiedAt: now });
       }
     } catch (e) {
-      console.error(`panel watch: ${(e as Error).message}`);
+      log.error('watch', `panel watch: ${(e as Error).message}`);
     } finally {
       busy = false;
     }

@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { reloadAgentConfig } from './config.ts';
 import { duration, panelAnswers, startPanelWatch, writeAlertSettings } from './watch.ts';
 
 const TOKEN = '123456:ABCdefGHIjklMNOpqrSTUvwxYZ0123456789';
@@ -62,6 +63,7 @@ async function setup(over: object = {}) {
   process.env.HANGAR_NODE_TOKEN = 'hgn_test';
   // The fake webhooks are on this machine.
   process.env.HANGAR_NOTIFY_ALLOW_PRIVATE = '127.0.0.1';
+  reloadAgentConfig();
   await writeAlertSettings(settings(over), dir);
   return dir;
 }
@@ -69,8 +71,10 @@ async function setup(over: object = {}) {
 test('alert settings: only on a joined server, validated, stored with mode 600', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hangar-watch-'));
   delete process.env.HANGAR_NODE_TOKEN;
+  reloadAgentConfig();
   await assert.rejects(writeAlertSettings(settings(), dir), /only joined servers/);
   process.env.HANGAR_NODE_TOKEN = 'hgn_test';
+  reloadAgentConfig();
   await assert.rejects(
     writeAlertSettings(settings({ channels: [{ type: 'telegram', token: 'nope', chatId: '1' }] }), dir),
     /invalid telegram/,

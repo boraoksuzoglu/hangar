@@ -37,8 +37,9 @@ import {
 } from './backup.ts';
 import { inside, WAL_NAME_RE, walObjectName } from './safe-names.ts';
 import { stampNewProject } from './upgrade.ts';
+import { agentConfig } from './config.ts';
 
-const TEMPLATES = process.env.HANGAR_TEMPLATES ?? path.resolve(import.meta.dirname, '../../../templates');
+const TEMPLATES = agentConfig().templates;
 const ARCHIVE = 'hangar_wal';
 const RESTORE_WAL = 'hangar_restore_wal';
 const marker = (slug: string) => path.join(projectDir(slug), '.hangar', 'pitr.json');

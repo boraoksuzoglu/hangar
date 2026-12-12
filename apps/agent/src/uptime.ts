@@ -9,10 +9,12 @@
 // names its host ("true" for any).
 
 import { BlockedUrlError, guardedFetch, parseAllow } from './net-guard.ts';
+import { agentConfig } from './config.ts';
 
 export type ProbeResult = { ok: boolean; ms: number; code: number | null; error: string };
 
-export const uptimeAllow = () => parseAllow(process.env.HANGAR_UPTIME_ALLOW_PRIVATE);
+/** HANGAR_UPTIME_ALLOW_PRIVATE (passed in: the core imports this module with its own configuration). */
+export const uptimeAllow = (raw: string) => parseAllow(raw);
 
 export function blockedReason(e: BlockedUrlError): string {
   if (e.reason === 'dns') return 'The address could not be resolved (DNS).';
@@ -31,7 +33,7 @@ export async function probe(input: { url?: unknown; keyword?: unknown }): Promis
     const { res } = await guardedFetch(
       url,
       { headers: { 'user-agent': 'Hangar-Uptime/1' }, timeoutMs: 15_000, maxRedirects: 5, maxBytes: 2_000_000 },
-      { allow: uptimeAllow() },
+      { allow: uptimeAllow(agentConfig().uptimeAllowPrivate) },
     );
     const ms = Date.now() - t;
     // Supabase health endpoints answer 401 without a key: that is "up".

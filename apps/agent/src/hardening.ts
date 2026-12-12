@@ -1,3 +1,4 @@
+import { agentConfig } from './config.ts';
 // Extra limits for containers that run users' own code (apps, workers, cron
 // jobs). Docker's default set of Linux capabilities includes a few that web
 // apps never need but an attacker could use (raw sockets for ARP spoofing or
@@ -12,7 +13,7 @@
 
 const DEFAULT_DROP = ['NET_RAW', 'MKNOD', 'AUDIT_WRITE', 'SETFCAP', 'SETPCAP', 'SYS_CHROOT'];
 
-export function capDropList(env: string | undefined = process.env.HANGAR_APP_CAP_DROP): string[] {
+export function capDropList(env: string | undefined = agentConfig().appCapDrop): string[] {
   if (env === undefined || env.trim() === '') return DEFAULT_DROP;
   if (env.trim().toLowerCase() === 'none') return [];
   return env

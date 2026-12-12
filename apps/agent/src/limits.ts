@@ -9,8 +9,9 @@ import { runOk, withLock } from './exec.ts';
 import { parseEnv, patchEnv } from './project-env.ts';
 import { AgentError, projectDir } from './projects.ts';
 import { parseCpus } from './cpus.ts';
+import { agentConfig } from './config.ts';
 
-const TEMPLATES = process.env.HANGAR_TEMPLATES ?? path.resolve(import.meta.dirname, '../../../templates');
+const TEMPLATES = agentConfig().templates;
 
 // panel key -> .env variable, template default
 export const MEMORY: Record<string, [string, string]> = {

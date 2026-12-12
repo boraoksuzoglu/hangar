@@ -10,9 +10,11 @@ import { SLUG_RE, generateEnv, parseEnv, patchEnv, urlValues } from './project-e
 import { READABLE_KEYS, WRITABLE_KEYS, validateSetting } from './settings.ts';
 import { stampNewProject } from './upgrade.ts';
 import { parseCpus } from './cpus.ts';
+import { agentConfig } from './config.ts';
+import { log } from './log.ts';
 
-export const HANGAR_HOME = process.env.HANGAR_HOME ?? '/opt/hangar';
-const TEMPLATES = process.env.HANGAR_TEMPLATES ?? path.resolve(import.meta.dirname, '../../../templates');
+export const HANGAR_HOME = agentConfig().home;
+const TEMPLATES = agentConfig().templates;
 const PROJECTS = path.join(HANGAR_HOME, 'projects');
 
 /**
@@ -285,7 +287,7 @@ export async function setFeatures(slug: string, input: Record<string, unknown>) 
 // postgres-meta on demand: started before a call that needs it, stopped after
 // META_IDLE without use while Studio is not running.
 const metaUsed = new Map<string, number>();
-const META_IDLE = Number(process.env.HANGAR_META_IDLE_MS) || 15 * 60_000;
+const META_IDLE = agentConfig().metaIdleMs;
 const running = async (slug: string, svc: string) => {
   const r = await compose(
     slug,
@@ -308,7 +310,7 @@ export async function reapMeta() {
     if (Date.now() - (metaUsed.get(slug) ?? 0) < META_IDLE) continue;
     if (!(await running(slug, 'meta')) || (await running(slug, 'studio'))) continue;
     await withLock(slug, () => composeOk(slug, ['--profile', 'meta', 'rm', '-sf', 'meta'])).catch((e) =>
-      console.error(`meta stop ${slug}: ${(e as Error).message}`),
+      log.error('projects', `meta stop ${slug}: ${(e as Error).message}`),
     );
     metaUsed.delete(slug);
   }
@@ -321,7 +323,7 @@ export async function migrateFeatures() {
       const next = upgradeComponentEnv(await readEnvFile(slug));
       if (next) await writeEnvFile(slug, next);
     } catch (e) {
-      console.error(`components migration ${slug}: ${(e as Error).message}`);
+      log.error('projects', `components migration ${slug}: ${(e as Error).message}`);
     }
   }
 }

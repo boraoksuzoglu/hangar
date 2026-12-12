@@ -6,6 +6,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { startConfig } from './config.ts';
 import {
   AgentError,
   action,
@@ -109,19 +110,14 @@ import {
   runImage,
   writeAppEnv,
 } from './apps.ts';
+import { log } from './log.ts';
 
-const SOCKET = process.env.HANGAR_AGENT_SOCKET ?? '/run/hangar/agent.sock';
-const TOKEN = process.env.HANGAR_AGENT_TOKEN ?? '';
-// Every request must carry the token, on the unix socket and on TCP alike:
-// without one the agent does not start (an empty token never means "no auth";
-// this API is root on the host).
-if (!TOKEN.trim()) {
-  console.error(
-    'hangar agent: HANGAR_AGENT_TOKEN is empty; refusing to start. Set it in hangar.env (install.sh generates one: openssl rand -hex 32).',
-  );
-  process.exit(1);
-}
-const PROXY_MODE = process.env.HANGAR_PROXY_MODE ?? 'nginx';
+// Validated configuration; an empty HANGAR_AGENT_TOKEN (or any invalid
+// value) stops the agent here with the list of problems.
+const CONFIG = startConfig();
+const SOCKET = CONFIG.agentSocket;
+const TOKEN = CONFIG.agentToken;
+const PROXY_MODE = CONFIG.proxyMode;
 
 type Handler = (p: Record<string, string>, body: any, url: URL) => Promise<unknown>;
 const routes: { method: string; re: RegExp; keys: string[]; fn: Handler }[] = [];
@@ -348,11 +344,11 @@ async function dispatch(method: string, rawPath: string, body: unknown): Promise
     const started = Date.now();
     const out = await r.fn(params, body, url);
     // Log the operation, never bodies or results (they can hold secrets).
-    if (method !== 'GET') console.log(`${method} ${url.pathname} ok ${Date.now() - started}ms`);
+    if (method !== 'GET') log.info('agent', `${method} ${url.pathname} ok ${Date.now() - started}ms`);
     return { status: 200, body: out };
   } catch (e) {
     const status = e instanceof AgentError ? e.status : 500;
-    console.error(`${method} ${url.pathname} -> ${status}: ${(e as Error).message}`);
+    log.error('agent', `${method} ${url.pathname} -> ${status}: ${(e as Error).message}`);
     const coded = e instanceof AgentError && e.code ? { code: e.code, ...(e.params ? { params: e.params } : {}) } : {};
     return { status, body: { error: (e as Error).message, ...coded } };
   }
@@ -382,37 +378,36 @@ server.requestTimeout = 0;
 server.headersTimeout = 60_000;
 
 // PITR: ship archived WAL every minute (and the daily base backups).
-if (SOCKET.startsWith('/'))
-  setInterval(() => pitrTick().catch((e) => console.error(`pitr: ${e.message}`)), 60_000).unref();
+if (SOCKET.startsWith('/')) setInterval(() => pitrTick().catch((e) => log.error('pitr', e.message)), 60_000).unref();
 
 if (SOCKET.startsWith('/')) {
   fs.mkdirSync(path.dirname(SOCKET), { recursive: true });
   fs.rmSync(SOCKET, { force: true });
   server.listen(SOCKET, () => {
     // Core runs as a non-root user in this group.
-    fs.chownSync(SOCKET, 0, Number(process.env.HANGAR_SOCKET_GID ?? 0));
+    fs.chownSync(SOCKET, 0, CONFIG.socketGid);
     fs.chmodSync(SOCKET, 0o660);
-    console.log(`hangar agent listening on ${SOCKET} (proxy mode: ${PROXY_MODE})`);
+    log.info('agent', `hangar agent listening on ${SOCKET} (proxy mode: ${PROXY_MODE})`);
   });
 } else {
-  server.listen(Number(SOCKET), '127.0.0.1', () => console.log(`hangar agent listening on 127.0.0.1:${SOCKET}`));
+  server.listen(Number(SOCKET), '127.0.0.1', () => log.info('agent', `hangar agent listening on 127.0.0.1:${SOCKET}`));
 }
 
 // Leftovers of a restore drill that was running when the agent stopped.
 drillSweep().then(
   (r) =>
     r.containers + r.volumes + r.dirs &&
-    console.log(`restore drill leftovers removed: ${r.containers} containers, ${r.volumes} volumes, ${r.dirs} dirs`),
-  (e) => console.error(`restore drill sweep: ${e.message}`),
+    log.info('drill', `leftovers removed: ${r.containers} containers, ${r.volumes} volumes, ${r.dirs} dirs`),
+  (e) => log.error('drill', `sweep: ${e.message}`),
 );
 
 // Projects made before Realtime became optional keep it; postgres-meta stops when idle.
-migrateFeatures().catch((e) => console.error(`features migration: ${e.message}`));
-setInterval(() => reapMeta().catch((e) => console.error(`meta reaper: ${e.message}`)), 60_000).unref();
+migrateFeatures().catch((e) => log.error('projects', `features migration: ${e.message}`));
+setInterval(() => reapMeta().catch((e) => log.error('projects', `meta reaper: ${e.message}`)), 60_000).unref();
 
 // A joined server: take requests from the panel too.
 connectPanel(dispatch, PROXY_MODE);
 // ... and watch the main server from outside (alerts when it is gone).
-if (process.env.HANGAR_PANEL_URL && process.env.HANGAR_NODE_TOKEN) startPanelWatch({ linked: panelLinked });
+if (CONFIG.panelUrl && CONFIG.nodeToken) startPanelWatch({ linked: panelLinked });
 
 for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, () => server.close(() => process.exit(0)));

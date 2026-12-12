@@ -13,8 +13,9 @@ import { AgentError, projectDir, status, componentEnv, componentsOf, upgradeComp
 import { spawnLogged } from './backup.ts';
 import { stampNewProject } from './upgrade.ts';
 import { WRITABLE_KEYS } from './settings.ts';
+import { agentConfig } from './config.ts';
 
-const TEMPLATES = process.env.HANGAR_TEMPLATES ?? path.resolve(import.meta.dirname, '../../../templates');
+const TEMPLATES = agentConfig().templates;
 
 // a.stdout -> b.stdin; resolves when both finish. `tolerate`: b may exit
 // non-zero (pg_restore and psql report harmless errors that way).

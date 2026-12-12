@@ -29,10 +29,11 @@ import {
   type PathRedirect,
   type PathRoute,
 } from './proxy-routes.ts';
+import { agentConfig } from './config.ts';
 
 const DIR = path.join(HANGAR_HOME, 'proxy/caddy');
-const CONTAINER = process.env.HANGAR_CADDY_CONTAINER ?? 'hangar-caddy-1';
-const CORE_PORT = Number(process.env.HANGAR_CORE_PORT ?? 54000);
+const CONTAINER = agentConfig().caddyContainer;
+const CORE_PORT = agentConfig().corePort;
 
 const statuses: Record<string, { state: string; message: string; at: string }> = {};
 
@@ -110,11 +111,11 @@ export function renderCaddyfile(sites: Site[]): string {
     checkSiteRoutes(s.domain, s.routes, s.timeout);
     checkSiteRedirects(s.domain, s.redirects, s.routes);
   }
-  const email = process.env.HANGAR_CADDY_EMAIL ?? '';
-  const local = process.env.HANGAR_CADDY_LOCAL_CERTS === 'true';
+  const email = agentConfig().caddyEmail;
+  const local = agentConfig().caddyLocalCerts;
   // e.g. "private_ranges" or CIDRs of a CDN in front (Cloudflare), so
   // {client_ip} is the visitor's address.
-  const trusted = (process.env.HANGAR_CADDY_TRUSTED_PROXIES ?? '').trim();
+  const trusted = agentConfig().caddyTrustedProxies;
   if (email && !/^[^\s{}]+@[^\s{}]+$/.test(email)) throw new Error('invalid HANGAR_CADDY_EMAIL');
   if (trusted && !/^[A-Za-z0-9_.:/ ]+$/.test(trusted)) throw new Error('invalid HANGAR_CADDY_TRUSTED_PROXIES');
   const ca = catchAllOf(sites);

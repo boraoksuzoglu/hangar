@@ -7,11 +7,13 @@ import os from 'node:os';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { HANGAR_HOME } from './projects.ts';
+import { agentConfig } from './config.ts';
+import { log } from './log.ts';
 
 /** A file the panel keeps under its data dir (uploads/...), downloaded to `dest`. */
 export async function fetchFromPanel(name: string, dest: string) {
-  const panel = (process.env.HANGAR_PANEL_URL ?? '').replace(/\/$/, '');
-  const token = process.env.HANGAR_NODE_TOKEN ?? '';
+  const panel = agentConfig().panelUrl;
+  const token = agentConfig().nodeToken;
   if (!panel || !token) throw new Error(`${name} not found`);
   const res = await fetch(`${panel}/api/nodes/files?name=${encodeURIComponent(name)}`, {
     headers: { authorization: `Bearer ${token}` },
@@ -47,7 +49,7 @@ function publicIps() {
         ),
     )?.address ?? null;
   const v6 = all.find((a) => a.family === 'IPv6' && /^[23]/.test(a.address))?.address ?? null;
-  return { ipv4: process.env.HANGAR_PUBLIC_IP || v4, ipv6: process.env.HANGAR_PUBLIC_IPV6 || v6 };
+  return { ipv4: agentConfig().publicIp || v4, ipv6: agentConfig().publicIpv6 || v6 };
 }
 
 let linked = false;
@@ -57,8 +59,8 @@ export const panelLinked = () => linked;
 export type Dispatch = (method: string, path: string, body: unknown) => Promise<{ status: number; body: unknown }>;
 
 export function connectPanel(dispatch: Dispatch, proxyMode: string) {
-  const panel = (process.env.HANGAR_PANEL_URL ?? '').replace(/\/$/, '');
-  const token = process.env.HANGAR_NODE_TOKEN ?? '';
+  const panel = agentConfig().panelUrl;
+  const token = agentConfig().nodeToken;
   if (!panel || !token) return;
   const url = panel.replace(/^http/, 'ws') + '/api/nodes/connect';
   let delay = 1_000;
@@ -74,16 +76,12 @@ export function connectPanel(dispatch: Dispatch, proxyMode: string) {
     // The commit this agent runs (baked into its image), not the source folder's:
     // after an update that stopped half-way the folder is newer than the code.
     commit:
-      process.env.HANGAR_BUILD_COMMIT ||
-      (
-        await fs
-          .readFile(path.join(process.env.HANGAR_SRC ?? path.join(HANGAR_HOME, 'src'), '.hangar-commit'), 'utf8')
-          .catch(() => '')
-      ).trim() ||
+      agentConfig().buildCommit ||
+      (await fs.readFile(path.join(agentConfig().src, '.hangar-commit'), 'utf8').catch(() => '')).trim() ||
       null,
     // Its Hangar version, from the image as well (the VERSION file in the image otherwise).
     version:
-      process.env.HANGAR_BUILD_VERSION ||
+      agentConfig().buildVersion ||
       (await fs.readFile(path.resolve(import.meta.dirname, '../../../VERSION'), 'utf8').catch(() => '')).trim() ||
       null,
   });
@@ -111,7 +109,7 @@ export function connectPanel(dispatch: Dispatch, proxyMode: string) {
         welcomed = true;
         linked = true;
         delay = 1_000;
-        console.log(`connected to ${panel} as "${m.name}"`);
+        log.info('node', `connected to ${panel} as "${m.name}"`);
       } else if (m.t === 'ping') ws.send(JSON.stringify({ t: 'pong' }));
       else if (m.t === 'req') {
         const r = await dispatch(String(m.method), String(m.path), m.body).catch((e) => ({
@@ -126,10 +124,11 @@ export function connectPanel(dispatch: Dispatch, proxyMode: string) {
       clearInterval(watch);
       linked = false;
       if (ev.code === 4401)
-        console.error(
+        log.error(
+          'node',
           `the panel refused this server's token (removed from the panel?); retrying in ${Math.round(Math.max(delay, 300_000) / 1000)} s`,
         );
-      else if (welcomed) console.error(`connection to the panel closed (${ev.code}); reconnecting`);
+      else if (welcomed) log.error('node', `connection to the panel closed (${ev.code}); reconnecting`);
       const wait = ev.code === 4401 ? Math.max(delay, 300_000) : delay;
       delay = Math.min(delay * 2, 60_000);
       setTimeout(open, wait).unref?.();

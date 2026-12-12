@@ -25,10 +25,11 @@ import { AgentError, HANGAR_HOME } from './projects.ts';
 import { deleteSites, ensureSite, extractSite, pruneSites } from './static-sites.ts';
 import { pruneSecretFiles, secretMounts } from './secret-files.ts';
 import { cpusArgs, parseCpus } from './cpus.ts';
+import { agentConfig } from './config.ts';
 
 const APPS = path.join(HANGAR_HOME, 'apps');
 const BUILDER = 'hangar-builder';
-const BUILD_MEMORY = process.env.HANGAR_BUILD_MEMORY ?? '2g';
+const BUILD_MEMORY = agentConfig().buildMemory;
 const KEEP_IMAGES = 5;
 export const APP_SLUG_RE = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -342,7 +343,7 @@ export type DeployInput = {
   notes?: string[];
 };
 
-const PROXY_MODE = process.env.HANGAR_PROXY_MODE ?? 'nginx';
+const PROXY_MODE = agentConfig().proxyMode;
 const servesFiles = () => PROXY_MODE === 'nginx' || PROXY_MODE === 'caddy';
 
 const SVC_NET_RE = /^hangar-svc-[a-z][a-z0-9-]{1,30}[a-z0-9]$/;

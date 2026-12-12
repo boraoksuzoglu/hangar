@@ -16,8 +16,9 @@ import { COUNT_SQL } from './counts.ts';
 import { AgentError } from './projects.ts';
 import { download, rcloneEnv, REMOTE, requireConfig, spawnLogged, withIdentity } from './backup.ts';
 import { manifestObjectNames } from './safe-names.ts';
+import { agentConfig } from './config.ts';
 
-const TEMPLATES = process.env.HANGAR_TEMPLATES ?? path.resolve(import.meta.dirname, '../../../templates');
+const TEMPLATES = agentConfig().templates;
 
 export type Check = { name: string; ok: boolean; detail: string };
 

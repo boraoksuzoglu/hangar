@@ -33,11 +33,12 @@ import { fill, templateManifest, SERVICE_SLUG_RE } from './services.ts';
 import { parseEnv } from './project-env.ts';
 import * as P from './drill-plan.ts';
 import { inside, isSafeObjectName, manifestObjectNames } from './safe-names.ts';
+import { agentConfig } from './config.ts';
 
-const TEMPLATES = process.env.HANGAR_TEMPLATES ?? path.resolve(import.meta.dirname, '../../../templates');
+const TEMPLATES = agentConfig().templates;
 const DIR = path.join(HANGAR_HOME, 'drill');
-const MEMORY = process.env.HANGAR_DRILL_MEMORY || '2g';
-const CPUS = process.env.HANGAR_DRILL_CPUS || '1';
+const MEMORY = agentConfig().drillMemory;
+const CPUS = agentConfig().drillCpus;
 const HELPER = 'alpine:3';
 // A claim the core stopped talking to (it crashed) frees the server after this.
 const STALE_MS = 12 * 3600_000;

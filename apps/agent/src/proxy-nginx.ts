@@ -24,6 +24,7 @@ import {
   type PathRedirect,
   type PathRoute,
 } from './proxy-routes.ts';
+import { agentConfig } from './config.ts';
 
 const ROOT = path.join(HANGAR_HOME, 'proxy/nginx');
 const RENDERED = path.join(ROOT, 'rendered');
@@ -32,21 +33,18 @@ const STATUS = path.join(ROOT, 'status');
 // empties them every minute). Only Hangar's own vhosts write here.
 export const LOGS = path.join(HANGAR_HOME, 'proxy/logs');
 const accessLog = (name: string) => `\n        access_log ${LOGS}/${name}.log combined buffer=16k flush=30s;`;
-const CORE_PORT = Number(process.env.HANGAR_CORE_PORT ?? 54000);
+const CORE_PORT = agentConfig().corePort;
 
 // On a joined server the panel is not on localhost: Studio sign-in and its
 // session check go to the panel over HTTPS, with this server's relay key
 // (the SHA-256 of its token: good for Studio checks of its own projects only).
-export const NODE_PANEL = process.env.HANGAR_NODE_TOKEN ? (process.env.HANGAR_PANEL_URL ?? '').replace(/\/$/, '') : '';
-export const NODE_RELAY = process.env.HANGAR_NODE_TOKEN
-  ? crypto.createHash('sha256').update(process.env.HANGAR_NODE_TOKEN).digest('hex')
+export const NODE_PANEL = agentConfig().nodeToken ? agentConfig().panelUrl : '';
+export const NODE_RELAY = agentConfig().nodeToken
+  ? crypto.createHash('sha256').update(agentConfig().nodeToken).digest('hex')
   : '';
 export const NODE_PANEL_HOST = NODE_PANEL.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
-const ACME_WEBROOT = process.env.HANGAR_NGINX_ACME_WEBROOT ?? '/var/www/letsencrypt';
-const EXTRA_INCLUDES = (process.env.HANGAR_NGINX_EXTRA_INCLUDES ?? '')
-  .split(',')
-  .map((s) => s.trim())
-  .filter(Boolean);
+const ACME_WEBROOT = agentConfig().nginxAcmeWebroot;
+const EXTRA_INCLUDES = agentConfig().nginxExtraIncludes;
 
 function relayToPanel() {
   const head = `
@@ -461,7 +459,7 @@ async function writeExtras(extras: Extra[]) {
 // are the status keys it answers for (@catch-all:<slug>).
 export type Extra = { name: string; text: string; keys: string[] };
 
-const DEFAULT_SERVER = (process.env.HANGAR_NGINX_DEFAULT_SERVER ?? 'on') !== 'off';
+const DEFAULT_SERVER = agentConfig().nginxDefaultServer;
 export const catchAllKey = (slug: string | undefined) => `@catch-all:${slug ?? ''}`;
 
 // A name that stands in for the host while a site is rendered and is then

@@ -21,8 +21,9 @@ import path from 'node:path';
 import { run, tail, withLock } from './exec.ts';
 import { generateSecrets, parseEnv, patchEnv } from './project-env.ts';
 import { AgentError, projectDir, status } from './projects.ts';
+import { agentConfig } from './config.ts';
 
-const TEMPLATES = process.env.HANGAR_TEMPLATES ?? path.resolve(import.meta.dirname, '../../../templates');
+const TEMPLATES = agentConfig().templates;
 const UPSTREAM = path.join(TEMPLATES, 'supabase/upstream');
 const VERSIONS_FILE = path.resolve(TEMPLATES, '..', 'supabase-versions.yaml');
 

@@ -15,9 +15,9 @@ import { run, tail } from './exec.ts';
 import { parseEnv, patchEnv } from './project-env.ts';
 import { AgentError, projectDir, ensureMeta } from './projects.ts';
 import { readOnlyStatement, wrapReadOnly } from './sql-guard.ts';
+import { agentConfig } from './config.ts';
 
-const SPLINTER =
-  process.env.HANGAR_SPLINTER_SQL ?? path.resolve(import.meta.dirname, '../../../templates/splinter/splinter.sql');
+const SPLINTER = agentConfig().splinterSql;
 const MAX_RESULT_BYTES = 5 * 1024 * 1024;
 
 async function env(slug: string) {

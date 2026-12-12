@@ -1,1 +1,145 @@
-{}
+{
+  "clients": {
+    "claude-code": {
+      "label": "Claude Code",
+      "hint": "Terminal"
+    },
+    "claude": {
+      "label": "Claude",
+      "hint": "Web, desktop, mobile"
+    },
+    "cursor": {
+      "label": "Grok Build",
+      "hint": "Formerly Cursor"
+    },
+    "vscode": {
+      "label": "VS Code",
+      "hint": "GitHub Copilot"
+    },
+    "windsurf": {
+      "label": "Devin Desktop",
+      "hint": "Formerly Windsurf"
+    },
+    "codex": {
+      "label": "Codex",
+      "hint": "OpenAI"
+    },
+    "gemini": {
+      "label": "Gemini",
+      "hint": "Antigravity, Gemini CLI"
+    },
+    "other": {
+      "label": "Other",
+      "hint": "Any MCP client"
+    }
+  },
+  "setup": {
+    "claudeCode": {
+      "run": "Run this in a terminal. Hangar becomes available in all your projects.",
+      "check": "In Claude Code, type <c>/mcp</c>: hangar shows as connected.",
+      "shared": {
+        "title": "Project setting shared with your team",
+        "hint": "<c>.mcp.json</c> at the project root goes into Git: don’t put the token in it; each person sets their own <c>HANGAR_TOKEN</c> environment variable."
+      }
+    },
+    "claude": {
+      "unreachable": "Claude connects to this address from Anthropic’s cloud, so it must be reachable from the internet over HTTPS on port 443. {{host}} doesn’t look like that; use the local bridge below.",
+      "open": "On claude.ai, go to <b>Customize → Connectors → Add → Add custom connector</b>. On Team and Enterprise plans, the organization owner adds it under <b>Organization settings → Connectors</b>.",
+      "url": "Enter this as the URL:",
+      "auth": "For the authentication method, choose <b>API key</b>, with <b>Authorization: Bearer</b> for <b>Send as</b>. The key:",
+      "headers": "If the dialog shows <b>Request headers</b> instead: name <c>authorization</c>, value <bearer/>.",
+      "connect": "Click <b>Add</b>, then <b>Connect</b>. The connector works in claude.ai, Claude Desktop and the mobile apps alike.",
+      "bridge": {
+        "title": "Claude Desktop, with a local bridge",
+        "hint": "Use this if the panel isn’t reachable from the internet. Requires Node.js. The file is in <c>~/Library/Application Support/Claude/</c> on macOS and <c>%APPDATA%\\Claude\\</c> on Windows. Save it, then restart Claude Desktop."
+      }
+    },
+    "cursor": {
+      "add": "Add it to <c>~/.cursor/mcp.json</c> to use it in all projects. For a single project, use <c>.cursor/mcp.json</c> in that project.",
+      "hint": "If the file already lists other servers, add only the “hangar” entry to mcpServers. Cursor is now called Grok Build; the file path is the same.",
+      "check": "In the MCP settings, check that hangar is turned on and its tools are listed."
+    },
+    "vscode": {
+      "add": "Add it to <c>~/.copilot/mcp-config.json</c> to use it in all workspaces.",
+      "hint": "For a single workspace, use <c>.mcp.json</c> at its root, in the same format. If that file goes into Git, write <c>Bearer ${HANGAR_TOKEN}</c> instead of the token.",
+      "check": "In Copilot Chat, turn on hangar from the tools menu.",
+      "legacy": {
+        "title": "Old format: .vscode/mcp.json",
+        "hint": "VS Code asks for the token on the first connection and stores it securely. This format is being removed in February 2027."
+      }
+    },
+    "windsurf": {
+      "add": "Open <c>mcp_config.json</c> and add the <c>hangar</c> entry.",
+      "hint": "The file is <c>~/.config/devin/mcp_config.json</c> on macOS and Linux, and <c>%AppData%\\devin\\mcp_config.json</c> on Windows. Older versions use <c>~/.codeium/windsurf/mcp_config.json</c>.",
+      "check": "Refresh the MCP list in Cascade; hangar’s tools appear."
+    },
+    "codex": {
+      "add": "Add it to <c>~/.codex/config.toml</c>. The Codex CLI, the IDE extension and the app all read this file.",
+      "envComment": "To keep the token out of the file, use this instead of http_headers:",
+      "check": "Check with <c>codex mcp list</c>: hangar is listed."
+    },
+    "gemini": {
+      "add": "Add it to Antigravity’s settings file (for a single workspace, <c>.agents/mcp_config.json</c>):",
+      "check": "In <c>agy</c>, type <c>/mcp</c>: hangar is listed.",
+      "cli": {
+        "title": "Gemini CLI",
+        "hint": "For free and Google One users, Gemini CLI moved to the Antigravity CLI on June 18, 2026; it keeps working with a Gemini API key."
+      }
+    },
+    "other": {
+      "http": "Clients that support Streamable HTTP need only the URL and the header. There’s no OAuth; the token goes in the <c>Authorization</c> header.",
+      "hint": "Field names vary by client: url, serverUrl or httpUrl; some clients don’t need type.",
+      "bridge": "For clients that only run local (stdio) servers, use the mcp-remote bridge (requires Node.js):",
+      "test": "Test the connection"
+    }
+  },
+  "tokens": {
+    "title": "Tokens",
+    "desc": "Create a separate token for each tool; revoking one cuts off only that tool’s access.",
+    "create": "+ Create token",
+    "empty": "No tokens yet",
+    "emptyHint": "Create a token, then add it to your AI tool with the steps below."
+  },
+  "connect": {
+    "title": "Connect an AI tool",
+    "desc": "Let Claude, Grok Build, VS Code and other MCP tools manage your projects, apps and services.",
+    "url": "MCP URL",
+    "urlHint": "Streamable HTTP, with an <c>Authorization: Bearer</c> token. Add <c>?project=short-name</c> to limit it to one project, or <c>?read_only=true</c> for read-only access.",
+    "tool": "AI tool",
+    "filled": "The “{{name}}” token is filled in below. It’s shown only now: once you leave this page, it won’t be shown again.",
+    "placeholder": "Replace <placeholder/> with a token. A token you create now is filled into the commands here.",
+    "newToken": "Create token"
+  },
+  "token": {
+    "allProjects": "All projects and apps",
+    "readOnly": "Read-only",
+    "noDestructive": "No deletion",
+    "expires": "Expires {{date}}",
+    "expired": "Expired {{date}}",
+    "noExpiry": "No expiry",
+    "created": "Created {{date}}",
+    "lastUsed": "Last used {{date}}",
+    "revoke": "Revoke",
+    "revokeTitle": "Revoke “{{name}}”?",
+    "revokeBody": "Tools that use this token lose their access."
+  },
+  "create": {
+    "title": "Create MCP token",
+    "nameHint": "Which tool or machine will use it? This helps you tell tokens apart when revoking one.",
+    "scope": "Scope",
+    "onlyProject": "Only {{name}} · {{slug}}",
+    "readOnlyHint": "Data can be read; no changes or migrations.",
+    "expiry": "Valid for",
+    "days_one": "{{count}} day",
+    "days_other": "{{count}} days",
+    "year": "1 year",
+    "noDestructive": "Block deletion",
+    "noDestructiveHint": "Projects, apps, services, functions and buckets can’t be deleted, and schema diffs can’t be applied."
+  },
+  "created": {
+    "title": "Token created",
+    "notice": "The token is shown only once. It’s filled into the setup steps: add it to your tool before you leave this page, or save it in your password manager.",
+    "token": "Token",
+    "back": "Back to setup steps"
+  }
+}

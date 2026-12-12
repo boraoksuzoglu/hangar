@@ -1,5 +1,4 @@
-// i18n-pending: settings-ai — strings here are not translated yet; translate them, then delete this line.
-// Ayarlar → AI: connect an AI tool to Hangar's MCP server, and the tokens it
+// Settings → AI: connect an AI tool to Hangar's MCP server, and the tokens it
 // uses. The server speaks Streamable HTTP at <panel>/mcp and takes a static
 // "Authorization: Bearer hgr_…" header (no OAuth), so every client below is
 // set up with that header. The snippets follow each client's own docs (as of
@@ -15,9 +14,11 @@
 // A token is shown only once, right after it is created; until the page is
 // left it is filled into the snippets, otherwise they carry <TOKEN>.
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { api, type Project } from '../api.ts';
+import { Trans, useTranslation } from 'react-i18next';
+import { api, errorText, type Project } from '../api.ts';
 import { BrandLogo } from '../brands.tsx';
 import { CodeBlock } from '../CodeBlock.tsx';
+import { formatDate } from '../i18n/format.ts';
 import {
   Button,
   Card,
@@ -32,6 +33,7 @@ import {
   SettingsSection,
   SettingsStack,
   Toggle,
+  ask,
   usePoll,
   type OptionCard,
 } from '../ui.tsx';
@@ -83,16 +85,8 @@ const ICONS: Record<ClientId, ReactNode> = {
   ),
 };
 
-const CLIENTS: { id: ClientId; label: string; hint: string }[] = [
-  { id: 'claude-code', label: 'Claude Code', hint: 'Terminal' },
-  { id: 'claude', label: 'Claude', hint: 'Web, masaüstü, mobil' },
-  { id: 'cursor', label: 'Grok Build', hint: 'Eski adı Cursor' },
-  { id: 'vscode', label: 'VS Code', hint: 'GitHub Copilot' },
-  { id: 'windsurf', label: 'Devin Desktop', hint: 'Eski adı Windsurf' },
-  { id: 'codex', label: 'Codex', hint: 'OpenAI' },
-  { id: 'gemini', label: 'Gemini', hint: 'Antigravity, Gemini CLI' },
-  { id: 'other', label: 'Diğer', hint: 'Her MCP istemcisi' },
-];
+// Labels and hints: settings-ai clients.<id>.
+const CLIENTS: ClientId[] = ['claude-code', 'claude', 'cursor', 'vscode', 'windsurf', 'codex', 'gemini', 'other'];
 
 const json = (x: unknown) => JSON.stringify(x, null, 2);
 
@@ -124,7 +118,7 @@ function Alt({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-const C = ({ children }: { children: ReactNode }) => (
+const C = ({ children }: { children?: ReactNode }) => (
   <code className="rounded-code bg-surface-3 px-1 py-px font-mono text-[0.9em]">{children}</code>
 );
 const Hint = ({ children }: { children: ReactNode }) => (
@@ -132,7 +126,10 @@ const Hint = ({ children }: { children: ReactNode }) => (
 );
 
 function Setup({ client, ctx }: { client: ClientId; ctx: Ctx }) {
+  const { t } = useTranslation('settings-ai');
   const { url, token } = ctx;
+  // Rich text of the steps: <c> is inline code, <b> a label in the client's own UI.
+  const rich = { c: <C />, b: <b /> };
   const bearer = `Bearer ${token}`;
   const remote = { url, headers: { Authorization: bearer } };
 
@@ -141,25 +138,18 @@ function Setup({ client, ctx }: { client: ClientId; ctx: Ctx }) {
       return (
         <>
           <Steps>
-            <Step title="Terminalde çalıştır. Hangar tüm projelerinde açılır.">
+            <Step title={t('setup.claudeCode.run')}>
               <CodeBlock
                 lang="bash"
                 wrap
                 code={`claude mcp add --transport http --scope user hangar ${url} --header "Authorization: ${bearer}"`}
               />
             </Step>
-            <Step
-              title={
-                <>
-                  Claude Code'da <C>/mcp</C> yaz: hangar bağlı görünür.
-                </>
-              }
-            />
+            <Step title={<Trans t={t} i18nKey="setup.claudeCode.check" components={rich} />} />
           </Steps>
-          <Alt title="Ekiple paylaşılan proje ayarı">
+          <Alt title={t('setup.claudeCode.shared.title')}>
             <Hint>
-              Projenin kökündeki <C>.mcp.json</C> Git'e girer: token'ı yazma, herkes kendi <C>HANGAR_TOKEN</C> ortam
-              değişkenini tanımlasın.
+              <Trans t={t} i18nKey="setup.claudeCode.shared.hint" components={rich} />
             </Hint>
             <CodeBlock
               lang="json"
@@ -179,50 +169,24 @@ function Setup({ client, ctx }: { client: ClientId; ctx: Ctx }) {
         /^(localhost|127\.|10\.|192\.168\.|\[)/.test(u.hostname);
       return (
         <>
-          {unreachable && (
-            <Notice tone="warn">
-              Claude bu adrese Anthropic'in bulutundan bağlanır: adres internetten HTTPS ve 443 portuyla açık olmalı.{' '}
-              {u.host} böyle görünmüyor; aşağıdaki yerel köprüyü kullan.
-            </Notice>
-          )}
+          {unreachable && <Notice tone="warn">{t('setup.claude.unreachable', { host: u.host })}</Notice>}
           <Steps>
-            <Step
-              title={
-                <>
-                  claude.ai'de <b>Customize → Connectors → Add → Add custom connector</b>. Team ve Enterprise'da bunu
-                  organizasyon sahibi <b>Organization settings → Connectors</b> altından ekler.
-                </>
-              }
-            />
-            <Step title="Adres olarak gir:">
+            <Step title={<Trans t={t} i18nKey="setup.claude.open" components={rich} />} />
+            <Step title={t('setup.claude.url')}>
               <CopyField value={url} />
             </Step>
-            <Step
-              title={
-                <>
-                  Giriş yöntemi olarak <b>API key</b> seç, <b>Send as</b> için <b>Authorization: Bearer</b>. Anahtar:
-                </>
-              }
-            >
+            <Step title={<Trans t={t} i18nKey="setup.claude.auth" components={rich} />}>
               <CopyField value={token} />
               <Hint>
-                Pencerede bunun yerine <b>Request headers</b> varsa: ad <C>authorization</C>, değer <C>{bearer}</C>.
+                {/* The value goes in as a component: interpolated, "<TOKEN>" would be read as a tag. */}
+                <Trans t={t} i18nKey="setup.claude.headers" components={{ ...rich, bearer: <C>{bearer}</C> }} />
               </Hint>
             </Step>
-            <Step
-              title={
-                <>
-                  <b>Add</b>, sonra <b>Connect</b>. Bağlayıcı claude.ai, Claude Desktop ve mobil uygulamalarda birlikte
-                  çalışır.
-                </>
-              }
-            />
+            <Step title={<Trans t={t} i18nKey="setup.claude.connect" components={rich} />} />
           </Steps>
-          <Alt title="Claude Desktop, yerel köprüyle">
+          <Alt title={t('setup.claude.bridge.title')}>
             <Hint>
-              Panel internetten açık değilse. Node.js gerekir. Dosya: macOS'ta{' '}
-              <C>~/Library/Application Support/Claude/</C>, Windows'ta <C>%APPDATA%\Claude\</C>. Kaydedip Claude
-              Desktop'ı yeniden başlat.
+              <Trans t={t} i18nKey="setup.claude.bridge.hint" components={rich} />
             </Hint>
             <CodeBlock
               lang="json"
@@ -244,52 +208,37 @@ function Setup({ client, ctx }: { client: ClientId; ctx: Ctx }) {
     case 'cursor':
       return (
         <Steps>
-          <Step
-            title={
-              <>
-                <C>~/.cursor/mcp.json</C> dosyasına ekle; tüm projelerde açılır. Tek proje için projedeki{' '}
-                <C>.cursor/mcp.json</C>.
-              </>
-            }
-          >
+          <Step title={<Trans t={t} i18nKey="setup.cursor.add" components={rich} />}>
             <CodeBlock lang="json" title="~/.cursor/mcp.json" code={json({ mcpServers: { hangar: remote } })} />
-            <Hint>
-              Dosyada başka sunucular varsa yalnızca "hangar" girdisini mcpServers'a ekle. Cursor'ın adı Grok Build
-              oldu; dosya yolu aynı.
-            </Hint>
+            <Hint>{t('setup.cursor.hint')}</Hint>
           </Step>
-          <Step title="MCP ayarlarında hangar'ın açık olduğunu ve araçlarının listelendiğini kontrol et." />
+          <Step title={t('setup.cursor.check')} />
         </Steps>
       );
     case 'vscode':
       return (
         <>
           <Steps>
-            <Step
-              title={
-                <>
-                  <C>~/.copilot/mcp-config.json</C> dosyasına ekle; tüm çalışma alanlarında açılır.
-                </>
-              }
-            >
+            <Step title={<Trans t={t} i18nKey="setup.vscode.add" components={rich} />}>
               <CodeBlock
                 lang="json"
                 title="~/.copilot/mcp-config.json"
                 code={json({ mcpServers: { hangar: { type: 'http', ...remote } } })}
               />
               <Hint>
-                Tek çalışma alanı için kökteki <C>.mcp.json</C>, aynı biçimde. Git'e giriyorsa token yerine{' '}
-                <C>{'Bearer ${HANGAR_TOKEN}'}</C> yaz.
+                <Trans t={t} i18nKey="setup.vscode.hint" components={rich} />
               </Hint>
             </Step>
-            <Step title={<>Copilot sohbetinde araçlar menüsünden hangar'ı aç.</>} />
+            <Step title={t('setup.vscode.check')} />
           </Steps>
-          <Alt title="Eski biçim: .vscode/mcp.json">
-            <Hint>VS Code token'ı ilk bağlanışta sorar ve güvenli saklar. Bu biçim Şubat 2027'de kaldırılıyor.</Hint>
+          <Alt title={t('setup.vscode.legacy.title')}>
+            <Hint>{t('setup.vscode.legacy.hint')}</Hint>
             <CodeBlock
               lang="json"
               title=".vscode/mcp.json"
               code={json({
+                // A config value that may be shared in Git: kept in English.
+                // i18n-ignore-next-line
                 inputs: [{ type: 'promptString', id: 'hangar-token', description: 'Hangar MCP token', password: true }],
                 servers: { hangar: { type: 'http', url, headers: { Authorization: 'Bearer ${input:hangar-token}' } } },
               })}
@@ -300,81 +249,47 @@ function Setup({ client, ctx }: { client: ClientId; ctx: Ctx }) {
     case 'windsurf':
       return (
         <Steps>
-          <Step
-            title={
-              <>
-                <C>mcp_config.json</C> dosyasını aç ve <C>hangar</C> girdisini ekle.
-              </>
-            }
-          >
+          <Step title={<Trans t={t} i18nKey="setup.windsurf.add" components={rich} />}>
             <CodeBlock
               lang="json"
               title="mcp_config.json"
               code={json({ mcpServers: { hangar: { serverUrl: url, headers: { Authorization: bearer } } } })}
             />
             <Hint>
-              Dosya: macOS ve Linux'ta <C>~/.config/devin/mcp_config.json</C>, Windows'ta{' '}
-              <C>%AppData%\devin\mcp_config.json</C>. Eski sürümlerde <C>~/.codeium/windsurf/mcp_config.json</C>.
+              <Trans t={t} i18nKey="setup.windsurf.hint" components={rich} />
             </Hint>
           </Step>
-          <Step title="Cascade'in MCP listesinde yenile; hangar'ın araçları görünür." />
+          <Step title={t('setup.windsurf.check')} />
         </Steps>
       );
     case 'codex':
       return (
         <Steps>
-          <Step
-            title={
-              <>
-                <C>~/.codex/config.toml</C> dosyasına ekle. Codex CLI, IDE eklentisi ve uygulama aynı dosyayı okur.
-              </>
-            }
-          >
+          <Step title={<Trans t={t} i18nKey="setup.codex.add" components={rich} />}>
             <CodeBlock
               lang="toml"
               title="~/.codex/config.toml"
-              code={`[mcp_servers.hangar]\nurl = "${url}"\nhttp_headers = { "Authorization" = "${bearer}" }\n\n# Token'ı dosyaya yazmamak için http_headers yerine:\n# bearer_token_env_var = "HANGAR_TOKEN"`}
+              code={`[mcp_servers.hangar]\nurl = "${url}"\nhttp_headers = { "Authorization" = "${bearer}" }\n\n# ${t('setup.codex.envComment')}\n# bearer_token_env_var = "HANGAR_TOKEN"`}
             />
           </Step>
-          <Step
-            title={
-              <>
-                <C>codex mcp list</C> ile kontrol et: hangar listede görünür.
-              </>
-            }
-          />
+          <Step title={<Trans t={t} i18nKey="setup.codex.check" components={rich} />} />
         </Steps>
       );
     case 'gemini':
       return (
         <>
           <Steps>
-            <Step
-              title={
-                <>
-                  Antigravity'nin ayar dosyasına ekle (tek çalışma alanı için <C>.agents/mcp_config.json</C>):
-                </>
-              }
-            >
+            <Step title={<Trans t={t} i18nKey="setup.gemini.add" components={rich} />}>
               <CodeBlock
                 lang="json"
                 title="~/.gemini/config/mcp_config.json"
                 code={json({ mcpServers: { hangar: { serverUrl: url, headers: { Authorization: bearer } } } })}
               />
             </Step>
-            <Step
-              title={
-                <>
-                  <C>agy</C> içinde <C>/mcp</C> yaz: hangar listede görünür.
-                </>
-              }
-            />
+            <Step title={<Trans t={t} i18nKey="setup.gemini.check" components={rich} />} />
           </Steps>
-          <Alt title="Gemini CLI">
-            <Hint>
-              Gemini CLI, ücretsiz ve Google One kullanıcıları için 18 Haziran 2026'da Antigravity CLI'a geçti; Gemini
-              API anahtarıyla çalışmaya devam ediyor.
-            </Hint>
+          <Alt title={t('setup.gemini.cli.title')}>
+            <Hint>{t('setup.gemini.cli.hint')}</Hint>
             <CodeBlock
               lang="bash"
               wrap
@@ -392,24 +307,15 @@ function Setup({ client, ctx }: { client: ClientId; ctx: Ctx }) {
       return (
         <>
           <Steps>
-            <Step
-              title={
-                <>
-                  Streamable HTTP destekleyen istemcilerde adres ve başlık yeterli. OAuth yok; token{' '}
-                  <C>Authorization</C> başlığıyla gider.
-                </>
-              }
-            >
+            <Step title={<Trans t={t} i18nKey="setup.other.http" components={rich} />}>
               <CodeBlock
                 lang="json"
                 title="mcp.json"
                 code={json({ mcpServers: { hangar: { type: 'http', ...remote } } })}
               />
-              <Hint>
-                Alan adları istemciye göre değişir: url, serverUrl ya da httpUrl; type kimi istemcide gerekmez.
-              </Hint>
+              <Hint>{t('setup.other.hint')}</Hint>
             </Step>
-            <Step title="Yalnızca yerel (stdio) sunucu çalıştıran istemciler için mcp-remote köprüsü (Node.js gerekir):">
+            <Step title={t('setup.other.bridge')}>
               <CodeBlock
                 lang="json"
                 title="mcp.json"
@@ -425,7 +331,7 @@ function Setup({ client, ctx }: { client: ClientId; ctx: Ctx }) {
               />
             </Step>
           </Steps>
-          <Alt title="Bağlantıyı dene">
+          <Alt title={t('setup.other.test')}>
             <CodeBlock
               lang="bash"
               wrap
@@ -438,11 +344,12 @@ function Setup({ client, ctx }: { client: ClientId; ctx: Ctx }) {
 }
 
 export function McpPage() {
+  const { t } = useTranslation(['settings-ai', 'common']);
   const { data, error, reload } = usePoll(() => api<{ url: string; tokens: Token[] }>('/mcp/tokens'), 0);
   const [open, setOpen] = useState(false);
   const [client, setClient] = useState<ClientId>(() => {
     const saved = localStorage.getItem(SAVED);
-    return CLIENTS.some((c) => c.id === saved) ? (saved as ClientId) : 'claude-code';
+    return CLIENTS.find((c) => c === saved) ?? 'claude-code';
   });
   // The token created on this page, shown once: filled into the snippets.
   const [fresh, setFresh] = useState<{ name: string; token: string } | null>(null);
@@ -451,77 +358,61 @@ export function McpPage() {
     localStorage.setItem(SAVED, id);
   };
   const options: OptionCard<ClientId>[] = CLIENTS.map((c) => ({
-    id: c.id,
+    id: c,
     label: (
       <span className="flex items-center gap-2">
-        <span className="grid h-[18px] w-[18px] shrink-0 place-items-center">{ICONS[c.id]}</span>
-        {c.label}
+        <span className="grid h-[18px] w-[18px] shrink-0 place-items-center">{ICONS[c]}</span>
+        {t(`clients.${c}.label`)}
       </span>
     ),
-    hint: c.hint,
+    hint: t(`clients.${c}.hint`),
   }));
-  const label = CLIENTS.find((c) => c.id === client)!.label;
+  const label = t(`clients.${client}.label`);
 
   return (
     <SettingsStack>
       <SettingsSection
-        title="Token'lar"
-        desc="Her araç için ayrı token oluştur; birini iptal edince yalnızca o aracın erişimi kesilir."
-        aside={<Button onClick={() => setOpen(true)}>+ Token oluştur</Button>}
+        title={t('tokens.title')}
+        desc={t('tokens.desc')}
+        aside={<Button onClick={() => setOpen(true)}>{t('tokens.create')}</Button>}
         wide
         plain
       >
         {!data ? null : data.tokens.length === 0 ? (
           <EmptyState
             icon="key"
-            title="Henüz token yok"
-            description="Bir token oluştur; aşağıdaki adımlarla AI aracına ekle."
-            action={{ label: '+ Token oluştur', onClick: () => setOpen(true) }}
+            title={t('tokens.empty')}
+            description={t('tokens.emptyHint')}
+            action={{ label: t('tokens.create'), onClick: () => setOpen(true) }}
           />
         ) : (
           <Card className="divide-y divide-[var(--line)]">
-            {data.tokens.map((t) => (
-              <TokenRow key={t.id} t={t} onRevoke={reload} />
+            {data.tokens.map((token) => (
+              <TokenRow key={token.id} t={token} onRevoke={reload} />
             ))}
           </Card>
         )}
       </SettingsSection>
 
-      <SettingsSection
-        title="AI aracını bağla"
-        desc="Claude, Grok Build, VS Code ve diğer MCP araçlarına projelerini, uygulamalarını ve servislerini yönetme yetkisi ver."
-        wide
-      >
+      <SettingsSection title={t('connect.title')} desc={t('connect.desc')} wide>
         {data && <ErrorBox error={error} />}
         {!data ? (
           <LoadGate error={error} onRetry={reload} variant="section" />
         ) : (
           <>
-            <Field
-              label="MCP adresi"
-              hint={
-                <>
-                  Streamable HTTP, <C>Authorization: Bearer</C> token'ıyla. Tek projeyle sınırlamak için{' '}
-                  <C>?project=kisa-ad</C>, yalnızca okuma için <C>?read_only=true</C> ekle.
-                </>
-              }
-            >
+            <Field label={t('connect.url')} hint={<Trans t={t} i18nKey="connect.urlHint" components={{ c: <C /> }} />}>
               <CopyField value={data.url} />
             </Field>
-            <OptionCards label="AI aracı" options={options} value={client} onChange={pick} columns={4} />
+            <OptionCards label={t('connect.tool')} options={options} value={client} onChange={pick} columns={4} />
             {fresh ? (
-              <Notice tone="ok">
-                “{fresh.name}” token'ı aşağıya yerleştirildi. Yalnızca şimdi görünür: sayfadan ayrılınca bir daha
-                gösterilmez.
-              </Notice>
+              <Notice tone="ok">{t('connect.filled', { name: fresh.name })}</Notice>
             ) : (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-inner border border-dashed border-line px-4 py-3">
                 <div className="min-w-0 flex-1 basis-60 text-sm text-muted">
-                  <C>{PLACEHOLDER}</C> yerine bir token koy. Yeni token oluşturursan buradaki komutlara kendiliğinden
-                  yerleşir.
+                  <Trans t={t} i18nKey="connect.placeholder" components={{ placeholder: <C>{PLACEHOLDER}</C> }} />
                 </div>
                 <Button variant="primary" onClick={() => setOpen(true)}>
-                  Yeni token oluştur
+                  {t('connect.newToken')}
                 </Button>
               </div>
             )}
@@ -544,8 +435,6 @@ export function McpPage() {
   );
 }
 
-const date = (d: string) => new Date(d.replace(' ', 'T') + 'Z').toLocaleDateString('tr-TR');
-
 function Chip({ children, tone }: { children: ReactNode; tone?: 'bad' | 'warn' }) {
   const color =
     tone === 'bad'
@@ -562,50 +451,52 @@ function Chip({ children, tone }: { children: ReactNode; tone?: 'bad' | 'warn' }
   );
 }
 
-function TokenRow({ t, onRevoke }: { t: Token; onRevoke: () => void }) {
+function TokenRow({ t: token, onRevoke }: { t: Token; onRevoke: () => void }) {
+  const { t } = useTranslation('settings-ai');
   const [busy, setBusy] = useState(false);
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 px-5 py-4">
       <div className="min-w-0 flex-1 basis-64 space-y-1.5">
-        <div className="truncate text-sm font-medium">{t.name}</div>
+        <div className="truncate text-sm font-medium">{token.name}</div>
         <div className="flex flex-wrap gap-1.5">
           <Chip>
-            {t.projectSlug ? <span className="font-mono">{t.projectSlug}</span> : 'Tüm projeler ve uygulamalar'}
+            {token.projectSlug ? <span className="font-mono">{token.projectSlug}</span> : t('token.allProjects')}
           </Chip>
-          {t.readOnly && <Chip>Yalnızca okuma</Chip>}
-          {t.noDestructive && <Chip>Silme yok</Chip>}
-          <Chip tone={t.expired ? 'bad' : undefined}>
-            {t.expiresAt ? `${t.expired ? 'Süresi doldu' : 'Bitiş'} ${date(t.expiresAt)}` : 'Süresiz'}
+          {token.readOnly && <Chip>{t('token.readOnly')}</Chip>}
+          {token.noDestructive && <Chip>{t('token.noDestructive')}</Chip>}
+          <Chip tone={token.expired ? 'bad' : undefined}>
+            {token.expiresAt
+              ? t(token.expired ? 'token.expired' : 'token.expires', { date: formatDate(token.expiresAt, 'date') })
+              : t('token.noExpiry')}
           </Chip>
         </div>
       </div>
       <div className="text-xs text-muted">
-        <div>Oluşturuldu {date(t.createdAt)}</div>
+        <div>{t('token.created', { date: formatDate(token.createdAt, 'date') })}</div>
         <div>
-          Son kullanım{' '}
-          {t.lastUsedAt
-            ? new Date(t.lastUsedAt.replace(' ', 'T') + 'Z').toLocaleString('tr-TR', {
-                dateStyle: 'short',
-                timeStyle: 'short',
-              })
-            : '—'}
+          {t('token.lastUsed', { date: formatDate(token.lastUsedAt, { dateStyle: 'short', timeStyle: 'short' }) })}
         </div>
       </div>
       <Button
         variant="ghost"
         loading={busy}
         onClick={async () => {
-          if (!confirm(`“${t.name}” iptal edilsin mi? Bu token'ı kullanan araçların erişimi kesilir.`)) return;
+          const yes = await ask({
+            title: t('token.revokeTitle', { name: token.name }),
+            body: t('token.revokeBody'),
+            confirm: t('token.revoke'),
+          });
+          if (!yes) return;
           setBusy(true);
           try {
-            await api(`/mcp/tokens/${t.id}`, { method: 'DELETE' });
+            await api(`/mcp/tokens/${token.id}`, { method: 'DELETE' });
             onRevoke();
           } finally {
             setBusy(false);
           }
         }}
       >
-        İptal et
+        {t('token.revoke')}
       </Button>
     </div>
   );
@@ -622,6 +513,7 @@ function NewTokenModal({
   onCreated: (name: string, token: string) => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation(['settings-ai', 'common']);
   const { data } = usePoll(() => api<{ projects: Project[] }>('/projects'), 0, [open]);
   const [name, setName] = useState('');
   const [project, setProject] = useState('');
@@ -647,49 +539,46 @@ function NewTokenModal({
     setBusy(true);
     setError(null);
     try {
-      const t = (
+      const created = (
         await api<{ token: string }>('/mcp/tokens', {
           method: 'POST',
           body: { name, projectSlug: project || null, readOnly, expiresDays: Number(days), noDestructive },
         })
       ).token;
-      setToken(t);
-      onCreated(name.trim() || 'MCP', t);
+      setToken(created);
+      onCreated(name.trim() || 'MCP', created);
     } catch (err) {
-      setError((err as Error).message);
+      setError(errorText(err));
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <Modal open={open} onClose={close} title={token ? 'Token oluşturuldu' : 'MCP token’ı oluştur'}>
+    <Modal open={open} onClose={close} title={token ? t('created.title') : t('create.title')}>
       {token ? (
         <div className="space-y-4">
-          <Notice tone="warn">
-            Token yalnızca bir kez gösterilir. Kurulum adımlarına yerleştirildi; sayfadan ayrılmadan aracına ekle ya da
-            parola yöneticine kaydet.
-          </Notice>
-          <Field label="Token">
+          <Notice tone="warn">{t('created.notice')}</Notice>
+          <Field label={t('created.token')}>
             <CopyField value={token} />
           </Field>
           <div className="flex justify-end">
             <Button variant="primary" onClick={close}>
-              Kurulum adımlarına dön
+              {t('created.back')}
             </Button>
           </div>
         </div>
       ) : (
         <form className="space-y-4" onSubmit={submit}>
-          <Field label="Ad" hint="Hangi araç ya da makine kullanacak? İptal ederken ayırt etmek için.">
+          <Field label={t('common:fields.name')} hint={t('create.nameHint')}>
             <input value={name} onChange={(e) => setName(e.target.value)} required />
           </Field>
-          <Field label="Kapsam">
+          <Field label={t('create.scope')}>
             <select value={project} onChange={(e) => setProject(e.target.value)}>
-              <option value="">Tüm projeler ve uygulamalar</option>
+              <option value="">{t('token.allProjects')}</option>
               {data?.projects.map((p) => (
                 <option key={p.slug} value={p.slug}>
-                  Yalnızca {p.name} · {p.slug}
+                  {t('create.onlyProject', { name: p.name, slug: p.slug })}
                 </option>
               ))}
             </select>
@@ -697,33 +586,35 @@ function NewTokenModal({
           <Toggle
             checked={readOnly}
             onChange={setReadOnly}
-            label="Yalnızca okuma"
-            hint="Veri okunabilir; değişiklik ve migration yapılamaz."
+            label={t('token.readOnly')}
+            hint={t('create.readOnlyHint')}
           />
-          <Field label="Geçerlilik süresi">
+          <Field label={t('create.expiry')}>
             <select value={days} onChange={(e) => setDays(e.target.value)}>
-              <option value="0">Süresiz</option>
-              <option value="7">7 gün</option>
-              <option value="30">30 gün</option>
-              <option value="90">90 gün</option>
-              <option value="365">1 yıl</option>
+              <option value="0">{t('token.noExpiry')}</option>
+              {[7, 30, 90].map((n) => (
+                <option key={n} value={n}>
+                  {t('create.days', { count: n })}
+                </option>
+              ))}
+              <option value="365">{t('create.year')}</option>
             </select>
           </Field>
           {!readOnly && (
             <Toggle
               checked={noDestructive}
               onChange={setNoDestructive}
-              label="Silmeyi engelle"
-              hint="Proje, uygulama, servis, fonksiyon ve bucket silinemez; şema farkı uygulanamaz."
+              label={t('create.noDestructive')}
+              hint={t('create.noDestructiveHint')}
             />
           )}
           <ErrorBox error={error} />
           <div className="flex justify-end gap-2">
             <Button type="button" onClick={close}>
-              Vazgeç
+              {t('common:actions.cancel')}
             </Button>
             <Button variant="primary" type="submit" loading={busy}>
-              Oluştur
+              {t('common:actions.create')}
             </Button>
           </div>
         </form>

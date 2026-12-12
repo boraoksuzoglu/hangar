@@ -1,1 +1,145 @@
-{}
+{
+  "clients": {
+    "claude-code": {
+      "label": "Claude Code",
+      "hint": "Terminal"
+    },
+    "claude": {
+      "label": "Claude",
+      "hint": "Web, masaüstü, mobil"
+    },
+    "cursor": {
+      "label": "Grok Build",
+      "hint": "Eski adı Cursor"
+    },
+    "vscode": {
+      "label": "VS Code",
+      "hint": "GitHub Copilot"
+    },
+    "windsurf": {
+      "label": "Devin Desktop",
+      "hint": "Eski adı Windsurf"
+    },
+    "codex": {
+      "label": "Codex",
+      "hint": "OpenAI"
+    },
+    "gemini": {
+      "label": "Gemini",
+      "hint": "Antigravity, Gemini CLI"
+    },
+    "other": {
+      "label": "Diğer",
+      "hint": "Her MCP istemcisi"
+    }
+  },
+  "setup": {
+    "claudeCode": {
+      "run": "Terminalde çalıştır. Hangar tüm projelerinde açılır.",
+      "check": "Claude Code'da <c>/mcp</c> yaz: hangar bağlı görünür.",
+      "shared": {
+        "title": "Ekiple paylaşılan proje ayarı",
+        "hint": "Projenin kökündeki <c>.mcp.json</c> Git'e girer: token'ı yazma, herkes kendi <c>HANGAR_TOKEN</c> ortam değişkenini tanımlasın."
+      }
+    },
+    "claude": {
+      "unreachable": "Claude bu adrese Anthropic'in bulutundan bağlanır: adres internetten HTTPS ve 443 portuyla açık olmalı. {{host}} böyle görünmüyor; aşağıdaki yerel köprüyü kullan.",
+      "open": "claude.ai'de <b>Customize → Connectors → Add → Add custom connector</b>. Team ve Enterprise'da bunu organizasyon sahibi <b>Organization settings → Connectors</b> altından ekler.",
+      "url": "Adres olarak gir:",
+      "auth": "Giriş yöntemi olarak <b>API key</b> seç, <b>Send as</b> için <b>Authorization: Bearer</b>. Anahtar:",
+      "headers": "Pencerede bunun yerine <b>Request headers</b> varsa: ad <c>authorization</c>, değer <bearer/>.",
+      "connect": "<b>Add</b>, sonra <b>Connect</b>. Bağlayıcı claude.ai, Claude Desktop ve mobil uygulamalarda birlikte çalışır.",
+      "bridge": {
+        "title": "Claude Desktop, yerel köprüyle",
+        "hint": "Panel internetten açık değilse. Node.js gerekir. Dosya: macOS'ta <c>~/Library/Application Support/Claude/</c>, Windows'ta <c>%APPDATA%\\Claude\\</c>. Kaydedip Claude Desktop'ı yeniden başlat."
+      }
+    },
+    "cursor": {
+      "add": "<c>~/.cursor/mcp.json</c> dosyasına ekle; tüm projelerde açılır. Tek proje için projedeki <c>.cursor/mcp.json</c>.",
+      "hint": "Dosyada başka sunucular varsa yalnızca \"hangar\" girdisini mcpServers'a ekle. Cursor'ın adı Grok Build oldu; dosya yolu aynı.",
+      "check": "MCP ayarlarında hangar'ın açık olduğunu ve araçlarının listelendiğini kontrol et."
+    },
+    "vscode": {
+      "add": "<c>~/.copilot/mcp-config.json</c> dosyasına ekle; tüm çalışma alanlarında açılır.",
+      "hint": "Tek çalışma alanı için kökteki <c>.mcp.json</c>, aynı biçimde. Git'e giriyorsa token yerine <c>Bearer ${HANGAR_TOKEN}</c> yaz.",
+      "check": "Copilot sohbetinde araçlar menüsünden hangar'ı aç.",
+      "legacy": {
+        "title": "Eski biçim: .vscode/mcp.json",
+        "hint": "VS Code token'ı ilk bağlanışta sorar ve güvenli saklar. Bu biçim Şubat 2027'de kaldırılıyor."
+      }
+    },
+    "windsurf": {
+      "add": "<c>mcp_config.json</c> dosyasını aç ve <c>hangar</c> girdisini ekle.",
+      "hint": "Dosya: macOS ve Linux'ta <c>~/.config/devin/mcp_config.json</c>, Windows'ta <c>%AppData%\\devin\\mcp_config.json</c>. Eski sürümlerde <c>~/.codeium/windsurf/mcp_config.json</c>.",
+      "check": "Cascade'in MCP listesinde yenile; hangar'ın araçları görünür."
+    },
+    "codex": {
+      "add": "<c>~/.codex/config.toml</c> dosyasına ekle. Codex CLI, IDE eklentisi ve uygulama aynı dosyayı okur.",
+      "envComment": "Token'ı dosyaya yazmamak için http_headers yerine:",
+      "check": "<c>codex mcp list</c> ile kontrol et: hangar listede görünür."
+    },
+    "gemini": {
+      "add": "Antigravity'nin ayar dosyasına ekle (tek çalışma alanı için <c>.agents/mcp_config.json</c>):",
+      "check": "<c>agy</c> içinde <c>/mcp</c> yaz: hangar listede görünür.",
+      "cli": {
+        "title": "Gemini CLI",
+        "hint": "Gemini CLI, ücretsiz ve Google One kullanıcıları için 18 Haziran 2026'da Antigravity CLI'a geçti; Gemini API anahtarıyla çalışmaya devam ediyor."
+      }
+    },
+    "other": {
+      "http": "Streamable HTTP destekleyen istemcilerde adres ve başlık yeterli. OAuth yok; token <c>Authorization</c> başlığıyla gider.",
+      "hint": "Alan adları istemciye göre değişir: url, serverUrl ya da httpUrl; type kimi istemcide gerekmez.",
+      "bridge": "Yalnızca yerel (stdio) sunucu çalıştıran istemciler için mcp-remote köprüsü (Node.js gerekir):",
+      "test": "Bağlantıyı dene"
+    }
+  },
+  "tokens": {
+    "title": "Token'lar",
+    "desc": "Her araç için ayrı token oluştur; birini iptal edince yalnızca o aracın erişimi kesilir.",
+    "create": "+ Token oluştur",
+    "empty": "Henüz token yok",
+    "emptyHint": "Bir token oluştur; aşağıdaki adımlarla AI aracına ekle."
+  },
+  "connect": {
+    "title": "AI aracını bağla",
+    "desc": "Claude, Grok Build, VS Code ve diğer MCP araçlarına projelerini, uygulamalarını ve servislerini yönetme yetkisi ver.",
+    "url": "MCP adresi",
+    "urlHint": "Streamable HTTP, <c>Authorization: Bearer</c> token'ıyla. Tek projeyle sınırlamak için <c>?project=kisa-ad</c>, yalnızca okuma için <c>?read_only=true</c> ekle.",
+    "tool": "AI aracı",
+    "filled": "“{{name}}” token'ı aşağıya yerleştirildi. Yalnızca şimdi görünür: sayfadan ayrılınca bir daha gösterilmez.",
+    "placeholder": "<placeholder/> yerine bir token koy. Yeni token oluşturursan buradaki komutlara kendiliğinden yerleşir.",
+    "newToken": "Yeni token oluştur"
+  },
+  "token": {
+    "allProjects": "Tüm projeler ve uygulamalar",
+    "readOnly": "Yalnızca okuma",
+    "noDestructive": "Silme yok",
+    "expires": "Bitiş {{date}}",
+    "expired": "Süresi doldu {{date}}",
+    "noExpiry": "Süresiz",
+    "created": "Oluşturuldu {{date}}",
+    "lastUsed": "Son kullanım {{date}}",
+    "revoke": "İptal et",
+    "revokeTitle": "“{{name}}” iptal edilsin mi?",
+    "revokeBody": "Bu token'ı kullanan araçların erişimi kesilir."
+  },
+  "create": {
+    "title": "MCP token’ı oluştur",
+    "nameHint": "Hangi araç ya da makine kullanacak? İptal ederken ayırt etmek için.",
+    "scope": "Kapsam",
+    "onlyProject": "Yalnızca {{name}} · {{slug}}",
+    "readOnlyHint": "Veri okunabilir; değişiklik ve migration yapılamaz.",
+    "expiry": "Geçerlilik süresi",
+    "days_one": "{{count}} gün",
+    "days_other": "{{count}} gün",
+    "year": "1 yıl",
+    "noDestructive": "Silmeyi engelle",
+    "noDestructiveHint": "Proje, uygulama, servis, fonksiyon ve bucket silinemez; şema farkı uygulanamaz."
+  },
+  "created": {
+    "title": "Token oluşturuldu",
+    "notice": "Token yalnızca bir kez gösterilir. Kurulum adımlarına yerleştirildi; sayfadan ayrılmadan aracına ekle ya da parola yöneticine kaydet.",
+    "token": "Token",
+    "back": "Kurulum adımlarına dön"
+  }
+}

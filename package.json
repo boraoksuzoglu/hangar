@@ -12,6 +12,7 @@
     "build": "pnpm --filter panel build",
     "build:website": "pnpm --filter website build",
     "test": "pnpm -r test",
+    "test:e2e": "bash tests/ci/e2e.sh",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

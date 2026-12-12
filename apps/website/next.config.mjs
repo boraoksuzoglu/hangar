@@ -12,7 +12,9 @@ const config = {
   trailingSlash: true,
   reactStrictMode: true,
   // There is no image server in a static export. Images in public/ are
-  // shipped at the size they are displayed (see public/screenshots/README.md).
+  // shipped at the size they are displayed (the panel screenshots:
+  // public/screenshots/<key>.png and <key>-light.png, see Shot in
+  // src/components/landing/sections.tsx; README.md shows the same files).
   images: { unoptimized: true },
   // One 404 page for the whole site (two root layouts: `/` and `/[lang]`).
   experimental: { globalNotFound: true },

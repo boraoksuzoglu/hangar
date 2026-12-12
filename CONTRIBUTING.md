@@ -91,8 +91,6 @@ Run these from the repository root.
 | `pnpm build`        | Build the panel into `apps/panel/dist`                                         |
 | `pnpm i18n:check`   | Validate translation files against English (see [Translations](#translations)) |
 
-<!-- TODO-verify: `pnpm i18n:check` is being added with the i18n infrastructure; confirm the script name at merge. -->
-
 Per app: `pnpm --filter panel dev`, `pnpm --filter server start` and `pnpm --filter agent start`. Each app also has its own `typecheck`, and server and agent have their own `test`.
 
 ## Tests
@@ -127,7 +125,7 @@ GitHub Actions runs these checks ([`.github/workflows/ci.yml`](.github/workflows
 | Translations                | `pnpm i18n:check`                                                                             |
 | Unit and API tests          | `pnpm test`                                                                                   |
 | Panel build                 | `pnpm build`                                                                                  |
-| Website build               | `pnpm --filter website build` (once `apps/website` exists)                                    |
+| Website build               | `pnpm --filter website build && pnpm --filter website check-links`                            |
 | Shell scripts               | `sh -n <script>` and `shellcheck --severity=warning <script>` (see the workflow for the list) |
 | Secret scan                 | `gitleaks git --config .gitleaks.toml --redact .`                                             |
 | Dependency audit            | `pnpm audit --prod --audit-level high`                                                        |
@@ -188,27 +186,28 @@ By contributing, you agree that your contribution is licensed under the project'
 
 English is Hangar's default language and the **source of truth** for every translation key; Turkish ships with it. Anyone can add a language, and no application code has to change to do it.
 
-<!--
-  TODO-verify (i18n infrastructure is being built in parallel; resolve at merge):
-  - panel resources:     apps/panel/src/locales/<lang>/<namespace>.json
-  - server resources:    apps/server/src/locales/<lang>/... (notifications, e-mails)
-  - supported locales:   src/i18n/locales.ts (confirm the exact app path)
-  - validation script:   pnpm i18n:check
--->
-
 What is translated:
 
-- the panel, through [react-i18next](https://react.i18next.com/). Resources are JSON files per language and feature namespace, in `apps/panel/src/locales/<lang>/<namespace>.json`;
-- notifications and emails the server sends, in `apps/server/src/locales/`;
-- API errors. The panel translates them by their error code (the `errors` namespace), so the API itself always answers in English.
+- the panel, through [react-i18next](https://react.i18next.com/). Resources are JSON files per language and feature namespace, in `apps/panel/src/locales/<lang>/<namespace>.json`. The languages the panel ships are listed in `apps/panel/src/i18n/locales.ts`;
+- notifications, emails and the weekly report the server sends, in `apps/server/src/locales/<lang>/<namespace>.json`. The server supports a language when its folder exists;
+- API errors. The server answers a stable error code with an English message; the codes are declared in `apps/server/src/errors.ts` and their texts are the server's catalog, `apps/server/src/locales/<lang>/errors.json`. The panel loads that catalog as its `errors` namespace and shows an error with `errorText()` from `apps/panel/src/api.ts`, which translates it by code;
+- the one-click services' size names, hints and template descriptions: also server catalogs (`sizes.json`, `templates.json`), which the panel loads by id.
+
+Texts the server stores once and shows to everyone (status messages, deployment errors, drill and verification report lines) are English.
+
+### Which language people see
+
+- **The panel:** the language saved to the user's account wins (they pick it in the account menu or **Account → Language**; it follows them to every device). Before that, the language chosen on this browser (stored in `localStorage` and a `hangar_locale` cookie, so the sign-in screen has it too). Without either, the **browser's preferred languages** are matched against the supported ones: a browser set to Turkish opens in Turkish, any other opens in English. This detection is deliberate; `DETECT_BROWSER_LOCALE` in `apps/panel/src/i18n/index.ts` turns it off (English on first visit for everyone). A language chosen on this browser before the user saved one is saved to their account at sign-in; a detected one is not.
+- **Mail to one user** (login alerts, two-step login): that user's saved language, else the instance's notification language.
+- **Channel notifications** (Telegram, email channels, Slack, …) and the weekly report: the instance's notification language, English by default (`PUT /api/notifications/locale`).
 
 What is **not** translated: logs, MCP tool names, descriptions and schemas, environment variable names, API field names, database identifiers and content users wrote.
 
 ### Adding a language
 
-1. Copy the English files to a folder named after the new locale's [BCP 47](https://www.rfc-editor.org/info/bcp47) code (`de`, `pt-BR`, …), for the panel and the server.
+1. Copy the English files to a folder named after the new locale's [BCP 47](https://www.rfc-editor.org/info/bcp47) code (`de`, `pt-BR`, …): `apps/panel/src/locales/en/` and `apps/server/src/locales/en/`.
 2. Translate the values. Never change the keys.
-3. Add the locale to the supported locales list (`src/i18n/locales.ts`): its code and its name in its own language, e.g. `Deutsch`.
+3. Add the locale to `apps/panel/src/i18n/locales.ts`: its code, its name in its own language (e.g. `Deutsch`), its direction, and `complete: false` until every key is translated.
 4. Run `pnpm i18n:check` and fix what it reports.
 5. Open a pull request.
 
@@ -222,10 +221,10 @@ Partial translations are welcome. Any key missing in a language falls back to En
 
 ### Key conventions
 
-- Namespaces follow features: `common`, `auth`, `projects`, `apps`, `services`, `backups`, `servers`, `domains`, `settings`, `notifications`, `audit`, `mcp`, `errors`, …
-- Keys are dot-separated `camelCase` and describe purpose, not wording: `projects.create.title`, `backups.restore.confirm`. Renaming a text should not rename its key.
-- Reuse `common.*` for generic words such as Save, Cancel, Delete and Copy, instead of adding the same text again.
-- Error texts are keyed by the API error code: `errors.PROJECT_NOT_FOUND`.
+- Namespaces follow features, one file each: `common`, `nav`, `auth`, `account`, `overview`, `projects`, `apps`, `services`, `backups`, `domains`, `functions`, `groups`, `jobs`, `migrate`, `security`, `status`, `components`, the settings pages (`settings-ai`, `settings-audit`, `settings-backups`, `settings-email`, `settings-notifications`, `settings-servers`, `settings-system`, `settings-uptime`, `settings-users`) and `errors`. The list is in `apps/panel/src/i18n/resources.ts`.
+- Keys are dot-separated `camelCase` and describe purpose, not wording: `list.new`, `restore.confirm` in their namespace. Renaming a text should not rename its key.
+- Reuse `common:` for generic words such as Save, Cancel, Delete and Copy (`common:actions.save`), instead of adding the same text again.
+- Error texts are keyed by the API error code in the server's catalog: `PROJECT_NOT_FOUND` in `apps/server/src/locales/<lang>/errors.json`, used as `errors:PROJECT_NOT_FOUND`.
 
 ### Placeholders and plurals
 
@@ -236,7 +235,7 @@ Partial translations are welcome. Any key missing in a language falls back to En
 
 ### Documentation translation
 
-The website and documentation (Fumadocs, served at [hangar.borao.dev](https://hangar.borao.dev/en/docs/)) are written in English first. A translated page sits next to its English page. A page with no translation shows the English version. <!-- TODO-verify: link the docs translation guide (apps/website) once it exists. -->
+The website and documentation (Fumadocs in `apps/website`, served at [hangar.borao.dev](https://hangar.borao.dev/en/docs/)) are written in English first. A translated page sits next to its English page (`page.tr.mdx` beside `page.mdx`). A page with no translation shows the English version. See the [translation guide](https://hangar.borao.dev/en/docs/contributing/translations/) for adding a language to the website.
 
 ### Right-to-left languages
 
@@ -247,7 +246,8 @@ RTL layout is not supported yet. To keep it possible later, prefer logical CSS u
 Hangar uses [semantic versioning](https://semver.org/); `VERSION` at the repository root is the single source of truth.
 
 - `scripts/release.sh X.Y.Z` bumps `VERSION`, turns the unreleased section of `CHANGELOG.md` into the new version, commits, and creates the annotated tag `vX.Y.Z`.
-- The script pushes nothing; it prints the push command.
-- Installations on the stable update channel pick up new tags. Installations on the default channel follow `main`.
+- `scripts/release.sh` without a version releases the version `VERSION` already holds when its changelog section is headed `## [X.Y.Z] - Unreleased` (the first release, 0.1.0): it dates the section and tags it.
+- The script pushes nothing; it prints the push command. The pushed tag starts the Release workflow, which creates the GitHub release from the changelog section.
+- Installations on the stable update channel (the default for new installs) pick up new tags. Installations on the `main` channel follow the newest commit.
 
-Full details are in [docs/RELEASING.md](docs/RELEASING.md). <!-- TODO-verify: the docs/ folder moves to the docs site; update this link at merge. -->
+Full details are in [Releasing](https://hangar.borao.dev/en/docs/contributing/releasing/).

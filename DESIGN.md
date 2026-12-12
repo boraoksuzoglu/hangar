@@ -281,9 +281,13 @@ Weights:
 
 ## Components
 
-Import from `./ui.tsx` unless noted. The examples use react-i18next's `t()` for text, because every user-facing string goes through i18n (see [Copy and language](#copy-and-language)).
+Import from `./ui.tsx` unless noted. The examples use react-i18next's `t()` for text, because every user-facing string goes through i18n (see [Copy and language](#copy-and-language)). For brevity they write keys as `<namespace>.<key>`; in the code a component takes its namespaces from the hook and uses the `ns:` prefix only for another one:
 
-<!-- TODO-verify: react-i18next is being introduced in parallel; confirm the hook/namespace usage in these examples at merge. -->
+```tsx
+const { t } = useTranslation(['projects', 'common']);
+t('list.new'); // projects namespace
+t('common:actions.save'); // another namespace
+```
 
 ### Buttons: `Button`, `buttonClass`
 
@@ -738,7 +742,7 @@ Motion is short and purposeful. All keyframes are in `index.css`:
 - **Labels:** every icon-only button has an `aria-label`, decorative SVGs have `aria-hidden`, and `Field` wraps its input in a `<label>`.
 - **Colour is never the only signal.** Status pills carry text, and unsaved-change dots have a title.
 - **Contrast:** light-theme text tokens are at least 4.5:1 on both `--bg` and white. Keep new text on `--text`, `--muted` or the `*-text` tokens. Never put the lime `--accent` on a light background as text; that is what `--accent-text` is for.
-- **Language:** `<html lang>` must follow the active language. <!-- TODO-verify: index.html still hard-codes lang="tr"; the i18n setup is expected to set it at runtime. -->
+- **Language:** `<html lang>` and `dir` follow the active language. `index.html` starts with `lang="en"`, and `initI18n()` in [`src/i18n/index.ts`](apps/panel/src/i18n/index.ts) sets both at start and on every language change. Don't set them anywhere else.
 
 - **Motion:** respect `prefers-reduced-motion` (see [Motion](#motion)).
 

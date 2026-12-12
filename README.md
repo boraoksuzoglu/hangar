@@ -119,9 +119,7 @@ More screens (deploys, domains, backups) are in [apps/website/public/screenshots
 
 After editing `hangar.env`, run `sudo ./hangar up` so the containers pick up the change.
 
-<!-- TODO-verify: link hangar.env.example here once it exists in the repo root. -->
-
-See the [configuration reference](https://hangar.borao.dev/en/docs/configuration/) for every variable.
+[`hangar.env.example`](hangar.env.example) lists every variable with its default and a short description; the [configuration reference](https://hangar.borao.dev/en/docs/configuration/) explains them.
 
 ## Documentation
 

@@ -28,12 +28,11 @@ Rules for AI coding agents (Claude Code, Codex, Cursor and others) working on Ha
 
 ## Text and languages
 
-- **Every user-facing string goes through i18n.** English is canonical; add the Turkish text too. Run `pnpm i18n:check`. See [CONTRIBUTING.md → Translations](CONTRIBUTING.md#translations) for files, key names, placeholders and plurals.
-- **API errors use error codes.** Throw a coded error with an English default message; the panel translates it by its code. Don't add free-text error messages that the panel shows as they are.
+- **Every user-facing string goes through i18n** (react-i18next in the panel: `apps/panel/src/locales/<lang>/<namespace>.json`; the server's notifications and emails: `apps/server/src/locales/<lang>/<namespace>.json`). English is canonical; add the Turkish text too. Run `pnpm i18n:check`. See [CONTRIBUTING.md → Translations](CONTRIBUTING.md#translations) for files, key names, placeholders and plurals.
+- **API errors use error codes.** Throw `new HttpError(status, 'SOME_CODE', params)` (`apps/server/src/errors.ts`) and add the code's English text to `apps/server/src/locales/en/errors.json` (plus Turkish). The panel shows it with `errorText(e)` from `apps/panel/src/api.ts`, which translates by code. Don't add free-text error messages that the panel shows as they are.
+- **Don't make the panel match the server's words.** Texts the server stores (status messages, report lines) are English sentences; when the panel needs to decide something from them, send an id or a flag in the API response instead.
 - Code comments, log messages, MCP tool names, descriptions and schemas, and commit messages are **English**.
 - Don't translate environment variable names, API field names, database identifiers or user content.
-
-<!-- TODO-verify: the i18n infrastructure (react-i18next, `pnpm i18n:check`) and the error-code helper are being added in parallel; adjust names at merge. -->
 
 ## Data and security
 

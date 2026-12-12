@@ -4662,9 +4662,10 @@ test('security: new device/network login alert, MCP token end date and no-destru
     body: { email: 'sec@example.com', password: 'sec-password-123' },
   });
   assert.equal(l1.status, 200, l1.text);
-  const alert = tgMessages
-    .slice(before)
-    .find((m) => /sec@example\.com/.test(m.text) && /yeni bir cihazdan/.test(m.text));
+  // The alert is sent after the response (through the outbound URL guard): wait for it.
+  const isAlert = (m: { text: string }) => /sec@example\.com/.test(m.text) && /yeni bir cihazdan/.test(m.text);
+  await waitFor(() => tgMessages.slice(before).some(isAlert), 5000).catch(() => {});
+  const alert = tgMessages.slice(before).find(isAlert);
   assert.ok(alert, JSON.stringify(tgMessages.slice(before)));
   assert.match(alert!.text, /203\.0\.113\.50/);
   // Same device (cookie) and same network: quiet.
@@ -4686,6 +4687,7 @@ test('security: new device/network login alert, MCP token end date and no-destru
     cookie: seen,
     body: { email: 'sec@example.com', password: 'sec-password-123' },
   });
+  await waitFor(() => tgMessages.slice(n).some((m) => /yeni bir ağdan/.test(m.text)), 5000).catch(() => {});
   assert.ok(tgMessages.slice(n).some((m) => /yeni bir ağdan/.test(m.text)));
   assert.ok(
     (await call('/api/audit?kind=login&limit=10', { cookie: admin })).json.entries.some(

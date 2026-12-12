@@ -204,6 +204,8 @@ while read -r d; do
   fi
   # Installed from the current rendered file (the agent rewrites it only when
   # it changes), its certificate is there and the last result was ok: nothing to do.
+  # -nt is not POSIX but dash, busybox and bash all have it (this runs on Linux hosts only).
+  # shellcheck disable=SC3013
   if [ -f "$SITES/$d.conf" ] && [ "$SITES/$d.conf" -nt "$RENDERED/$d.conf" ] && [ ! -f "$EXTERNAL/$d" ] \
     && [ -f "/etc/letsencrypt/live/$d/fullchain.pem" ] && status_ok "$d"; then continue; fi
 
@@ -313,6 +315,7 @@ for src in "$RENDERED"/extra/*.conf; do
       continue
     fi
   fi
+  # shellcheck disable=SC3013 # -nt: see above
   if [ -f "$dst" ] && [ "$dst" -nt "$src" ] && { [ -z "$cert" ] || [ ! -f "$EXTERNAL/$cert" ]; } && status_ok "$xkey"; then continue; fi
   tmp="$SITES/.$xkey.new"
   render "$src" "$tmp" "$cert"

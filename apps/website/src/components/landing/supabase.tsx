@@ -6,10 +6,11 @@ import { Icon } from '../icons';
 import { Logo } from '../logo';
 import { ArrowLink, Section } from './chrome';
 
-// The Supabase section: why Hangar exists. Official self-hosting is one
+// The Supabase sections: why Hangar exists (official self-hosting is one
 // Compose stack per project; Hangar manages many of them, like supabase.com
-// does, on your own servers. Every claim in the comparison is checked
-// against Supabase's docs and Hangar's own (see the note under the table).
+// does, on your own servers), and how it keeps each project small. Every
+// claim is checked against Supabase's docs and Hangar's code; the full
+// comparison is the docs page /docs/supabase-comparison.
 
 type S = Messages['supabase'];
 type Col = 'self' | 'cloud' | 'hangar';
@@ -36,116 +37,49 @@ function rich(text: string): ReactNode[] {
     );
 }
 
-// ---------------------------------------------------------------- before / after
+// ---------------------------------------------------------------- contrast
 
-const STACKS = ['shop', 'blog', 'crm'];
-
-function Before({ s }: { s: S['before'] }) {
+function Contrast({ s }: { s: S }) {
   return (
-    <article className="relative flex flex-col rounded-[var(--radius-card)] border border-dashed border-[var(--line-strong)] p-5 sm:p-7">
-      <div className="flex items-center justify-between gap-3">
-        <p className="eyebrow">{s.label}</p>
-        <span className="shrink-0 rounded-full border border-[var(--line)] px-2.5 py-0.5 font-mono text-[11px] text-[var(--muted)]">
-          {s.times}
-        </span>
+    <div className="mt-14 grid gap-4 md:grid-cols-2">
+      <div className="rounded-[var(--radius-card)] border border-dashed border-[var(--line-strong)] p-6 sm:p-8">
+        <div className="flex items-center gap-2.5">
+          <span className="opacity-70 grayscale">
+            <BrandLogo id="supabase" size={18} />
+          </span>
+          <h3 className="text-[15px] font-semibold text-[var(--text-strong)]">{s.before.label}</h3>
+        </div>
+        <ul className="mt-6 space-y-4">
+          {s.before.lines.map((l) => (
+            <li key={l} className="flex items-start gap-3 text-[15px] leading-snug text-[var(--muted)]">
+              <Icon name="minus" size={16} className="mt-0.5 shrink-0 opacity-60" />
+              {l}
+            </li>
+          ))}
+        </ul>
       </div>
-      <h3 className="mt-3 text-xl font-semibold tracking-tight text-[var(--text-strong)]">{s.title}</h3>
-
-      <div className="mt-6 space-y-2" aria-hidden>
-        {STACKS.map((p, i) => (
-          <div
-            key={p}
-            className="flex items-center gap-2.5 rounded-[var(--radius-row)] border border-[var(--line)] bg-[var(--surface-1)] px-3 py-2.5 font-mono text-[12px] sm:text-[12.5px]"
-            style={{ marginInlineStart: `${i * 14}px` }}
-          >
-            <span className="opacity-70 grayscale">
-              <BrandLogo id="supabase" size={14} />
-            </span>
-            <span className="text-[var(--text)]">~/{p}/</span>
-            <span className="min-w-0 truncate text-[var(--muted)]">docker-compose.yml · .env</span>
-            <span className="ms-auto shrink-0 text-[var(--muted)]">:{8000 + i}</span>
-          </div>
-        ))}
+      <div className="glass rounded-[var(--radius-card)] p-6 sm:p-8">
+        <div className="flex items-center gap-2.5">
+          <Logo size={20} />
+          <h3 className="text-[15px] font-semibold text-[var(--text-strong)]">{s.after.label}</h3>
+        </div>
+        <ul className="mt-6 space-y-4">
+          {s.after.lines.map((l) => (
+            <li key={l} className="flex items-start gap-3 text-[15px] leading-snug text-[var(--text)]">
+              <Icon name="check" size={16} className="mt-0.5 shrink-0 text-[var(--accent-text)]" />
+              {l}
+            </li>
+          ))}
+        </ul>
       </div>
-
-      <ul className="mt-7 mb-7 space-y-3 border-t border-dashed border-[var(--line)] pt-6">
-        {s.chores.map((c) => (
-          <li key={c} className="flex items-start gap-3 text-sm leading-snug text-[var(--muted)]">
-            <span className="mt-px grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full border border-[var(--line-strong)]">
-              <Icon name="minus" size={11} />
-            </span>
-            {c}
-          </li>
-        ))}
-      </ul>
-
-      <div
-        aria-hidden
-        className="rounded-[var(--radius-inner)] border border-[var(--line)] bg-[var(--code-bg)] px-4 py-3 font-mono text-[11.5px] leading-[1.75] text-[var(--muted)] sm:text-[12px] lg:mt-auto"
-      >
-        {['cd ~/crm', 'sh utils/generate-keys.sh --update-env', 'docker compose up -d'].map((l) => (
-          <p key={l} className="truncate">
-            <span className="text-[var(--accent-text)] opacity-60">$ </span>
-            <span className="text-[var(--text)]">{l}</span>
-          </p>
-        ))}
-        <p className="truncate text-[var(--syn-comment)] italic">{s.again}</p>
-      </div>
-    </article>
-  );
-}
-
-const RAIL = [
-  { name: 'Shop Backend', domain: 'shop.example.com', on: true, server: 1, active: true },
-  { name: 'Blog', domain: 'blog.example.com', on: true, server: 2 },
-  { name: 'CRM staging', domain: 'crm.example.com', on: false, server: 1 },
-];
-
-function Rail({ s }: { s: S['after'] }) {
-  return (
-    <div
-      aria-hidden
-      className="glass-strong w-full rounded-[var(--radius-panel)] border border-[var(--line)] p-1.5 shadow-[var(--shadow-pop)] sm:w-[248px]"
-    >
-      <p className="eyebrow px-2.5 pt-1.5 pb-1">{s.railLabel}</p>
-      <ul>
-        {RAIL.map((p) => (
-          <li
-            key={p.name}
-            className={`relative flex items-center gap-2.5 rounded-[var(--radius-row)] px-2.5 py-2 ${p.active ? 'bg-[var(--surface-3)]' : ''}`}
-          >
-            {p.active && <span className="absolute inset-y-2 start-0 w-[2px] rounded-full bg-[var(--accent-line)]" />}
-            <span
-              className="h-2 w-2 shrink-0 rounded-full"
-              style={{
-                background: p.on ? 'var(--ok)' : 'var(--idle)',
-                boxShadow: p.on ? '0 0 10px color-mix(in srgb, var(--ok) var(--glow-strength), transparent)' : 'none',
-              }}
-            />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-[13px] font-medium text-[var(--text-strong)]">{p.name}</span>
-              <span className="block truncate font-mono text-[11px] text-[var(--muted)]">{p.domain}</span>
-            </span>
-            <span className="shrink-0 text-end text-[10.5px] leading-tight text-[var(--muted)]">
-              {p.on ? s.running : s.stopped}
-              <span className="block font-mono">
-                {s.server} {p.server}
-              </span>
-            </span>
-          </li>
-        ))}
-      </ul>
-      <p className="m-1 mt-1.5 rounded-full bg-[var(--accent)] py-1.5 text-center text-[12.5px] font-semibold text-[var(--accent-ink)]">
-        {s.newProject}
-      </p>
     </div>
   );
 }
 
 function ProjectShot({ alt }: { alt: string }) {
-  const img = 'block aspect-[16/10] h-auto w-full object-cover object-left-top';
+  const img = 'block h-auto w-full';
   return (
-    <div className="overflow-hidden rounded-[var(--radius-inner)] border border-[var(--line)] bg-[var(--panel-solid)]">
+    <div className="mx-auto mt-10 overflow-hidden rounded-[var(--radius-card)] sm:mt-16 border border-[var(--line)] bg-[var(--panel-solid)] shadow-[var(--shadow-pop)]">
       <img
         src="/screenshots/project.png"
         alt={alt}
@@ -165,63 +99,6 @@ function ProjectShot({ alt }: { alt: string }) {
         className={`${img} hidden light:block`}
       />
     </div>
-  );
-}
-
-function After({ s }: { s: S['after'] }) {
-  return (
-    <article className="glass relative overflow-hidden rounded-[var(--radius-card)] p-4 sm:p-6">
-      <div
-        aria-hidden
-        className="pointer-events-none absolute -top-32 -right-24 h-80 w-80 rounded-full opacity-25 blur-3xl light:opacity-30"
-        style={{ background: 'radial-gradient(closest-side, var(--accent), transparent)' }}
-      />
-      <div className="relative px-1 sm:px-0">
-        <div className="flex items-center gap-2">
-          <Logo size={22} />
-          <p className="eyebrow !text-[var(--accent-text)]">{s.label}</p>
-        </div>
-        <h3 className="mt-3 text-xl font-semibold tracking-tight text-[var(--text-strong)]">{s.title}</h3>
-      </div>
-
-      <div className="relative mt-5 sm:pb-10">
-        <ProjectShot alt={s.shotAlt} />
-        <div className="mt-3 sm:absolute sm:-bottom-0 sm:left-4 sm:mt-0">
-          <Rail s={s} />
-        </div>
-      </div>
-
-      <div className="relative mt-4 rounded-[var(--radius-inner)] border border-[var(--line)] bg-[var(--surface-1)] p-4">
-        <p className="eyebrow">{s.mcpLabel}</p>
-        <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-2 font-mono text-[12.5px]">
-          <span className="text-[var(--accent-text)]">supabase_create_project</span>
-          <span className="text-[var(--muted)]">{'{ slug: "crm", … }'}</span>
-          <Icon name="arrow" size={14} className="text-[var(--muted)]" />
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-2)] px-2.5 py-0.5 font-sans text-xs text-[var(--text)]">
-            <span
-              className="h-1.5 w-1.5 rounded-full bg-[var(--ok)]"
-              style={{ boxShadow: '0 0 8px color-mix(in srgb, var(--ok) var(--glow-strength), transparent)' }}
-            />
-            {s.mcpResult}
-          </span>
-        </div>
-      </div>
-
-      <div className="relative mt-5 px-1 sm:px-0">
-        <p className="eyebrow">{s.featuresLabel}</p>
-        <ul className="mt-3 flex flex-wrap gap-2">
-          {s.features.map((f) => (
-            <li
-              key={f}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--surface-1)] px-3 py-1 text-xs text-[var(--text)]"
-            >
-              <Icon name="check" size={12} className="text-[var(--accent-text)]" />
-              {f}
-            </li>
-          ))}
-        </ul>
-      </div>
-    </article>
   );
 }
 
@@ -289,7 +166,7 @@ function Compare({ t }: { t: S['table'] }) {
   return (
     <>
       {/* Laptops and up: a real table, with the Hangar column lit. */}
-      <div className="glass mt-6 hidden overflow-hidden rounded-[var(--radius-card)] lg:block">
+      <div className="glass mt-16 hidden overflow-hidden rounded-[var(--radius-card)] lg:block">
         <table className="w-full table-fixed border-collapse text-start">
           <caption className="sr-only">{t.caption}</caption>
           <colgroup>
@@ -334,8 +211,9 @@ function Compare({ t }: { t: S['table'] }) {
         </table>
       </div>
 
-      {/* Phones and tablets: one card per feature, the three answers stacked. */}
-      <ul className="mt-6 grid gap-3 md:grid-cols-2 lg:hidden" aria-label={t.caption}>
+      {/* Tablets: one card per feature, the three answers stacked. Phones get
+          the link to the full comparison instead, to keep the page short. */}
+      <ul className="mt-16 hidden gap-3 md:grid md:grid-cols-2 lg:hidden" aria-label={t.caption}>
         {t.rows.map((r) => (
           <li key={r.label} className="glass rounded-[var(--radius-card)] p-4">
             <h4 className="px-1 text-[15px] font-semibold tracking-tight text-[var(--text-strong)]">{r.label}</h4>
@@ -363,26 +241,19 @@ function Compare({ t }: { t: S['table'] }) {
   );
 }
 
-// ---------------------------------------------------------------- the section
+// ---------------------------------------------------------------- the sections
 
 export function SupabaseSection() {
   const s = t.supabase;
   return (
     <Section id="supabase" eyebrow={s.eyebrow} title={s.title} lead={s.lead}>
-      <div className="mt-12 grid gap-4 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]">
-        <Before s={s.before} />
-        <After s={s.after} />
-      </div>
+      <Contrast s={s} />
+      <ProjectShot alt={s.shotAlt} />
       <Compare t={s.table} />
-      <div className="mt-6 flex flex-col gap-4 rounded-[var(--radius-card)] border border-[var(--line)] p-5 lg:flex-row lg:items-center lg:justify-between">
-        <p className="flex items-start gap-3 text-sm leading-relaxed text-[var(--muted)] lg:max-w-2xl">
-          <Icon name="docs" size={18} className="mt-0.5 shrink-0 text-[var(--accent-text)]" />
-          {s.note}
-        </p>
-        <div className="flex shrink-0 flex-wrap gap-x-6 gap-y-2 ps-8 lg:ps-0">
-          <ArrowLink href="/docs/supabase/">{s.docs}</ArrowLink>
-          <ArrowLink href="/docs/supabase-cloud/">{s.cloudDocs}</ArrowLink>
-        </div>
+      <p className="mt-5 hidden max-w-3xl text-xs leading-relaxed text-[var(--muted)] md:block">{s.note}</p>
+      <div className="mt-10 flex flex-wrap gap-x-8 gap-y-3">
+        <ArrowLink href="/docs/supabase-comparison/">{s.full}</ArrowLink>
+        <ArrowLink href="/docs/supabase/">{s.docs}</ArrowLink>
       </div>
     </Section>
   );

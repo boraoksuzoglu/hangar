@@ -10,6 +10,7 @@
     "---Run things---",
     "supabase",
     "supabase-cloud",
+    "supabase-comparison",
     "apps",
     "static-sites",
     "services",

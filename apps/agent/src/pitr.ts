@@ -24,6 +24,8 @@ import { AgentError, HANGAR_HOME, projectDir, status } from './projects.ts';
 import {
   download,
   listObjects,
+  rcloneEnv,
+  REMOTE,
   pipeTo,
   requireConfig,
   spawnLogged,
@@ -36,6 +38,7 @@ import {
   type ListedObject,
 } from './backup.ts';
 import { inside, WAL_NAME_RE, walObjectName } from './safe-names.ts';
+import { pickBase, walGaps } from './pitr-plan.ts';
 import { stampNewProject } from './upgrade.ts';
 import { agentConfig } from './config.ts';
 
@@ -48,6 +51,9 @@ const SEG_RE = WAL_NAME_RE;
 
 type Marker = {
   enabledAt: string;
+  // Switched off, but archived WAL was not uploaded yet: it is kept and
+  // shipped by pitrTick, which removes the marker once nothing is left.
+  disabling?: boolean;
   lastBase?: string;
   lastShipped?: string;
   lastShippedAt?: string;
@@ -93,13 +99,18 @@ async function restartDb(slug: string) {
   await runOk('docker', ['compose', 'up', '-d', '--wait', '--wait-timeout', '300'], { cwd: dir, timeoutMs: 600_000 });
 }
 
+// Postgres copies each finished WAL segment under a temporary name and
+// renames it: the shipper (which only takes WAL names) never sees a file
+// that is still being written.
+const ARCHIVE_DST = `/var/lib/postgresql/data/${ARCHIVE}`;
+export const ARCHIVE_COMMAND = `mkdir -p ${ARCHIVE_DST} && test ! -f ${ARCHIVE_DST}/%f && cp %p ${ARCHIVE_DST}/%f.tmp && mv ${ARCHIVE_DST}/%f.tmp ${ARCHIVE_DST}/%f`;
+
 export async function enablePitr(slug: string) {
   if (!existsSync(path.join(projectDir(slug), '.env'))) throw new AgentError(404, `project ${slug} not found`);
   requireConfig();
   return withLock(slug, async () => {
-    const dst = `/var/lib/postgresql/data/${ARCHIVE}`;
     await psql(slug, `alter system set archive_mode = 'on'`);
-    await psql(slug, `alter system set archive_command = 'mkdir -p ${dst} && test ! -f ${dst}/%f && cp %p ${dst}/%f'`);
+    await psql(slug, `alter system set archive_command = '${ARCHIVE_COMMAND}'`);
     await psql(slug, `alter system set archive_timeout = '300'`);
     await restartDb(slug);
     const mode = (await psql(slug, 'show archive_mode')).trim();
@@ -111,24 +122,55 @@ export async function enablePitr(slug: string) {
   });
 }
 
+// Archiving stops at once; WAL already archived is uploaded before the
+// local copy goes. If that upload fails (storage down), the files are kept
+// and the marker says "disabling": pitrTick uploads them and finishes.
 export async function disablePitr(slug: string) {
   return withLock(slug, async () => {
     for (const k of ['archive_mode', 'archive_command', 'archive_timeout']) await psql(slug, `alter system reset ${k}`);
     await restartDb(slug);
-    await shipOne(slug).catch(() => {});
-    await fs.rm(marker(slug), { force: true });
-    await fs.rm(path.join(dataDir(slug), ARCHIVE), { recursive: true, force: true });
+    const m = (await readMarker(slug)) ?? { enabledAt: new Date().toISOString() };
+    await writeMarker(slug, { ...m, disabling: true });
+    try {
+      await shipOne(slug, true);
+    } catch (e) {
+      const left = (await pendingWal(slug)).length;
+      await writeMarker(slug, {
+        ...((await readMarker(slug)) ?? m),
+        disabling: true,
+        lastError: (e as Error).message.slice(0, 300),
+      });
+      throw new AgentError(
+        502,
+        `archiving is off, but ${left} archived WAL file(s) could not be uploaded yet (${(e as Error).message.slice(0, 200)}); they are kept and uploaded within minutes, then point-in-time recovery is off`,
+      );
+    }
+    await finishDisable(slug);
     return { enabled: false };
   });
 }
 
-// Upload and delete the archived WAL files of one project.
-async function shipOne(slug: string) {
+async function finishDisable(slug: string) {
+  await fs.rm(marker(slug), { force: true });
+  await fs.rm(path.join(dataDir(slug), ARCHIVE), { recursive: true, force: true });
+}
+
+const pendingWal = async (slug: string) =>
+  (await fs.readdir(path.join(dataDir(slug), ARCHIVE)).catch(() => [] as string[]))
+    .filter((f) => SEG_RE.test(f))
+    .sort();
+
+// Upload and delete the archived WAL files of one project (a file is only
+// deleted after its upload succeeded). A file changed in the last 30 seconds
+// is left for the next run (archive commands from before the rename above
+// write in place), unless `all` (archiving is already off).
+async function shipOne(slug: string, all = false) {
   const { s3, recipient } = requireConfig();
   const dir = path.join(dataDir(slug), ARCHIVE);
-  const files = (await fs.readdir(dir).catch(() => [] as string[])).filter((f) => SEG_RE.test(f)).sort();
   let shipped = 0;
-  for (const f of files) {
+  for (const f of await pendingWal(slug)) {
+    const st = await fs.stat(path.join(dir, f)).catch(() => null);
+    if (!st || (!all && Date.now() - st.mtimeMs < 30_000)) continue;
     const gz = spawnLogged('gzip', ['-c', path.join(dir, f)]);
     gz.child.stdin!.end();
     await upload(s3, recipient, `${slug}/pitr/wal/${f}.gz.age`, { stdout: gz.child.stdout!, done: gz.done });
@@ -177,31 +219,36 @@ async function baseBackupLocked(slug: string) {
     });
   try {
     const startLsn = await ask(`select pg_backup_start('hangar-${slug}', true);`, 10 * 60_000);
-    // tar | gzip, no shell. tar's exit code is ignored: files change while
-    // Postgres runs (the WAL replay repairs that).
-    const tar = spawnLogged('tar', [
-      '-C',
-      dataDir(slug),
-      '--warning=no-file-changed',
-      '--warning=no-file-removed',
-      '--ignore-failed-read',
-      '--exclude=./pg_wal/*',
-      `--exclude=./${ARCHIVE}/*`,
-      `--exclude=./${RESTORE_WAL}`,
-      '--exclude=./postmaster.pid',
-      '--exclude=./postmaster.opts',
-      '--exclude=./pg_replslot/*',
-      '--exclude=./pg_stat_tmp/*',
-      '-cf',
-      '-',
-      '.',
-    ]);
+    // tar | gzip, no shell. Files that change or vanish while Postgres runs
+    // are expected (the WAL replay repairs them): GNU tar exits 1 for those.
+    // A file it cannot read is exit 2 and fails the base backup (an
+    // incomplete base must never get a manifest).
+    const tar = spawnLogged(
+      'tar',
+      [
+        '-C',
+        dataDir(slug),
+        '--warning=no-file-changed',
+        '--warning=no-file-removed',
+        '--exclude=./pg_wal/*',
+        `--exclude=./${ARCHIVE}/*`,
+        `--exclude=./${RESTORE_WAL}`,
+        '--exclude=./postmaster.pid',
+        '--exclude=./postmaster.opts',
+        '--exclude=./pg_replslot/*',
+        '--exclude=./pg_stat_tmp/*',
+        '-cf',
+        '-',
+        '.',
+      ],
+      { okCodes: [0, 1] },
+    );
     tar.child.stdin!.end();
     const gz = spawnLogged('gzip', ['-c']);
     tar.child.stdout!.pipe(gz.child.stdin!);
     const bytes = await upload(s3, recipient, `${prefix}/base.tar.gz.age`, {
       stdout: gz.child.stdout!,
-      done: Promise.all([tar.done.catch(() => {}), gz.done]).then(() => {}),
+      done: Promise.all([tar.done, gz.done]).then(() => {}),
     });
     const label64 = await ask(
       `select translate(encode(convert_to(labelfile, 'UTF8'), 'base64'), E'\\n', '') from pg_backup_stop(true);`,
@@ -235,7 +282,21 @@ async function baseBackupLocked(slug: string) {
 
 export const pitrBaseBackup = (slug: string) => withLock(slug, () => baseBackupLocked(slug));
 
-// Every minute: ship WAL; once a day: a new base backup.
+// Projects switched on before the archive command renamed its files get the
+// new command (a reload is enough), once per agent start.
+const commandChecked = new Set<string>();
+async function upgradeArchiveCommand(slug: string) {
+  if (commandChecked.has(slug)) return;
+  const cur = (await psql(slug, 'show archive_command')).trim();
+  if (cur.includes(`${ARCHIVE_DST}/%f`) && !cur.includes('.tmp')) {
+    await psql(slug, `alter system set archive_command = '${ARCHIVE_COMMAND}'`);
+    await psql(slug, 'select pg_reload_conf()');
+  }
+  commandChecked.add(slug);
+}
+
+// Every minute: ship WAL; once a day: a new base backup. Under the
+// project's lock, so a disable (or a restore of it) never runs alongside.
 let shipping = false;
 export async function pitrTick() {
   if (shipping || !backupConfig().s3) return;
@@ -245,8 +306,19 @@ export async function pitrTick() {
       const m = await readMarker(slug);
       if (!m) continue;
       try {
-        await shipOne(slug);
-        if (!m.lastBase || Date.now() - new Date(m.lastBase).getTime() > 24 * 3600_000) await pitrBaseBackup(slug);
+        await withLock(slug, async () => {
+          const cur = await readMarker(slug);
+          if (!cur) return;
+          if (cur.disabling) {
+            await shipOne(slug, true);
+            if (!(await pendingWal(slug)).length) await finishDisable(slug);
+            return;
+          }
+          await upgradeArchiveCommand(slug).catch(() => {});
+          await shipOne(slug);
+          if (!cur.lastBase || Date.now() - new Date(cur.lastBase).getTime() > 24 * 3600_000)
+            await baseBackupLocked(slug);
+        });
       } catch (e) {
         await writeMarker(slug, { ...((await readMarker(slug)) ?? m), lastError: (e as Error).message.slice(0, 300) });
       }
@@ -276,7 +348,7 @@ async function listPitr(
   }
   return {
     bases: [...bases.entries()]
-      .filter(([, b]) => b.files.has('manifest.json') && b.files.has('label.age'))
+      .filter(([, b]) => ['manifest.json', 'label.age', 'base.tar.gz.age'].every((f) => b.files.has(f)))
       .map(([at, b]) => ({ prefix: b.prefix, startedAt: at }))
       .sort((a, b) => a.startedAt.localeCompare(b.startedAt)),
     wal: all
@@ -305,7 +377,7 @@ export async function pitrStatus(slug: string) {
     });
     if (l) range = { from: l.bases[0]?.startedAt ?? null, to: l.wal.at(-1)?.ModTime ?? null, bases: l.bases.length };
   }
-  return { enabled: !!m, ...(m ?? {}), pending, range, listError };
+  return { ...(m ?? {}), enabled: !!m && !m.disabling, disabling: !!m?.disabling, pending, range, listError };
 }
 
 // A new project <target> = <source> at <time>.
@@ -330,18 +402,25 @@ export async function pitrRestore(
       400,
       `unexpected object in the WAL archive: ${JSON.stringify(l.unexpected[0].slice(0, 80))}; restore refused`,
     );
-  const base = [...l.bases].reverse().find((b) => new Date(b.startedAt) <= when);
+  // The newest base that had FINISHED by then (its manifest says when).
+  const base = await pickBase(l.bases, when, async (b) => {
+    const r = await run('rclone', ['cat', `${REMOTE}:${s3.bucket}/${b.prefix}/manifest.json`], {
+      timeoutMs: 60_000,
+      env: rcloneEnv(s3),
+    });
+    return r.code === 0 ? ((JSON.parse(r.stdout) as { finishedAt?: string }).finishedAt ?? null) : null;
+  });
   if (!base)
     throw new AgentError(
       400,
-      `no base backup before ${when.toISOString()} (earliest: ${l.bases[0]?.startedAt ?? 'none'})`,
+      `no base backup finished before ${when.toISOString()} (earliest started: ${l.bases[0]?.startedAt ?? 'none'})`,
     );
   const lastWal = l.wal.at(-1) ? new Date(l.wal.at(-1)!.ModTime) : null;
   let toEnd = !lastWal || when >= lastWal;
 
   return withLock(target, () =>
     withIdentity(input.identity ?? '', async (idFile) => {
-      const report: string[] = [`base backup ${base.startedAt}`];
+      const report: string[] = [`base backup ${base.startedAt} (finished ${base.finishedAt})`];
       try {
         await fs.mkdir(dst, { recursive: true, mode: 0o700 });
         await fs.cp(path.join(TEMPLATES, 'supabase/upstream'), dst, { recursive: true });
@@ -384,22 +463,25 @@ export async function pitrRestore(
         // A fresh folder: never one (or a link) that came out of the base tarball.
         await fs.rm(walDir, { recursive: true, force: true });
         await fs.mkdir(walDir, { mode: 0o700 });
-        // WAL from the base backup's start up to a little after the moment.
+        // WAL from the base backup's start up to a little after the moment
+        // (by upload time, which can lag behind when shipping was held up:
+        // what is left out here is fetched if the replay runs short).
         const limit = when.getTime() + 15 * 60_000;
-        let n = 0;
-        for (const o of l.wal) {
-          const name = o.name;
-          if (!name.endsWith('.history') && name.slice(0, 24) < startFile) continue;
-          if (!toEnd && new Date(o.ModTime).getTime() > limit && !name.endsWith('.history')) break;
-          await download(
-            s3,
-            idFile,
-            `${source}/pitr/wal/${name}.gz.age`,
-            spawnToFile('gunzip', ['-c'], inside(walDir, name)),
-          );
-          n++;
-        }
-        report.push(`${n} WAL file(s)`);
+        const needed = l.wal.filter((o) => o.name.endsWith('.history') || o.name.slice(0, 24) >= startFile);
+        let later = toEnd
+          ? []
+          : needed.filter((o) => !o.name.endsWith('.history') && new Date(o.ModTime).getTime() > limit);
+        const fetch = async (list: typeof needed) => {
+          for (const o of list)
+            await download(
+              s3,
+              idFile,
+              `${source}/pitr/wal/${o.name}.gz.age`,
+              spawnToFile('gunzip', ['-c'], inside(walDir, o.name)),
+            );
+        };
+        await fetch(needed.filter((o) => !later.includes(o)));
+        report.push(`${needed.length - later.length} WAL file(s)`);
         const conf = [
           '',
           `restore_command = 'cp /var/lib/postgresql/data/${RESTORE_WAL}/%f %p'`,
@@ -454,6 +536,23 @@ export async function pitrRestore(
             // state is the closest there is. Recover to the end instead.
             if (!toEnd && /recovery ended before configured recovery target was reached/.test(text)) {
               await runOk('docker', ['compose', 'stop', 'db'], { cwd: dst, timeoutMs: 120_000 });
+              // WAL left out by upload time first: replay on with the same target.
+              if (later.length) {
+                await fetch(later);
+                report.push(`${later.length} more WAL file(s) (uploaded late)`);
+                later = [];
+                await run('chown', ['-R', `${st.uid}:${st.gid}`, walDir]);
+                await runOk('docker', ['compose', 'up', '-d', 'db'], { cwd: dst, timeoutMs: 300_000 });
+                i = 0;
+                continue;
+              }
+              // A hole in the archive stops the replay early: the newest
+              // reachable state is then not "the latest", so no fallback.
+              const gaps = walGaps(needed.map((o) => o.name));
+              if (gaps.length)
+                throw new Error(
+                  `the WAL archive is missing segments (${gaps.slice(0, 3).join(', ')}): ${when.toISOString()} cannot be reached`,
+                );
               const auto = path.join(data, 'postgresql.auto.conf');
               await fs.writeFile(
                 auto,

@@ -323,14 +323,24 @@ export function RestoreFromBackupButton() {
   );
 }
 
+type PitrIssue = 'storage' | 'list' | 'local' | 'error' | 'backlog' | 'base';
 type Pitr = {
+  // Older agents send only `enabled`.
+  state?: 'enabled' | 'degraded' | 'disabling' | 'disabled';
   enabled: boolean;
+  disabling?: boolean;
+  issues?: PitrIssue[];
   enabledAt?: string;
   lastBase?: string;
   lastShippedAt?: string;
   lastError?: string;
-  pending: number;
+  listError?: string | null;
+  localError?: string | null;
+  pending: number | null;
+  oldestPendingAt?: string | null;
+  // `to`: the newest moment the archive in storage is known to reach.
   range: { from: string | null; to: string | null; bases: number };
+  windows?: { generation: string; from: string | null; to: string | null; bases: number }[];
 };
 
 const toLocalInput = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
@@ -344,9 +354,16 @@ function PitrSection({ p }: { p: Project }) {
   const [err, setErr] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [when, setWhen] = useState(toLocalInput(new Date(Date.now() - 3600_000)));
+  const [latest, setLatest] = useState(false);
   const [identity, setIdentity] = useState('');
   const [slug, setSlug] = useState(`${p.slug}-once`.slice(0, 32));
   if (!data) return error ? <ErrorBox error={error} /> : null;
+  const issueText = (i: PitrIssue) =>
+    t(`pitr.issue.${i}`, {
+      error: (i === 'list' ? data.listError : i === 'local' ? data.localError : data.lastError) ?? '',
+      at: formatDate(i === 'backlog' ? data.oldestPendingAt : data.lastBase),
+    });
+  const windows = data.windows ?? [];
   const toggle = async (on: boolean) => {
     if (
       !(await ask(
@@ -384,23 +401,44 @@ function PitrSection({ p }: { p: Project }) {
         label={busy === 'toggle' ? t('pitr.wait') : data.enabled ? t('common:values.on') : t('common:values.off')}
       />
       <div className="space-y-3 text-sm">
-        {data.enabled ? (
+        {data.enabled || data.disabling ? (
           <>
-            <div className="grid gap-3 sm:grid-cols-3">
+            {data.state === 'degraded' && <Notice tone="warn">{t('pitr.stateDegraded')}</Notice>}
+            {data.disabling && <Notice>{t('pitr.stateDisabling', { count: data.pending ?? 0 })}</Notice>}
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div>
                 <div className="eyebrow">{t('pitr.earliest')}</div>
-                {formatDate(data.range.from)}
+                {data.listError ? t('pitr.unknown') : formatDate(data.range.from)}
               </div>
               <div>
                 <div className="eyebrow">{t('pitr.latest')}</div>
-                {formatDate(data.range.to ?? data.lastShippedAt)}
+                {data.listError ? t('pitr.unknown') : formatDate(data.range.to)}
+              </div>
+              <div>
+                <div className="eyebrow">{t('pitr.lastUpload')}</div>
+                {formatDate(data.lastShippedAt)}
               </div>
               <div>
                 <div className="eyebrow">{t('pitr.basesPending')}</div>
-                {t('pitr.bases', { count: data.range.bases })} · {t('pitr.pending', { count: data.pending })}
+                {t('pitr.bases', { count: data.range.bases })} ·{' '}
+                {data.pending === null ? t('pitr.unknown') : t('pitr.pending', { count: data.pending })}
               </div>
             </div>
-            {data.lastError && <Notice tone="warn">{t('pitr.lastError', { error: data.lastError })}</Notice>}
+            {(data.issues ?? (data.lastError ? ['error'] : [])).map((i) => (
+              <Notice key={i} tone="warn">
+                {issueText(i)}
+              </Notice>
+            ))}
+            {windows.length > 1 && (
+              <Notice>
+                {t('pitr.windows')}
+                <ul className="mt-1 list-disc pl-5">
+                  {windows.map((w) => (
+                    <li key={w.generation}>{t('pitr.window', { from: formatDate(w.from), to: formatDate(w.to) })}</li>
+                  ))}
+                </ul>
+              </Notice>
+            )}
             <Button onClick={() => setOpen(true)} disabled={!data.range.from}>
               {t('pitr.createCopy')}
             </Button>
@@ -421,9 +459,9 @@ function PitrSection({ p }: { p: Project }) {
               await api(`/projects/${p.slug}/pitr/restore`, {
                 method: 'POST',
                 body: {
-                  time: new Date(when).toISOString(),
+                  ...(latest ? { latest: true } : { time: new Date(when).toISOString() }),
                   identity,
-                  name: `${p.name} (${formatDate(new Date(when))})`,
+                  name: `${p.name} (${latest ? t('pitr.latestName') : formatDate(new Date(when))})`,
                   slug,
                 },
               });
@@ -436,12 +474,20 @@ function PitrSection({ p }: { p: Project }) {
             }
           }}
         >
-          <Field
-            label={t('pitr.time')}
-            hint={t('pitr.timeHint', { from: formatDate(data.range.from), to: formatDate(data.range.to) })}
-          >
-            <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
-          </Field>
+          <Toggle
+            checked={latest}
+            onChange={setLatest}
+            label={t('pitr.latestToggle')}
+            hint={t('pitr.latestHint', { to: formatDate(data.range.to) })}
+          />
+          {!latest && (
+            <Field
+              label={t('pitr.time')}
+              hint={t('pitr.timeHint', { from: formatDate(data.range.from), to: formatDate(data.range.to) })}
+            >
+              <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
+            </Field>
+          )}
           <Field label={t('pitr.slug')} hint={state.domainSuffix ? `${slug}.${state.domainSuffix}` : undefined}>
             <input value={slug} onChange={(e) => setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))} />
           </Field>

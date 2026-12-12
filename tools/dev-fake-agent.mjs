@@ -443,14 +443,42 @@ http
       return send(
         globalThis.pitr
           ? {
+              state: 'degraded',
               enabled: true,
+              disabling: false,
+              issues: ['backlog'],
               enabledAt: '2026-12-08T10:00:00Z',
               lastBase: '2026-12-09T03:00:00Z',
               lastShippedAt: new Date().toISOString(),
-              pending: 0,
-              range: { from: '2026-12-08T10:00:00Z', to: new Date().toISOString(), bases: 2 },
+              pending: 3,
+              oldestPendingAt: new Date(Date.now() - 40 * 60_000).toISOString(),
+              range: { from: '2026-12-01T03:10:00Z', to: new Date().toISOString(), bases: 3 },
+              windows: [
+                {
+                  generation: '7451234567890123456-20261201T030000Z',
+                  from: '2026-12-01T03:10:00Z',
+                  to: '2026-12-04T18:00:00Z',
+                  bases: 1,
+                },
+                {
+                  generation: '7451234567890123456-20261208T100000Z',
+                  from: '2026-12-08T10:05:00Z',
+                  to: new Date().toISOString(),
+                  bases: 2,
+                },
+              ],
+              listError: null,
+              localError: null,
             }
-          : { enabled: false, pending: 0, range: { from: null, to: null, bases: 0 } },
+          : {
+              state: 'disabled',
+              enabled: false,
+              disabling: false,
+              issues: [],
+              pending: 0,
+              range: { from: null, to: null, bases: 0 },
+              windows: [],
+            },
       );
     }
     if (url === '/stats/requests') {

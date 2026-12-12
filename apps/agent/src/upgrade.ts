@@ -139,6 +139,41 @@ async function differingFiles(dir: string): Promise<string[]> {
   return out;
 }
 
+// Hangar's own compose layer differs from the installed Hangar's.
+async function overrideDiffers(dir: string): Promise<boolean> {
+  const [a, b] = await Promise.all([
+    fs.readFile(OVERRIDE),
+    fs.readFile(path.join(dir, 'hangar.override.yml')).catch(() => null),
+  ]);
+  return !b || !a.equals(b);
+}
+
+// Everything an installed upgrade consists of (upstream files, Hangar's
+// layer, the new .env keys) that is not in place yet: empty once complete.
+async function notInstalled(dir: string): Promise<string[]> {
+  return [
+    ...(await differingFiles(dir)),
+    ...((await overrideDiffers(dir)) ? ['hangar.override.yml'] : []),
+    ...(await envAdditions(dir)).map((e) => `.env ${e.key}`),
+  ];
+}
+
+// The .env is replaced in one step (temporary file, flushed, renamed): a
+// crash leaves the old or the new one, never half of it.
+async function writeEnvAtomic(dir: string, text: string) {
+  const file = path.join(dir, '.env');
+  const tmp = `${file}.hangar-new`;
+  const fh = await fs.open(tmp, 'w', 0o600);
+  try {
+    await fh.writeFile(text);
+    await fh.sync();
+  } finally {
+    await fh.close();
+  }
+  await fs.chmod(tmp, 0o600);
+  await fs.rename(tmp, file);
+}
+
 // The project's version. Projects created before versions were recorded
 // carry no file: if their files equal the shipped ones they are on the
 // shipped version, otherwise the version is unknown (older).
@@ -275,6 +310,7 @@ export async function smokeCheck(slug: string) {
   if (errors.length) throw new AgentError(500, `health check failed: ${errors.join(', ')}`);
 }
 
+const OVERRIDE = path.join(TEMPLATES, 'supabase/hangar.override.yml');
 const ROLLBACK = '.hangar/previous';
 // Present from the moment new files are installed until the new version runs.
 const MARKER = '.hangar/upgrading';
@@ -316,8 +352,7 @@ async function restoreSnapshot(dir: string) {
   };
   for (const rel of saved) await fs.copyFile(path.join(rb, 'files', rel), path.join(dir, rel));
   for (const rel of added) await fs.rm(path.join(dir, rel), { force: true });
-  await fs.copyFile(path.join(rb, '.env'), path.join(dir, '.env'));
-  await fs.chmod(path.join(dir, '.env'), 0o600);
+  await writeEnvAtomic(dir, await fs.readFile(path.join(rb, '.env'), 'utf8'));
   const v = await fs.readFile(path.join(rb, 'version.json'), 'utf8').catch(() => null);
   if (v) await fs.writeFile(path.join(dir, '.hangar/version.json'), v, { mode: 0o600 });
   else await fs.rm(path.join(dir, '.hangar/version.json'), { force: true });
@@ -340,13 +375,11 @@ async function installShipped(dir: string, files: string[]) {
     await fs.mkdir(path.dirname(dest), { recursive: true, mode: 0o755 });
     await copyAtomic(path.join(UPSTREAM, rel), dest);
   }
-  await copyAtomic(path.join(TEMPLATES, 'supabase/hangar.override.yml'), path.join(dir, 'hangar.override.yml'));
+  await copyAtomic(OVERRIDE, path.join(dir, 'hangar.override.yml'));
   const add = await envAdditions(dir);
   if (add.length) {
     const text = await fs.readFile(path.join(dir, '.env'), 'utf8');
-    await fs.writeFile(path.join(dir, '.env'), patchEnv(text, Object.fromEntries(add.map((e) => [e.key, e.value]))), {
-      mode: 0o600,
-    });
+    await writeEnvAtomic(dir, patchEnv(text, Object.fromEntries(add.map((e) => [e.key, e.value]))));
   }
 }
 
@@ -357,25 +390,30 @@ async function installShipped(dir: string, files: string[]) {
  * files from before the first attempt, and installs again whatever still
  * differs from the shipped release: an attempt cut off half-way through the
  * copy left some files old, and those must not run under the new version.
- * The result is checked file by file; anything still different is an error.
+ * Hangar's layer (hangar.override.yml) and the new .env keys are part of it:
+ * an attempt cut off after the last upstream file but before those is
+ * completed too. The result is checked as a whole (every upstream file, the
+ * layer, the keys); anything not in place is an error and nothing starts.
  */
 export async function installFiles(dir: string, fresh: boolean): Promise<string[]> {
   const report: string[] = [];
   const files = await differingFiles(dir);
+  const override = await overrideDiffers(dir);
   const envAdded = (await envAdditions(dir)).map((e) => e.key);
   if (fresh) {
     await snapshot(dir, [...files, 'hangar.override.yml']);
     await fs.writeFile(path.join(dir, MARKER), JSON.stringify(await templateVersion()), { mode: 0o600 });
   }
-  if (fresh || files.length || envAdded.length) await installShipped(dir, files);
-  const left = await differingFiles(dir);
+  if (fresh || files.length || override || envAdded.length) await installShipped(dir, files);
+  const left = await notInstalled(dir);
   if (left.length)
     throw new AgentError(
       500,
-      `NOT_STARTED: ${left.length} Supabase file(s) could not be replaced: ${left.slice(0, 5).join(', ')}`,
+      `NOT_STARTED: ${left.length} part(s) of the Supabase release could not be put in place: ${left.slice(0, 5).join(', ')}`,
     );
   if (fresh) report.push(`${files.length} Supabase files replaced`);
   else if (files.length) report.push(`${files.length} Supabase files from the interrupted attempt replaced again`);
+  else if (override) report.push("Hangar's compose layer from the interrupted attempt replaced again");
   if (envAdded.length) report.push(`new settings: ${envAdded.join(', ')}`);
   return report;
 }

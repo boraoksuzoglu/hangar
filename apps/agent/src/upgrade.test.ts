@@ -103,3 +103,37 @@ test('an upgrade retried after a cut-off copy installs the rest and keeps the fi
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("an upgrade cut off after the upstream files still completes Hangar's layer and the new settings", async () => {
+  const { installFiles } = await import('./upgrade.ts');
+  const templates = path.resolve(import.meta.dirname, '../../../templates/supabase');
+  const upstream = path.join(templates, 'upstream');
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync((await import('node:os')).tmpdir()), 'hangar-upgrade-'));
+  try {
+    fs.cpSync(upstream, dir, { recursive: true });
+    const example = fs.readFileSync(path.join(upstream, '.env.example'), 'utf8');
+    fs.writeFileSync(path.join(dir, '.env'), example);
+    fs.writeFileSync(path.join(dir, 'hangar.override.yml'), '# the old layer\n');
+    await installFiles(dir, true);
+    const shipped = fs.readFileSync(path.join(templates, 'hangar.override.yml'), 'utf8');
+    assert.equal(fs.readFileSync(path.join(dir, 'hangar.override.yml'), 'utf8'), shipped);
+    // Cut off after the last upstream file: the old layer, and a new key
+    // (here: one the project does not have yet) not written.
+    fs.writeFileSync(path.join(dir, 'hangar.override.yml'), '# the old layer\n');
+    const key = /^([A-Z_]+)=/m.exec(example)![1];
+    fs.writeFileSync(path.join(dir, '.env'), example.replace(new RegExp(`^${key}=.*\\n`, 'm'), ''));
+    const retry = await installFiles(dir, false);
+    assert.match(retry.join(' '), /compose layer from the interrupted attempt replaced again/);
+    assert.match(retry.join(' '), new RegExp(`new settings: .*${key}`));
+    assert.equal(fs.readFileSync(path.join(dir, 'hangar.override.yml'), 'utf8'), shipped);
+    assert.match(fs.readFileSync(path.join(dir, '.env'), 'utf8'), new RegExp(`^${key}=`, 'm'));
+    assert.equal((fs.statSync(path.join(dir, '.env')).mode & 0o777).toString(8), '600');
+    assert.ok(!fs.existsSync(path.join(dir, '.env.hangar-new')));
+    // Something that cannot be put in place: an error, so nothing starts.
+    fs.rmSync(path.join(dir, 'hangar.override.yml'));
+    fs.mkdirSync(path.join(dir, 'hangar.override.yml'));
+    await assert.rejects(installFiles(dir, false), /EISDIR|could not be put in place/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

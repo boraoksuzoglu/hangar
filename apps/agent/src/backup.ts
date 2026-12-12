@@ -607,12 +607,24 @@ export async function listBackups(slug: string, s3: S3 = requireConfig().s3) {
 // backup that holds them (servers/<name>/…). Only that server's part is
 // unpacked, into a private temp dir removed right after; the contents go
 // back to the core in the answer and are never logged.
-export async function serverEnvFromBackup(input: { identity?: unknown; server?: unknown }) {
+// `skip` ({after, upTo}, YYYY-MM-DD/HHMMSSZ): registry backups taken in that
+// window are of a timeline a point-in-time restore-all abandoned: not used.
+export async function serverEnvFromBackup(input: { identity?: unknown; server?: unknown; skip?: unknown }) {
   const { s3 } = requireConfig();
   const server =
     typeof input.server === 'string' && /^[a-z0-9][a-z0-9-]{0,30}$/.test(input.server) ? input.server : null;
   if (!server) throw new AgentError(400, 'invalid server name');
-  const list = (await listBackups('_hangar')).backups.filter((b) => 'hangar.tar.age' in b.objects).slice(0, 5);
+  const STAMP = /^\d{4}-\d{2}-\d{2}\/\d{6}Z$/;
+  const sk = input.skip as { after?: unknown; upTo?: unknown } | undefined;
+  if (sk !== undefined && !(sk && STAMP.test(String(sk.after)) && STAMP.test(String(sk.upTo))))
+    throw new AgentError(400, 'invalid skip');
+  const skipped = (prefix: string) => {
+    const t = prefix.split('/').slice(-2).join('/');
+    return !!sk && t > String(sk.after) && t <= String(sk.upTo);
+  };
+  const list = (await listBackups('_hangar')).backups
+    .filter((b) => 'hangar.tar.age' in b.objects && !skipped(b.prefix))
+    .slice(0, 5);
   if (!list.length) throw new AgentError(404, 'no Hangar backup (_hangar/…) in the bucket');
   return withIdentity(typeof input.identity === 'string' ? input.identity : '', async (idFile) => {
     for (const b of list) {

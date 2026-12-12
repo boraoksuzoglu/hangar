@@ -26,6 +26,7 @@ import {
 import { log } from '../../agent/src/log.ts';
 import { isDue, lastSlot, sqlTime, type Attempt, type Freq } from './backup-schedule.ts';
 import { heldBack, inRehearsal } from './rehearsal.ts';
+import { RESTORE_ALL_KEY } from './recover.ts';
 
 export type BackupRow = {
   id: number;
@@ -568,10 +569,19 @@ export async function putBackServerEnv(serverId: number) {
           },
           30 * 60_000,
         );
+        // Empty: stopped and kept out of the scheduled backups ("error") so
+        // that no app writes into it and no empty backup becomes the newest,
+        // until its data is restored or someone starts it to accept it empty.
+        const stopped = await nodes
+          .agentOn(serverId, 'POST', `/services/${slug}/actions/stop`, undefined, 10 * 60_000)
+          .then(
+            () => true,
+            () => false,
+          );
         set(
           s.id,
-          'running',
-          'Disaster recovery: the service was not on this server, so it was created empty with its old passwords. Restore its data from Backups.',
+          'error',
+          `Disaster recovery: the service was not on this server, so it was created EMPTY${stopped ? ' and stopped' : ''} with its old passwords. Restore its data from Backups, or start it to accept it empty.`,
         );
         created++;
       } catch (e) {
@@ -632,6 +642,9 @@ export function startBackupScheduler() {
     if (!st.configured) return;
     // A rehearsal copy must not write backups into the live bucket.
     if (inRehearsal()) return heldBack('scheduled backups');
+    // Not while restore-all is bringing things back (recover.ts): a registry
+    // backup now would record the half-restored state as the newest.
+    if (kvGet(RESTORE_ALL_KEY)) return;
     await runDue(false).catch((e) => log.error('backups', `scheduled backups: ${(e as Error).message}`));
   };
   setInterval(() => void tick(), 5 * 60_000).unref();

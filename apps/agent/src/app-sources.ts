@@ -111,7 +111,7 @@ export async function serverSourcesFromBackup(server: string): Promise<Record<st
 }
 
 /** The env files (backup.ts) and the uploaded code of a lost joined server, in one answer. */
-export async function serverRestoreFromBackup(input: { identity?: unknown; server?: unknown }) {
+export async function serverRestoreFromBackup(input: { identity?: unknown; server?: unknown; skip?: unknown }) {
   const env = await serverEnvFromBackup(input);
   return { ...env, sources: await serverSourcesFromBackup(String(input.server)) };
 }

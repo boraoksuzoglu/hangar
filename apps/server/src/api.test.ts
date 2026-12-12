@@ -174,6 +174,7 @@ const serviceBackupFails = new Set<string>();
 // Services the fake bucket has no backups of, or these (newest first).
 const noServiceBackups = new Set<string>();
 const serviceBackupTimes = new Map<string, string[]>();
+const serviceListFails = new Set<string>(); // fake agent: the bucket cannot be listed for these
 const drillResult = (level: 'ok' | 'error', extra: Record<string, unknown> = {}) => ({
   level,
   checks: [
@@ -550,6 +551,8 @@ before(async () => {
         ...(serverSources ? { sources: serverSources } : {}),
       });
     }
+    if ((m = /^\/service-backups\/([^/]+)$/.exec(url)) && serviceListFails.has(m[1]))
+      return send({ error: 'rclone: connection reset' }, 502);
     if ((m = /^\/service-backups\/([^/]+)$/.exec(url)) && noServiceBackups.has(m[1])) return send({ backups: [] });
     if ((m = /^\/service-backups\/([^/]+)$/.exec(url)) && serviceBackupTimes.has(m[1]))
       return send({
@@ -2858,7 +2861,7 @@ test('restore-all: a service without a backup is created empty but not counted a
     const r = await cli(['dr', 'apply'], 'AGE-SECRET-KEY-1DRTEST\n');
     assert.equal(r.code, 1, r.out);
     assert.match(r.out, /service drkept: ok from _services\/drkept\//);
-    assert.match(r.out, /service drlost: NO BACKUP, created EMPTY \(not counted as restored\)/);
+    assert.match(r.out, /service drlost: NO BACKUP, created EMPTY and stopped \(not counted as restored\)/);
     assert.match(r.out, /services 1\/2 \(1 without a backup, created empty\)/);
     const lost = (await call('/api/services/drlost', { cookie: member })).json.service;
     assert.equal(lost.status, 'error', 'kept out of the scheduled backups until someone looks');
@@ -2868,6 +2871,79 @@ test('restore-all: a service without a backup is created empty but not counted a
     noServiceBackups.clear();
     for (const slug of ['drkept', 'drlost']) {
       await call(`/api/services/${slug}`, { method: 'DELETE', cookie: member, body: { confirm: slug } });
+      await waitFor(() => !fakeServices.has(slug));
+    }
+  }
+});
+
+test('restore-all: one failure never stops the rest; the staged plan is used; apps wait for what they need', async () => {
+  for (const slug of ['drfail', 'drok', 'drplan']) {
+    assert.equal(
+      (await call('/api/services', { method: 'POST', cookie: member, body: { template: 'redis', slug } })).status,
+      201,
+    );
+    await waitFor(
+      async () => (await call(`/api/services/${slug}`, { cookie: member })).json.service?.status === 'running',
+    );
+  }
+  const c = await call('/api/apps', {
+    method: 'POST',
+    cookie: member,
+    body: { name: 'drdep', slug: 'drdep', repoUrl: 'acme/drdep', domain: 'drdep.example.com', services: ['drfail'] },
+  });
+  assert.equal(c.status, 201, c.text);
+  await waitApp('drdep', member, (j) => j.app.status === 'live');
+  // As after the agent's install step: rows "restoring", the plan chosen at
+  // stage time and what was stopped, in the restore_all marker.
+  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'));
+  rdb.prepare(`UPDATE services SET status = 'restoring' WHERE slug IN ('drfail', 'drok', 'drplan')`).run();
+  rdb
+    .prepare(`UPDATE apps SET status = 'restoring', active_port = NULL, live_deployment_id = NULL WHERE slug = 'drdep'`)
+    .run();
+  rdb
+    .prepare(
+      `INSERT INTO kv (key, value) VALUES ('restore_all', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    )
+    .run(
+      JSON.stringify({
+        since: new Date().toISOString(),
+        booted: new Date().toISOString(),
+        plan: { projects: {}, services: { drplan: '_services/drplan/2026-12-01/000000Z' } },
+        stopped: { services: ['drok'] },
+      }),
+    );
+  rdb.close();
+  serviceListFails.add('drfail');
+  const calls = agentCalls.length;
+  const deploys = appDeploys.length;
+  try {
+    const r = await cli(['dr', 'apply'], 'AGE-SECRET-KEY-1DRTEST\n');
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /service drfail: FAILED, its backups could not be listed/);
+    assert.match(r.out, /service drok: ok from _services\/drok\//, 'the next one went on');
+    assert.match(r.out, /service drplan: ok from _services\/drplan\/2026-12-01\/000000Z/, 'the staged choice');
+    assert.match(r.out, /app drdep: NOT STARTED, waiting for service drfail \(error\)/);
+    const mine = agentCalls.slice(calls);
+    assert.ok(!mine.includes('POST /services/drfail'), 'not created before its backup is known');
+    assert.ok(!mine.includes('GET /service-backups/drplan'), 'the bucket is not listed again');
+    assert.ok(mine.includes('POST /services/drok/actions/stop'), 'stopped before the disaster: stopped again');
+    assert.equal(appDeploys.length, deploys, 'the app is not deployed');
+    const svc = async (slug: string) => (await call(`/api/services/${slug}`, { cookie: member })).json.service;
+    assert.equal((await svc('drfail')).status, 'error');
+    assert.match((await svc('drfail')).statusMessage, /could not be listed.*not created/);
+    assert.equal((await svc('drok')).status, 'stopped');
+    assert.equal((await svc('drplan')).status, 'running');
+    const app = (await call('/api/apps/drdep', { cookie: member })).json;
+    assert.equal(app.app.status, 'failed');
+  } finally {
+    serviceListFails.clear();
+    await call('/api/apps/drdep', { method: 'DELETE', cookie: member, body: { confirm: 'drdep' } });
+    for (const slug of ['drfail', 'drok', 'drplan']) {
+      await call(`/api/services/${slug}`, {
+        method: 'DELETE',
+        cookie: member,
+        body: { confirm: slug, skipBackup: true },
+      });
       await waitFor(() => !fakeServices.has(slug));
     }
   }
@@ -2956,7 +3032,8 @@ test('restore-all --at: every service from its backup at or before that moment; 
   try {
     assert.equal((await cli(['dr', 'apply', '--at', 'nonsense'], 'AGE-SECRET-KEY-1DRTEST\n')).code, 1);
     const r = await cli(['dr', 'apply', '--at', '2026-12-10/003012Z'], 'AGE-SECRET-KEY-1DRTEST\n');
-    assert.equal(r.code, 0, r.out);
+    // drgone's live commit is gone, and its branch is newer than --at: not built.
+    assert.equal(r.code, 1, r.out);
     assert.match(r.out, /point in time: 2026-12-10\/003012Z/);
     assert.match(r.out, /service drat: ok from _services\/drat\/2026-12-10\/003000Z/, 'not the newer one of the 11th');
     const mine = appDeploys.slice(deploys);
@@ -2965,15 +3042,28 @@ test('restore-all --at: every service from its backup at or before that moment; 
     assert.equal((drapp[0] as any).commit, LIVE);
     assert.match((drapp[0] as any).notes[0], /disaster recovery: building the commit that was live/);
     assert.match(r.out, /app drapp: live \(commit cccccccccccc\)/);
-    // The live commit is gone from the repository: the branch is built, and the log says so.
+    // The live commit is gone from the repository: with --at the branch (newer
+    // than that moment) is not built in its place, and the log says so.
     const gone = mine.filter((d) => d.repoUrl.includes('gonecommit'));
     assert.deepEqual(
       gone.map((d) => (d as any).commit),
-      [GONE, undefined],
+      [GONE],
     );
-    assert.match(r.out, /app drgone: the live commit dddddddddddd is gone from the repository; building main instead/);
+    assert.match(
+      r.out,
+      /app drgone: the live commit dddddddddddd is gone from the repository; not building main \(newer than 2026-12-10\/003012Z\)/,
+    );
+    // The cutoff stays for a joined server rebuilt later.
+    const kv = new DatabaseSync(path.join(dir, 'hangar.db'));
+    const cut = JSON.parse((kv.prepare(`SELECT value FROM kv WHERE key = 'restore_all_cutoff'`).get() as any).value);
+    kv.close();
+    assert.equal(cut.at, '2026-12-10/003012Z');
+    assert.match(cut.applied, /^\d{4}-\d{2}-\d{2}\/\d{6}Z$/);
   } finally {
     serviceBackupTimes.clear();
+    const kv = new DatabaseSync(path.join(dir, 'hangar.db'));
+    kv.prepare(`DELETE FROM kv WHERE key = 'restore_all_cutoff'`).run();
+    kv.close();
     await call('/api/services/drat', { method: 'DELETE', cookie: member, body: { confirm: 'drat' } });
     await waitFor(() => !fakeServices.has('drat'));
     for (const slug of ['drapp', 'drgone'])
@@ -5941,10 +6031,13 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
   assert.equal(bodies.get('POST /services/farsvc').restoreEnv, true);
   assert.deepEqual(keptForgets.at(-1), { apps: ['farapp'], services: ['farsvc'] });
   await waitFor(async () =>
-    /created empty with its old passwords/.test(
+    /created EMPTY and stopped with its old passwords/.test(
       (await call('/api/services/farsvc', { cookie: admin })).json.service.statusMessage ?? '',
     ),
   );
+  // Empty: stopped and kept out of the scheduled backups until its data is restored.
+  assert.ok(seen.includes('POST /services/farsvc/actions/stop'), seen.join(','));
+  assert.equal((await call('/api/services/farsvc', { cookie: admin })).json.service.status, 'error');
   keptEnv = { apps: {}, services: {} };
   // Its public address is the joined server's IP, and texts name that server.
   const fsd = (await call('/api/services/farsvc', { cookie: admin })).json;
@@ -6271,6 +6364,30 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
     'the key is not logged',
   );
   rdb2.close();
+  // After a restore-all --at, a rebuild keeps its point in time: this
+  // server's backups taken after it, up to that restore, belong to the
+  // abandoned timeline and are not used (newer ones would be).
+  {
+    const reg = new DatabaseSync(path.join(dir, 'hangar.db'));
+    reg
+      .prepare(
+        `INSERT INTO kv (key, value) VALUES ('restore_all_cutoff', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      )
+      .run(JSON.stringify({ at: '2026-12-08/120000Z', applied: '2026-12-31/000000Z' }));
+    reg.close();
+    serverSources = { farapp: farKeys };
+    seen.length = 0;
+    bodies.clear();
+    const rbAt = await rebuildRun();
+    serverSources = undefined;
+    assert.deepEqual(serverEnvAsks.at(-1).skip, { after: '2026-12-08/120000Z', upTo: '2026-12-31/000000Z' });
+    assert.deepEqual(bodies.get('POST /restore/app-sources').sources, { farapp: [farKeys[1]] });
+    assert.match(rbAt.log.join('\n'), /service farsvc: NO BACKUP/, 'its only backup is from the abandoned timeline');
+    assert.ok(!seen.includes('POST /services/farsvc/restore'), seen.join(','));
+    const kv = new DatabaseSync(path.join(dir, 'hangar.db'));
+    kv.prepare(`DELETE FROM kv WHERE key = 'restore_all_cutoff'`).run();
+    kv.close();
+  }
   freshNode = false;
   {
     const reg = new DatabaseSync(path.join(dir, 'hangar.db'));

@@ -6,7 +6,7 @@
 // server that is gone is rebuilt with startRebuild (below).
 
 import { agent } from './agent.ts';
-import { audit, db, kvDelete, type Project, type User } from './db.ts';
+import { audit, db, kvDelete, kvGet, kvSet, type Project, type User } from './db.ts';
 import { RESTORE_ALL_KEY } from './recover.ts';
 import { HttpError } from './errors.ts';
 import { extraDomains, getProject, publicUrl, setStatus, syncProxy } from './projects.ts';
@@ -24,21 +24,101 @@ const on = (server?: number) => (server ? ` AND server_id = ${Number(server)}` :
 // every project and service comes from its newest complete backup taken at or
 // before that moment (never a newer one), so they belong to the same point
 // in time. Prefixes end in <YYYY-MM-DD>/<HHMMSS>Z, which sorts as time.
+// `skip`: backups taken after `after` up to `upTo` are of a timeline a
+// point-in-time restore abandoned (restoreAll's CUTOFF_KEY): never picked.
 export const AT_RE = /^\d{4}-\d{2}-\d{2}\/\d{6}Z$/;
-export function pickBackup<B extends { prefix: string; complete: boolean }>(list: B[], at?: string): B | undefined {
-  return list.find((b) => b.complete && (!at || b.prefix.split('/').slice(-2).join('/') <= at));
+export type Skip = { after: string; upTo: string };
+const stampOf = (prefix: string) => prefix.split('/').slice(-2).join('/');
+export function pickBackup<B extends { prefix: string; complete: boolean }>(
+  list: B[],
+  at?: string,
+  skip?: Skip | null,
+): B | undefined {
+  return list.find((b) => {
+    const t = stampOf(b.prefix);
+    return b.complete && (!at || t <= at) && !(skip && t > skip.after && t <= skip.upTo);
+  });
 }
 
-async function restoreProjects(identity: string, log: Log, server?: number, at?: string) {
+/** What dr apply restores: the backups chosen when restore-all was staged (agent dr.ts), and what was stopped. */
+export type Plan = { projects: Record<string, string | null>; services: Record<string, string | null> };
+type Marker = {
+  at?: string | null;
+  plan?: Plan;
+  stopped?: { projects?: string[]; services?: string[] };
+};
+type Opts = { at?: string; skip?: Skip | null; plan?: Plan | null; stopped?: Marker['stopped'] };
+
+// After `restore-all --at`: the cutoff and when it was applied. A joined
+// server rebuilt later keeps it (its backups taken between the two belong
+// to the abandoned timeline); backups taken after the restore are new.
+export const CUTOFF_KEY = 'restore_all_cutoff';
+export function rebuildSkip(): Skip | null {
+  try {
+    const c = JSON.parse(kvGet(CUTOFF_KEY) ?? 'null') as { at?: string; applied?: string } | null;
+    return c && AT_RE.test(c.at ?? '') && AT_RE.test(c.applied ?? '') ? { after: c.at!, upTo: c.applied! } : null;
+  } catch {
+    return null;
+  }
+}
+const stampNow = () =>
+  new Date().toISOString().replace(/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2}).*$/, '$1/$2$3$4Z');
+
+function readMarker(): Marker {
+  try {
+    const m = JSON.parse(kvGet(RESTORE_ALL_KEY) ?? '{}') as Marker;
+    return m && typeof m === 'object' ? m : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * The backup a project or service comes back from: the one chosen when
+ * restore-all was staged (null: it had none), else the newest that fits.
+ * Throws when the bucket cannot be listed.
+ */
+async function chosen(kind: 'projects' | 'services', slug: string, o: Opts): Promise<string | null> {
+  const pinned = o.plan?.[kind];
+  if (pinned && Object.hasOwn(pinned, slug)) return pinned[slug];
+  const listed = await agent<Listed>(
+    'GET',
+    kind === 'projects' ? `/backups/${slug}` : `/service-backups/${slug}`,
+    undefined,
+    120_000,
+  );
+  return pickBackup(listed.backups, o.at, o.skip)?.prefix ?? null;
+}
+
+const errText = (e: unknown) => (e as Error).message.slice(0, 500);
+
+async function restoreProjects(identity: string, log: Log, server: number | undefined, o: Opts) {
   const rows = db
     .prepare(`SELECT * FROM projects WHERE status = 'restoring'${on(server)} ORDER BY id`)
     .all() as Project[];
   let ok = 0;
+  // One project's failure (its backups cannot be listed, its restore fails)
+  // never stops the others: it is marked and reported, the rest go on.
   for (const p of rows) {
-    const latest = pickBackup((await agent<Listed>('GET', `/backups/${p.slug}`, undefined, 120_000)).backups, at);
-    if (!latest) {
-      setStatus(p.id, 'error', `Disaster recovery: this project has no backup${at ? ` from ${at} or before` : ''}.`);
-      log(`project ${p.slug}: NO BACKUP${at ? ` at or before ${at}` : ''}`);
+    let source: string | null;
+    try {
+      source = await chosen('projects', p.slug, o);
+    } catch (e) {
+      setStatus(
+        p.id,
+        'error',
+        `Disaster recovery: its backups could not be listed (${errText(e)}). Restore it from its newest backup.`,
+      );
+      log(`project ${p.slug}: FAILED, its backups could not be listed: ${errText(e)}`);
+      continue;
+    }
+    if (!source) {
+      setStatus(
+        p.id,
+        'error',
+        `Disaster recovery: this project has no backup${o.at ? ` from ${o.at} or before` : ''}.`,
+      );
+      log(`project ${p.slug}: NO BACKUP${o.at ? ` at or before ${o.at}` : ''}`);
       continue;
     }
     const t = Date.now();
@@ -46,28 +126,29 @@ async function restoreProjects(identity: string, log: Log, server?: number, at?:
       const r = await agent<{ report: string[] }>(
         'POST',
         `/projects/${p.slug}/restore`,
-        { source: latest.prefix, identity, gwPort: p.gw_port, publicUrl: publicUrl(p), keepKeys: true },
+        { source, identity, gwPort: p.gw_port, publicUrl: publicUrl(p), keepKeys: true },
         6 * 3600_000,
       );
       const extra = extraDomains(p);
       if (extra.length)
         await agent('PUT', `/projects/${p.slug}/domains`, { publicUrl: publicUrl(p), extraHosts: extra });
-      setStatus(
-        p.id,
-        'running',
-        `Disaster recovery: restored from the backup ${latest.prefix} (${r.report.join('; ')})`,
-      );
-      log(`project ${p.slug}: ok from ${latest.prefix} in ${Math.round((Date.now() - t) / 1000)}s`);
+      const msg = `Disaster recovery: restored from the backup ${source} (${r.report.join('; ')})`;
+      // Stopped before the disaster: stopped again once its data is back.
+      if (o.stopped?.projects?.includes(p.slug)) {
+        await agent('POST', `/projects/${p.slug}/actions/stop`, undefined, 10 * 60_000);
+        setStatus(p.id, 'stopped', msg);
+      } else setStatus(p.id, 'running', msg);
+      log(`project ${p.slug}: ok from ${source} in ${Math.round((Date.now() - t) / 1000)}s`);
       ok++;
     } catch (e) {
-      setStatus(p.id, 'error', `Disaster recovery failed: ${(e as Error).message}`);
-      log(`project ${p.slug}: FAILED ${(e as Error).message}`);
+      setStatus(p.id, 'error', `Disaster recovery failed: ${errText(e)}`);
+      log(`project ${p.slug}: FAILED ${errText(e)}`);
     }
   }
   return { ok, total: rows.length };
 }
 
-async function restoreServices(identity: string, log: Log, server?: number, at?: string) {
+async function restoreServices(identity: string, log: Log, server: number | undefined, o: Opts) {
   const rows = db
     .prepare(`SELECT * FROM services WHERE status = 'restoring'${on(server)} ORDER BY id`)
     .all() as Service[];
@@ -75,7 +156,25 @@ async function restoreServices(identity: string, log: Log, server?: number, at?:
   let empty = 0;
   const set = (s: Service, status: string, msg: string) =>
     db.prepare('UPDATE services SET status = ?, status_message = ? WHERE id = ?').run(status, msg, s.id);
+  const stop = (s: Service) =>
+    agent('POST', `/services/${s.slug}/actions/stop`, undefined, 10 * 60_000).then(
+      () => true,
+      () => false,
+    );
   for (const s of rows) {
+    // Its backup first: a service is only created once it is known what fills it.
+    let source: string | null;
+    try {
+      source = await chosen('services', s.slug, o);
+    } catch (e) {
+      set(
+        s,
+        'error',
+        `Disaster recovery: its backups could not be listed (${errText(e)}); it was not created. Restore it from its newest backup.`,
+      );
+      log(`service ${s.slug}: FAILED, its backups could not be listed: ${errText(e)}`);
+      continue;
+    }
     try {
       await agent(
         'POST',
@@ -88,41 +187,74 @@ async function restoreServices(identity: string, log: Log, server?: number, at?:
         },
         30 * 60_000,
       );
-      const latest = pickBackup(
-        (await agent<Listed>('GET', `/service-backups/${s.slug}`, undefined, 120_000)).backups,
-        at,
-      );
-      if (latest) {
-        await agent('POST', `/services/${s.slug}/restore`, { source: latest.prefix, identity }, 6 * 3600_000);
-        set(s, 'running', `Disaster recovery: restored from the backup ${latest.prefix}`);
-        log(`service ${s.slug}: ok from ${latest.prefix}`);
+      if (source) {
+        try {
+          await agent('POST', `/services/${s.slug}/restore`, { source, identity }, 6 * 3600_000);
+        } catch (e) {
+          // Empty, with its old passwords: stopped, so nothing writes into it.
+          await stop(s);
+          throw e;
+        }
+        const msg = `Disaster recovery: restored from the backup ${source}`;
+        if (o.stopped?.services?.includes(s.slug)) {
+          await agent('POST', `/services/${s.slug}/actions/stop`, undefined, 10 * 60_000);
+          set(s, 'stopped', msg);
+        } else set(s, 'running', msg);
+        log(`service ${s.slug}: ok from ${source}`);
         ok++;
       } else {
-        // Created (with its old passwords) so it can be filled, but not
-        // counted as restored: "error" keeps it out of the scheduled backups
-        // (an empty backup would become the newest) until someone looks;
-        // starting it again from the panel accepts it as it is.
+        // Created (with its old passwords) so it can be filled, but stopped
+        // and not counted as restored: "error" keeps it out of the
+        // scheduled backups (an empty backup would become the newest) and
+        // its apps are not started (redeployApps); starting it from the
+        // panel accepts it as it is.
+        const stopped = await stop(s);
         set(
           s,
           'error',
-          'Disaster recovery: there was no backup of this service, so it was created EMPTY. Restore its data from another backup, or start it to accept it empty.',
+          `Disaster recovery: there was no backup of this service, so it was created EMPTY${stopped ? ' and stopped' : ''}. Restore its data from another backup, or start it to accept it empty.`,
         );
-        log(`service ${s.slug}: NO BACKUP, created EMPTY (not counted as restored)`);
+        log(`service ${s.slug}: NO BACKUP, created EMPTY${stopped ? ' and stopped' : ''} (not counted as restored)`);
         empty++;
       }
     } catch (e) {
-      set(s, 'error', `Disaster recovery failed: ${(e as Error).message}`);
-      log(`service ${s.slug}: FAILED ${(e as Error).message}`);
+      set(s, 'error', `Disaster recovery failed: ${errText(e)}`);
+      log(`service ${s.slug}: FAILED ${errText(e)}`);
     }
   }
   return { ok, total: rows.length, empty };
 }
 
+// What an app needs before it may start: its Supabase project and linked
+// services, each restored (running). An app whose project or service failed
+// or came back empty would start against an empty database and could
+// initialise it (migrations, seed data) or take writes meant for the real one.
+function unrestoredDeps(a: App): string[] {
+  const out: string[] = [];
+  const status = (table: 'projects' | 'services', slug: string) =>
+    (db.prepare(`SELECT status FROM ${table} WHERE slug = ?`).get(slug) as { status: string } | undefined)?.status;
+  if (a.supabase_project) {
+    const st = status('projects', a.supabase_project);
+    if (st !== 'running') out.push(`project ${a.supabase_project} (${st ?? 'missing'})`);
+  }
+  let linked: unknown = [];
+  try {
+    linked = JSON.parse(a.services || '[]');
+  } catch {}
+  for (const slug of Array.isArray(linked) ? linked : []) {
+    const st = typeof slug === 'string' ? status('services', slug) : undefined;
+    if (st !== 'running') out.push(`service ${String(slug)} (${st ?? 'missing'})`);
+  }
+  return out;
+}
+
 // Each app is built again from the commit that was live (its last live
 // deployment in the registry), not from whatever its branch points at now.
 // If that commit cannot be checked out any more (force-pushed away), the
-// branch's latest is built instead and the log says so.
-async function redeployApps(log: Log, server?: number) {
+// branch's latest is built instead and the log says so; not with --at (a
+// newer commit than the point in time): the app is left failed. An app
+// whose project or services did not come back is not started.
+async function redeployApps(log: Log, server: number | undefined, o: Opts) {
   const rows = db.prepare(`SELECT * FROM apps WHERE status = 'restoring'${on(server)} ORDER BY id`).all() as App[];
   let ok = 0;
   const wait = async (id: number) => {
@@ -136,31 +268,58 @@ async function redeployApps(log: Log, server?: number) {
     }
     return { status: 'timeout', error: 'still building after an hour' };
   };
+  // A failed deployment row carries the reason to the app's page.
+  const fail = (a: App, why: string) => {
+    db.prepare(`UPDATE apps SET status = 'failed' WHERE id = ?`).run(a.id);
+    db.prepare(
+      `INSERT INTO deployments (app_id, status, trigger, error, finished_at) VALUES (?, 'failed', 'manual', ?, datetime('now'))`,
+    ).run(a.id, why);
+  };
   for (const a of rows) {
-    db.prepare(`UPDATE apps SET status = 'new' WHERE id = ?`).run(a.id);
-    const live = a.repo_url
-      ? (
-          db
-            .prepare(
-              `SELECT commit_sha FROM deployments WHERE app_id = ? AND status = 'live' AND length(commit_sha) = 40 ORDER BY id DESC LIMIT 1`,
-            )
-            .get(a.id) as { commit_sha: string } | undefined
-        )?.commit_sha
-      : undefined;
-    const pin = live
-      ? { commit: live, note: `[hangar] disaster recovery: building the commit that was live (${live.slice(0, 12)})` }
-      : undefined;
-    let row = await wait(enqueueDeploy(getApp(a.slug)!, 'manual', null, undefined, { pin }).id);
-    if (pin && row.status !== 'live' && /git checkout \S+ failed/.test(row.error ?? '')) {
+    try {
+      const blocked = unrestoredDeps(a);
+      if (blocked.length) {
+        fail(
+          a,
+          `Disaster recovery: not started, because ${blocked.join(', ')} did not come back. Deploy it once they are restored.`,
+        );
+        log(`app ${a.slug}: NOT STARTED, waiting for ${blocked.join(', ')}`);
+        continue;
+      }
+      db.prepare(`UPDATE apps SET status = 'new' WHERE id = ?`).run(a.id);
+      const live = a.repo_url
+        ? (
+            db
+              .prepare(
+                `SELECT commit_sha FROM deployments WHERE app_id = ? AND status = 'live' AND length(commit_sha) = 40 ORDER BY id DESC LIMIT 1`,
+              )
+              .get(a.id) as { commit_sha: string } | undefined
+          )?.commit_sha
+        : undefined;
+      const pin = live
+        ? { commit: live, note: `[hangar] disaster recovery: building the commit that was live (${live.slice(0, 12)})` }
+        : undefined;
+      let row = await wait(enqueueDeploy(getApp(a.slug)!, 'manual', null, undefined, { pin }).id);
+      if (pin && row.status !== 'live' && /git checkout \S+ failed/.test(row.error ?? '')) {
+        if (o.at)
+          log(
+            `app ${a.slug}: the live commit ${live!.slice(0, 12)} is gone from the repository; not building ${a.branch} (newer than ${o.at}): deploy it by hand`,
+          );
+        else {
+          log(
+            `app ${a.slug}: the live commit ${live!.slice(0, 12)} is gone from the repository; building ${a.branch} instead`,
+          );
+          row = await wait(enqueueDeploy(getApp(a.slug)!, 'manual', null).id);
+        }
+      }
       log(
-        `app ${a.slug}: the live commit ${live!.slice(0, 12)} is gone from the repository; building ${a.branch} instead`,
+        `app ${a.slug}: ${row.status}${pin ? ` (commit ${live!.slice(0, 12)})` : ''}${row.error ? ` (${row.error.slice(0, 200)})` : ''}`,
       );
-      row = await wait(enqueueDeploy(getApp(a.slug)!, 'manual', null).id);
+      if (row.status === 'live') ok++;
+    } catch (e) {
+      fail(a, `Disaster recovery: the deploy could not start: ${errText(e)}`);
+      log(`app ${a.slug}: FAILED ${errText(e)}`);
     }
-    log(
-      `app ${a.slug}: ${row.status}${pin ? ` (commit ${live!.slice(0, 12)})` : ''}${row.error ? ` (${row.error.slice(0, 200)})` : ''}`,
-    );
-    if (row.status === 'live') ok++;
   }
   return { ok, total: rows.length };
 }
@@ -168,10 +327,18 @@ async function redeployApps(log: Log, server?: number) {
 export async function restoreAll(identity: string, log: Log, opts: { at?: string } = {}) {
   if (!identity.includes('AGE-SECRET-KEY-1')) throw new Error('the private key (AGE-SECRET-KEY-1…) is required');
   if (opts.at !== undefined && !AT_RE.test(opts.at)) throw new Error('--at must look like 2026-12-10/003012Z');
-  const at = opts.at;
+  const marker = readMarker();
+  const at = opts.at ?? (marker.at && AT_RE.test(marker.at) ? marker.at : undefined);
   if (at) log(`point in time: ${at} (projects and services from their newest backup at or before it)`);
+  // The backups chosen when restore-all was staged: the ones restored now
+  // (listing the bucket again could pick others).
+  const plan = marker.plan && typeof marker.plan === 'object' ? marker.plan : null;
+  if (plan) log('backups as chosen when restore-all read the bucket');
   const t = Date.now();
   audit(null, 'hangar.restore_all', '', 'started');
+  // A joined server rebuilt later stays on this timeline (rebuildSkip).
+  if (at) kvSet(CUTOFF_KEY, JSON.stringify({ at, applied: stampNow() }));
+  else kvDelete(CUTOFF_KEY);
   // Joined servers keep running theirs and reconnect by themselves (this
   // process has no connection to them anyway); env files they are missing
   // are put back when they connect (backups.ts putBackServerEnv).
@@ -182,12 +349,13 @@ export async function restoreAll(identity: string, log: Log, opts: { at?: string
     for (const r of rows)
       log(`${t.slice(0, -1)} ${r.slug}: on server ${r.name}, left there (it comes back when that server connects)`);
   }
+  const o: Opts = { at, plan, stopped: marker.stopped };
   let projects, services, apps;
   try {
-    projects = await restoreProjects(identity, log, undefined, at);
-    services = await restoreServices(identity, log, undefined, at);
+    projects = await restoreProjects(identity, log, undefined, o);
+    services = await restoreServices(identity, log, undefined, o);
     // Apps after services and projects: they connect to them on start.
-    apps = await redeployApps(log);
+    apps = await redeployApps(log, undefined, o);
   } finally {
     // The install step's marker (recover.ts): from now on a restart treats
     // rows still "restoring" as interrupted.
@@ -261,6 +429,16 @@ export async function startRebuild(user: User, serverId: number, identity: unkno
     state.log.push(l);
     logger.info('dr', `[rebuild ${name}] ${l}`);
   };
+  // After `restore-all --at`, this server's backups taken between that point
+  // and the restore belong to the abandoned timeline: never used here.
+  const skip = rebuildSkip();
+  const o: Opts = { skip };
+  if (skip)
+    log(`point in time of the last restore-all: ${skip.after} (backups from after it until ${skip.upTo} are not used)`);
+  const inTimeline = (key: string) => {
+    const m = /^_hangar\/(\d{4}-\d{2}-\d{2}\/\d{6}Z)\//.exec(key);
+    return !skip || !m || !(m[1] > skip.after && m[1] <= skip.upTo);
+  };
   void (async () => {
     const t = Date.now();
     try {
@@ -274,7 +452,7 @@ export async function startRebuild(user: User, serverId: number, identity: unkno
         apps: Record<string, string>;
         services: Record<string, string>;
         sources?: Record<string, string[]>;
-      }>('POST', '/restore/server-env/from-backup', { identity, server: name }, 30 * 60_000);
+      }>('POST', '/restore/server-env/from-backup', { identity, server: name, ...(skip ? { skip } : {}) }, 30 * 60_000);
       const pick = <T>(got: Record<string, T>, want: string[]) =>
         Object.fromEntries(Object.entries(got).filter(([k]) => want.includes(k)));
       const put = await nodes.agentOn<{ apps?: Record<string, string>; services?: Record<string, string> }>(
@@ -299,7 +477,11 @@ export async function startRebuild(user: User, serverId: number, identity: unkno
           slug: string;
         }[]
       ).map((r) => r.slug);
-      const code = pick(env.sources ?? {}, uploads);
+      const code = Object.fromEntries(
+        Object.entries(pick(env.sources ?? {}, uploads))
+          .map(([slug, keys]) => [slug, keys.filter(inTimeline)] as const)
+          .filter(([, keys]) => keys.length),
+      );
       if (Object.keys(code).length) {
         try {
           const r = await nodes.agentOn<{
@@ -327,9 +509,9 @@ export async function startRebuild(user: User, serverId: number, identity: unkno
       db.prepare(
         `UPDATE apps SET active_port = NULL, live_deployment_id = NULL, status = 'restoring' WHERE server_id = ?`,
       ).run(serverId);
-      const p = await restoreProjects(identity, log, serverId);
-      const s = await restoreServices(identity, log, serverId);
-      const a = await redeployApps(log, serverId);
+      const p = await restoreProjects(identity, log, serverId, o);
+      const s = await restoreServices(identity, log, serverId, o);
+      const a = await redeployApps(log, serverId, o);
       await syncProxy().catch((e) => log(`proxy sync: ${(e as Error).message}`));
       state.failed = p.ok < p.total || s.ok < s.total || a.ok < a.total;
       const summary = `projects ${p.ok}/${p.total}, services ${s.ok}/${s.total}${s.empty ? ` (${s.empty} without a backup, created empty)` : ''}, apps ${a.ok}/${a.total} in ${Math.round((Date.now() - t) / 60_000)} min`;

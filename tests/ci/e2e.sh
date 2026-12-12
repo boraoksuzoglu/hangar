@@ -2,12 +2,54 @@
 # Clean-machine end-to-end test: install Hangar the way the README says
 # (built-in Caddy, local certificates) and exercise everything for real.
 #
-#   sudo tests/ci/e2e.sh
+#   sudo env "PATH=$PATH" tests/ci/e2e.sh --throwaway-machine
 #
-# Needs: a fresh Linux box with Docker + Compose, ports 80/443 free, ~10 GB
-# disk and ~6 GB RAM. Used by GitHub Actions; can be run on any throwaway VM.
+# DESTRUCTIVE: it installs Hangar into /opt/hangar, appends to /etc/hosts,
+# runs a backup-store container, and its disaster-recovery step takes down
+# every Hangar project and service, removes every Docker volume whose name
+# starts with "hangar" and deletes /opt/hangar. Run it only on a machine you
+# throw away afterwards: a GitHub-hosted runner (.github/workflows/e2e.yml)
+# or a fresh VM.
+#
+#   --throwaway-machine     required: confirms this machine is disposable
+#   --wipe-existing-hangar  run even though a Hangar install was found here
+#                           (its projects, services and data are destroyed)
+#
+# Needs: a fresh Linux box with Docker + Compose, Node 24, ports 80/443 free,
+# ~10 GB disk, ~6 GB RAM and root.
 # Uses *.ci.test names (added to /etc/hosts) and RustFS as the backup target.
 set -euo pipefail
+
+THROWAWAY=""
+WIPE_EXISTING=""
+for arg in "$@"; do
+  case "$arg" in
+    --throwaway-machine) THROWAWAY=1 ;;
+    --wipe-existing-hangar) WIPE_EXISTING=1 ;;
+    -h | --help) sed -n '2,/^set -euo/{/^#/p;}' "$0"; exit 0 ;;
+    *) echo "e2e: unknown argument: $arg (see --help)" >&2; exit 2 ;;
+  esac
+done
+refuse() { echo "e2e: refusing to run: $*" >&2; exit 2; }
+[ -n "$THROWAWAY" ] || refuse "this test destroys Hangar data on this machine. Run it only on a disposable machine, with --throwaway-machine."
+[ "$(uname -s)" = Linux ] || refuse "Linux only."
+[ "$(id -u)" = 0 ] || refuse "run it as root (sudo)."
+{ command -v docker >/dev/null && docker info >/dev/null 2>&1; } || refuse "Docker is not available."
+command -v node >/dev/null || refuse "node is not on PATH (run it with: sudo env \"PATH=\$PATH\" $0 ...)."
+# The disaster-recovery step below wipes every Hangar install Docker can see,
+# so stop if there is one, unless the operator explicitly said to destroy it.
+found=""
+if [ -n "$(ls -A /opt/hangar 2>/dev/null)" ]; then found="$found /opt/hangar"; fi
+if docker ps -a --format '{{.Names}}' | grep '^hangar-' >/dev/null; then found="$found containers(hangar-*)"; fi
+if docker volume ls -q | grep '^hangar' >/dev/null; then found="$found volumes(hangar*)"; fi
+if ls /etc/systemd/system/hangar-nginx-sync.* >/dev/null 2>&1; then found="$found systemd(hangar-nginx-sync)"; fi
+if [ -n "$found" ] && [ -z "$WIPE_EXISTING" ]; then
+  refuse "an existing Hangar install was found:$found. This test would destroy it. Use a fresh machine, or pass --wipe-existing-hangar if destroying it is intended."
+fi
+if [ -n "$found" ]; then
+  echo "e2e: --wipe-existing-hangar given: the existing install will be destroyed:$found" >&2
+  docker rm -f hangar-ci-s3 >/dev/null 2>&1 || true # left over from an earlier run
+fi
 
 SRC="$(cd "$(dirname "$0")/../.." && pwd)"
 export HANGAR_HOME=/opt/hangar
@@ -88,7 +130,7 @@ check "setup link removed" test ! -f "$HANGAR_HOME/data/setup-url.txt"
 check "API needs a session" bash -c "[ \"\$(curl -s --cacert '$CA' -o /dev/null -w '%{http_code}' '$PANEL/api/projects')\" = 401 ]"
 
 step "admins must set up 2-step login first (TOTP)"
-blocked_until_2fa() { api GET /projects | grep -q 2fa_setup; }
+blocked_until_2fa() { grep -q 2fa_setup <<<"$(api GET /projects)"; }
 check "blocked until 2FA" blocked_until_2fa
 TOTP_SECRET="$(api POST /me/2fa/totp/start '{}' | sed -n 's/.*"secret":"\([A-Z2-7]*\)".*/\1/p')"
 TOTP_CODE="$(node -e '
@@ -98,7 +140,7 @@ for (const ch of s) { val = (val << 5) | A.indexOf(ch); bits += 5; if (bits >= 8
 const msg = Buffer.alloc(8); msg.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
 const h = require("crypto").createHmac("sha1", Buffer.from(bytes)).update(msg).digest(), o = h[h.length - 1] & 15;
 console.log(String((h.readUInt32BE(o) & 0x7fffffff) % 1000000).padStart(6, "0"));' "$TOTP_SECRET")"
-totp_enrolled() { api POST /me/2fa/totp/confirm "{\"code\":\"$TOTP_CODE\"}" | grep -q recoveryCodes; }
+totp_enrolled() { grep -q recoveryCodes <<<"$(api POST /me/2fa/totp/confirm "{\"code\":\"$TOTP_CODE\"}")"; }
 check "TOTP enrolled" totp_enrolled
 
 step "create two projects from the API"
@@ -193,7 +235,7 @@ pg2 "select pg_switch_wal();" >/dev/null
 # The agent ships archived WAL every minute.
 for _ in $(seq 1 30); do
   st="$(cli pitr status admin demo2)"
-  echo "$st" | grep -q '"pending":0' && [ "$(ls "$HANGAR_HOME/projects/demo2/volumes/db/data/hangar_wal" 2>/dev/null | wc -l)" = 0 ] && echo "$st" | grep -q lastShippedAt && break
+  grep -q '"pending":0' <<<"$st" && [ "$(ls "$HANGAR_HOME/projects/demo2/volumes/db/data/hangar_wal" 2>/dev/null | wc -l)" = 0 ] && grep -q lastShippedAt <<<"$st" && break
   sleep 10
 done
 sleep 70

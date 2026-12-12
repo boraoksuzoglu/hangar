@@ -7,7 +7,7 @@
 
 import { agent } from './agent.ts';
 import { audit, db, kvDelete, kvGet, kvSet, type Project, type User } from './db.ts';
-import { RESTORE_ALL_KEY } from './recover.ts';
+import { RESTORE_ALL_KEY, restoreAllState } from './recover.ts';
 import { HttpError } from './errors.ts';
 import { extraDomains, getProject, publicUrl, setStatus, syncProxy } from './projects.ts';
 import { enqueueDeploy, getApp, type App } from './apps.ts';
@@ -44,6 +44,7 @@ export function pickBackup<B extends { prefix: string; complete: boolean }>(
 /** What dr apply restores: the backups chosen when restore-all was staged (agent dr.ts), and what was stopped. */
 export type Plan = { projects: Record<string, string | null>; services: Record<string, string | null> };
 type Marker = {
+  applying?: string; // dr apply started (recover.ts): a restart now interrupts it
   at?: string | null;
   plan?: Plan;
   stopped?: { projects?: string[]; services?: string[] };
@@ -385,7 +386,26 @@ export function deployHeldApps(): number {
 export async function restoreAll(identity: string, log: Log, opts: { at?: string } = {}) {
   if (!identity.includes('AGE-SECRET-KEY-1')) throw new Error('the private key (AGE-SECRET-KEY-1…) is required');
   if (opts.at !== undefined && !AT_RE.test(opts.at)) throw new Error('--at must look like 2026-12-10/003012Z');
+  // Only what restore-all installed and nobody started applying yet: without
+  // its marker there is no staged plan (and "nothing restoring" is not a
+  // success); one already applying was cut off (a restart resets it).
+  const state = restoreAllState(db);
+  if (state === null)
+    throw new Error(
+      'no restore-all is waiting to be applied (the restore_all marker is not there); run ./hangar restore-all',
+    );
+  if (state === 'applying')
+    throw new Error(
+      'dr apply already started on this registry; if it is not running any more, restart Hangar (./hangar up): what it did not restore ends in error, then restore each from its newest backup',
+    );
+  // Claimed with one conditional write: a second dr apply started at the
+  // same moment finds the marker changed and stops.
+  const raw = kvGet(RESTORE_ALL_KEY) ?? '';
   const marker = readMarker();
+  const claimed = db
+    .prepare('UPDATE kv SET value = ? WHERE key = ? AND value = ?')
+    .run(JSON.stringify({ ...marker, applying: new Date().toISOString() }), RESTORE_ALL_KEY, raw).changes;
+  if (!claimed) throw new Error('another dr apply started on this registry at the same time');
   const at = opts.at ?? (marker.at && AT_RE.test(marker.at) ? marker.at : undefined);
   if (at) log(`point in time: ${at} (projects and services from their newest backup at or before it)`);
   // The backups chosen when restore-all was staged: the ones restored now

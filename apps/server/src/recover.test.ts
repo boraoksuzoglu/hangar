@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { RESTORE_ALL_KEY, TRANSIENT_STATUSES, reconcileOnBoot } from './recover.ts';
+import { RESTORE_ALL_KEY, TRANSIENT_STATUSES, reconcileOnBoot, restoreAllState } from './recover.ts';
 
 test('transient projects, services and running backups become errors with a message', () => {
   const db = new DatabaseSync(':memory:');
@@ -61,7 +61,7 @@ test('transient projects, services and running backups become errors with a mess
   assert.deepEqual(reconcileOnBoot(db), { projects: [], services: [], backups: 0, moves: [], restoreAll: null });
 });
 
-test('restore-all: the first start after install keeps the "restoring" rows for dr apply; a later one resets them', () => {
+test('restore-all: every start before dr apply keeps the "restoring" rows; one while it applies resets them', () => {
   const db = new DatabaseSync(':memory:');
   db.exec(`
     CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -81,6 +81,8 @@ test('restore-all: the first start after install keeps the "restoring" rows for 
       ...(db.prepare('SELECT slug, status FROM projects ORDER BY id').all() as { slug: string; status: string }[]),
       ...(db.prepare('SELECT slug, status FROM services ORDER BY id').all() as { slug: string; status: string }[]),
     ].map((r) => `${r.slug}:${r.status}`);
+  const marker = () =>
+    JSON.parse((db.prepare('SELECT value FROM kv WHERE key = ?').get(RESTORE_ALL_KEY) as { value: string }).value);
 
   // The core's start by restore-all: dr apply comes next and needs them as they are.
   const first = reconcileOnBoot(db);
@@ -88,19 +90,28 @@ test('restore-all: the first start after install keeps the "restoring" rows for 
   assert.deepEqual(first.projects, ['half'], 'other interrupted work is still reset');
   assert.deepEqual(statuses(), ['demo:restoring', 'demo2:restoring', 'half:error', 'drdb:restoring']);
   assert.equal(first.backups, 1);
-  const marker = JSON.parse(
-    (db.prepare('SELECT value FROM kv WHERE key = ?').get(RESTORE_ALL_KEY) as { value: string }).value,
-  );
-  assert.equal(marker.since, 'x');
-  assert.ok(marker.booted, 'the marker notes that a start has seen it');
+  assert.equal(marker().since, 'x');
+  assert.ok(marker().booted, 'the marker notes that a start has seen it');
+  assert.equal(restoreAllState(db), 'waiting');
 
-  // The core restarted before dr apply finished (it removes the marker):
-  // what is still "restoring" was interrupted.
-  db.prepare(`UPDATE projects SET status = 'running' WHERE slug = 'demo'`).run();
+  // Started again before dr apply (a --resume, a crash): the staged plan stays.
   const second = reconcileOnBoot(db);
-  assert.deepEqual(second.restoreAll, { state: 'interrupted', projects: ['demo2'], services: ['drdb'] });
-  assert.deepEqual(second.projects, ['demo2']);
-  assert.deepEqual(second.services, ['drdb']);
+  assert.deepEqual(second.restoreAll, { state: 'waiting', projects: ['demo', 'demo2'], services: ['drdb'] });
+  assert.deepEqual(statuses(), ['demo:restoring', 'demo2:restoring', 'half:error', 'drdb:restoring']);
+  assert.equal(marker().since, 'x');
+
+  // dr apply started (it notes it in the marker), then the core restarted:
+  // what is still "restoring" was interrupted.
+  db.prepare('UPDATE kv SET value = ? WHERE key = ?').run(
+    JSON.stringify({ ...marker(), applying: 'now' }),
+    RESTORE_ALL_KEY,
+  );
+  assert.equal(restoreAllState(db), 'applying');
+  db.prepare(`UPDATE projects SET status = 'running' WHERE slug = 'demo'`).run();
+  const third = reconcileOnBoot(db);
+  assert.deepEqual(third.restoreAll, { state: 'interrupted', projects: ['demo2'], services: ['drdb'] });
+  assert.deepEqual(third.projects, ['demo2']);
+  assert.deepEqual(third.services, ['drdb']);
   assert.deepEqual(statuses(), ['demo:running', 'demo2:error', 'half:error', 'drdb:error']);
   assert.match(
     (db.prepare(`SELECT status_message FROM projects WHERE slug = 'demo2'`).get() as { status_message: string })
@@ -108,12 +119,13 @@ test('restore-all: the first start after install keeps the "restoring" rows for 
     /^Disaster recovery was interrupted by a restart of Hangar/,
   );
   assert.equal(db.prepare('SELECT value FROM kv WHERE key = ?').get(RESTORE_ALL_KEY), undefined);
+  assert.equal(restoreAllState(db), null);
 
   // Without the marker, a single interrupted restore is reset as before.
   db.prepare(`UPDATE projects SET status = 'restoring' WHERE slug = 'demo'`).run();
-  const third = reconcileOnBoot(db);
-  assert.equal(third.restoreAll, null);
-  assert.deepEqual(third.projects, ['demo']);
+  const fourth = reconcileOnBoot(db);
+  assert.equal(fourth.restoreAll, null);
+  assert.deepEqual(fourth.projects, ['demo']);
   assert.match(
     (db.prepare(`SELECT status_message FROM projects WHERE slug = 'demo'`).get() as { status_message: string })
       .status_message,

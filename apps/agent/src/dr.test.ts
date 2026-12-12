@@ -457,3 +457,32 @@ test('rollback: cut off half-way, the core does not start, nothing but a rollbac
   assert.equal(drRun('pending').stdout.trim(), 'no');
   fs.writeFileSync(data('secret.key'), liveKey);
 });
+
+test('restore-all --resume after the install ended: only dr apply is left, and only while it waits', () => {
+  const key = path.join(home, 'key.agekey');
+  assert.equal(drRun('pending').stdout.trim(), 'no');
+  try {
+    // The install ended (done), dr apply never ran: the core's marker waits.
+    fs.writeFileSync(corePending, 'waiting\n');
+    fs.writeFileSync(calls, '');
+    const r = hangar(['--resume'], { HANGAR_RESTORE_KEY: key });
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    assert.match(r.stdout, /registry is in place; restoring the projects, services and apps/);
+    const ran = fs.readFileSync(calls, 'utf8');
+    assert.match(ran, /cli\.ts dr apply/);
+    assert.doesNotMatch(ran, /dr\.ts install|stop core/, 'the registry is not installed again');
+
+    // dr apply already started (and was cut off): not started a second time.
+    fs.writeFileSync(corePending, 'applying\n');
+    const twice = hangar(['--resume'], { HANGAR_RESTORE_KEY: key });
+    assert.equal(twice.status, 1);
+    assert.match(twice.stderr, /already started and was cut off/);
+
+    fs.writeFileSync(corePending, 'no\n');
+    const none = hangar(['--resume'], { HANGAR_RESTORE_KEY: key });
+    assert.equal(none.status, 1);
+    assert.match(none.stderr, /nothing to resume/);
+  } finally {
+    fs.rmSync(corePending, { force: true });
+  }
+});

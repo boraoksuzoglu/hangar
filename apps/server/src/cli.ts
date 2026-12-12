@@ -25,6 +25,7 @@
 //   pitr enable|disable|status <user> <slug>
 //   pitr restore <user> <slug> <ISO-time|latest> <new-name> <new-slug> [archive-period]   (age private key on stdin; waits)
 //   dr apply [--at <date/time>]    (used by ./hangar restore-all; age private key on stdin)
+//   dr pending                     (waiting | applying | no: whether a restore-all's dr apply is still to run)
 //   user reset-2fa <user-email>    (removes TOTP, passkeys, recovery codes; signs the user out)
 //   status                         (every project, app and service: server and state; used by ./hangar status)
 
@@ -104,6 +105,12 @@ function status() {
 
 async function main() {
   if (group === 'status') return status();
+  if (group === 'dr' && cmd === 'pending') {
+    // ./hangar restore-all --resume, after the install ended (agent dr.ts done).
+    const { restoreAllState } = await import('./recover.ts');
+    console.log(restoreAllState(db) ?? 'no');
+    return;
+  }
   if (group === 'dr' && cmd === 'apply') {
     // ./hangar restore-all, after the old registry is in place.
     let identity = '';

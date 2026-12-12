@@ -12,10 +12,13 @@
 // dr.ts) puts the old registry in place with every project and service of
 // this server "restoring" and the kv marker "restore_all", then starts the
 // core; `cli.ts dr apply` restores exactly the "restoring" rows and removes
-// the marker (dr.ts restoreAll). The first boot after install leaves those
-// rows alone and notes in the marker that it did. A later boot that still
-// finds the marker means the core restarted before dr apply finished: the
-// rows are reset like any other interrupted work, and the marker goes.
+// the marker (dr.ts restoreAll). Until dr apply has started (it notes
+// `applying` in the marker), every boot leaves those rows alone: the core
+// may start more than once between install and dr apply (a --resume, a
+// crash), and the staged plan must survive all of them. A boot that finds
+// the marker with `applying` means the core restarted while dr apply was
+// restoring: the rows still "restoring" are reset like any other
+// interrupted work, and the marker goes.
 
 import type { DatabaseSync } from 'node:sqlite';
 import { reconcileMoves } from './move-journal.ts';
@@ -54,7 +57,7 @@ export const RESTORE_ALL_KEY = 'restore_all';
 const DR_INTERRUPTED =
   'Disaster recovery was interrupted by a restart of Hangar before this was restored. Restore it from its newest backup.';
 
-type RestoreAllMarker = { since?: string; booted?: string };
+type RestoreAllMarker = { since?: string; booted?: string; applying?: string };
 
 function readMarker(db: DatabaseSync): RestoreAllMarker | null {
   let row: { value: string } | undefined;
@@ -65,10 +68,17 @@ function readMarker(db: DatabaseSync): RestoreAllMarker | null {
   }
   if (!row) return null;
   try {
-    return JSON.parse(row.value) as RestoreAllMarker;
+    const m = JSON.parse(row.value) as RestoreAllMarker;
+    return m && typeof m === 'object' ? m : {};
   } catch {
-    return {}; // damaged: treated as not yet booted (keeps the staged restore)
+    return {}; // damaged: treated as not yet applied (keeps the staged restore)
   }
+}
+
+/** restore-all's marker: "waiting" for dr apply, "applying" (dr apply started), or null. */
+export function restoreAllState(db: DatabaseSync): 'waiting' | 'applying' | null {
+  const m = readMarker(db);
+  return !m ? null : m.applying ? 'applying' : 'waiting';
 }
 
 export type Recovered = {
@@ -83,7 +93,8 @@ export type Recovered = {
 export function reconcileOnBoot(db: DatabaseSync): Recovered {
   const out: Recovered = { projects: [], services: [], backups: 0, moves: [], restoreAll: null };
   const marker = readMarker(db);
-  const waiting = marker !== null && !marker.booted;
+  // Not `booted`: a second boot before dr apply must not consume the plan.
+  const waiting = marker !== null && !marker.applying;
   if (marker) {
     out.restoreAll = { state: waiting ? 'waiting' : 'interrupted', projects: [], services: [] };
     if (waiting)

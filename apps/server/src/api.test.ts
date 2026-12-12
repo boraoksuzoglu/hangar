@@ -2975,6 +2975,15 @@ test('services: a retried delete still takes the last backup; skipping it is exp
   }
 });
 
+// What the agent's install step leaves for dr apply (recover.ts): without
+// it, dr apply refuses (there is no staged restore to apply).
+const drMarker = (rdb: DatabaseSync) =>
+  rdb
+    .prepare(
+      `INSERT INTO kv (key, value) VALUES ('restore_all', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    )
+    .run(JSON.stringify({ since: new Date().toISOString() }));
+
 test('restore-all: a service without a backup is created empty but not counted as restored', async () => {
   for (const slug of ['drkept', 'drlost']) {
     assert.equal(
@@ -2988,6 +2997,7 @@ test('restore-all: a service without a backup is created empty but not counted a
   // As after the agent's install step: the main server's rows are "restoring".
   const rdb = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
   rdb.prepare(`UPDATE services SET status = 'restoring' WHERE slug IN ('drkept', 'drlost')`).run();
+  drMarker(rdb);
   rdb.close();
   noServiceBackups.add('drlost');
   try {
@@ -3144,6 +3154,7 @@ test('restore-all: databases stay on 127.0.0.1 until their data is back; no depl
   // As after the install step: both were open to the internet.
   const rdb = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
   rdb.prepare(`UPDATE services SET status = 'restoring', public = 1 WHERE slug IN ('drpub', 'drpubempty')`).run();
+  drMarker(rdb);
   rdb.close();
   noServiceBackups.add('drpubempty');
   const calls = agentCalls.length;
@@ -3203,9 +3214,13 @@ test('restore-all: the core restart between install and dr apply keeps what is t
     .run(JSON.stringify({ since: new Date().toISOString() }));
   rdb.close();
   await startCore();
+  // Started once more before dr apply (a --resume, a crash): still waiting.
+  await stopCore();
+  await startCore();
   try {
     const svc = (await call('/api/services/drboot', { cookie: member })).json.service;
     assert.equal(svc.status, 'restoring', `the boot reset must not undo the staged restore: ${svc.statusMessage}`);
+    assert.equal((await cli(['dr', 'pending'])).out.trim(), 'waiting');
     const r = await cli(['dr', 'apply'], 'AGE-SECRET-KEY-1DRTEST\n');
     assert.equal(r.code, 0, r.out);
     assert.match(r.out, /service drboot: ok from _services\/drboot\//);
@@ -3218,6 +3233,11 @@ test('restore-all: the core restart between install and dr apply keeps what is t
       'dr apply removes the marker',
     );
     check.close();
+    // Nothing waits any more: a second dr apply refuses (no "0/0, done").
+    assert.equal((await cli(['dr', 'pending'])).out.trim(), 'no');
+    const again = await cli(['dr', 'apply'], 'AGE-SECRET-KEY-1DRTEST\n');
+    assert.equal(again.code, 1, again.out);
+    assert.match(again.out, /no restore-all is waiting to be applied/);
   } finally {
     await call('/api/services/drboot', { method: 'DELETE', cookie: member, body: { confirm: 'drboot' } });
     await waitFor(() => !fakeServices.has('drboot'));
@@ -3245,6 +3265,7 @@ test('restore-all --rehearsal: restored apps are held, not built or started', as
   rdb
     .prepare(`INSERT INTO kv (key, value) VALUES ('rehearsal', ?)`)
     .run(JSON.stringify({ since: new Date().toISOString() }));
+  drMarker(rdb);
   try {
     const deploys = appDeploys.length;
     const r = await cli(['dr', 'apply'], 'AGE-SECRET-KEY-1DRTEST\n');
@@ -3297,6 +3318,7 @@ test('restore-all --at: every service from its backup at or before that moment; 
       `UPDATE apps SET status = 'restoring', active_port = NULL, live_deployment_id = NULL WHERE slug IN ('drapp', 'drgone')`,
     )
     .run();
+  drMarker(rdb);
   rdb.close();
   serviceBackupTimes.set('drat', ['2026-12-11/003000Z', '2026-12-10/003000Z', '2026-12-09/003000Z']);
   const deploys = appDeploys.length;

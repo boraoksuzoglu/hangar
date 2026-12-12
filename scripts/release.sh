@@ -6,7 +6,7 @@
 #   scripts/release.sh 0.3.0
 #   scripts/release.sh 0.3.0 --allow-empty   (no Unreleased entries: an empty section)
 #
-# See docs/RELEASING.md.
+# See https://hangar.borao.dev/en/docs/contributing/releasing/ (apps/website/content/docs/contributing/releasing.mdx).
 set -eu
 
 usage() { echo "usage: scripts/release.sh <X.Y.Z> [--allow-empty]" >&2; exit 2; }

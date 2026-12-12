@@ -1,1 +1,119 @@
-{}
+{
+  "list": {
+    "title": "Services",
+    "desc": "Databases, queues and caches that your apps use behind the scenes.",
+    "new": "+ New service",
+    "empty": "No services yet",
+    "emptyHint": "Set up Postgres, MongoDB or Redis and connect it to your apps in one click.",
+    "emptyGroup": "No services in this group",
+    "publicPort": "public port",
+    "lastBackup": "backup {{date}}",
+    "noBackup": "no backup"
+  },
+  "new": {
+    "title": "New service",
+    "titleTemplate": "New {{name}}",
+    "slugHint": "Apps connect to it with this name: {{name}}",
+    "slugExample": "short-name",
+    "domainHint": "Leave empty to use {{domain}}.",
+    "memoryHint": "Storage isn't limited. You can change this later.",
+    "serverHint": "Apps that connect to it must be on the same server.",
+    "privateNotice": "Reachable only from inside the server. You can open it to the internet later."
+  },
+  "nav": {
+    "addresses": "Addresses",
+    "monitoring": "Monitoring",
+    "configuration": "Configuration",
+    "move": "Move"
+  },
+  "detail": {
+    "readyApp": "ready-made app",
+    "server": "server: {{name}}",
+    "lastFailed": "The last action failed: {{message}}",
+    "creating": "Setting up. The first setup can take a few minutes.",
+    "restoring": "Restoring from a backup…",
+    "domainProblem": "Domain problem: {{message}}"
+  },
+  "login": {
+    "title": "Sign-in",
+    "address": "Address: {{url}}",
+    "show": "Show sign-in details",
+    "user": "Username",
+    "password": "Initial password",
+    "passwordHint": "Change it after your first sign-in.",
+    "none": "Create your account on the app's own screen."
+  },
+  "connection": {
+    "title": "Connection",
+    "desc": "Added to linked apps as environment variables automatically.",
+    "env": "Environment variables:",
+    "linked": "linked:",
+    "show": "Show connection details",
+    "fromApps": "From apps",
+    "fromServer": "From the server or an SSH tunnel",
+    "fromServerNamed": "From the “{{server}}” server or an SSH tunnel",
+    "tunnelHint": "ssh -L {{port}}:127.0.0.1:{{port}} your-server → 127.0.0.1:{{port}} on your computer",
+    "fromInternet": "From the internet",
+    "fromInternetHint": "With the server's IP address or a DNS name without a proxy, e.g. {{host}}.",
+    "fromInternetHintNamed": "With the IP address of the “{{server}}” server or a DNS name without a proxy, e.g. {{host}}.",
+    "publicToggle": "Access from the internet (port {{port}})",
+    "publicOn": "The port is open to the internet; only the password protects it.",
+    "private": "Only apps on this server and an SSH tunnel can reach it.",
+    "privateNamed": "Only apps on the “{{server}}” server and an SSH tunnel can reach it.",
+    "openTitle": "Open “{{name}}” to the internet?",
+    "openNotice": "Port {{port}} opens to the whole internet and bypasses the ufw rules. Only the password protects it. Use an SSH tunnel if you can: <code>ssh -L {{port}}:127.0.0.1:{{port}} your-server</code>",
+    "open": "Open to the internet"
+  },
+  "containers": {
+    "title": "Containers",
+    "desc": "Status, memory and logs.",
+    "empty": "No containers",
+    "log": "Log",
+    "hideLog": "Hide log",
+    "noLog": "No log output."
+  },
+  "size": {
+    "title": "Memory and CPU",
+    "current": "Current: <b>{{size}}</b> · {{memory}}",
+    "noLimit": "no limit",
+    "legacy": "Running with its previous settings.",
+    "legacyMemory": "Running with its previous settings ({{memory}}).",
+    "cpu": "CPU limit (cores)",
+    "cpuHint": "For each container, e.g. {{a}} or {{b}}.",
+    "details": "Details",
+    "restartNote": "It restarts for a few seconds; data is kept.",
+    "nextStartNote": "It uses the new setting the next time it starts."
+  },
+  "backups": {
+    "desc": "Taken every night, automatically and encrypted.",
+    "now": "Back up now",
+    "notConfigured": "Backups aren't set up.",
+    "empty": "No backups yet",
+    "emptyHint": "The first backup runs tonight.",
+    "running": "backing up…",
+    "restore": "Restore",
+    "restoreTitle": "Restore from the backup?",
+    "restoreNotice": "The current data is deleted and replaced with this backup. Back up the current state first if you need it.",
+    "key": "Backup key",
+    "keyHint": "Starts with AGE-SECRET-KEY-1…; it isn't stored.",
+    "trigger": {
+      "nightly": "nightly",
+      "manual": "manual",
+      "before-delete": "before delete"
+    }
+  },
+  "domain": {
+    "desc": "The main address the app is served at."
+  },
+  "delete": {
+    "title": "Delete service",
+    "titleApp": "Delete app",
+    "desc": "All of the service's data is deleted permanently. If backups are on, a last backup is taken first.",
+    "descApp": "All of the app's data is deleted permanently. If backups are on, a last backup is taken first.",
+    "linked": "Remove the link from the linked apps before you delete it.",
+    "notice": "All of the service's data is deleted. If backups are on, a last backup is taken first; backups are kept for the retention period.",
+    "noticeApp": "All of the app's data is deleted. If backups are on, a last backup is taken first; backups are kept for the retention period.",
+    "confirmLabel": "Type the short name to confirm: {{slug}}",
+    "submit": "Delete permanently"
+  }
+}

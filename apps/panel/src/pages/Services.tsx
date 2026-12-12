@@ -1,12 +1,13 @@
-// i18n-pending: services — strings here are not translated yet; translate them, then delete this line.
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { MoveCard } from '../MoveCard.tsx';
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
-import { api, fmtBytes, fmtMem } from '../api.ts';
+import { api, errorText, fmtBytes, fmtMem } from '../api.ts';
+import { formatDate, formatMb, formatNumber } from '../i18n/format.ts';
 import { useAppState } from '../App.tsx';
 import { DomainCheck, fullDomain } from '../DomainCheck.tsx';
 import { BrandLogo, brandGlow } from '../brands.tsx';
-import { SizePicker, fmtMb, type Sizing } from '../ServiceSize.tsx';
+import { SizePicker, type Sizing } from '../ServiceSize.tsx';
 import { cpuHint, useMyQuota } from '../Quota.tsx';
 import { AddressesSection } from './Addresses.tsx';
 import { GroupFilter, GroupPicker, GroupTag, matchGroup, type GroupRef } from '../Groups.tsx';
@@ -39,8 +40,8 @@ import {
   RunActions,
 } from '../ui.tsx';
 
-// category "app": a ready-made web app (shown under Uygulamalar); anything
-// else (database, queue, cache, storage…): a service (under Servisler).
+// category "app": a ready-made web app (shown under Apps); anything
+// else (database, queue, cache, storage…): a service (under Services).
 export type Template = Sizing & {
   id: string;
   name: string;
@@ -100,6 +101,8 @@ type Connection = {
 };
 
 const busyStates = ['creating', 'starting', 'stopping', 'deleting', 'restoring'];
+// A running service's message is a warning when it contains "Warning" (the server writes the word in Turkish today).
+const WARNING = /Uyarı|Warning/; // i18n-ignore
 
 // Title and text on the left, the content in a card on the right; `wide`
 // (tables, logs): the title on top, the content at full width. The id is
@@ -127,6 +130,7 @@ function Section({
 }
 
 export function ServicesPage() {
+  const { t } = useTranslation(['services', 'common']);
   const { state } = useAppState();
   const { data, error, reload } = usePoll(() => api<{ services: ServiceItem[] }>('/services'), 5000);
   const [newParams, setNewParams] = useSearchParams();
@@ -147,13 +151,11 @@ export function ServicesPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-4xl font-light tracking-tight">Servisler</h1>
-          <p className="max-w-2xl text-sm text-muted">
-            Uygulamaların arkada kullandığı veritabanları, kuyruklar ve önbellekler.
-          </p>
+          <h1 className="text-4xl font-light tracking-tight">{t('list.title')}</h1>
+          <p className="max-w-2xl text-sm text-muted">{t('list.desc')}</p>
         </div>
         <Button variant="primary" onClick={() => setOpen('1')}>
-          + Yeni servis
+          {t('list.new')}
         </Button>
       </div>
       {all.length > 0 && <GroupFilter items={all} value={group} onChange={setGroup} onGroupsChange={reload} />}
@@ -163,16 +165,16 @@ export function ServicesPage() {
       ) : all.length === 0 ? (
         <EmptyState
           icon={<KindIcon kind="service" size={20} />}
-          title="Henüz servis yok"
-          description="Postgres, MongoDB ya da Redis kur; uygulamalarına tek tıkla bağla."
-          action={{ label: '+ Yeni servis', onClick: () => setOpen('1') }}
+          title={t('list.empty')}
+          description={t('list.emptyHint')}
+          action={{ label: t('list.new'), onClick: () => setOpen('1') }}
         />
       ) : shown.length === 0 ? (
         <EmptyState
           size="compact"
           icon="search"
-          title="Bu grupta servis yok"
-          action={{ label: 'Tümünü göster', onClick: () => setGroup('') }}
+          title={t('list.emptyGroup')}
+          action={{ label: t('common:actions.showAll'), onClick: () => setGroup('') }}
         />
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -189,22 +191,21 @@ export function ServicesPage() {
                     <GroupTag group={s.group} />
                     {s.public && (
                       <span className="rounded-pill bg-[var(--warn)]/15 px-2 py-1 text-[11px] text-[var(--warn)]">
-                        açık port
+                        {t('list.publicPort')}
                       </span>
                     )}
                   </>
                 }
                 value={splitMem(s.memBytes)[0]}
                 unit={splitMem(s.memBytes)[1]}
-                label="Bellek"
+                label={t('common:fields.memory')}
                 meta={
                   <>
                     {s.lastBackupAt !== undefined && (
                       <div>
-                        yedek{' '}
                         {s.lastBackupAt
-                          ? new Date(s.lastBackupAt.replace(' ', 'T') + 'Z').toLocaleDateString('tr-TR')
-                          : 'yok'}
+                          ? t('list.lastBackup', { date: formatDate(s.lastBackupAt, 'date') })
+                          : t('list.noBackup')}
                       </div>
                     )}
                     {state.user?.role === 'admin' && s.ownerEmail && <div className="truncate">{s.ownerEmail}</div>}
@@ -248,7 +249,7 @@ export function TemplateCard({ t, onPick }: { t: Template; onPick: (t: Template)
   );
 }
 
-/** New service: infrastructure templates only (ready-made apps are made from "Yeni uygulama"). */
+/** New service: infrastructure templates only (ready-made apps are made from "New app"). */
 function NewService({
   open,
   onClose,
@@ -260,22 +261,23 @@ function NewService({
   onCreated: () => void;
   onReadyApp: (id: string) => void;
 }) {
+  const { t } = useTranslation('services');
   const { data, error, reload } = useServiceTemplates();
   const [tpl, setTpl] = useState<Template | null>(null);
   useEffect(() => {
     if (!open || !data) return;
-    const t = data.templates.find((x) => x.id === open);
-    if (t && isReadyApp(t)) {
+    const picked = data.templates.find((x) => x.id === open);
+    if (picked && isReadyApp(picked)) {
       onClose();
-      onReadyApp(t.id);
-    } else setTpl(t ?? null);
+      onReadyApp(picked.id);
+    } else setTpl(picked ?? null);
   }, [open, data]); // eslint-disable-line react-hooks/exhaustive-deps
   const close = () => {
     setTpl(null);
     onClose();
   };
   return (
-    <Modal open={!!open} onClose={close} title={tpl ? `Yeni ${tpl.name}` : 'Yeni servis'}>
+    <Modal open={!!open} onClose={close} title={tpl ? t('new.titleTemplate', { name: tpl.name }) : t('new.title')}>
       {tpl ? (
         <NewServiceForm key={tpl.id} tpl={tpl} onBack={() => setTpl(null)} onCreated={() => (onCreated(), close())} />
       ) : !data ? (
@@ -283,9 +285,9 @@ function NewService({
       ) : (
         <div className="grid gap-2 sm:grid-cols-2">
           {data.templates
-            .filter((t) => !isReadyApp(t))
-            .map((t) => (
-              <TemplateCard key={t.id} t={t} onPick={setTpl} />
+            .filter((x) => !isReadyApp(x))
+            .map((x) => (
+              <TemplateCard key={x.id} t={x} onPick={setTpl} />
             ))}
         </div>
       )}
@@ -305,6 +307,7 @@ export function NewServiceForm({
   onBack: () => void;
   onCreated?: () => void;
 }) {
+  const { t } = useTranslation(['services', 'common']);
   const navigate = useNavigate();
   const { state } = useAppState();
   const [name, setName] = useState(tpl.name);
@@ -339,56 +342,53 @@ export function NewServiceForm({
       onCreated?.();
       navigate(servicePath({ slug, category: tpl.category }));
     } catch (e2) {
-      setErr((e2 as Error).message);
+      setErr(errorText(e2));
     } finally {
       setBusy(false);
     }
   };
+  const example = `${slug || t('new.slugExample')}.${suffix}`;
   return (
     <form className="space-y-4" onSubmit={submit}>
       <p className="text-sm text-muted">{tpl.description}</p>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Ad">
+        <Field label={t('common:fields.name')}>
           <input value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
-        <Field label="Kısa ad" hint={linkable ? `Uygulamalar bu adla bağlanır: hangar-svc-${slug || '…'}` : undefined}>
+        <Field
+          label={t('common:fields.shortName')}
+          hint={linkable ? t('new.slugHint', { name: `hangar-svc-${slug || '…'}` }) : undefined}
+        >
           <input value={slug} onChange={(e) => setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))} />
         </Field>
       </div>
       {tpl.web && (
         <>
-          <Field
-            label="Alan adı"
-            hint={suffix ? `Boş bırakılırsa ${slug || 'kisa-ad'}.${suffix} kullanılır.` : undefined}
-          >
+          <Field label={t('common:fields.domain')} hint={suffix ? t('new.domainHint', { domain: example }) : undefined}>
             <input
               value={domain}
               onChange={(e) => setDomain(e.target.value.toLowerCase().trim())}
-              placeholder={suffix ? `${slug || 'kisa-ad'}.${suffix}` : 'stats.example.com'}
+              placeholder={suffix ? example : 'stats.example.com'}
             />
           </Field>
           <DomainCheck domain={fullDomain(domain, suffix, slug && suffix ? `${slug}.${suffix}` : '')} server={server} />
         </>
       )}
       {tpl.sizes && (
-        <Field label="Bellek" hint="Depolama sınırlanmaz. Sonradan değiştirilebilir." group>
+        <Field label={t('common:fields.memory')} hint={t('new.memoryHint')} group>
           <SizePicker t={tpl} size={size} mode={mode} onSize={setSize} onMode={setMode} />
         </Field>
       )}
-      <ServerPicker
-        value={server}
-        onChange={setServer}
-        hint={linkable ? 'Bağlanacak uygulamalar aynı sunucuda olmalı.' : undefined}
-      />
-      {linkable && <Notice>Yalnızca sunucunun içinden erişilir. İstersen sonradan internete açabilirsin.</Notice>}
+      <ServerPicker value={server} onChange={setServer} hint={linkable ? t('new.serverHint') : undefined} />
+      {linkable && <Notice>{t('new.privateNotice')}</Notice>}
       {tpl.firstRun && <Notice tone="warn">{tpl.firstRun}</Notice>}
       <ErrorBox error={err} />
       <div className="flex justify-between gap-2">
         <Button type="button" variant="ghost" onClick={onBack}>
-          ← Geri
+          ← {t('common:actions.back')}
         </Button>
         <Button variant="primary" type="submit" loading={busy}>
-          Oluştur
+          {t('common:actions.create')}
         </Button>
       </div>
     </form>
@@ -401,6 +401,7 @@ export function NewServiceForm({
  * its own one.
  */
 export function ServiceDetailPage() {
+  const { t } = useTranslation(['services', 'common']);
   const { slug = '' } = useParams();
   const { pathname } = useLocation();
   const { data, error, reload } = usePoll(() => api<Detail>(`/services/${slug}`), 4000, [slug]);
@@ -412,21 +413,21 @@ export function ServiceDetailPage() {
   // One page: the side navigation scrolls to its sections (listed once they are on the page).
   const nav: SideNavGroup[] = [
     {
-      label: ready ? 'Uygulama' : 'Servis',
+      label: t(ready ? 'common:kinds.app' : 'common:kinds.service'),
       items: [
-        { label: ready ? 'Giriş' : 'Bağlantı', anchor: 'svc-connection' },
-        { label: 'Adresler', anchor: 'svc-addresses' },
-        { label: 'Yedekler', anchor: 'svc-backups' },
+        { label: t(ready ? 'login.title' : 'connection.title'), anchor: 'svc-connection' },
+        { label: t('nav.addresses'), anchor: 'svc-addresses' },
+        { label: t('common:kinds.backups'), anchor: 'svc-backups' },
       ],
     },
-    { label: 'İzleme', items: [{ label: "Container'lar", anchor: 'svc-containers' }] },
+    { label: t('nav.monitoring'), items: [{ label: t('containers.title'), anchor: 'svc-containers' }] },
     {
-      label: 'Yapılandırma',
+      label: t('nav.configuration'),
       items: [
-        { label: 'Bellek ve CPU', anchor: 'svc-size' },
-        { label: 'Alan adı', anchor: 'svc-domain' },
-        { label: 'Taşı', anchor: 'svc-move' },
-        { label: 'Sil', anchor: 'svc-delete' },
+        { label: t('size.title'), anchor: 'svc-size' },
+        { label: t('common:fields.domain'), anchor: 'svc-domain' },
+        { label: t('nav.move'), anchor: 'svc-move' },
+        { label: t('common:actions.delete'), anchor: 'svc-delete' },
       ],
     },
   ];
@@ -434,7 +435,7 @@ export function ServiceDetailPage() {
     <div className="space-y-6">
       <div>
         <Link to={ready ? '/apps' : '/services'} className="text-sm text-muted hover:underline">
-          ← {ready ? 'Uygulamalar' : 'Servisler'}
+          ← {t(ready ? 'common:kinds.apps' : 'common:kinds.services')}
         </Link>
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <span className="grid h-12 w-12 place-items-center rounded-tile border border-[var(--line)] bg-surface-2">
@@ -450,15 +451,15 @@ export function ServiceDetailPage() {
               running={s.status === 'running'}
               stopped={s.status === 'stopped'}
               busy={s.busy}
-              noun={ready ? 'Uygulama' : 'Servis'}
+              kind={ready ? 'app' : 'service'}
               onDone={reload}
             />
           </div>
         </div>
         <div className="text-sm text-muted">
           {s.templateName}
-          {ready && ' · hazır uygulama'} · {s.slug}
-          {s.serverName && <> · sunucu: {s.serverName}</>}
+          {ready && <> · {t('detail.readyApp')}</>} · {s.slug}
+          {s.serverName && <> · {t('detail.server', { name: s.serverName })}</>}
           {s.url && (
             <>
               {' · '}
@@ -470,11 +471,11 @@ export function ServiceDetailPage() {
         </div>
       </div>
 
-      {s.status === 'error' && <ErrorBox error={`Son işlem başarısız: ${s.statusMessage}`} />}
-      {s.status === 'creating' && <Notice>Kuruluyor. İlk kurulum birkaç dakika sürebilir.</Notice>}
-      {s.status === 'restoring' && <Notice>Yedekten geri yükleniyor…</Notice>}
+      {s.status === 'error' && <ErrorBox error={t('detail.lastFailed', { message: s.statusMessage })} />}
+      {s.status === 'creating' && <Notice>{t('detail.creating')}</Notice>}
+      {s.status === 'restoring' && <Notice>{t('detail.restoring')}</Notice>}
       {s.status === 'running' && s.statusMessage && (
-        <Notice tone={/Uyarı/.test(s.statusMessage) ? 'warn' : 'ok'}>{s.statusMessage}</Notice>
+        <Notice tone={WARNING.test(s.statusMessage) ? 'warn' : 'ok'}>{s.statusMessage}</Notice>
       )}
       {s.status === 'running' && s.firstRun && s.url && (
         <Notice tone="warn">
@@ -485,10 +486,10 @@ export function ServiceDetailPage() {
         </Notice>
       )}
       {data.domainStatus?.state === 'error' && (
-        <Notice tone="warn">Alan adı sorunu: {data.domainStatus.message}</Notice>
+        <Notice tone="warn">{t('detail.domainProblem', { message: data.domainStatus.message })}</Notice>
       )}
 
-      <SideNavLayout label={`${s.name} bölümleri`} groups={nav}>
+      <SideNavLayout label={t('common:sideNav.sections', { label: s.name })} groups={nav}>
         <SettingsStack>
           {s.status === 'running' && <ConnectionSection d={data} reload={reload} />}
           {s.domain && <AddressesSection id="svc-addresses" kind="service" slug={s.slug} hideEmpty />}
@@ -503,9 +504,10 @@ export function ServiceDetailPage() {
 }
 
 function ConnectionSection({ d, reload }: { d: Detail; reload: () => void }) {
+  const { t } = useTranslation(['services', 'common']);
   const s = d.service;
-  // "bu sunucu" with one server; the service's server by name with several.
-  const onServer = d.serverLabel ? `"${d.serverLabel}" sunucusundaki` : 'bu sunucudaki';
+  // "this server" with one server; the service's server by name with several.
+  const server = d.serverLabel;
   const [c, setC] = useState<Connection | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -516,7 +518,7 @@ function ConnectionSection({ d, reload }: { d: Detail; reload: () => void }) {
     try {
       setC(await api<Connection>(`/services/${s.slug}/connection`));
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -530,7 +532,7 @@ function ConnectionSection({ d, reload }: { d: Detail; reload: () => void }) {
       reload();
       if (c) setC(await api<Connection>(`/services/${s.slug}/connection`));
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -538,22 +540,26 @@ function ConnectionSection({ d, reload }: { d: Detail; reload: () => void }) {
 
   if (isReadyApp(s)) {
     return (
-      <Section id="svc-connection" title="Giriş" desc={s.url ? `Adres: ${s.url}` : undefined}>
+      <Section
+        id="svc-connection"
+        title={t('login.title')}
+        desc={s.url ? t('login.address', { url: s.url }) : undefined}
+      >
         {!c ? (
           <Button onClick={reveal} loading={busy}>
-            Giriş bilgilerini göster
+            {t('login.show')}
           </Button>
         ) : c.login ? (
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Kullanıcı adı">
+            <Field label={t('login.user')}>
               <CopyField value={c.login.user} />
             </Field>
-            <Field label="İlk şifre" hint="İlk girişten sonra değiştir.">
+            <Field label={t('login.password')} hint={t('login.passwordHint')}>
               <CopyField value={c.login.password} secret />
             </Field>
           </div>
         ) : (
-          <p className="text-sm text-muted">Hesabını uygulamanın kendi ekranında oluştur.</p>
+          <p className="text-sm text-muted">{t('login.none')}</p>
         )}
         <ErrorBox error={err} />
       </Section>
@@ -561,16 +567,16 @@ function ConnectionSection({ d, reload }: { d: Detail; reload: () => void }) {
   }
 
   return (
-    <Section id="svc-connection" title="Bağlantı" desc="Bağlı uygulamalara ortam değişkeni olarak otomatik eklenir.">
+    <Section id="svc-connection" title={t('connection.title')} desc={t('connection.desc')}>
       <div className="text-sm">
-        Ortam değişkenleri:{' '}
+        {t('connection.env')}{' '}
         <span className="font-mono text-xs">
           {d.service.env.concat(`${s.slug.toUpperCase().replace(/-/g, '_')}_URL`).join(', ')}
         </span>
         {d.linkedApps.length > 0 && (
           <span className="text-muted">
             {' '}
-            · bağlı:{' '}
+            · {t('connection.linked')}{' '}
             {d.linkedApps.map((a, i) => (
               <span key={a.slug}>
                 {i > 0 && ', '}
@@ -584,25 +590,27 @@ function ConnectionSection({ d, reload }: { d: Detail; reload: () => void }) {
       </div>
       {!c ? (
         <Button onClick={reveal} loading={busy}>
-          Bağlantı bilgilerini göster
+          {t('connection.show')}
         </Button>
       ) : (
         <div className="space-y-3">
-          <Field label="Uygulamalardan">
+          <Field label={t('connection.fromApps')}>
             <CopyField value={c.internalUrl} secret />
           </Field>
           <Field
-            label={
-              d.serverLabel ? `"${d.serverLabel}" sunucusundan ya da SSH tüneliyle` : 'Sunucudan ya da SSH tüneliyle'
-            }
-            hint={`ssh -L ${c.localPort}:127.0.0.1:${c.localPort} sunucun → bilgisayarında 127.0.0.1:${c.localPort}`}
+            label={server ? t('connection.fromServerNamed', { server }) : t('connection.fromServer')}
+            hint={t('connection.tunnelHint', { port: c.localPort })}
           >
             <CopyField value={c.localUrl} secret />
           </Field>
           {c.public && (
             <Field
-              label="İnternetten"
-              hint={`${d.serverLabel ? `"${d.serverLabel}" sunucusunun` : 'Sunucunun'} IP adresiyle ya da proxy'siz bir DNS adıyla, ör. ${d.publicHost}.`}
+              label={t('connection.fromInternet')}
+              hint={
+                server
+                  ? t('connection.fromInternetHintNamed', { server, host: d.publicHost })
+                  : t('connection.fromInternetHint', { host: d.publicHost })
+              }
             >
               <CopyField value={c.localUrl?.replace('127.0.0.1', d.publicHost) ?? null} secret />
             </Field>
@@ -622,28 +630,35 @@ function ConnectionSection({ d, reload }: { d: Detail; reload: () => void }) {
         <Toggle
           checked={s.public}
           onChange={(v) => (v ? setConfirmOpen(true) : setPublic(false))}
-          label={`İnternetten erişim (port ${s.port})`}
+          label={t('connection.publicToggle', { port: s.port })}
           hint={
             s.public
-              ? 'Port internete açık; erişim yalnızca şifreyle korunuyor.'
-              : `Yalnızca ${onServer} uygulamalar ve SSH tüneli erişebilir.`
+              ? t('connection.publicOn')
+              : server
+                ? t('connection.privateNamed', { server })
+                : t('connection.private')
           }
         />
       </div>
       <ErrorBox error={err} />
-      <Modal open={confirmOpen} onClose={() => setConfirmOpen(false)} title={`${s.name} internete açılsın mı?`}>
+      <Modal
+        open={confirmOpen}
+        onClose={() => setConfirmOpen(false)}
+        title={t('connection.openTitle', { name: s.name })}
+      >
         <div className="space-y-4 text-sm">
           <Notice tone="warn">
-            Port {s.port} tüm internete açılır ve ufw kurallarını atlar. Erişim yalnızca şifreyle korunur. Mümkünse SSH
-            tüneli kullan:{' '}
-            <span className="font-mono text-xs">
-              ssh -L {s.port}:127.0.0.1:{s.port} sunucun
-            </span>
+            <Trans
+              t={t}
+              i18nKey="connection.openNotice"
+              values={{ port: s.port }}
+              components={{ code: <span className="font-mono text-xs" /> }}
+            />
           </Notice>
           <div className="flex justify-end gap-2">
-            <Button onClick={() => setConfirmOpen(false)}>Vazgeç</Button>
+            <Button onClick={() => setConfirmOpen(false)}>{t('common:actions.cancel')}</Button>
             <Button variant="danger" loading={busy} onClick={() => setPublic(true)}>
-              İnternete aç
+              {t('connection.open')}
             </Button>
           </div>
         </div>
@@ -653,6 +668,7 @@ function ConnectionSection({ d, reload }: { d: Detail; reload: () => void }) {
 }
 
 function Containers({ slug, d }: { slug: string; d: Detail }) {
+  const { t } = useTranslation('services');
   const [logOf, setLogOf] = useState<string | null>(null);
   const logs = usePoll(
     () => (logOf ? api<{ text: string }>(`/services/${slug}/logs/${logOf}?lines=300`) : Promise.resolve({ text: '' })),
@@ -660,8 +676,8 @@ function Containers({ slug, d }: { slug: string; d: Detail }) {
     [logOf],
   );
   return (
-    <Section id="svc-containers" wide title="Container'lar" desc="Durum, bellek ve loglar.">
-      {d.containers.length === 0 && <EmptyState size="compact" icon="layers" title="Container yok" />}
+    <Section id="svc-containers" wide title={t('containers.title')} desc={t('containers.desc')}>
+      {d.containers.length === 0 && <EmptyState size="compact" icon="layers" title={t('containers.empty')} />}
       <table className="w-full text-sm">
         <tbody>
           {d.containers.map((c) => (
@@ -671,39 +687,48 @@ function Containers({ slug, d }: { slug: string; d: Detail }) {
               <td className="py-2 text-right text-muted">{fmtMem(c.memBytes)}</td>
               <td className="py-2 text-right">
                 <Button variant="ghost" onClick={() => setLogOf(logOf === c.service ? null : c.service)}>
-                  {logOf === c.service ? 'Logu kapat' : 'Log'}
+                  {logOf === c.service ? t('containers.hideLog') : t('containers.log')}
                 </Button>
               </td>
             </tr>
           ))}
         </tbody>
       </table>
-      {logOf && <LogBox className="max-h-[50vh]">{logs.data?.text || 'Log yok.'}</LogBox>}
+      {logOf && <LogBox className="max-h-[50vh]">{logs.data?.text || t('containers.noLog')}</LogBox>}
     </Section>
   );
 }
 
+// A Docker memory limit ("512m", "2g") as a size; the raw value if it has another form.
+const dockerMem = (v: string) => {
+  const m = /^(\d+(?:\.\d+)?)([mg])$/i.exec(v);
+  return m ? formatMb(Number(m[1]) * (m[2].toLowerCase() === 'g' ? 1024 : 1)) : v;
+};
+
 function SizeSection({ d, reload }: { d: Detail; reload: () => void }) {
+  const { t } = useTranslation(['services', 'common']);
   const s = d.service;
   const { data } = usePoll(() => api<{ templates: Template[] }>('/service-templates'), 0);
-  const t = data?.templates.find((x) => x.id === s.template);
+  const tpl = data?.templates.find((x) => x.id === s.template);
   const cur = d.size ?? { size: null, mode: null, memory: null };
   const [size, setSize] = useState(cur.size ?? '');
   const [mode, setMode] = useState(cur.mode ?? '');
   const curCpus = s.cpus == null ? '' : String(s.cpus);
-  const [cpus, setCpus] = useState(curCpus.replace('.', ','));
+  // The CPU field shows the decimal separator of the language in use ("0.5" · "0,5").
+  const sep = formatNumber(1.5).replace(/\d/g, '');
+  const [cpus, setCpus] = useState(curCpus.replace('.', sep));
   const myQuota = useMyQuota();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
     setSize(cur.size ?? '');
-    setMode(cur.mode ?? t?.defaultMode ?? '');
-  }, [cur.size, cur.mode, t?.defaultMode]);
-  useEffect(() => setCpus(curCpus.replace('.', ',')), [curCpus]);
-  if (!t?.sizes) return null;
-  const preset = t.sizes.find((p) => p.id === cur.size);
+    setMode(cur.mode ?? tpl?.defaultMode ?? '');
+  }, [cur.size, cur.mode, tpl?.defaultMode]);
+  useEffect(() => setCpus(curCpus.replace('.', sep)), [curCpus, sep]);
+  if (!tpl?.sizes) return null;
+  const preset = tpl.sizes.find((p) => p.id === cur.size);
   const cpuChanged = cpus.trim().replace(',', '.') !== curCpus;
-  const changed = !!size && (size !== cur.size || (!!t.modes && mode !== (cur.mode ?? '')) || cpuChanged);
+  const changed = !!size && (size !== cur.size || (!!tpl.modes && mode !== (cur.mode ?? '')) || cpuChanged);
   const apply = async () => {
     setBusy(true);
     setErr(null);
@@ -711,11 +736,11 @@ function SizeSection({ d, reload }: { d: Detail; reload: () => void }) {
       const c = cpus.trim().replace(',', '.');
       await api(`/services/${s.slug}/size`, {
         method: 'PUT',
-        body: { size, ...(t.modes ? { mode } : {}), ...(cpuChanged ? { cpus: c ? Number(c) : null } : {}) },
+        body: { size, ...(tpl.modes ? { mode } : {}), ...(cpuChanged ? { cpus: c ? Number(c) : null } : {}) },
       });
       reload();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -723,45 +748,51 @@ function SizeSection({ d, reload }: { d: Detail; reload: () => void }) {
   return (
     <Section
       id="svc-size"
-      title="Bellek ve CPU"
+      title={t('size.title')}
       desc={
         preset ? (
           <>
-            Şu an: <b>{preset.label}</b> · {preset.mb ? fmtMb(preset.mb) : 'sınır yok'}
-            {cur.mode && t.modes && <> · {t.modes.find((m) => m.id === cur.mode)?.label}</>}
+            <Trans
+              t={t}
+              i18nKey="size.current"
+              values={{ size: preset.label, memory: preset.mb ? formatMb(preset.mb) : t('size.noLimit') }}
+              components={{ b: <b /> }}
+            />
+            {cur.mode && tpl.modes && <> · {tpl.modes.find((m) => m.id === cur.mode)?.label}</>}
           </>
+        ) : cur.memory ? (
+          t('size.legacyMemory', { memory: dockerMem(cur.memory) })
         ) : (
-          `Önceki ayarlarla çalışıyor${cur.memory ? ` (${cur.memory.replace(/m$/, ' MB').replace(/g$/, ' GB')})` : ''}.`
+          t('size.legacy')
         )
       }
     >
-      <SizePicker t={t} size={size} mode={mode} onSize={setSize} onMode={setMode} disabled={busy || s.busy} />
-      <Field label="CPU sınırı (çekirdek)" hint={cpuHint(myQuota, 'Her container için, ör. 0,5, 1.')}>
+      <SizePicker t={tpl} size={size} mode={mode} onSize={setSize} onMode={setMode} disabled={busy || s.busy} />
+      <Field
+        label={t('size.cpu')}
+        hint={cpuHint(myQuota, t('size.cpuHint', { a: formatNumber(0.5), b: formatNumber(1) }))}
+      >
         <input
           className="max-w-40"
           inputMode="decimal"
           value={cpus}
           onChange={(e) => setCpus(e.target.value.replace(/[^\d.,]/g, ''))}
-          placeholder="sınır yok"
+          placeholder={t('size.noLimit')}
           disabled={busy || s.busy}
         />
       </Field>
-      {t.tuning && t.tuning.length > 0 && (
+      {tpl.tuning && tpl.tuning.length > 0 && (
         <details className="text-xs text-muted">
-          <summary className="cursor-pointer select-none">Ayrıntılar</summary>
+          <summary className="cursor-pointer select-none">{t('size.details')}</summary>
           <ul className="mt-1.5 list-disc space-y-0.5 pl-5">
-            {t.tuning.map((x) => (
+            {tpl.tuning.map((x) => (
               <li key={x}>{x}</li>
             ))}
           </ul>
         </details>
       )}
       {changed && (
-        <Notice tone="warn">
-          {s.status === 'running'
-            ? 'Birkaç saniyeliğine yeniden başlar; veriler korunur.'
-            : 'Bir sonraki başlatmada yeni ayarla açılır.'}
-        </Notice>
+        <Notice tone="warn">{s.status === 'running' ? t('size.restartNote') : t('size.nextStartNote')}</Notice>
       )}
       <ErrorBox error={err} />
       <div className="flex justify-end">
@@ -771,7 +802,7 @@ function SizeSection({ d, reload }: { d: Detail; reload: () => void }) {
           loading={busy}
           disabled={!changed || s.busy || !['running', 'stopped', 'error'].includes(s.status)}
         >
-          Uygula
+          {t('common:actions.apply')}
         </Button>
       </div>
     </Section>
@@ -789,7 +820,12 @@ type BackupRow = {
   message: string;
 };
 
+const TRIGGERS = ['nightly', 'manual', 'before-delete'] as const;
+type Trigger = (typeof TRIGGERS)[number];
+const isTrigger = (v: string): v is Trigger => (TRIGGERS as readonly string[]).includes(v);
+
 function BackupsSection({ s }: { s: ServiceItem }) {
+  const { t } = useTranslation(['services', 'common']);
   const { data, error, reload } = usePoll(
     () => api<{ configured: boolean; history: BackupRow[] }>(`/services/${s.slug}/backups`),
     0,
@@ -807,7 +843,7 @@ function BackupsSection({ s }: { s: ServiceItem }) {
       if (r.backup.status !== 'ok') setErr(r.backup.message);
       reload();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -821,22 +857,21 @@ function BackupsSection({ s }: { s: ServiceItem }) {
       setIdentity('');
       setRestoreOf(null);
     } catch (e2) {
-      setErr((e2 as Error).message);
+      setErr(errorText(e2));
     } finally {
       setBusy(false);
     }
   };
-  const label: Record<string, string> = { nightly: 'gece', manual: 'elle', 'before-delete': 'silmeden önce' };
   return (
     <Section
       id="svc-backups"
       wide
-      title="Yedekler"
-      desc="Her gece otomatik ve şifreli alınır."
+      title={t('common:kinds.backups')}
+      desc={t('backups.desc')}
       right={
         data?.configured ? (
           <Button onClick={run} loading={busy} disabled={s.status !== 'running'}>
-            Şimdi yedek al
+            {t('backups.now')}
           </Button>
         ) : undefined
       }
@@ -845,21 +880,23 @@ function BackupsSection({ s }: { s: ServiceItem }) {
       {!data ? (
         <LoadGate error={error} onRetry={reload} variant="rows" count={3} />
       ) : !data.configured ? (
-        <Notice tone="warn">Yedekleme ayarlı değil.</Notice>
+        <Notice tone="warn">{t('backups.notConfigured')}</Notice>
       ) : data.history.length === 0 ? (
-        <EmptyState size="compact" icon="backup" title="Henüz yedek yok" description="İlk yedek bu gece alınır." />
+        <EmptyState size="compact" icon="backup" title={t('backups.empty')} description={t('backups.emptyHint')} />
       ) : (
         <table className="w-full text-sm">
           <tbody>
             {data.history.slice(0, 15).map((b) => (
               <tr key={b.id} className="border-b border-line last:border-0">
-                <td className="py-1.5">{new Date(b.started_at.replace(' ', 'T') + 'Z').toLocaleString('tr-TR')}</td>
-                <td className="py-1.5 text-muted">{label[b.trigger] ?? b.trigger}</td>
+                <td className="py-1.5">{formatDate(b.started_at)}</td>
+                <td className="py-1.5 text-muted">
+                  {isTrigger(b.trigger) ? t(`backups.trigger.${b.trigger}`) : b.trigger}
+                </td>
                 <td className="py-1.5 text-muted">
                   {b.status === 'ok' ? (
                     fmtBytes(b.bytes)
                   ) : b.status === 'running' ? (
-                    'alınıyor…'
+                    t('backups.running')
                   ) : (
                     <span className="text-[var(--bad)]">{b.message.slice(0, 80)}</span>
                   )}
@@ -867,7 +904,7 @@ function BackupsSection({ s }: { s: ServiceItem }) {
                 <td className="py-1.5 text-right">
                   {b.status === 'ok' && b.prefix && (
                     <Button variant="ghost" onClick={() => setRestoreOf(b.prefix)}>
-                      Geri yükle
+                      {t('backups.restore')}
                     </Button>
                   )}
                 </td>
@@ -876,12 +913,10 @@ function BackupsSection({ s }: { s: ServiceItem }) {
           </tbody>
         </table>
       )}
-      <Modal open={!!restoreOf} onClose={() => setRestoreOf(null)} title="Yedekten geri yüklensin mi?">
+      <Modal open={!!restoreOf} onClose={() => setRestoreOf(null)} title={t('backups.restoreTitle')}>
         <form className="space-y-4" onSubmit={restore}>
-          <Notice tone="warn">
-            Mevcut veri silinir ve yerine bu yedek yüklenir. Gerekirse önce güncel halini yedekle.
-          </Notice>
-          <Field label="Yedek anahtarı" hint="AGE-SECRET-KEY-1… ile başlar. Saklanmaz.">
+          <Notice tone="warn">{t('backups.restoreNotice')}</Notice>
+          <Field label={t('backups.key')} hint={t('backups.keyHint')}>
             <textarea
               className="h-20 w-full font-mono text-xs"
               value={identity}
@@ -893,10 +928,10 @@ function BackupsSection({ s }: { s: ServiceItem }) {
           <ErrorBox error={err} />
           <div className="flex justify-end gap-2">
             <Button type="button" onClick={() => setRestoreOf(null)}>
-              Vazgeç
+              {t('common:actions.cancel')}
             </Button>
             <Button variant="danger" type="submit" loading={busy} disabled={!identity.includes('AGE-SECRET-KEY-1')}>
-              Geri yükle
+              {t('backups.restore')}
             </Button>
           </div>
         </form>
@@ -906,6 +941,7 @@ function BackupsSection({ s }: { s: ServiceItem }) {
 }
 
 function ManageSection({ d, reload }: { d: Detail; reload: () => void }) {
+  const { t } = useTranslation(['services', 'common']);
   const s = d.service;
   const ready = isReadyApp(s);
   const navigate = useNavigate();
@@ -923,7 +959,7 @@ function ManageSection({ d, reload }: { d: Detail; reload: () => void }) {
       await api(`/services/${s.slug}`, { method: 'PATCH', body: { domain } });
       reload();
     } catch (e2) {
-      setErr((e2 as Error).message);
+      setErr(errorText(e2));
     } finally {
       setBusy(null);
     }
@@ -931,13 +967,13 @@ function ManageSection({ d, reload }: { d: Detail; reload: () => void }) {
   return (
     <>
       {isReadyApp(s) && s.domain !== null && (
-        <Section id="svc-domain" title="Alan adı" desc="Uygulamanın yayınlandığı ana adres.">
+        <Section id="svc-domain" title={t('common:fields.domain')} desc={t('domain.desc')}>
           <form className="flex flex-wrap items-end gap-2" onSubmit={saveDomain}>
-            <Field label="Alan adı">
+            <Field label={t('common:fields.domain')}>
               <input className="w-72" value={domain} onChange={(e) => setDomain(e.target.value.toLowerCase().trim())} />
             </Field>
             <Button type="submit" loading={busy === 'domain'} disabled={domain === s.domain}>
-              Kaydet
+              {t('common:actions.save')}
             </Button>
           </form>
           <ErrorBox error={err} />
@@ -946,18 +982,16 @@ function ManageSection({ d, reload }: { d: Detail; reload: () => void }) {
       <MoveCard id="svc-move" kind="service" slug={s.slug} current={s.serverName ?? null} readyApp={ready} />
       <Section
         id="svc-delete"
-        title={ready ? 'Uygulamayı sil' : 'Servisi sil'}
-        desc={`${ready ? 'Uygulamanın' : 'Servisin'} tüm verisi kalıcı olarak silinir. Yedekleme açıksa önce son bir yedek alınır.`}
+        title={t(ready ? 'delete.titleApp' : 'delete.title')}
+        desc={t(ready ? 'delete.descApp' : 'delete.desc')}
       >
         <div>
           <Button variant="danger" onClick={() => setDel(true)} disabled={s.busy}>
-            {ready ? 'Uygulamayı sil' : 'Servisi sil'}
+            {t(ready ? 'delete.titleApp' : 'delete.title')}
           </Button>
-          {d.linkedApps.length > 0 && (
-            <span className="ml-3 text-xs text-muted">Silmeden önce bağlı uygulamalardan bağlantıyı kaldır.</span>
-          )}
+          {d.linkedApps.length > 0 && <span className="ml-3 text-xs text-muted">{t('delete.linked')}</span>}
         </div>
-        <Modal open={del} onClose={() => setDel(false)} title={`“${s.name}” silinsin mi?`}>
+        <Modal open={del} onClose={() => setDel(false)} title={t('common:confirm.delete', { name: s.name })}>
           <form
             className="space-y-4"
             onSubmit={async (e) => {
@@ -968,26 +1002,23 @@ function ManageSection({ d, reload }: { d: Detail; reload: () => void }) {
                 await api(`/services/${s.slug}`, { method: 'DELETE', body: { confirm } });
                 navigate(ready ? '/apps' : '/services');
               } catch (e2) {
-                setErr((e2 as Error).message);
+                setErr(errorText(e2));
               } finally {
                 setBusy(null);
               }
             }}
           >
-            <Notice tone="warn">
-              {ready ? 'Uygulamanın' : 'Servisin'} tüm verisi silinir. Yedekleme açıksa önce son bir yedek alınır;
-              yedekler saklama süresi boyunca tutulur.
-            </Notice>
-            <Field label={`Onaylamak için kısa adı yaz: ${s.slug}`}>
+            <Notice tone="warn">{t(ready ? 'delete.noticeApp' : 'delete.notice')}</Notice>
+            <Field label={t('delete.confirmLabel', { slug: s.slug })}>
               <input value={confirm} onChange={(e) => setConfirm(e.target.value)} autoFocus />
             </Field>
             <ErrorBox error={err} />
             <div className="flex justify-end gap-2">
               <Button type="button" onClick={() => setDel(false)}>
-                Vazgeç
+                {t('common:actions.cancel')}
               </Button>
               <Button variant="danger" type="submit" disabled={confirm !== s.slug} loading={busy === 'delete'}>
-                Kalıcı olarak sil
+                {t('delete.submit')}
               </Button>
             </div>
           </form>

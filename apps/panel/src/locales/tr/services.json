@@ -1,1 +1,119 @@
-{}
+{
+  "list": {
+    "title": "Servisler",
+    "desc": "Uygulamaların arkada kullandığı veritabanları, kuyruklar ve önbellekler.",
+    "new": "+ Yeni servis",
+    "empty": "Henüz servis yok",
+    "emptyHint": "Postgres, MongoDB ya da Redis kur; uygulamalarına tek tıkla bağla.",
+    "emptyGroup": "Bu grupta servis yok",
+    "publicPort": "açık port",
+    "lastBackup": "yedek {{date}}",
+    "noBackup": "yedek yok"
+  },
+  "new": {
+    "title": "Yeni servis",
+    "titleTemplate": "Yeni {{name}}",
+    "slugHint": "Uygulamalar bu adla bağlanır: {{name}}",
+    "slugExample": "kisa-ad",
+    "domainHint": "Boş bırakılırsa {{domain}} kullanılır.",
+    "memoryHint": "Depolama sınırlanmaz. Sonradan değiştirilebilir.",
+    "serverHint": "Bağlanacak uygulamalar aynı sunucuda olmalı.",
+    "privateNotice": "Yalnızca sunucunun içinden erişilir. İstersen sonradan internete açabilirsin."
+  },
+  "nav": {
+    "addresses": "Adresler",
+    "monitoring": "İzleme",
+    "configuration": "Yapılandırma",
+    "move": "Taşı"
+  },
+  "detail": {
+    "readyApp": "hazır uygulama",
+    "server": "sunucu: {{name}}",
+    "lastFailed": "Son işlem başarısız: {{message}}",
+    "creating": "Kuruluyor. İlk kurulum birkaç dakika sürebilir.",
+    "restoring": "Yedekten geri yükleniyor…",
+    "domainProblem": "Alan adı sorunu: {{message}}"
+  },
+  "login": {
+    "title": "Giriş",
+    "address": "Adres: {{url}}",
+    "show": "Giriş bilgilerini göster",
+    "user": "Kullanıcı adı",
+    "password": "İlk şifre",
+    "passwordHint": "İlk girişten sonra değiştir.",
+    "none": "Hesabını uygulamanın kendi ekranında oluştur."
+  },
+  "connection": {
+    "title": "Bağlantı",
+    "desc": "Bağlı uygulamalara ortam değişkeni olarak otomatik eklenir.",
+    "env": "Ortam değişkenleri:",
+    "linked": "bağlı:",
+    "show": "Bağlantı bilgilerini göster",
+    "fromApps": "Uygulamalardan",
+    "fromServer": "Sunucudan ya da SSH tüneliyle",
+    "fromServerNamed": "“{{server}}” sunucusundan ya da SSH tüneliyle",
+    "tunnelHint": "ssh -L {{port}}:127.0.0.1:{{port}} sunucun → bilgisayarında 127.0.0.1:{{port}}",
+    "fromInternet": "İnternetten",
+    "fromInternetHint": "Sunucunun IP adresiyle ya da proxy'siz bir DNS adıyla, ör. {{host}}.",
+    "fromInternetHintNamed": "“{{server}}” sunucusunun IP adresiyle ya da proxy'siz bir DNS adıyla, ör. {{host}}.",
+    "publicToggle": "İnternetten erişim (port {{port}})",
+    "publicOn": "Port internete açık; erişim yalnızca şifreyle korunuyor.",
+    "private": "Yalnızca bu sunucudaki uygulamalar ve SSH tüneli erişebilir.",
+    "privateNamed": "Yalnızca “{{server}}” sunucusundaki uygulamalar ve SSH tüneli erişebilir.",
+    "openTitle": "{{name}} internete açılsın mı?",
+    "openNotice": "Port {{port}} tüm internete açılır ve ufw kurallarını atlar. Erişim yalnızca şifreyle korunur. Mümkünse SSH tüneli kullan: <code>ssh -L {{port}}:127.0.0.1:{{port}} sunucun</code>",
+    "open": "İnternete aç"
+  },
+  "containers": {
+    "title": "Container'lar",
+    "desc": "Durum, bellek ve loglar.",
+    "empty": "Container yok",
+    "log": "Log",
+    "hideLog": "Logu kapat",
+    "noLog": "Log yok."
+  },
+  "size": {
+    "title": "Bellek ve CPU",
+    "current": "Şu an: <b>{{size}}</b> · {{memory}}",
+    "noLimit": "sınır yok",
+    "legacy": "Önceki ayarlarla çalışıyor.",
+    "legacyMemory": "Önceki ayarlarla çalışıyor ({{memory}}).",
+    "cpu": "CPU sınırı (çekirdek)",
+    "cpuHint": "Her container için, ör. {{a}}, {{b}}.",
+    "details": "Ayrıntılar",
+    "restartNote": "Birkaç saniyeliğine yeniden başlar; veriler korunur.",
+    "nextStartNote": "Bir sonraki başlatmada yeni ayarla açılır."
+  },
+  "backups": {
+    "desc": "Her gece otomatik ve şifreli alınır.",
+    "now": "Şimdi yedek al",
+    "notConfigured": "Yedekleme ayarlı değil.",
+    "empty": "Henüz yedek yok",
+    "emptyHint": "İlk yedek bu gece alınır.",
+    "running": "alınıyor…",
+    "restore": "Geri yükle",
+    "restoreTitle": "Yedekten geri yüklensin mi?",
+    "restoreNotice": "Mevcut veri silinir ve yerine bu yedek yüklenir. Gerekirse önce güncel halini yedekle.",
+    "key": "Yedek anahtarı",
+    "keyHint": "AGE-SECRET-KEY-1… ile başlar. Saklanmaz.",
+    "trigger": {
+      "nightly": "gece",
+      "manual": "elle",
+      "before-delete": "silmeden önce"
+    }
+  },
+  "domain": {
+    "desc": "Uygulamanın yayınlandığı ana adres."
+  },
+  "delete": {
+    "title": "Servisi sil",
+    "titleApp": "Uygulamayı sil",
+    "desc": "Servisin tüm verisi kalıcı olarak silinir. Yedekleme açıksa önce son bir yedek alınır.",
+    "descApp": "Uygulamanın tüm verisi kalıcı olarak silinir. Yedekleme açıksa önce son bir yedek alınır.",
+    "linked": "Silmeden önce bağlı uygulamalardan bağlantıyı kaldır.",
+    "notice": "Servisin tüm verisi silinir. Yedekleme açıksa önce son bir yedek alınır; yedekler saklama süresi boyunca tutulur.",
+    "noticeApp": "Uygulamanın tüm verisi silinir. Yedekleme açıksa önce son bir yedek alınır; yedekler saklama süresi boyunca tutulur.",
+    "confirmLabel": "Onaylamak için kısa adı yaz: {{slug}}",
+    "submit": "Kalıcı olarak sil"
+  }
+}

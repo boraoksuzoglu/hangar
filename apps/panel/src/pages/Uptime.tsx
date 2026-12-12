@@ -1,6 +1,8 @@
-// i18n-pending: settings-uptime — strings here are not translated yet; translate them, then delete this line.
 import { useState, type FormEvent } from 'react';
-import { api } from '../api.ts';
+import { useTranslation } from 'react-i18next';
+import i18n from 'i18next';
+import { api, errorText } from '../api.ts';
+import { formatDuration, formatNumber, formatPercent } from '../i18n/format.ts';
 import {
   ask,
   Button,
@@ -44,13 +46,17 @@ type Monitor = {
 };
 type Data = { monitors: Monitor[]; suggestions: { name: string; url: string; target: string }[]; auto?: boolean };
 
-const ago = (s: number | null) => {
+// How long a monitor has been in its state: "just now", "3 min", "2 hr".
+const since = (s: number | null) => {
   if (!s) return '—';
-  const m = Math.round((Date.now() / 1000 - s) / 60);
-  return m < 1 ? 'az önce' : m < 60 ? `${m} dk` : m < 1440 ? `${Math.round(m / 60)} sa` : `${Math.round(m / 1440)} gün`;
+  const ms = Date.now() - s * 1000;
+  return ms < 60_000 ? i18n.t('common:values.justNow') : formatDuration(ms, { parts: 1 });
 };
+const fmtMs = (ms: number | null | undefined) =>
+  formatNumber(ms, { style: 'unit', unit: 'millisecond', unitDisplay: 'short' });
 
 function Spark({ pts }: { pts: { ms: number; ok: number }[] }) {
+  const { t } = useTranslation('settings-uptime');
   if (pts.length < 2) return <div className="h-8" />;
   const max = Math.max(...pts.map((p) => p.ms), 1);
   const w = 160;
@@ -62,13 +68,14 @@ function Spark({ pts }: { pts: { ms: number; ok: number }[] }) {
     )
     .join('');
   return (
-    <svg width={w} height={h} className="overflow-visible" aria-label="son 24 saat cevap süresi">
+    <svg width={w} height={h} className="overflow-visible" aria-label={t('monitors.sparkLabel')}>
       <path d={d} fill="none" stroke="var(--cyan)" strokeWidth={2} strokeLinejoin="round" />
     </svg>
   );
 }
 
 export function UptimePage() {
+  const { t } = useTranslation(['settings-uptime', 'common']);
   const { data, error, reload, setData } = usePoll(() => api<Data>('/uptime'), 30_000);
   const [f, setF] = useState({ name: '', url: '', interval: 60, keyword: '', public: false });
   const [busy, setBusy] = useState<string | null>(null);
@@ -81,7 +88,7 @@ export function UptimePage() {
       await fn();
       reload();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setBusy(null);
     }
@@ -103,17 +110,14 @@ export function UptimePage() {
       await api(`/uptime/${m.id}`, { method: 'PATCH', body: { public: on } });
     } catch (e) {
       patch(m.public);
-      setErr((e as Error).message);
+      setErr(errorText(e));
     }
   };
   const statusUrl = `${location.origin}/status`;
   const shown = data.monitors.filter((m) => m.public).length;
   return (
     <SettingsStack>
-      <SettingsSection
-        title="Durum sayfası"
-        desc="Herkese açık sayfa. Yalnızca “Durum sayfasında göster” işaretli izlemeler görünür; ad ve durum gösterilir, adres ve hata gösterilmez."
-      >
+      <SettingsSection title={t('statusPage.title')} desc={t('statusPage.desc')}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <a
             href={statusUrl}
@@ -124,24 +128,15 @@ export function UptimePage() {
             {statusUrl} ↗
           </a>
           <span className="text-xs text-muted">
-            {shown ? `${shown} izleme gösteriliyor` : 'Hiçbiri işaretli değil; sayfa boş görünür.'}
+            {shown ? t('statusPage.shown', { count: shown }) : t('statusPage.none')}
           </span>
         </div>
       </SettingsSection>
-      <SettingsSection
-        wide
-        plain
-        title="İzlenen adresler"
-        desc="Adresler her sunucudan ayrı kontrol edilir; hiçbir sunucudan art arda iki kez ulaşılamazsa erişilemiyor sayılır."
-      >
+      <SettingsSection wide plain title={t('monitors.title')} desc={t('monitors.desc')}>
         <div className="space-y-4">
           <ErrorBox error={err} />
           {data.monitors.length === 0 && (
-            <EmptyState
-              icon="list"
-              title="Henüz izlenen adres yok"
-              description="Aşağıdan bir adres ekle ya da otomatik izlemeyi aç."
-            />
+            <EmptyState icon="list" title={t('monitors.empty')} description={t('monitors.emptyHint')} />
           )}
           {data.monitors.length > 0 && (
             <Card>
@@ -168,12 +163,12 @@ export function UptimePage() {
                           {m.name}
                           <span className="text-xs font-normal text-muted">
                             {m.state === 'up'
-                              ? 'çalışıyor'
+                              ? t('state.up')
                               : m.state === 'down'
-                                ? `erişilemiyor (${ago(m.since)})`
+                                ? t('state.down', { since: since(m.since) })
                                 : m.state === 'partial'
-                                  ? `bazı sunuculardan erişilemiyor (${ago(m.since)})`
-                                  : 'bekleniyor'}
+                                  ? t('state.partial', { since: since(m.since) })
+                                  : t('state.unknown')}
                           </span>
                         </div>
                         <div className="truncate text-xs text-muted">{m.url}</div>
@@ -191,7 +186,9 @@ export function UptimePage() {
                                   style={{ background: l.ok ? 'var(--ok)' : 'var(--bad)' }}
                                 />
                                 {l.server}
-                                <span className="text-muted tabular-nums">{l.ok ? `${l.ms} ms` : 'erişilemedi'}</span>
+                                <span className="text-muted tabular-nums">
+                                  {l.ok ? fmtMs(l.ms) : t('monitors.locationDown')}
+                                </span>
                               </span>
                             ))}
                           </div>
@@ -200,27 +197,29 @@ export function UptimePage() {
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                         <Spark pts={m.last24} />
                         <div className="text-right text-xs">
-                          <div className="num text-base">{m.last_ms ?? '—'} ms</div>
+                          <div className="num text-base">{fmtMs(m.last_ms)}</div>
                           <div className="text-muted">
-                            %{m.uptime90 !== null ? (m.uptime90 * 100).toFixed(2) : '—'} · 90 gün
+                            {t('monitors.uptime90', { pct: formatPercent(m.uptime90, 2) })}
                           </div>
                         </div>
                         <label className="flex items-center gap-2 text-xs text-muted">
                           <Switch
                             checked={!!m.public}
                             onChange={(v) => setPublic(m, v)}
-                            label={`${m.name}: durum sayfasında göster`}
+                            label={t('monitors.publicLabel', { name: m.name })}
                           />
-                          <span className="whitespace-nowrap">Durum sayfasında göster</span>
+                          <span className="whitespace-nowrap">{t('public')}</span>
                         </label>
                         <Button
                           variant="ghost"
                           onClick={async () =>
-                            (await ask({ title: `${m.name} izlemesi silinsin mi?`, confirm: 'Sil' })) &&
-                            act(`d${m.id}`, () => api(`/uptime/${m.id}`, { method: 'DELETE' }))
+                            (await ask({
+                              title: t('monitors.deleteTitle', { name: m.name }),
+                              confirm: t('common:actions.delete'),
+                            })) && act(`d${m.id}`, () => api(`/uptime/${m.id}`, { method: 'DELETE' }))
                           }
                         >
-                          Sil
+                          {t('common:actions.delete')}
                         </Button>
                       </div>
                     </div>
@@ -232,22 +231,16 @@ export function UptimePage() {
           )}
         </div>
       </SettingsSection>
-      <SettingsSection
-        title="Otomatik izleme"
-        desc="Yeni bir proje ya da uygulama açıldığında adresi kendiliğinden izlemeye alınır."
-      >
+      <SettingsSection title={t('auto.title')} desc={t('auto.desc')}>
         <Toggle
           checked={!!data.auto}
           onChange={(v) => act('auto', () => api('/uptime/auto', { method: 'PUT', body: { enabled: v } }))}
-          label="Yeni eklenenleri otomatik izle"
-          hint="Yeni projeler ve uygulamalar (hazır uygulamalar dahil) için gizli bir izleme eklenir."
+          label={t('auto.label')}
+          hint={t('auto.hint')}
         />
       </SettingsSection>
       {data.suggestions.length > 0 && (
-        <SettingsSection
-          title="İzlenmeyen adresler"
-          desc="Hangar'daki projelerin ve uygulamaların henüz izlenmeyen adresleri. Tıkla, izlemeye al."
-        >
+        <SettingsSection title={t('suggestions.title')} desc={t('suggestions.desc')}>
           <div className="flex flex-wrap gap-2">
             {data.suggestions.map((s) => (
               <button
@@ -273,49 +266,50 @@ export function UptimePage() {
                 })
               }
             >
-              Tümünü izle
+              {t('suggestions.all')}
             </Button>
           </div>
         </SettingsSection>
       )}
-      <SettingsSection
-        title="Adres ekle"
-        desc="Hangar dışındaki siteler de olur. Adres düzenli aralıkla çağrılır; yanıt gelmezse ya da beklenen kelime yoksa bildirim gider."
-      >
+      <SettingsSection title={t('add.title')} desc={t('add.desc')}>
         <form className="space-y-4" onSubmit={add}>
           <div className="grid gap-3 sm:grid-cols-[1fr_2fr_120px]">
-            <Field label="Ad">
-              <input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Web sitesi" />
+            <Field label={t('common:fields.name')}>
+              <input
+                value={f.name}
+                onChange={(e) => setF({ ...f, name: e.target.value })}
+                placeholder={t('add.namePlaceholder')}
+              />
             </Field>
-            <Field label="Adres">
+            <Field label={t('common:fields.address')}>
               <input
                 value={f.url}
                 onChange={(e) => setF({ ...f, url: e.target.value.trim() })}
                 placeholder="https://example.com"
               />
             </Field>
-            <Field label="Aralık">
+            <Field label={t('add.interval')}>
               <select value={f.interval} onChange={(e) => setF({ ...f, interval: Number(e.target.value) })}>
                 {[30, 60, 120, 300, 600].map((s) => (
                   <option key={s} value={s}>
-                    {s < 60 ? `${s} sn` : `${s / 60} dk`}
+                    {formatDuration(s * 1000)}
                   </option>
                 ))}
               </select>
             </Field>
           </div>
-          <Field label="Beklenen kelime" hint="İsteğe bağlı. Boşsa 2xx/3xx yanıtı yeterli.">
+          <Field label={t('add.keyword')} hint={t('add.keywordHint')}>
             <input value={f.keyword} onChange={(e) => setF({ ...f, keyword: e.target.value })} />
           </Field>
           <Toggle
             checked={f.public}
             onChange={(v) => setF({ ...f, public: v })}
-            label="Durum sayfasında göster"
-            hint="Yalnızca ad ve durum gösterilir."
+            label={t('public')}
+            hint={t('add.publicHint')}
           />
           <div className="flex justify-end">
             <Button variant="primary" type="submit" loading={busy === 'add'} disabled={!f.url}>
-              Ekle
+              {t('common:actions.add')}
             </Button>
           </div>
         </form>

@@ -1,1 +1,47 @@
-{}
+{
+  "public": "Durum sayfasında göster",
+  "statusPage": {
+    "title": "Durum sayfası",
+    "desc": "Herkese açık sayfa. Yalnızca “Durum sayfasında göster” işaretli izlemeler görünür; ad ve durum gösterilir, adres ve hata gösterilmez.",
+    "shown_one": "{{count}} izleme gösteriliyor",
+    "shown_other": "{{count}} izleme gösteriliyor",
+    "none": "Hiçbiri işaretli değil; sayfa boş görünür."
+  },
+  "monitors": {
+    "title": "İzlenen adresler",
+    "desc": "Adresler her sunucudan ayrı kontrol edilir; hiçbir sunucudan art arda iki kez ulaşılamazsa erişilemiyor sayılır.",
+    "empty": "Henüz izlenen adres yok",
+    "emptyHint": "Aşağıdan bir adres ekle ya da otomatik izlemeyi aç.",
+    "sparkLabel": "Son 24 saatin cevap süresi",
+    "locationDown": "erişilemedi",
+    "uptime90": "{{pct}} · 90 gün",
+    "publicLabel": "{{name}}: durum sayfasında göster",
+    "deleteTitle": "{{name}} izlemesi silinsin mi?"
+  },
+  "state": {
+    "up": "çalışıyor",
+    "down": "erişilemiyor ({{since}})",
+    "partial": "bazı sunuculardan erişilemiyor ({{since}})",
+    "unknown": "bekleniyor"
+  },
+  "auto": {
+    "title": "Otomatik izleme",
+    "desc": "Yeni bir proje ya da uygulama açıldığında adresi kendiliğinden izlemeye alınır.",
+    "label": "Yeni eklenenleri otomatik izle",
+    "hint": "Yeni projeler ve uygulamalar (hazır uygulamalar dahil) için gizli bir izleme eklenir."
+  },
+  "suggestions": {
+    "title": "İzlenmeyen adresler",
+    "desc": "Hangar'daki projelerin ve uygulamaların henüz izlenmeyen adresleri. Tıkla, izlemeye al.",
+    "all": "Tümünü izle"
+  },
+  "add": {
+    "title": "Adres ekle",
+    "desc": "Hangar dışındaki siteler de olur. Adres düzenli aralıkla çağrılır; yanıt gelmezse ya da beklenen kelime yoksa bildirim gider.",
+    "namePlaceholder": "Web sitesi",
+    "interval": "Aralık",
+    "keyword": "Beklenen kelime",
+    "keywordHint": "İsteğe bağlı. Boşsa 2xx/3xx yanıtı yeterli.",
+    "publicHint": "Yalnızca ad ve durum gösterilir."
+  }
+}

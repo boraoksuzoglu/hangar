@@ -1,1 +1,47 @@
-{}
+{
+  "public": "Show on status page",
+  "statusPage": {
+    "title": "Status page",
+    "desc": "A public page. Only monitors marked “Show on status page” appear on it, with their name and status; addresses and errors are not shown.",
+    "shown_one": "{{count}} monitor shown",
+    "shown_other": "{{count}} monitors shown",
+    "none": "None are marked, so the page is empty."
+  },
+  "monitors": {
+    "title": "Monitored addresses",
+    "desc": "Each server checks every address on its own. An address counts as down when no server reaches it twice in a row.",
+    "empty": "No monitored addresses yet",
+    "emptyHint": "Add an address below or turn on automatic monitoring.",
+    "sparkLabel": "Response time over the last 24 hours",
+    "locationDown": "unreachable",
+    "uptime90": "{{pct}} · 90 days",
+    "publicLabel": "{{name}}: show on status page",
+    "deleteTitle": "Delete the monitor “{{name}}”?"
+  },
+  "state": {
+    "up": "up",
+    "down": "down ({{since}})",
+    "partial": "down from some servers ({{since}})",
+    "unknown": "pending"
+  },
+  "auto": {
+    "title": "Automatic monitoring",
+    "desc": "When you create a project or app, Hangar starts monitoring its address.",
+    "label": "Monitor new resources automatically",
+    "hint": "Adds a hidden monitor for new projects and apps, ready-made apps included."
+  },
+  "suggestions": {
+    "title": "Unmonitored addresses",
+    "desc": "Addresses of your Hangar projects and apps that aren't monitored yet. Click one to monitor it.",
+    "all": "Monitor all"
+  },
+  "add": {
+    "title": "Add address",
+    "desc": "Sites outside Hangar work too. Hangar requests the address at a regular interval and notifies you if it doesn't answer or the expected word is missing.",
+    "namePlaceholder": "Website",
+    "interval": "Interval",
+    "keyword": "Expected word",
+    "keywordHint": "Optional. If empty, any 2xx or 3xx response is enough.",
+    "publicHint": "Only the name and status are shown."
+  }
+}

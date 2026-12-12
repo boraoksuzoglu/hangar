@@ -8,6 +8,8 @@
 //                     router) and their secrets (functions.env)
 //   counts.json.age   row counts per table, for verification (they name
 //                     the schemas and tables, so they are encrypted too)
+//   vault-key.age     Vault's root key (vault-key.ts): the secrets in the
+//                     dump decrypt only with it
 //   manifest.json     object names and sizes, timestamps, versions and the
 //                     public key (no secrets, no table names; not encrypted)
 // Everything is encrypted on this machine with age to a public key; the
@@ -30,6 +32,7 @@ import { AgentError, HANGAR_HOME, projectDir, status, upgradeComponentEnv } from
 import { projectVersion, stampNewProject } from './upgrade.ts';
 import { COUNT_SQL, parseCounts } from './counts.ts';
 import { checkPgRestore, missingRows } from './pg-restore-check.ts';
+import { VAULT_KEY_OBJECT, readVaultKey, writeVaultKey } from './vault-key.ts';
 import { validateServers, withPrivateDir, writeServerEnvTree } from './envfiles.ts';
 import { agentConfig } from './config.ts';
 
@@ -456,6 +459,19 @@ export async function backupProject(slug: string) {
         stdout: roles.child.stdout!,
         done: roles.done,
       });
+
+      // Vault's root key lives outside the database (vault-key.ts); without
+      // it the restored secrets cannot be decrypted. A project whose image
+      // has no such key has nothing to carry.
+      const vaultKey = await readVaultKey(dir);
+      if (vaultKey) {
+        const k = spawnLogged('cat', []);
+        k.child.stdin!.end(vaultKey);
+        objects[VAULT_KEY_OBJECT] = await upload(s3, recipient, `${prefix}/${VAULT_KEY_OBJECT}`, {
+          stdout: k.child.stdout!,
+          done: k.done,
+        });
+      }
 
       const storage = spawnLogged('tar', ['-C', path.join(dir, 'volumes'), '-cf', '-', 'storage']);
       storage.child.stdin!.end();
@@ -885,13 +901,25 @@ async function restoreCounts(s3: S3, idFile: string, source: string): Promise<Re
   return c && Object.keys(c).length ? c : null;
 }
 
+/** A small encrypted object of a backup (at most 64 KB), decrypted into memory. */
+async function readSmall(s3: S3, idFile: string, key: string): Promise<string> {
+  const sink = spawnLogged('cat', []);
+  let text = '';
+  sink.child.stdout!.setEncoding('utf8');
+  sink.child.stdout!.on('data', (c: string) => {
+    if (text.length < 65_536) text += c;
+  });
+  await download(s3, idFile, key, sink);
+  return text;
+}
+
 /**
  * Vault's secrets on a restored project must decrypt: they are encrypted
- * with a key that lives outside the database (the project's db-config
- * volume, not in the backup), so rows can come back that no one can read.
+ * with a key that lives outside the database (vault-key.ts), so rows can
+ * come back that no one can read. `carried`: the backup brought the key.
  * Null when they do (or there are none), else why not.
  */
-async function vaultUnreadable(dir: string): Promise<string | null> {
+async function vaultUnreadable(dir: string, carried: boolean): Promise<string | null> {
   const q = (sql: string) =>
     run('docker', ['compose', 'exec', '-T', 'db', 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-tAc', sql], {
       cwd: dir,
@@ -905,7 +933,7 @@ async function vaultUnreadable(dir: string): Promise<string | null> {
   if (n.stdout.trim() === '0') return null;
   const bad = await q('select count(*) from vault.decrypted_secrets where decrypted_secret is null');
   if (bad.code !== 0 || bad.stdout.trim() !== '0')
-    return `Vault's ${n.stdout.trim()} secret(s) cannot be decrypted on the restored copy (Vault's key is not part of the backup)${bad.code !== 0 ? `: ${tail(bad.stderr, 2)}` : ''}`;
+    return `Vault's ${n.stdout.trim()} secret(s) cannot be decrypted on the restored copy (${carried ? "even with the backup's Vault key" : "the backup does not carry Vault's key: it was made by an older Hangar"})${bad.code !== 0 ? `: ${tail(bad.stderr, 2)}` : ''}`;
   return null;
 }
 
@@ -987,6 +1015,13 @@ export async function restoreProject(slug: string, input: RestoreInput) {
           );
           await download(s3, idFile, `${input.source}/roles.sql.age`, rolesSink, true);
           report.push('roles restored');
+        }
+        // Vault's key, before the backup's database comes in (backups made
+        // before it was carried have none: their secrets stay unreadable).
+        const vaultKey = VAULT_KEY_OBJECT in keys;
+        if (vaultKey) {
+          await writeVaultKey(dir, await readSmall(s3, idFile, `${input.source}/${VAULT_KEY_OBJECT}`));
+          report.push("Vault's key restored");
         }
         const psql = (sql: string) =>
           runOk(
@@ -1116,7 +1151,7 @@ export async function restoreProject(slug: string, input: RestoreInput) {
           report.push(`row counts match the backup (${Object.keys(atBackup).length} tables)`);
         } else report.push('row counts not checked (this backup has none)');
         if (input.strict) {
-          const vault = await vaultUnreadable(dir);
+          const vault = await vaultUnreadable(dir, vaultKey);
           if (vault) throw new Error(vault);
           report.push('Vault secrets decrypt');
         }

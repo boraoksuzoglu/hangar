@@ -57,3 +57,22 @@ test('text and JSON lines, levels, redacted fields', () => {
   );
   configureLog({ level: 'info' });
 });
+
+test('publicDetail: no diagnostics section, no secrets, capped', async () => {
+  const { publicDetail } = await import('./log.ts');
+  const raw = [
+    'database restore failed: pg_restore: error: could not connect (PGPASSWORD=SYNTHETIC-SECRET-1)',
+    '--- db log ---',
+    'FATAL: password authentication failed; POSTGRES_PASSWORD: SYNTHETIC-SECRET-2',
+    'LOG: connection received: host=10.0.0.5',
+  ].join('\n');
+  const out = publicDetail(raw);
+  assert.equal(out, 'database restore failed: pg_restore: error: could not connect (PGPASSWORD=[redacted])');
+  assert.doesNotMatch(out, /SYNTHETIC-SECRET|db log|10\.0\.0\.5/);
+  assert.equal(
+    publicDetail('clone of https://user:SYNTHETIC-SECRET-3@example.com/r.git failed; JWT_SECRET="SYNTHETIC SECRET 4"'),
+    'clone of https://user:[redacted]@example.com/r.git failed; JWT_SECRET=[redacted]',
+  );
+  assert.equal(publicDetail('x'.repeat(5000)).length, 1001);
+  assert.equal(publicDetail('the app did not become healthy in 90s'), 'the app did not become healthy in 90s');
+});

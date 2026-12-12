@@ -3,11 +3,16 @@
 import http from 'node:http';
 import { config } from './config.ts';
 import { HttpError, isErrorCode, type ErrorCode, type ErrorParams } from './errors.ts';
+import { publicDetail } from '../../agent/src/log.ts';
 
 /**
  * An error answered by an agent (local or on a joined server). Agent messages
  * are English; they pass through as AGENT_ERROR with the text in
- * params.detail, unless the agent sent a catalog code of its own.
+ * params.detail, unless the agent sent a catalog code of its own. The text is
+ * cleaned once more here (an older agent sends it raw): no diagnostics
+ * section, no secrets, capped (log.ts publicDetail). It ends up in API
+ * answers, status messages and notifications; the agent's log keeps the
+ * whole message for the operator.
  */
 export class AgentRequestError extends HttpError {
   constructor(status: number, code: ErrorCode, params?: ErrorParams) {
@@ -16,9 +21,14 @@ export class AgentRequestError extends HttpError {
   }
   /** From an agent's error body: {error, code?, params?}. */
   static fromBody(status: number, json: { error?: unknown; code?: unknown; params?: unknown }) {
-    if (isErrorCode(json.code))
-      return new AgentRequestError(status, json.code, (json.params ?? undefined) as ErrorParams | undefined);
-    return new AgentRequestError(status, 'AGENT_ERROR', { detail: String(json.error ?? 'agent error') });
+    if (isErrorCode(json.code)) {
+      const params = json.params && typeof json.params === 'object' ? (json.params as ErrorParams) : undefined;
+      const clean = params
+        ? Object.fromEntries(Object.entries(params).map(([k, v]) => [k, typeof v === 'string' ? publicDetail(v) : v]))
+        : undefined;
+      return new AgentRequestError(status, json.code, clean);
+    }
+    return new AgentRequestError(status, 'AGENT_ERROR', { detail: publicDetail(String(json.error ?? 'agent error')) });
   }
 }
 

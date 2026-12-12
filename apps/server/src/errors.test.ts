@@ -107,3 +107,21 @@ test('every code in the catalog is used by the server (or sent by the agent)', (
   const unused = Object.keys(ERROR_MESSAGES).filter((c) => !all.includes(`'${c}'`));
   assert.deepEqual(unused, []);
 });
+
+test('agent errors reach the API, status messages and notifications without diagnostics or secrets', () => {
+  const e = AgentRequestError.fromBody(500, {
+    error:
+      'database restore failed: auth error (POSTGRES_PASSWORD=SYNTHETIC-SECRET-1)\n--- db log ---\nSYNTHETIC-SECRET-2 in a log line',
+  });
+  assert.equal(e.code, 'AGENT_ERROR');
+  assert.doesNotMatch(e.message, /SYNTHETIC-SECRET|db log/);
+  assert.doesNotMatch(JSON.stringify(toErrorResponse(e).body), /SYNTHETIC-SECRET/);
+  assert.match(e.message, /POSTGRES_PASSWORD=\[redacted\]/);
+  // A coded error's text parameters are cleaned the same way.
+  const coded = AgentRequestError.fromBody(409, {
+    error: 'x',
+    code: 'AGENT_UNREACHABLE',
+    params: { detail: 'token hgr_SYNTHETICSECRET123 refused\n--- log ---\nmore', n: 3 },
+  });
+  assert.deepEqual(coded.params, { detail: 'token hgr_[redacted] refused', n: 3 });
+});

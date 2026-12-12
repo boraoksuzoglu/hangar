@@ -62,6 +62,25 @@ export function redact(text: string): string {
   return out;
 }
 
+// NAME=value / NAME: value where the name says it is a secret (a .env line,
+// a container's environment in a log tail).
+const NAMED_SECRET =
+  /\b([A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|JWT)[A-Z0-9_]*)(\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;)\]}]+)/g;
+const DIAGNOSTICS = /\n--- [^\n]*---\n[\s\S]*$/;
+const PUBLIC_MAX = 1000;
+
+/**
+ * An agent error's text as it may leave the agent (and the core): the
+ * operator's diagnostics after a "\n--- name ---\n" line (log tails of
+ * containers) are cut, secrets are redacted, and the text is capped. The
+ * whole message, redacted, goes to the agent's log only.
+ */
+export function publicDetail(text: string): string {
+  let out = redact(text.replace(DIAGNOSTICS, '')).replace(NAMED_SECRET, '$1$2[redacted]').trim();
+  if (out.length > PUBLIC_MAX) out = `${out.slice(0, PUBLIC_MAX)}…`;
+  return out;
+}
+
 const SECRET_KEY = /token|secret|password|passwd|authorization|cookie|api[-_]?key|private[-_]?key/i;
 
 function render(arg: unknown): string {

@@ -884,7 +884,7 @@ export async function pitrRestore(
                 `the archive has no change after ${when.toISOString()} yet, so that moment cannot be confirmed: wait a few minutes and try again, or restore the newest archived state`,
               );
             }
-            throw new Error(`recovery failed: ${tail(text, 8)}`);
+            throw new Error(`recovery failed (the database log is in the agent log)\n--- db log ---\n${tail(text, 8)}`);
           }
         }
         if (!done) throw new Error('recovery did not finish in an hour');

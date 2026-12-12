@@ -121,7 +121,7 @@ import {
   runImage,
   writeAppEnv,
 } from './apps.ts';
-import { log } from './log.ts';
+import { log, publicDetail } from './log.ts';
 
 // Validated configuration; an empty HANGAR_AGENT_TOKEN (or any invalid
 // value) stops the agent here with the list of problems.
@@ -368,7 +368,8 @@ async function dispatch(method: string, rawPath: string, body: unknown): Promise
     const status = e instanceof AgentError ? e.status : 500;
     log.error('agent', `${method} ${url.pathname} -> ${status}: ${(e as Error).message}`);
     const coded = e instanceof AgentError && e.code ? { code: e.code, ...(e.params ? { params: e.params } : {}) } : {};
-    return { status, body: { error: (e as Error).message, ...coded } };
+    // The caller gets the message without diagnostics and secrets (log.ts publicDetail).
+    return { status, body: { error: publicDetail((e as Error).message), ...coded } };
   }
 }
 

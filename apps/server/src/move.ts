@@ -412,11 +412,14 @@ export async function moveService(user: User, s: S.Service, input: { server?: un
       step(r, 'freeze');
       for (const a of apps) {
         const fresh = A.getApp(a.slug);
-        if (!fresh || fresh.status !== 'live' || A.liveSite(fresh).static) continue;
-        await A.appAction(user, fresh, 'stop', { move: true });
-        step(r, 'freeze', { stoppedApps: [...r.stoppedApps, a.slug] });
-        // Its workers too; one that does not stop ends the move (it might still write).
-        await J.stopWorkers(fresh);
+        if (!fresh || A.liveSite(fresh).static) continue;
+        if (fresh.status === 'live') {
+          await A.appAction(user, fresh, 'stop', { move: true });
+          step(r, 'freeze', { stoppedApps: [...r.stoppedApps, a.slug] });
+        }
+        // Its workers too, and no cron job may be running on its server: one
+        // that does not stop ends the move (it might still write).
+        if (fresh.live_deployment_id) await J.stopWorkers(fresh);
       }
       for (const a of apps) {
         const jobs = J.runningJobsOf(a);

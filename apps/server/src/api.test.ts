@@ -64,6 +64,8 @@ const fakeServices = new Map<
   }
 >();
 const sizeCalls: { slug: string; body: any }[] = [];
+// Fake agent: apps with a cron job container running (a move's write fence sees it).
+const agentJobsRunning = new Set<string>();
 // Fake agent: services' .env texts (moves keep them) and staged ones.
 const mainEnv = new Map<string, string>();
 const mainStaged = new Map<string, string>();
@@ -710,6 +712,7 @@ before(async () => {
           state: 'running',
           status: 'Up 1 second',
         })),
+        jobs: agentJobsRunning.has(m[1]) ? [`hangar-job-${m[1]}-nightly-abc123`] : [],
       });
     }
     if (/^\/apps\/([^/]+)\/jobs\/run$/.test(url)) {
@@ -9342,6 +9345,20 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   assert.equal(svcRow('mvdb').server_id, null);
   assert.match(svcRow('mvdb').status_message, /did not keep its passwords and keys \(POSTGRES_PASSWORD\)/);
   assert.ok(!nodeHas.has('services:mvdb'), 'the copy it made goes');
+
+  // A cron job of its app still runs on the server (started before a restart
+  // of the core, so the core does not know it): the move stops before the
+  // backup and everything starts again.
+  agentJobsRunning.add('mvapp');
+  const fence = agentCalls.length;
+  r = await move({});
+  assert.equal(r.status, 202, r.text);
+  await waitFor(() => svcRow('mvdb').status !== 'restoring');
+  agentJobsRunning.delete('mvapp');
+  assert.equal(svcRow('mvdb').server_id, null);
+  assert.match(svcRow('mvdb').status_message, /a cron job of mvapp is still running/);
+  assert.ok(!agentCalls.slice(fence).includes('POST /services/mvdb/backup'), 'no backup taken');
+  assert.equal(appRow('mvapp').status, 'live', 'its app runs again');
 
   // A deploy of an app that uses it is under way: refused before anything stops.
   const busy = Number(

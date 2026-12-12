@@ -311,9 +311,13 @@ export function runningJobsOf(a: Pick<App, 'id'>): string[] {
     .map((j) => j.name);
 }
 
-/** Removes every worker of the app (a move's write freeze); throws if one is still there. */
+/**
+ * Removes every worker of the app (a move's write freeze); throws if one is
+ * still there, or if a cron job of it is running on its server (also one
+ * started before a restart of the core).
+ */
 export async function stopWorkers(a: App) {
-  const r = await agent<{ workers?: { name: string }[] }>(
+  const r = await agent<{ workers?: { name: string }[]; jobs?: string[] }>(
     'PUT',
     `/apps/${a.slug}/workers`,
     { workers: [] },
@@ -321,6 +325,7 @@ export async function stopWorkers(a: App) {
   );
   const left = (r?.workers ?? []).map((w) => w.name);
   if (left.length) throw new Error(`the workers of ${a.slug} did not stop: ${left.join(', ')}`);
+  if (r?.jobs?.length) throw new Error(`a cron job of ${a.slug} is still running (${r.jobs.join(', ')})`);
 }
 
 export const workerStatus = (a: App) =>

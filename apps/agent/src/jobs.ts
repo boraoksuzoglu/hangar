@@ -233,6 +233,17 @@ export async function syncWorkers(slug: string, i: Common & { workers?: Worker[]
   return workerStatus(slug);
 }
 
+// Cron job runs going on now (their containers outlive a restart of the core).
+async function runningJobContainers(slug: string): Promise<string[]> {
+  const r = await run(
+    'docker',
+    ['ps', '--filter', `label=hangar.appjob=${slug}`, '--filter', 'label=hangar.kind=cron', '--format', '{{.Names}}'],
+    { timeoutMs: 30_000 },
+  );
+  if (r.code !== 0) throw new AgentError(500, `docker ps failed: ${tail(r.stderr)}`);
+  return r.stdout.split('\n').filter(Boolean);
+}
+
 export async function workerStatus(slug: string) {
   appDir(slug);
   return {
@@ -241,6 +252,7 @@ export async function workerStatus(slug: string) {
       state: c.state,
       status: c.status,
     })),
+    jobs: await runningJobContainers(slug),
   };
 }
 

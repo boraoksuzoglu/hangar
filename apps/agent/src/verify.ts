@@ -15,7 +15,7 @@ import { composeImages } from './upgrade.ts';
 import { COUNT_SQL } from './counts.ts';
 import { checkPgRestore } from './pg-restore-check.ts';
 import { AgentError } from './projects.ts';
-import { download, rcloneEnv, REMOTE, requireConfig, spawnLogged, withIdentity } from './backup.ts';
+import { backupCounts, download, rcloneEnv, REMOTE, requireConfig, spawnLogged, withIdentity } from './backup.ts';
 import { manifestObjectNames } from './safe-names.ts';
 import { agentConfig } from './config.ts';
 
@@ -39,7 +39,7 @@ async function manifestOf(prefix: string) {
   if (r.code !== 0) throw new AgentError(404, `no manifest at ${prefix}`);
   return JSON.parse(r.stdout) as {
     objects: Record<string, number>;
-    counts?: Record<string, number>;
+    counts?: unknown;
     template?: string;
     createdAt?: string;
   };
@@ -183,7 +183,7 @@ export async function verifyProjectBackup(input: { source?: string; identity?: s
         checks.push({ name: 'database', ok: false, detail: `not restored: ${r.stderr.slice(-300)}` });
       } else {
         const got = JSON.parse(r.stdout.trim() || '{}') as Record<string, number>;
-        const want = man.counts ?? null;
+        const want = await backupCounts(s3, idFile, source, man).catch(() => null);
         const tables = Object.keys(got).length;
         const rows = Object.values(got).reduce((a, b) => a + Number(b), 0);
         if (!want)

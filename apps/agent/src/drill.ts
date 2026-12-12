@@ -26,7 +26,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { run, tail, type ExecResult } from './exec.ts';
 import { AgentError, HANGAR_HOME, projectDir } from './projects.ts';
 import { listObjects, rcloneEnv, REMOTE, requireConfig, withIdentity } from './backup.ts';
-import { COUNT_SQL } from './counts.ts';
+import { COUNT_SQL, parseCounts } from './counts.ts';
 import { checkPgRestore } from './pg-restore-check.ts';
 import { pgImage } from './verify.ts';
 import { composeImages } from './upgrade.ts';
@@ -201,7 +201,7 @@ export async function sweep(id?: string) {
 async function manifestOf(prefix: string): Promise<{
   objects: Record<string, number>;
   createdAt?: string;
-  counts?: Record<string, number>;
+  counts?: unknown;
   template?: string;
 }> {
   const { s3 } = requireConfig();
@@ -384,7 +384,14 @@ async function projectItem(
           detail: `restored into a throwaway Postgres${warnings ? ` (${warnings} pg_restore warnings)` : ''}`,
         },
   );
-  checks.push(...P.compareCounts(restored, man.counts ?? null, live ? await liveProjectCounts(a, slug) : null));
+  // Older backups carry the counts in their manifest; newer ones encrypted.
+  const atBackup =
+    man.counts !== undefined && man.counts !== null
+      ? parseCounts(man.counts)
+      : got.files['counts.json.age']
+        ? parseCounts(await fs.readFile(got.files['counts.json.age'], 'utf8'))
+        : null;
+  checks.push(...P.compareCounts(restored, atBackup, live ? await liveProjectCounts(a, slug) : null));
 
   if (got.files['storage.tar.age']) {
     const dir = path.join(work, 'storage');

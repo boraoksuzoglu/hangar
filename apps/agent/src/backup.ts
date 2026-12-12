@@ -6,7 +6,10 @@
 //   config.tar.age    .env + hangar.override.yml (keys, settings), Edge
 //                     Functions (volumes/functions without Supabase's main
 //                     router) and their secrets (functions.env)
-//   manifest.json     sizes and versions (no secrets, not encrypted)
+//   counts.json.age   row counts per table, for verification (they name
+//                     the schemas and tables, so they are encrypted too)
+//   manifest.json     object names and sizes, timestamps, versions and the
+//                     public key (no secrets, no table names; not encrypted)
 // Everything is encrypted on this machine with age to a public key; the
 // private key is never on the server. Objects are only ever added: retention
 // is the bucket's lifecycle rule and the bucket lock protects them.
@@ -24,7 +27,7 @@ import { run, runOk, tail, withLock } from './exec.ts';
 import { generateEnv, parseEnv, patchEnv, urlValues, SLUG_RE } from './project-env.ts';
 import { AgentError, HANGAR_HOME, projectDir, status, upgradeComponentEnv } from './projects.ts';
 import { projectVersion, stampNewProject } from './upgrade.ts';
-import { COUNT_SQL } from './counts.ts';
+import { COUNT_SQL, parseCounts } from './counts.ts';
 import { checkPgRestore } from './pg-restore-check.ts';
 import { validateServers, withPrivateDir, writeServerEnvTree } from './envfiles.ts';
 import { agentConfig } from './config.ts';
@@ -393,10 +396,17 @@ export async function backupProject(slug: string) {
         ['compose', 'exec', '-T', 'db', 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-tAc', COUNT_SQL],
         { cwd: dir, timeoutMs: 600_000 },
       );
-      let counts: Record<string, number> | null = null;
-      try {
-        counts = cnt.code === 0 ? JSON.parse(cnt.stdout.trim() || '{}') : null;
-      } catch {}
+      const counts = cnt.code === 0 ? parseCounts(cnt.stdout.trim() || '{}') : null;
+      // They name every schema and table and how many rows it has: encrypted
+      // like the data, never in the plain manifest.
+      if (counts) {
+        const c = spawnLogged('cat', []);
+        c.child.stdin!.end(JSON.stringify(counts));
+        objects['counts.json.age'] = await upload(s3, recipient, `${prefix}/counts.json.age`, {
+          stdout: c.child.stdout!,
+          done: c.done,
+        });
+      }
       const dump = spawnLogged(
         'docker',
         ['compose', 'exec', '-T', 'db', 'pg_dump', '-U', 'supabase_admin', '-d', 'postgres', '-Fc'],
@@ -450,7 +460,6 @@ export async function backupProject(slug: string) {
         objects,
         encryption: { tool: 'age', recipient },
         supabase: { ...supabaseVersionInfo(), project: await projectVersion(slug).catch(() => null) },
-        counts,
       };
       await uploadPlain(s3, `${prefix}/manifest.json`, JSON.stringify(manifest, null, 2));
       return manifest;
@@ -683,6 +692,29 @@ export async function download(
     return false;
   }
   return true;
+}
+
+/**
+ * The row counts taken with a project backup: decrypted from counts.json.age,
+ * or (backups made before the counts were encrypted) from the manifest.
+ * null when the backup has none or they do not parse.
+ */
+export async function backupCounts(
+  s3: S3,
+  idFile: string,
+  source: string,
+  man: { objects: Record<string, number>; counts?: unknown },
+): Promise<Record<string, number> | null> {
+  if (man.counts !== undefined && man.counts !== null) return parseCounts(man.counts);
+  if (!('counts.json.age' in man.objects)) return null;
+  const sink = spawnLogged('cat', []);
+  let text = '';
+  sink.child.stdout!.setEncoding('utf8');
+  sink.child.stdout!.on('data', (c: string) => {
+    if (text.length < 20_000_000) text += c;
+  });
+  await download(s3, idFile, `${source}/counts.json.age`, sink);
+  return parseCounts(text);
 }
 
 // A restore that replaces live data downloads and decrypts each object into

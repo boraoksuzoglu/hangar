@@ -1,0 +1,6 @@
+{
+  "$comment": "Strings that are the same in every language (product names, keys, symbols). Checked by scripts/i18n-check.mjs. Exact strings in `strings`, regular expressions in `patterns`, whole files (relative to apps/panel) in `files`. For a one-off, prefer an `i18n-ignore` comment on the line.",
+  "strings": ["Hangar", "Supabase", "⌘K", "esc", "Postgres, MongoDB, Redis…"],
+  "patterns": [],
+  "files": []
+}

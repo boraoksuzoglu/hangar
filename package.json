@@ -13,7 +13,8 @@
     "test": "pnpm -r test",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "i18n:check": "node scripts/i18n-check.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

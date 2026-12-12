@@ -105,8 +105,36 @@ panel_host() {
   grep '^HANGAR_PANEL_URL=' "$ENV_FILE" | cut -d= -f2- | sed -e 's|^https\?://||' -e 's|/.*||'
 }
 
+# Keep Hangar's ports out of the kernel's pool of ephemeral ports. The core
+# and the agent run on the host network and open many connections to
+# 127.0.0.1; the kernel picks their source ports from 32768-60999, which
+# contains HANGAR_PORT_RANGE. A source port left there (open, or in
+# TIME_WAIT) makes the next container that binds it fail with "address
+# already in use". Reserved ports are never picked as source ports; binding
+# them on purpose works as before. Only as root on the host: in the panel's
+# updater container /proc/sys is read-only and this is skipped.
+reserve_ports() {
+  f=/proc/sys/net/ipv4/ip_local_reserved_ports
+  [ -w "$f" ] || return 0
+  range="$(grep '^HANGAR_PORT_RANGE=' "$ENV_FILE" | cut -d= -f2)"
+  core="$(grep '^HANGAR_CORE_PORT=' "$ENV_FILE" | cut -d= -f2)"
+  ours="${core:-54000},${range:-54100-54999}"
+  cur="$(cat "$f" 2>/dev/null || true)"
+  # The kernel keeps a set and prints it back merged: adding what is already
+  # there changes nothing.
+  { echo "${cur:+$cur,}$ours" > "$f"; } 2>/dev/null || return 0
+  if [ -d /etc/sysctl.d ] && [ -w /etc/sysctl.d ]; then
+    {
+      printf '%s\n' "# Written by Hangar (./hangar up / update): its localhost ports are not" \
+        "# handed out as ephemeral source ports. Includes what was reserved before." \
+        "net.ipv4.ip_local_reserved_ports = $(cat "$f")" > /etc/sysctl.d/60-hangar-ports.conf
+    } 2>/dev/null || true
+  fi
+}
+
 case "${1:-}" in
   up)
+    reserve_ports
     if [ "$ROLE" = node ]; then
       # The image is defined (build:) on the core service; build it, start the agent.
       # Each step on its own line: under `set -e` a failed build in an
@@ -123,6 +151,7 @@ case "${1:-}" in
   down) dc down ;;
   restart) dc restart $SERVICES && { [ "$ROLE" = node ] || wait_core; } && echo "Hangar restarted." ;;
   update)
+    reserve_ports
     if [ "$ROLE" = node ]; then dc build core; else dc build; fi
     dc up -d $SERVICES
     # The host helper for BYO nginx comes from this checkout too.

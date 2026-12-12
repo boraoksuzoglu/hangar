@@ -209,6 +209,7 @@ If customer domains come from Cloudflare for SaaS (the fallback origin is a prox
 ## Security notes
 
 - **Docker bypasses ufw.** Hangar therefore binds every port to `127.0.0.1`; only the proxy (80/443) is reachable from outside. A service you make public on purpose is the exception.
+- **Hangar's localhost ports are reserved.** `./hangar up` and `./hangar update` add the panel port and `HANGAR_PORT_RANGE` to the kernel's `net.ipv4.ip_local_reserved_ports` (kept in `/etc/sysctl.d/60-hangar-ports.conf`, together with what was reserved before). The kernel then never uses them as source ports for outgoing connections, which would otherwise sometimes stop a project or service from starting with "address already in use". Binding them on purpose works as before.
 - Postgres and postgres-meta are never published. On project addresses, Hangar's proxy refuses `/pg`, `/mcp` and `/api/mcp` (404). A project's own gateway port refuses `/mcp` and `/api/mcp` as well (403), but answers `/pg` to anyone with the secret key: in proxy mode `none`, block these paths in your proxy, as in the example above.
 - Supabase Studio has no login of its own; Hangar's gate checks your panel session on every Studio request.
 - Only the `agent` container has the Docker socket. The panel and API (`core`) run as an unprivileged user without Docker access. The agent refuses to start without `HANGAR_AGENT_TOKEN`, which the installer generates.
@@ -253,4 +254,5 @@ This stops Hangar only. Projects, apps and services keep running, and their data
    sudo rm /etc/systemd/system/hangar-nginx-sync.service /etc/systemd/system/hangar-nginx-sync.path
    sudo rm /etc/nginx/conf.d/hangar.conf && sudo nginx -t && sudo systemctl reload nginx
    ```
-4. Remove the folder: `sudo rm -rf /opt/hangar`. Check that no `hangar-*` containers are left with `docker ps -a`, then remove the images you no longer need.
+4. Remove `/etc/sysctl.d/60-hangar-ports.conf` (the reserved ports; the setting itself goes at the next reboot).
+5. Remove the folder: `sudo rm -rf /opt/hangar`. Check that no `hangar-*` containers are left with `docker ps -a`, then remove the images you no longer need.

@@ -12,6 +12,8 @@ x-logging: &logging
 services:
   core:
     image: hangar:${HANGAR_IMAGE_TAG:-local}
+    # Built here, never pulled: there is no hangar image on a registry.
+    pull_policy: build
     build:
       context: ..
       args:
@@ -37,6 +39,7 @@ services:
   # answers on a unix socket shared with core only.
   agent:
     image: hangar:${HANGAR_IMAGE_TAG:-local}
+    pull_policy: build
     restart: unless-stopped
     command: ['node', 'apps/agent/src/main.ts']
     # Host network so it can check which localhost ports are free.

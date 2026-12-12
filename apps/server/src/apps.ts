@@ -27,6 +27,8 @@ import {
   publicUrl,
   slugTaken,
   syncProxy,
+  type ProxyState,
+  type ProxySync,
   SLUG_RE,
 } from './projects.ts';
 import * as quota from './quotas.ts';
@@ -628,7 +630,7 @@ export async function deleteApp(user: User, a: App, confirm: unknown) {
   await syncProxy().catch((e) => log.error('apps', `proxy sync failed: ${e.message}`));
   // A service's old copy that waited for this app (move.ts).
   await import('./move.ts')
-    .then((m) => m.settleServiceMoves())
+    .then((m) => m.settleMoves())
     .catch((e) => log.error('apps', `settle moves: ${(e as Error).message}`));
 }
 
@@ -810,20 +812,30 @@ function finish(id: number, status: Deployment['status'], fields: Partial<Deploy
   ).run(status, ...cols.map((c) => (fields as any)[c]), id);
 }
 
-// Wait until the proxy reports that it applied this change for the domain
-// (a result newer than `since`). An error (nginx -t refused the new vhost
-// and the helper put the old one back; Caddy refused the config), no
-// report at all or no fresh one in time all mean the traffic may still go
-// to the old version: the cutover is not confirmed and the caller keeps it.
+// Wait until the proxy reports that it applied this change for the domain:
+// a result newer than `since` that carries the revision the sync sent
+// (`rev`, from agents and nginx helpers that report one; otherwise the time
+// alone counts). A report of another revision is someone else's change and
+// is waited past. An error (nginx -t refused the new vhost and the helper
+// put the old one back; Caddy refused the config), a failed sync of the
+// server that serves it, no report at all or no fresh one in time all mean
+// the traffic may still go to the old version: the cutover is not
+// confirmed and the caller keeps it.
 const PROXY_CONFIRM_MS = { tries: 120, every: 1500 };
-async function confirmProxy(domain: string | null, since: number) {
+export async function confirmProxy(
+  domain: string | null,
+  since: number,
+  sync?: ProxySync,
+  server?: number | null,
+): Promise<void> {
   if (!domain || config.proxyMode === 'none') return;
+  const down = sync?.failed.find((f) => f.server === (server ?? null));
+  if (down) throw new Error(`The proxy on ${down.name} did not take the change: ${down.message}`);
+  const rev = sync?.revisions[domain];
   let last = 'no report from the proxy';
   for (let i = 0; i < PROXY_CONFIRM_MS.tries; i++) {
-    const st = (
-      await proxyStatus().catch(() => ({}) as Record<string, { state: string; at: string; message?: string }>)
-    )[domain];
-    if (st && Date.parse(st.at) >= since - 1000) {
+    const st = (await proxyStatus().catch(() => ({}) as Record<string, ProxyState>))[domain];
+    if (st && Date.parse(st.at) >= since - 1000 && !(rev && st.rev && st.rev !== rev)) {
       if (st.state === 'ok') return;
       if (st.state === 'error') throw new Error(`The proxy did not take the new version: ${st.message ?? 'error'}`);
       last = `${st.state}: ${st.message ?? ''}`;
@@ -989,8 +1001,8 @@ async function runDeployment(d: Deployment) {
     }
     try {
       const since = Date.now();
-      await syncProxy();
-      if (previous) await confirmProxy(a.domain, since);
+      const sync = await syncProxy();
+      if (previous) await confirmProxy(a.domain, since, sync, a.server_id);
     } catch (e) {
       await cutoverBack(a, previous, r.container);
       throw e;

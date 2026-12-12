@@ -47,7 +47,13 @@ flock 9
 
 TAB="$(printf '\t')"
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
-set_status() { printf '%s\t%s\t%s\n' "$2" "$(now)" "$3" > "$STATUS/$1"; }
+# name state message [revision]: the revision is that of the site now
+# served (its "# hangar-rev" line); the core waits for its own.
+set_status() {
+  if [ -n "${4:-}" ]; then printf '%s\t%s\t%s\t%s\n' "$2" "$(now)" "$3" "$4" > "$STATUS/$1"
+  else printf '%s\t%s\t%s\n' "$2" "$(now)" "$3" > "$STATUS/$1"; fi
+}
+site_rev() { sed -n '1s/^# hangar-rev \([0-9a-f]\{16\}\)$/\1/p' "$1" 2>/dev/null; }
 status_ok() { # name: its last result was ok
   [ -f "$STATUS/$1" ] || return 1
   IFS="$TAB" read -r st _rest < "$STATUS/$1" || true
@@ -257,14 +263,14 @@ while read -r d; do
   if [ -f "$SITES/$d.conf" ] && cmp -s "$tmp" "$SITES/$d.conf"; then
     rm -f "$tmp"
     touch "$SITES/$d.conf"
-    set_status "$d" ok "$okmsg"
+    set_status "$d" ok "$okmsg" "$(site_rev "$SITES/$d.conf")"
     continue
   fi
   old=""
   if [ -f "$SITES/$d.conf" ]; then old="$SITES/.$d.old"; cp "$SITES/$d.conf" "$old"; fi
   mv "$tmp" "$SITES/$d.conf"
   if reload_if_ok; then
-    set_status "$d" ok "$okmsg"
+    set_status "$d" ok "$okmsg" "$(site_rev "$SITES/$d.conf")"
     rm -f "$old"
   else
     err="$(nginx -t 2>&1 | grep -E 'emerg|error' | head -2 | tr '\n\t' '  ')"

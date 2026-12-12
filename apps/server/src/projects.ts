@@ -106,7 +106,28 @@ export type ProxySite = {
 // Statuses whose project or service the proxy leaves out (syncProxy).
 const UNSERVED = "('deleting', 'restoring')";
 
-export async function syncProxy() {
+/**
+ * What a proxy sync did: the revision of every site sent (from the agents
+ * that report one), and the joined servers whose proxy did not take its
+ * list (the main server's failure throws).
+ */
+export type ProxySync = {
+  revisions: Record<string, string>;
+  failed: { server: number; name: string; message: string }[];
+};
+
+// One sync at a time: each reads the registry and sends what it read, so a
+// sync that read older rows can never land after a newer one.
+let syncing: Promise<unknown> = Promise.resolve();
+
+export function syncProxy(): Promise<ProxySync> {
+  const run = syncing.then(syncProxyNow, syncProxyNow);
+  syncing = run.catch(() => {});
+  return run;
+}
+
+async function syncProxyNow(): Promise<ProxySync> {
+  const out: ProxySync = { revisions: {}, failed: [] };
   // Called after every address change: monitors tied to a resource follow it.
   await import('./uptime.ts')
     .then((u) => u.followAddresses())
@@ -117,7 +138,7 @@ export async function syncProxy() {
   db.prepare(
     'DELETE FROM route_hosts WHERE domain NOT IN (SELECT domain FROM app_routes) AND domain NOT IN (SELECT host FROM redirects)',
   ).run();
-  if (config.proxyMode === 'none') return;
+  if (config.proxyMode === 'none') return out;
   const sites: ProxySite[] = [];
   if (config.managePanelSite && config.panelUrl.startsWith('https://'))
     sites.push({ domain: config.panelHost, kind: 'panel' });
@@ -248,26 +269,40 @@ export async function syncProxy() {
     [...sites, ...[...remote.values()].flat()].map((x) => x.domain),
     elsewhere,
   ).catch((e) => log.error('projects', `dns sync failed: ${(e as Error).message}`));
-  await agent('PUT', '/proxy/sites', { sites });
+  const main = await agent<{ revisions?: Record<string, string> }>('PUT', '/proxy/sites', { sites });
+  Object.assign(out.revisions, main?.revisions ?? {});
   // Every joined server gets its list (an empty one too: removed sites go away).
   for (const s of nodes.listServers()) {
     if (!s.online) continue;
     await nodes
-      .agentOn(s.id, 'PUT', '/proxy/sites', { sites: remote.get(s.id) ?? [] }, 10 * 60_000)
-      .catch((e) => log.error('projects', `proxy sync on ${s.name}: ${(e as Error).message}`));
+      .agentOn<{ revisions?: Record<string, string> }>(
+        s.id,
+        'PUT',
+        '/proxy/sites',
+        { sites: remote.get(s.id) ?? [] },
+        10 * 60_000,
+      )
+      .then((r) => Object.assign(out.revisions, r?.revisions ?? {}))
+      .catch((e) => {
+        log.error('projects', `proxy sync on ${s.name}: ${(e as Error).message}`);
+        out.failed.push({ server: s.id, name: s.name, message: (e as Error).message });
+      });
   }
+  return out;
 }
 
 /** Proxy state of every server's sites, merged. */
-export async function proxyStatus(): Promise<Record<string, { state: string; message: string; at: string }>> {
+export type ProxyState = { state: string; message: string; at: string; rev?: string };
+
+export async function proxyStatus(): Promise<Record<string, ProxyState>> {
   if (config.proxyMode === 'none') return {};
-  const main = await agent<Record<string, { state: string; message: string; at: string }>>('GET', '/proxy/status');
+  const main = await agent<Record<string, ProxyState>>('GET', '/proxy/status');
   const nodes = await import('./nodes.ts');
   for (const s of nodes.listServers()) {
     if (!s.online) continue;
     const theirs = (await nodes.agentOn(s.id, 'GET', '/proxy/status', undefined, 30_000).catch(() => ({}))) as Record<
       string,
-      { state: string; message: string; at: string }
+      ProxyState
     >;
     // A domain that just moved between servers: the newest result counts
     // (the old server's entry goes once its proxy dropped the site).

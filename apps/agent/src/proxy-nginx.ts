@@ -23,6 +23,7 @@ import {
   type HostRedirect,
   type PathRedirect,
   type PathRoute,
+  siteRevision,
 } from './proxy-routes.ts';
 import { agentConfig } from './config.ts';
 import { DOMAIN_RE } from './patterns.ts';
@@ -384,6 +385,8 @@ ${
 }
 
 export async function syncSites(sites: Site[]) {
+  // Before anything is added to the sites below.
+  const revisions = Object.fromEntries(sites.map((s) => [s.domain, siteRevision(s)]));
   for (const s of sites) {
     if (!validDomain(s.domain)) throw new Error(`invalid domain: ${s.domain}`);
     if (s.kind === 'project' && (!s.gwPort || !s.slug))
@@ -416,7 +419,8 @@ export async function syncSites(sites: Site[]) {
   for (const s of sites) {
     const { acme, full } = renderSite(s);
     await writeIfChanged(path.join(RENDERED, `${s.domain}.acme.conf`), acme);
-    await writeIfChanged(path.join(RENDERED, `${s.domain}.conf`), full);
+    // The helper reports this line's revision with the site's status once it serves it.
+    await writeIfChanged(path.join(RENDERED, `${s.domain}.conf`), `# hangar-rev ${revisions[s.domain]}\n${full}`);
   }
   await writeExtras(nginxExtras(sites));
   // Access logs of sites that are gone (their last minute was collected).
@@ -431,7 +435,7 @@ export async function syncSites(sites: Site[]) {
   await fs.writeFile(path.join(ROOT, 'domains.list'), [...wanted].join('\n') + '\n');
   // systemd's path unit watches this file.
   await fs.writeFile(path.join(ROOT, 'trigger'), new Date().toISOString() + '\n');
-  return { requested: [...wanted] };
+  return { requested: [...wanted], revisions };
 }
 
 async function writeIfChanged(file: string, text: string) {
@@ -557,8 +561,10 @@ server {
   ];
 }
 
-export async function siteStatus(): Promise<Record<string, { state: string; message: string; at: string }>> {
-  const out: Record<string, { state: string; message: string; at: string }> = {};
+export type SiteState = { state: string; message: string; at: string; rev?: string };
+
+export async function siteStatus(): Promise<Record<string, SiteState>> {
+  const out: Record<string, SiteState> = {};
   let files: string[];
   try {
     files = await fs.readdir(STATUS);
@@ -567,8 +573,9 @@ export async function siteStatus(): Promise<Record<string, { state: string; mess
   }
   for (const f of files) {
     const text = (await fs.readFile(path.join(STATUS, f), 'utf8')).trim();
-    const [state, at, ...rest] = text.split('\t');
-    out[f] = { state, at, message: rest.join('\t') };
+    // state, time, message[, revision of the site it serves (newer helpers)]
+    const [state, at, message = '', rev] = text.split('\t');
+    out[f] = { state, at, message, ...(rev && /^[0-9a-f]{16}$/.test(rev) ? { rev } : {}) };
   }
   // Shared files answer for the status keys they serve (the catch-all).
   const extra = JSON.parse(await fs.readFile(path.join(ROOT, 'extra.json'), 'utf8').catch(() => '{}')) as Record<

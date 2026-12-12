@@ -1,4 +1,14 @@
+import { createHash } from 'node:crypto';
 import { SLUG_RE } from './patterns.ts';
+
+/**
+ * A site's revision: the proxy's status of the domain carries it once the
+ * proxy serves exactly this site, so the core can wait for its own change
+ * rather than any newer status (apps.ts confirmProxy).
+ */
+export function siteRevision(site: unknown): string {
+  return createHash('sha256').update(JSON.stringify(site)).digest('hex').slice(0, 16);
+}
 // Path routes: an app also serves a path prefix of another app's domain on
 // the same server (example.com/api/ -> the API app). The core attaches them
 // to the owner's site; both proxies render them before anything else of that

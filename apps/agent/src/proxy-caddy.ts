@@ -28,6 +28,7 @@ import {
   underRoute,
   type PathRedirect,
   type PathRoute,
+  siteRevision,
 } from './proxy-routes.ts';
 import { agentConfig } from './config.ts';
 
@@ -35,7 +36,7 @@ const DIR = path.join(HANGAR_HOME, 'proxy/caddy');
 const CONTAINER = agentConfig().caddyContainer;
 const CORE_PORT = agentConfig().corePort;
 
-const statuses: Record<string, { state: string; message: string; at: string }> = {};
+const statuses: Record<string, { state: string; message: string; at: string; rev?: string }> = {};
 
 // RE2 inside backtick-quoted Caddyfile tokens (no escapes there); the paths'
 // character set has no backticks, quotes, braces or backslashes.
@@ -259,6 +260,8 @@ async function caddy(args: string[]) {
 }
 
 export async function syncCaddy(sites: Site[]) {
+  // Before anything is added to the sites below.
+  const revisions = Object.fromEntries(sites.map((s) => [s.domain, siteRevision(s)]));
   for (const s of sites)
     if (s.kind === 'static') {
       s.static = await staticConfig(s);
@@ -297,7 +300,12 @@ export async function syncCaddy(sites: Site[]) {
   for (const k of Object.keys(statuses)) if (!sites.some((s) => s.domain === k) && k !== key) delete statuses[k];
   const failed = r.code === 0 ? null : { state: 'error', message: `caddy reload failed: ${tail(r.stderr, 3)}`, at };
   for (const s of sites)
-    statuses[s.domain] = failed ?? { state: 'ok', message: 'served by Caddy (certificate managed automatically)', at };
+    statuses[s.domain] = failed ?? {
+      state: 'ok',
+      message: 'served by Caddy (certificate managed automatically)',
+      at,
+      rev: revisions[s.domain],
+    };
   if (ca)
     statuses[key] =
       failed ??
@@ -309,7 +317,7 @@ export async function syncCaddy(sites: Site[]) {
             at,
           });
   if (r.code !== 0) throw new Error(`caddy reload failed: ${tail(r.stderr, 6)}`);
-  return { requested: sites.map((s) => s.domain) };
+  return { requested: sites.map((s) => s.domain), revisions };
 }
 
 export function caddyStatus() {

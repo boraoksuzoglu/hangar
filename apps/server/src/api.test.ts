@@ -141,9 +141,15 @@ const appDeploys: {
   networks?: string[];
 }[] = [];
 const appEnv: Record<string, Record<string, string>> = {};
-const proxyState: Record<string, { state: string; message: string; at: string }> = {};
+const proxyState: Record<string, { state: string; message: string; at: string; rev?: string }> = {};
 // Domains whose new vhost the fake proxy refuses (nginx -t failed; the old one stays).
 const proxyRefuses = new Set<string>();
+// The fake proxy reports each site's revision; for these domains the next
+// status reads report a fresh "ok" of another revision (someone else's
+// change) before its own.
+let proxyRev = 0;
+const proxyStaleReads = new Map<string, number>();
+let proxyStatusReads = 0;
 const settingsCalls: { slug: string; values: Record<string, string> }[] = [];
 const cloudCalls: { method: string; url: string; body: any }[] = [];
 const migrationCalls: { url: string; body: any }[] = [];
@@ -339,16 +345,28 @@ before(async () => {
     if (url === '/projects') return send({ projects: [...created] });
     if (url === '/proxy/sites') {
       proxySyncs.push(body.sites);
-      for (const site of body.sites)
+      const revisions: Record<string, string> = {};
+      for (const site of body.sites) {
+        revisions[site.domain] = (++proxyRev).toString(16).padStart(16, '0');
         proxyState[site.domain] = proxyRefuses.has(site.domain)
           ? { state: 'error', message: 'nginx -t failed: unknown directive', at: new Date().toISOString() }
-          : { state: 'ok', message: 'active', at: new Date().toISOString() };
+          : { state: 'ok', message: 'active', at: new Date().toISOString(), rev: revisions[site.domain] };
+      }
       for (const site of body.sites)
         if (site.catchAll)
           proxyState[`@catch-all:${site.slug}`] = { state: 'ok', message: 'active', at: new Date().toISOString() };
-      return send({ requested: body.sites.map((s: { domain: string }) => s.domain) });
+      return send({ requested: body.sites.map((s: { domain: string }) => s.domain), revisions });
     }
-    if (url === '/proxy/status') return send(proxyState);
+    if (url === '/proxy/status') {
+      proxyStatusReads++;
+      const out = { ...proxyState };
+      for (const [d, n] of proxyStaleReads)
+        if (n > 0) {
+          proxyStaleReads.set(d, n - 1);
+          out[d] = { state: 'ok', message: 'active', at: new Date().toISOString(), rev: 'ffffffffffffffff' };
+        }
+      return send(out);
+    }
     if ((m = /^\/projects\/([^/]+)\/features$/.exec(url))) {
       if (req.method === 'PUT') features.set(m[1], body.realtime === true);
       return send({ realtime: features.get(m[1]) ?? false });
@@ -1760,6 +1778,22 @@ test('apps: create -> deployed, env, Supabase link, rollback, delete', async () 
   assert.deepEqual(containerActions, ['web start', 'web stop'], 'old one (re)started, new one stopped');
   const site = proxySyncs.at(-1)!.find((x: { domain: string }) => x.domain === 'web.example.com');
   assert.equal(site.port, appDeploys[1].hostPort, 'the proxy points at the old version again');
+
+  // A fresh "ok" for another revision of the site (someone else's change)
+  // does not confirm this cutover: it waits for its own revision.
+  proxyStaleReads.set('web.example.com', 2);
+  const readsBefore = proxyStatusReads;
+  await call('/api/apps/web/deploy', { method: 'POST', cookie: member });
+  let own: any;
+  for (let i = 0; i < 200; i++) {
+    own = (await call('/api/apps/web', { cookie: member })).json;
+    if (!['queued', 'building'].includes(own.deployments[0].status)) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.equal(own.deployments[0].status, 'live', own.deployments[0].error);
+  assert.equal(proxyStaleReads.get('web.example.com'), 0);
+  assert.ok(proxyStatusReads - readsBefore >= 3, 'two stale reports were waited past');
+  proxyStaleReads.delete('web.example.com');
 
   // Roll back to the first version.
   const firstId = second.deployments[1].id;
@@ -9040,6 +9074,7 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   const deleteBodies: { path: string; body: any }[] = [];
   let nodeIgnoresEnv = false;
   let nodeDeployFails = false;
+  let nodeProxyFails = false;
   let restoreFails = false;
   const ws = new WebSocket(`ws://127.0.0.1:${CORE_PORT}/api/nodes/connect`);
   const welcome = new Promise<void>((ok) => {
@@ -9094,6 +9129,7 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
           containerPort: 3000,
           baseImages: {},
         };
+      else if (m.path === '/proxy/sites' && nodeProxyFails) [status, body] = [500, { error: 'nginx did not reload' }];
       else if (m.path === '/proxy/sites') {
         for (const site of m.body.sites)
           nodeProxy[site.domain] = { state: 'ok', message: 'active', at: new Date().toISOString() };
@@ -9369,11 +9405,42 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   assert.equal(r.json.code, 'MOVE_DESTINATION_EXISTS');
   assert.ok(!agentCalls.slice(pAt).some((c) => /mvproj\/(actions|backup)/.test(c)));
   nodeHas.delete('projects:mvproj');
+  // Restored on the target, but the target's proxy does not take its
+  // address: the original stays (stopped) until a later sync confirms it.
+  nodeProxyFails = true;
   const pOk = agentCalls.length;
   r = await pmove();
   assert.equal(r.status, 202, r.text);
   await waitFor(() => moves()[0].status !== 'running', 20_000);
-  assert.equal(moves()[0].status, 'done', JSON.stringify(moves()[0]));
+  const pm = moves()[0];
+  assert.equal(pm.status, 'failed', JSON.stringify(pm));
+  assert.equal(pm.waitingProxy, true);
+  assert.equal(pm.sourceDeleted, false);
+  assert.ok(!agentCalls.slice(pOk).includes('DELETE /projects/mvproj'), 'the original stays');
+  assert.match(
+    (reg.prepare(`SELECT status_message FROM projects WHERE slug = 'mvproj'`).get() as { status_message: string })
+      .status_message,
+    /its address did not follow yet: the proxy on mvnode did not take the change .*kept, stopped, until it does/,
+  );
+  // The proxy works again; the next settling (here: after an app's deletion) removes it.
+  nodeProxyFails = false;
+  assert.equal(
+    (
+      await call('/api/apps', {
+        method: 'POST',
+        cookie: admin,
+        body: { name: 'mvtmp', slug: 'mvtmp', repoUrl: 'acme/web', domain: 'mvtmp.example.com' },
+      })
+    ).status,
+    201,
+  );
+  await waitApp('mvtmp', admin, (j) => j.app.status === 'live');
+  assert.equal(
+    (await call('/api/apps/mvtmp', { method: 'DELETE', cookie: admin, body: { confirm: 'mvtmp' } })).status,
+    200,
+  );
+  await waitFor(() => moves().find((x: { id: string }) => x.id === pm.id).sourceDeleted === true, 20_000);
+  assert.ok(agentCalls.slice(pOk).includes('DELETE /projects/mvproj'), 'then it goes');
   const pCalls = agentCalls.slice(pOk);
   const stopAt = pCalls.indexOf('POST /projects/mvproj/actions/stop');
   assert.ok(stopAt >= 0 && stopAt < pCalls.indexOf('POST /projects/mvproj/backup'), pCalls.join('\n'));

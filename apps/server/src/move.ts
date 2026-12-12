@@ -25,7 +25,14 @@ import { randomBytes } from 'node:crypto';
 import { audit, db, type Project, type User } from './db.ts';
 import { config } from './config.ts';
 import { HttpError } from './errors.ts';
-import { allocatePort, publicUrl, setStatus as setProjectStatus, syncProxy, getProject } from './projects.ts';
+import {
+  allocatePort,
+  publicUrl,
+  setStatus as setProjectStatus,
+  syncProxy,
+  getProject,
+  type ProxySync,
+} from './projects.ts';
 import * as A from './apps.ts';
 import * as S from './services.ts';
 import * as nodes from './nodes.ts';
@@ -238,12 +245,20 @@ async function startAppMove(user: User, a: A.App, to: number | null) {
         const status = await waitDeploy(d.id);
         if (status === 'live') {
           step(rec, 'cleanup');
-          await nodes
-            .agentOn(from, 'DELETE', `/apps/${a.slug}`)
-            .then(() => step(rec, 'cleanup', { sourceDeleted: true }))
-            .catch((e) => log.error('move', `move ${a.slug}: old copy: ${e.message}`));
-          end(rec, 'done');
-          await settleServiceMoves().catch((e) => log.error('move', `settle: ${(e as Error).message}`));
+          // The deploy confirmed the address on the target; the old server's
+          // proxy must have let go of it too before the old copy goes.
+          const proxy = await addressFollowed(null, from, to);
+          if (proxy) {
+            step(rec, 'cleanup', { waitingProxy: true });
+            end(rec, 'done', `The old copy on ${label(from)} is kept until the proxy there takes the change: ${proxy}`);
+          } else {
+            await nodes
+              .agentOn(from, 'DELETE', `/apps/${a.slug}`)
+              .then(() => step(rec, 'cleanup', { sourceDeleted: true }))
+              .catch((e) => log.error('move', `move ${a.slug}: old copy: ${e.message}`));
+            end(rec, 'done');
+          }
+          await settleMoves().catch((e) => log.error('move', `settle: ${(e as Error).message}`));
         } else {
           back();
           step(rec, rec.phase, { switched: false });
@@ -457,7 +472,7 @@ export async function moveService(user: User, s: S.Service, input: { server?: un
       db.prepare('UPDATE services SET server_id = ?, port = ? WHERE id = ?').run(to, port, s.id);
       step(r, 'switch', { switched: true });
       S.setStatus(s.id, 'running', `Moved ${label(from)} → ${label(to)}.`);
-      await syncProxy().catch(() => {});
+      const proxy = await addressFollowed(s.domain, from, to);
       // Its apps follow (they reach it over a Docker network on the same server).
       step(r, 'apps');
       const failed: string[] = [];
@@ -477,12 +492,20 @@ export async function moveService(user: User, s: S.Service, input: { server?: un
         }
       }
       step(r, 'cleanup');
-      if (failed.length) {
+      if (failed.length || proxy) {
         // The original stays (stopped) until every app that uses it has
-        // followed or is gone (settleServiceMoves), so nothing is lost if
-        // the move of an app has to be sorted out by hand.
-        step(r, 'cleanup', { waitingApps: behind });
-        const text = `Moved ${label(from)} → ${label(to)}, but these apps did not follow and are stopped on ${label(from)}: ${failed.join('; ')}. Move them to ${label(to)}. The old copy of the service on ${label(from)} is kept, stopped, until they have.`;
+        // followed or is gone and the proxy serves its address on the
+        // target (settleMoves), so nothing is lost if something has to be
+        // sorted out by hand.
+        step(r, 'cleanup', { waitingApps: behind, waitingProxy: !!proxy });
+        const apps = failed.length
+          ? `these apps did not follow and are stopped on ${label(from)}: ${failed.join('; ')}. Move them to ${label(to)}.`
+          : '';
+        const address = proxy ? `its address did not follow yet: ${proxy}.` : '';
+        const text =
+          `Moved ${label(from)} → ${label(to)}, but ${apps || address}` +
+          (apps && address ? ` Also, ${address}` : '') +
+          ` The old copy of the service on ${label(from)} is kept, stopped, until ${apps && address ? 'both are sorted out' : apps ? 'they have' : 'it does'}.`;
         S.setStatus(s.id, 'running', text);
         end(r, 'failed', text);
       } else {
@@ -538,31 +561,82 @@ function busyForMove(a: A.App) {
 }
 
 /**
- * A service that moved while some of its apps could not follow keeps its
- * original (stopped) on the old server. Once each of those apps has moved to
- * the service's server, been deleted or stopped using it, the original goes.
- * Called after an app move and an app's deletion.
+ * After a switch, the address follows: every server's proxy took its list
+ * and the target serves the domain (the revision this sync sent). Null when
+ * it did, else why not: the caller then keeps the original.
  */
-export async function settleServiceMoves() {
+async function addressFollowed(domain: string | null, from: number | null, to: number | null): Promise<string | null> {
+  const since = Date.now();
+  let sync: ProxySync;
+  try {
+    sync = await syncProxy();
+  } catch (e) {
+    return `the proxy sync failed (${(e as Error).message})`;
+  }
+  const down = sync.failed.find((f) => f.server === (from ?? null) || f.server === (to ?? null));
+  if (down) return `the proxy on ${down.name} did not take the change (${down.message})`;
+  if (!domain) return null;
+  return A.confirmProxy(domain, since, sync, to).then(
+    () => null,
+    (e) => (e as Error).message,
+  );
+}
+
+const DELETE_PATH: Record<MoveKind, (slug: string) => [string, Record<string, string>]> = {
+  app: (slug) => [`/apps/${slug}`, {}],
+  service: (slug) => [`/services/${slug}`, { confirm: slug }],
+  project: (slug) => [`/projects/${slug}`, { confirm: slug }],
+};
+
+function domainOf(r: MoveRecord): string | null {
+  if (r.kind === 'service') return S.getService(r.slug)?.domain ?? null;
+  if (r.kind === 'project') return getProject(r.slug)?.domain ?? null;
+  return null;
+}
+
+function placeOf(r: MoveRecord): number | null | undefined {
+  if (r.kind === 'service') return S.getService(r.slug)?.server_id ?? null;
+  if (r.kind === 'project') return getProject(r.slug)?.server_id ?? null;
+  const a = A.getApp(r.slug);
+  return a ? (a.server_id ?? null) : undefined;
+}
+
+/**
+ * Originals a move kept on the old server: a service whose apps did not all
+ * follow (until each has moved to the service's server, been deleted or
+ * stopped using it), and anything whose address the proxy had not yet taken
+ * over (until a sync confirms it). Then the original goes. Called after an
+ * app move or deletion, and with the proxy retries.
+ */
+export async function settleMoves() {
   for (const r of readMoves(db)) {
-    if (r.kind !== 'service' || r.status === 'running' || !r.switched || r.sourceDeleted || !r.waitingApps?.length)
-      continue;
-    const svc = S.getService(r.slug);
-    const still = r.waitingApps.filter((slug) => {
-      const a = A.getApp(slug);
-      return !!a && A.linkedServices(a).includes(r.slug) && (a.server_id ?? null) !== (r.to ?? null);
-    });
-    if (still.length === r.waitingApps.length) continue;
-    r.waitingApps = still;
-    writeMove(db, r);
-    // Moved back to where the original is: that copy is the live one now.
-    if (still.length || !svc || (svc.server_id ?? null) === (r.from ?? null)) continue;
+    if (r.status === 'running' || !r.switched || r.sourceDeleted) continue;
+    if (!r.waitingApps?.length && !r.waitingProxy) continue;
+    if (r.waitingApps?.length) {
+      const still = r.waitingApps.filter((slug) => {
+        const a = A.getApp(slug);
+        return !!a && A.linkedServices(a).includes(r.slug) && (a.server_id ?? null) !== (r.to ?? null);
+      });
+      if (still.length !== r.waitingApps.length) {
+        r.waitingApps = still;
+        writeMove(db, r);
+      }
+    }
+    if (r.waitingProxy && !(await addressFollowed(domainOf(r), r.from, r.to))) {
+      r.waitingProxy = false;
+      writeMove(db, r);
+    }
+    if (r.waitingApps?.length || r.waitingProxy) continue;
+    // Gone, or moved back to where the original is (that copy is the live one now).
+    const at = placeOf(r);
+    if (at === undefined || at === (r.from ?? null)) continue;
+    const [path, body] = DELETE_PATH[r.kind](r.slug);
     await nodes
-      .agentOn(r.from, 'DELETE', `/services/${r.slug}`, { confirm: r.slug }, 10 * 60_000)
+      .agentOn(r.from, 'DELETE', path, body, 10 * 60_000)
       .then(() => {
         r.sourceDeleted = true;
         writeMove(db, r);
-        log.info('move', `move ${r.slug}: its apps followed; the old copy on ${r.fromName} was removed`);
+        log.info('move', `move ${r.slug}: the old copy on ${r.fromName} was removed`);
       })
       .catch((e) => log.error('move', `move ${r.slug}: old copy on ${r.fromName}: ${(e as Error).message}`));
   }
@@ -621,7 +695,7 @@ export async function moveProject(user: User, p: Project, input: { server?: unkn
       db.prepare('UPDATE projects SET server_id = ?, gw_port = ? WHERE id = ?').run(to, gwPort, p.id);
       step(r, 'switch', { switched: true });
       setProjectStatus(p.id, 'running', `Moved ${label(from)} → ${label(to)}. ${(res.report ?? []).join('; ')}`);
-      await syncProxy().catch(() => {});
+      const proxy = await addressFollowed(p.domain, from, to);
       if (pitrOn)
         await nodes.agentOn(to, 'PUT', `/projects/${p.slug}/pitr`, { enabled: true }, 60 * 60_000).catch((e) => {
           log.error('move', `move ${p.slug}: point-in-time recovery: ${e.message}`);
@@ -632,6 +706,14 @@ export async function moveProject(user: User, p: Project, input: { server?: unkn
           );
         });
       step(r, 'cleanup');
+      if (proxy) {
+        // Kept (stopped) until the address is served on the target (settleMoves).
+        step(r, 'cleanup', { waitingProxy: true });
+        const text = `Moved ${label(from)} → ${label(to)}, but its address did not follow yet: ${proxy}. The old copy on ${label(from)} is kept, stopped, until it does.`;
+        setProjectStatus(p.id, 'running', text);
+        end(r, 'failed', text);
+        return;
+      }
       await nodes
         .agentOn(from, 'DELETE', `/projects/${p.slug}`, { confirm: p.slug }, 10 * 60_000)
         .then(() => step(r, 'cleanup', { sourceDeleted: true }))

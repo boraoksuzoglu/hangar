@@ -2407,6 +2407,8 @@ every('proxy-retry', 3 * 60_000, async () => {
     (s) => s.state === 'pending' || (s.state === 'error' && Date.now() - Date.parse(s.at) > 20 * 60_000),
   );
   if (due) await syncProxy();
+  // Originals a move kept until its address followed (move.ts).
+  await (await import('./move.ts')).settleMoves();
 });
 
 // A promise nobody awaited must not take the core down with it (Node's

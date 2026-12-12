@@ -739,7 +739,13 @@ export async function backupCounts(
   source: string,
   man: { objects: Record<string, number>; counts?: unknown },
 ): Promise<Record<string, number> | null> {
-  if (man.counts !== undefined && man.counts !== null) return parseCounts(man.counts);
+  // Counts the backup says it has must be read: a check without them would
+  // pass where a restore cannot be checked (an error, never "none").
+  if (man.counts !== undefined && man.counts !== null) {
+    const c = parseCounts(man.counts);
+    if (!c) throw new Error("the row counts in the backup's manifest cannot be read");
+    return c;
+  }
   if (!('counts.json.age' in man.objects)) return null;
   const sink = spawnLogged('cat', []);
   let text = '';
@@ -747,8 +753,14 @@ export async function backupCounts(
   sink.child.stdout!.on('data', (c: string) => {
     if (text.length < 20_000_000) text += c;
   });
-  await download(s3, idFile, `${source}/counts.json.age`, sink);
-  return parseCounts(text);
+  try {
+    await download(s3, idFile, `${source}/counts.json.age`, sink);
+  } catch (e) {
+    throw new Error(`the backup's row counts (counts.json.age) could not be read: ${(e as Error).message}`);
+  }
+  const c = parseCounts(text);
+  if (!c) throw new Error("the backup's row counts (counts.json.age) are not valid");
+  return c;
 }
 
 // A restore that replaces live data downloads and decrypts each object into

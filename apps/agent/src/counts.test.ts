@@ -58,7 +58,15 @@ test('backupCounts: an older backup keeps them in its manifest; none at all is n
   assert.equal(fs.existsSync(path.join(home, 'args.txt')), false);
 });
 
-test('backupCounts: unreadable counts are null, not a crash', async () => {
+test('backupCounts: counts the backup declares but that cannot be read are an error, not "none"', async () => {
   fs.writeFileSync(path.join(home, 'object.txt'), 'not json');
-  assert.equal(await backupCounts(s3, '/dev/null', SOURCE, { objects: { 'counts.json.age': 8 } }), null);
+  await assert.rejects(backupCounts(s3, '/dev/null', SOURCE, { objects: { 'counts.json.age': 8 } }), /not valid/);
+  // Declared, but the object is missing or does not decrypt.
+  fs.rmSync(path.join(home, 'object.txt'));
+  await assert.rejects(
+    backupCounts(s3, '/dev/null', SOURCE, { objects: { 'counts.json.age': 8 } }),
+    /could not be read/,
+  );
+  // An older manifest with garbled counts.
+  await assert.rejects(backupCounts(s3, '/dev/null', SOURCE, { objects: {}, counts: 'garbled' }), /cannot be read/);
 });

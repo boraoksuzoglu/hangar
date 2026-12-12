@@ -385,13 +385,17 @@ async function projectItem(
         },
   );
   // Older backups carry the counts in their manifest; newer ones encrypted.
+  const declared = (man.counts !== undefined && man.counts !== null) || !!got.files['counts.json.age'];
   const atBackup =
     man.counts !== undefined && man.counts !== null
       ? parseCounts(man.counts)
       : got.files['counts.json.age']
         ? parseCounts(await fs.readFile(got.files['counts.json.age'], 'utf8'))
         : null;
-  checks.push(...P.compareCounts(restored, atBackup, live ? await liveProjectCounts(a, slug) : null));
+  // Counts the backup has but that cannot be read: an error, not "none".
+  if (declared && !atBackup)
+    checks.push({ name: 'row counts', level: 'error', detail: "the backup's row counts cannot be read" });
+  else checks.push(...P.compareCounts(restored, atBackup, live ? await liveProjectCounts(a, slug) : null));
 
   if (got.files['storage.tar.age']) {
     const dir = path.join(work, 'storage');

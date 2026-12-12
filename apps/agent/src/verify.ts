@@ -183,10 +183,21 @@ export async function verifyProjectBackup(input: { source?: string; identity?: s
         checks.push({ name: 'database', ok: false, detail: `not restored: ${r.stderr.slice(-300)}` });
       } else {
         const got = JSON.parse(r.stdout.trim() || '{}') as Record<string, number>;
-        const want = await backupCounts(s3, idFile, source, man).catch(() => null);
+        // Counts the backup declares but that cannot be read fail the check
+        // (a restore would fail on them too); only a backup from before
+        // counts were written has none.
+        let want: Record<string, number> | null = null;
+        let unreadable = '';
+        try {
+          want = await backupCounts(s3, idFile, source, man);
+        } catch (e) {
+          unreadable = (e as Error).message;
+        }
         const tables = Object.keys(got).length;
         const rows = Object.values(got).reduce((a, b) => a + Number(b), 0);
-        if (!want)
+        if (unreadable)
+          checks.push({ name: 'database', ok: false, detail: `restored, but ${unreadable}`.slice(0, 600) });
+        else if (!want)
           checks.push({
             name: 'database',
             ok: true,

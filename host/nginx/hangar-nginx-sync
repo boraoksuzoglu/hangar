@@ -17,8 +17,11 @@
 # successful `nginx -t`, so a bad file never takes the other sites down.
 # Results go to $ROOT/status/<domain> as "state<TAB>time<TAB>message".
 # Removing sites ends with $ROOT/applied, "state<TAB>time<TAB>trigger<TAB>message":
-# ok once nginx reloaded without them (or nothing was left to remove), error
-# when that reload failed (tried again on every run until it succeeds);
+# ok once the running nginx confirmed a reload without them (it answers with
+# the configuration generation written before the reload; see
+# reload_confirmed), or when nothing was left to remove; error when that
+# reload failed or was not confirmed (tried again on every run until it is;
+# the intent is recorded before any file is removed);
 # "trigger" is the first line of $ROOT/trigger this run started from. The
 # agent waits for it before anything replaces a site that went away. A
 # trigger written while this runs (systemd does not start a running unit
@@ -138,6 +141,58 @@ reload_checked() {
   return 0
 }
 
+# A reload is only signalled: `systemctl reload nginx` returns 0 and the master
+# may still reject the configuration and keep the old one. Before a reload
+# that must take effect, $SITES/hangar-generation.conf gets a new generation,
+# a local-only answer for the host name below; the reload counts once the
+# running nginx gives that answer (three times in a row, so no old worker
+# still accepting is taken for the new configuration). Bounded: 60 tries.
+GEN_HOST="hangar-generation.invalid"
+write_generation() { # generation
+  cat > "$SITES/.hangar-generation.new" <<GEN
+# Written by hangar-nginx-sync: the configuration generation nginx runs (checked after a reload).
+server {
+    listen 80;
+    server_name $GEN_HOST;
+    access_log off;
+    location = /hangar-generation {
+        allow 127.0.0.1;
+        deny all;
+        default_type text/plain;
+        return 200 "$1";
+    }
+    location / {
+        return 404;
+    }
+}
+GEN
+  mv "$SITES/.hangar-generation.new" "$SITES/hangar-generation.conf"
+}
+nginx_runs() { # generation
+  gi=0; ghits=0
+  while [ "$gi" -lt 60 ]; do
+    if [ "$(curl -s --connect-timeout 1 --max-time 2 -H "Host: $GEN_HOST" "http://127.0.0.1/hangar-generation" 2>/dev/null)" = "$1" ]; then
+      ghits=$((ghits + 1))
+      [ "$ghits" -ge 3 ] && return 0
+    else
+      ghits=0
+    fi
+    gi=$((gi + 1)); sleep 0.5
+  done
+  return 1
+}
+# Reload that must take effect; why not in $reload_err.
+reload_confirmed() {
+  gen="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+  write_generation "$gen" || { reload_err="could not write $SITES/hangar-generation.conf"; return 1; }
+  reload_checked || return 1
+  if ! nginx_runs "$gen"; then
+    reload_err="the reload was signalled, but nginx did not start serving the new configuration within 30 s (it keeps the previous one: see its error log)"
+    return 1
+  fi
+  return 0
+}
+
 valid_domain() {
   printf '%s' "$1" | grep -Eq '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$'
 }
@@ -172,13 +227,17 @@ header() { sed -n "s/^# hangar-$2: //p" "$1" | head -1; }
 
 changed=0
 touch "$ROOT/domains.list"
+# A reload that must take effect is recorded BEFORE anything is removed, and
+# forgotten only once the running nginx confirmed it (an interrupted run
+# leaves it for the next one).
+intend_reload() { : > "$ROOT/.reload-pending"; changed=1; }
 
 # 0) a default_server of Hangar on a port where the host nginx now has its own goes first
 for f in "$SITES"/hangar-x-*.conf; do
   [ -e "$f" ] || continue
   n="$(basename "$f" .conf)"; n="${n#hangar-x-}"
   p="$(header "$RENDERED/extra/$n.conf" default-port 2>/dev/null)"
-  if [ -n "$p" ] && host_default "$p"; then rm -f "$f"; changed=1; fi
+  if [ -n "$p" ] && host_default "$p"; then intend_reload; rm -f "$f"; fi
 done
 
 # 0b) leftovers of an older version: per-domain retry times, and the server
@@ -191,19 +250,20 @@ fi
 
 # 1) remove sites that are no longer wanted
 # shellcheck disable=SC2010 # file names are domain names Hangar wrote
-gone="$(ls -1 "$SITES" | grep '\.conf$' | grep -v -e '^hangar-x-' -e '^hangar-tuning\.conf$' | sed -e 's/\.conf$//' -e 's/\.acme$//' | sort -u | not_listed)"
+gone="$(ls -1 "$SITES" | grep '\.conf$' | grep -v -e '^hangar-x-' -e '^hangar-tuning\.conf$' -e '^hangar-generation\.conf$' | sed -e 's/\.conf$//' -e 's/\.acme$//' | sort -u | not_listed)"
+if [ -n "$gone" ]; then intend_reload; fi
 while read -r d; do
   [ -n "$d" ] || continue
   rm -f "$SITES/$d.conf" "$SITES/$d.acme.conf" "$STATUS/$d"
-  changed=1
 done <<EOF
 $gone
 EOF
-# Removed by an earlier run whose reload failed: nginx may still serve them.
+# Removed by an earlier run (or an interrupted one) whose reload was not
+# confirmed: nginx may still serve them.
 [ -f "$ROOT/.reload-pending" ] && changed=1
 applied="ok${TAB}$(now)${TAB}${TOKEN}${TAB}nothing to remove"
 if [ "$changed" = 1 ]; then
-  if reload_checked; then
+  if reload_confirmed; then
     rm -f "$ROOT/.reload-pending"
     applied="ok${TAB}$(now)${TAB}${TOKEN}${TAB}reloaded"
   else

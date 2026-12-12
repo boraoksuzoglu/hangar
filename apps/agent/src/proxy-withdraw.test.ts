@@ -3,9 +3,13 @@
 // so a sync that returned is not a withdrawal. confirmWithdrawn waits for
 // the helper's report of a reload from that list (or a newer one); a failed
 // reload or no report in time fails. Caddy's reload is synchronous: the
-// configuration it last loaded says. Stand-ins: nginx, systemctl, flock,
-// getent and certbot for the helper (flags in the temp home: nginx-t-fails,
-// reload-fails, retrigger), docker for Caddy (caddy-reload-fails).
+// configuration it last loaded says. Stand-ins: nginx, systemctl, curl,
+// flock, getent, certbot, sleep and rm for the helper (flags in the temp
+// home: nginx-t-fails, reload-fails, reload-not-applied (the reload is
+// signalled but nginx keeps the old configuration), retrigger, die-after-rm
+// (the run is killed right after it removed a site file)); "running" holds
+// the generation the running nginx answers with. docker for Caddy
+// (caddy-reload-fails).
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -38,7 +42,30 @@ stub(
 echo "$*" >> "${flag('systemctl.log')}"
 if [ -f "${flag('retrigger')}" ]; then rm -f "${flag('retrigger')}"; echo "2999-01-01T00:00:00.000Z" > "${ROOT}/trigger"; fi
 if [ -f "${flag('reload-fails')}" ]; then echo "Job for nginx.service failed." >&2; exit 1; fi
+# The master takes the configuration on disk, unless it rejects it (and still returns 0 here).
+if [ "$1" = reload ] && [ ! -f "${flag('reload-not-applied')}" ]; then
+  sed -n 's/.*return 200 "//p' "${ROOT}/sites/hangar-generation.conf" 2>/dev/null | sed 's/";$//' > "${flag('running')}"
+fi
 exit 0
+`,
+);
+stub(
+  'curl',
+  `#!/bin/sh
+case "$*" in
+  *hangar-generation*) [ -f "${flag('running')}" ] && cat "${flag('running')}"; exit 0 ;;
+esac
+exit 7
+`,
+);
+stub('sleep', '#!/bin/sh\nexit 0\n');
+stub(
+  'rm',
+  `#!/bin/sh
+/bin/rm "$@"
+case "$*" in
+  *"/sites/"*.conf*) if [ -f "${flag('die-after-rm')}" ]; then /bin/rm -f "${flag('die-after-rm')}"; kill -9 $PPID; fi ;;
+esac
 `,
 );
 stub('flock', '#!/bin/sh\nexit 0\n');
@@ -169,6 +196,49 @@ test('nginx: no report from this list in time, or the site still listed, is no w
   await assert.rejects(confirmWithdrawn(['../x'], 300, 50), /invalid domain/);
   helper();
   assert.equal((await confirmWithdrawn(['gone3.example.com'], 300, 50)).confirmed, true);
+});
+
+test('nginx: a reload that is signalled but not taken up by nginx is no withdrawal', async () => {
+  installed('gone5.example.com');
+  await syncSites([keep]);
+  set('reload-not-applied', true); // systemctl returns 0; the master keeps the old configuration
+  try {
+    helper();
+  } finally {
+    set('reload-not-applied', false);
+  }
+  assert.equal(applied()[0], 'error');
+  await assert.rejects(
+    confirmWithdrawn(['gone5.example.com'], 2000, 50),
+    /the reload was signalled, but nginx did not start serving the new configuration/,
+  );
+  assert.ok(fs.existsSync(path.join(ROOT, '.reload-pending')), 'tried again on the next run');
+  await syncSites([keep]);
+  helper();
+  assert.equal(applied()[3], 'reloaded');
+  assert.equal((await confirmWithdrawn(['gone5.example.com'], 2000, 50)).confirmed, true);
+  assert.equal(fs.existsSync(path.join(ROOT, '.reload-pending')), false);
+  // The generation file is not a site: never removed as one.
+  assert.ok(fs.existsSync(path.join(SITES, 'hangar-generation.conf')));
+});
+
+test('nginx: a run killed after removing a site leaves the reload for the next one', async () => {
+  installed('gone6.example.com');
+  await syncSites([keep]);
+  set('die-after-rm', true);
+  const killed = spawnSync('sh', [HELPER], {
+    env: { ...process.env, HANGAR_HOME: home, HANGAR_NGINX_ACME_WEBROOT: path.join(home, 'webroot') },
+    encoding: 'utf8',
+  });
+  set('die-after-rm', false);
+  assert.notEqual(killed.status, 0, 'the run was cut off');
+  assert.equal(fs.existsSync(path.join(SITES, 'gone6.example.com.conf')), false, 'the file was removed');
+  // The next run has nothing left to remove, but nginx was never reloaded.
+  await syncSites([keep]);
+  const before = reloads();
+  helper();
+  assert.equal(reloads(), before + 1, 'reloaded');
+  assert.equal(applied()[3], 'reloaded');
 });
 
 test('nginx: a trigger written while the helper runs makes it run again', async () => {

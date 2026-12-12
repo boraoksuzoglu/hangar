@@ -22,6 +22,7 @@ Hangar'ı kurmadan ya da birine erişim vermeden önce bunu oku.
 - **Yedekler şifrelidir, imzalı değildir**: depoya yazma erişimini koru, nesne kilidi ve sürümleme kullan.
 - **Herkese açık bir veritabanı güvenlik duvarını atlar** (Docker ufw'yi atlar) ve TLS'i yoktur.
 - **Kendini güncelleme repoya güvenir**; güncellemelerin imzası henüz denetlenmez.
+- **Sunuculardan gelen hata metinleri temizlenir, yeniden yazılmaz**: bir agent'ın hatası panele, API'ye, bir durum mesajına ya da bir bildirime ulaşmadan önce container log kuyrukları gibi tanılama bölümleri kesilir, token benzeri değerler ve `NAME=value` sırları gizlenir ve metin kısaltılır. Bir aracın mesajının geri kalanı (bir `pg_restore` ya da `docker compose` satırı) kaynağın sahibine yine görünür. Agent'ın logu (`docker logs hangar-agent-1`) mesajın tamamını yöneticiler için saklar.
 
 ## Sıkılaştırma listesi
 

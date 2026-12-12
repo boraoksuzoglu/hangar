@@ -44,7 +44,7 @@ Everything with `.age` at the end is encrypted: the data, the files, keys and se
 
 No passwords, keys, table names or row counts are in it. Backups made before row counts were encrypted have them (each schema and table with its number of rows) in their `manifest.json`; Hangar does not rewrite old backups, so they stay there until your lifecycle rule removes those folders.
 
-The `_hangar` backup is what makes [disaster recovery](/docs/disaster-recovery) possible. Without it a new Hangar does not know your project backups: **Restore from backup** lists only backups that this Hangar recorded itself, so it cannot restore them. The data is still yours: every object decrypts with the private key (`age -d -i hangar-backup.agekey -o db.dump db.dump.age`), `db.dump` is a standard `pg_dump` custom-format file for `pg_restore`, and `config.tar` holds the project's `.env` with its keys. Hangar does not automate this; keep **Also back up Hangar settings** on.
+The `_hangar` backup is what makes [disaster recovery](/docs/disaster-recovery) possible: without it, projects can still be restored one by one (an admin sees every project that has backups in the bucket under **Supabase → Restore from backup**, marked _In the bucket_, also on a new installation), but users and settings cannot. Services have to be created again and their data restored from the old service's backup. The data is yours in any case: every object decrypts with the private key (`age -d -i hangar-backup.agekey -o db.dump db.dump.age`), `db.dump` is a standard `pg_dump` custom-format file for `pg_restore`, and `config.tar` holds the project's `.env` with its keys. Keep **Also back up Hangar settings** on.
 
 ## Setting up
 
@@ -74,7 +74,9 @@ A restore always creates a **new project**; the original is not changed.
 - **Keep the old keys and settings** (on by default, the disaster-recovery case): apps keep working with everything except the URL unchanged (keys, user passwords, files). Give it the old short name and address, and no client needs to change.
 - Off: new keys, a copy of the data (for tests or a clone).
 
-From the panel: the project's **Backups → Restore…**, or **Supabase → Restore from backup** (deleted projects too). Paste the private key; it is used for this restore only and not stored.
+From the panel: the project's **Backups → Restore…**, or **Supabase → Restore from backup** (deleted projects too; for admins also projects whose backups are only in the bucket, marked _In the bucket_, for example on a new installation without the registry backup). Paste the private key; it is used for this restore only and not stored.
+
+A restore is accepted only when the data is complete: an error while loading the rows of any of your tables, or of any table of Supabase's Auth, Storage or Vault schemas (users, identities, MFA factors, sessions, buckets, files, secrets), fails it, and so do rows missing compared with the row counts the backup recorded when it was taken (a few rows written during the backup are allowed for). A failed restore removes the half-restored project; try an older backup. A move between servers retires its original only after such a restore.
 
 From the command line, with the key sent on standard input (it is never printed):
 
@@ -83,7 +85,9 @@ docker exec -i hangar-core-1 node apps/server/src/cli.ts \
   backup restore admin <project>/<YYYY-MM-DD>/<HHMMSS>Z "Name" <new-slug> --keep-keys < ~/hangar-backup.agekey
 ```
 
-Services are restored from their **Backups** section; the backup replaces the service's data. The backup is downloaded, decrypted and checked first, and a copy of the service's current data is kept during the restore: a wrong key, a damaged backup or a failed restore leaves the service as it was (the error says so). A Postgres service is restored in one transaction. The copy needs as much free disk as the service's data. Point-in-time recovery for projects is described in [Supabase projects](/docs/supabase#backups-and-point-in-time-recovery).
+Services are restored from their **Backups** section; the backup replaces the service's data. The backup is downloaded, decrypted and checked first, and a copy of the service's current data is kept during the restore: a wrong key, a damaged backup or a failed restore leaves the service as it was (the error says so). A Postgres service is restored in one transaction. The copy needs as much free disk as the service's data.
+
+The copy is a Docker volume labelled `hangar.prerestore=<service>`, removed when the restore ends. If putting it back failed, or Hangar stopped in the middle of the restore, it stays: the service's status (and the agent's log when it starts) names it, and no later restore removes or overwrites it. Check the service's data, then remove the copies yourself (`docker volume ls --filter label=hangar.prerestore=<service>`, `docker volume rm …`); deleting the service removes them too. Point-in-time recovery for projects is described in [Supabase projects](/docs/supabase#backups-and-point-in-time-recovery).
 
 ## Verification
 

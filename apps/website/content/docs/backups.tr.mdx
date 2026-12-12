@@ -44,7 +44,7 @@ Sonu `.age` olan her şey şifrelidir: veri, dosyalar, anahtarlar ve ayarlar, sa
 
 İçinde şifre, anahtar, tablo adı ya da satır sayısı yoktur. Satır sayıları şifrelenmeden önce alınmış yedeklerin `manifest.json`'unda bunlar (her şema ve tablo, satır sayısıyla) durur; Hangar eski yedekleri yeniden yazmaz, bu yüzden yaşam döngüsü kuralın o klasörleri silene kadar orada kalırlar.
 
-[Felaket kurtarmayı](/docs/disaster-recovery) mümkün kılan `_hangar` yedeğidir. O olmadan yeni bir Hangar proje yedeklerini tanımaz: **Yedekten geri yükle** yalnızca bu Hangar'ın kendi kaydettiği yedekleri listeler, bu yüzden onları geri yükleyemez. Veri yine de senindir: her nesne özel anahtarla çözülür (`age -d -i hangar-backup.agekey -o db.dump db.dump.age`), `db.dump` `pg_restore` için standart bir `pg_dump` özel biçim dosyasıdır ve `config.tar` projenin anahtarlarıyla birlikte `.env`'ini içerir. Hangar bunu otomatik yapmaz; **Hangar ayarlarını da yedekle** açık kalsın.
+[Felaket kurtarmayı](/docs/disaster-recovery) mümkün kılan `_hangar` yedeğidir: o olmadan projeler yine tek tek geri yüklenebilir (bir yönetici, yeni bir kurulumda da, depoda yedeği olan her projeyi **Supabase → Yedekten geri yükle** altında _Depoda_ işaretiyle görür), ama kullanıcılar ve ayarlar geri gelmez. Servisler yeniden oluşturulmalı ve verileri eski servisin yedeğinden geri yüklenmelidir. Veri her durumda senindir: her nesne özel anahtarla çözülür (`age -d -i hangar-backup.agekey -o db.dump db.dump.age`), `db.dump` `pg_restore` için standart bir `pg_dump` özel biçim dosyasıdır ve `config.tar` projenin anahtarlarıyla birlikte `.env`'ini içerir. **Hangar ayarlarını da yedekle** açık kalsın.
 
 ## Kurulum
 
@@ -74,7 +74,9 @@ Geri yükleme her zaman **yeni bir proje** oluşturur; asıl proje değişmez.
 - **Eski anahtarları ve ayarları koru** (varsayılan açık, felaket kurtarma durumu): uygulamalar adres dışında her şey aynı kalarak çalışmaya devam eder (anahtarlar, kullanıcı şifreleri, dosyalar). Eski kısa adı ve adresi verirsen hiçbir istemcinin değişmesi gerekmez.
 - Kapalı: yeni anahtarlar, verinin bir kopyası (test ya da klon için).
 
-Panelden: projenin **Yedekler → Geri yükle…**'si ya da **Supabase → Yedekten geri yükle** (silinmiş projeler dahil). Özel anahtarı yapıştır; yalnızca bu geri yükleme için kullanılır, saklanmaz.
+Panelden: projenin **Yedekler → Geri yükle…**'si ya da **Supabase → Yedekten geri yükle** (silinmiş projeler dahil; yöneticiler için yedekleri yalnızca depoda olan projeler de, _Depoda_ işaretiyle; örneğin kayıt yedeği olmayan yeni bir kurulumda). Özel anahtarı yapıştır; yalnızca bu geri yükleme için kullanılır, saklanmaz.
+
+Geri yükleme ancak veri eksiksizse kabul edilir: tablolarından herhangi birinin ya da Supabase'in Auth, Storage veya Vault şemalarındaki herhangi bir tablonun (kullanıcılar, kimlikler, MFA faktörleri, oturumlar, bucket'lar, dosyalar, sırlar) satırları yüklenirken çıkan bir hata onu başarısız sayar; yedeğin alındığı anda kaydettiği satır sayılarına göre eksik satır olması da öyle (yedek sırasında yazılan birkaç satır hoş görülür). Başarısız bir geri yükleme yarım kalan projeyi siler; daha eski bir yedeği dene. Sunucular arası taşıma da aslını ancak böyle bir geri yüklemeden sonra kaldırır.
 
 Komut satırından, anahtar standart girdiden gönderilerek (ekrana hiç basılmaz):
 
@@ -83,7 +85,9 @@ docker exec -i hangar-core-1 node apps/server/src/cli.ts \
   backup restore admin <proje>/<YYYY-AA-GG>/<SSddss>Z "Ad" <yeni-kisa-ad> --keep-keys < ~/hangar-backup.agekey
 ```
 
-Servisler kendi **Yedekler** bölümünden geri yüklenir; yedek servisin verisinin yerine geçer. Yedek önce indirilir, çözülür ve kontrol edilir; geri yükleme sürerken servisin mevcut verisinin bir kopyası tutulur: yanlış anahtar, bozuk yedek ya da başarısız bir geri yükleme servisi olduğu gibi bırakır (hata bunu söyler). Bir Postgres servisi tek bir transaction içinde geri yüklenir. Kopya, servisin verisi kadar boş disk ister. Projeler için belirli bir ana geri dönüş [Supabase projeleri](/docs/supabase#yedekler-ve-belirli-bir-ana-geri-dönüş) sayfasında.
+Servisler kendi **Yedekler** bölümünden geri yüklenir; yedek servisin verisinin yerine geçer. Yedek önce indirilir, çözülür ve kontrol edilir; geri yükleme sürerken servisin mevcut verisinin bir kopyası tutulur: yanlış anahtar, bozuk yedek ya da başarısız bir geri yükleme servisi olduğu gibi bırakır (hata bunu söyler). Bir Postgres servisi tek bir transaction içinde geri yüklenir. Kopya, servisin verisi kadar boş disk ister.
+
+Kopya, `hangar.prerestore=<servis>` etiketli bir Docker volume'üdür ve geri yükleme bitince silinir. Geri koymak başarısız olduysa ya da Hangar geri yüklemenin ortasında durduysa kalır: servisin durumu (ve ajan başlarken günlüğü) onu adıyla söyler; sonraki hiçbir geri yükleme onu silmez ya da üzerine yazmaz. Servisin verisini kontrol et, sonra kopyaları kendin sil (`docker volume ls --filter label=hangar.prerestore=<servis>`, `docker volume rm …`); servisi silmek de onları siler. Projeler için belirli bir ana geri dönüş [Supabase projeleri](/docs/supabase#yedekler-ve-belirli-bir-ana-geri-dönüş) sayfasında.
 
 ## Doğrulama
 

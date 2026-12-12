@@ -5883,8 +5883,35 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
       .serverName,
     'node-2',
   );
+  // Point-in-time copy of a joined server's project: made by that server's
+  // agent (it has the WAL), so its port and its registry row are there too.
+  seen.length = 0;
+  const pr = await call('/api/projects/farproj/pitr/restore', {
+    method: 'POST',
+    cookie: admin,
+    body: {
+      time: new Date(Date.now() - 60_000).toISOString(),
+      identity: 'AGE-SECRET-KEY-1PITRTESTKEY',
+      name: 'Far DB then',
+      slug: 'farproj-then',
+      domain: 'farproj-then.example.com',
+    },
+  });
+  assert.ok(pr.status < 300, pr.text);
+  assert.ok(seen.includes('POST /projects/farproj/pitr/restore'), seen.join(','));
+  assert.ok(
+    seen.some((x) => x.startsWith('GET /ports/')),
+    'its port is checked on the joined server',
+  );
+  assert.equal(
+    (await call('/api/projects', { cookie: admin })).json.projects.find(
+      (x: { slug: string }) => x.slug === 'farproj-then',
+    ).serverName,
+    'node-2',
+  );
   // Without a domain a project is reachable only on its own server: an app on another server cannot link it.
   const pdb = new DatabaseSync(path.join(dir, 'hangar.db'));
+  pdb.prepare(`DELETE FROM projects WHERE slug = 'farproj-then'`).run();
   pdb.prepare(`UPDATE projects SET domain = NULL WHERE slug = 'farproj'`).run();
   const nearProj = await call('/api/apps', {
     method: 'POST',

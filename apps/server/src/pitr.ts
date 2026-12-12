@@ -27,22 +27,25 @@ export async function pitrRestore(
   if (typeof input.identity !== 'string' || !input.identity.includes('AGE-SECRET-KEY-1'))
     throw new HttpError(400, 'BACKUP_KEY_REQUIRED');
   const v = validateNew(input);
-  // A new project of the original's owner (their quota), on the main server.
+  // A new project of the original's owner (their quota), on the original's
+  // server: that server's agent has the WAL and makes the copy, so its
+  // quota, its ports and the registry row all name that server.
+  const server = src.server_id ?? null;
   const quota = await import('./quotas.ts');
   const { cpus } = await quota.enforce(user, src.owner_id ?? user.id, {
     kind: 'project',
     slug: v.slug,
     isNew: true,
-    server: null,
+    server,
     memMb: await quota.projectEstimateMb(src.components),
     domains: [v.domain],
     disk: true,
   });
-  const port = await allocatePort();
+  const port = await allocatePort([], server);
   const id = Number(
     db
       .prepare(
-        `INSERT INTO projects (slug, name, domain, gw_port, owner_id, status, status_message, components, cpus) VALUES (?, ?, ?, ?, ?, 'restoring', ?, ?, ?)`,
+        `INSERT INTO projects (slug, name, domain, gw_port, owner_id, status, status_message, server_id, components, cpus) VALUES (?, ?, ?, ?, ?, 'restoring', ?, ?, ?, ?)`,
       )
       .run(
         v.slug,
@@ -51,6 +54,7 @@ export async function pitrRestore(
         port,
         src.owner_id ?? user.id,
         `Restoring ${src.name} as it was at ${time.toISOString()}…`,
+        server,
         src.components,
         cpus ?? null,
       ).lastInsertRowid,

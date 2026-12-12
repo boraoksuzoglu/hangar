@@ -1,10 +1,10 @@
-// i18n-pending: security — strings here are not translated yet; translate them, then delete this line.
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
 import QRCode from 'qrcode';
 import i18n from 'i18next';
 import { Trans, useTranslation } from 'react-i18next';
 import { api, errorText, setReauthHandler, type TwoFactorMethods } from '../api.ts';
+import { formatDate } from '../i18n/format.ts';
 import { useAppState } from '../App.tsx';
 import { Link } from 'react-router';
 import {
@@ -315,8 +315,9 @@ function Row({
   );
 }
 
-// `bare`: without its own title (the Hesap page shows it beside the card).
+// `bare`: without its own title (the Account page shows it beside the card).
 export function AccountSecurity({ bare = false }: { bare?: boolean }) {
+  const { t } = useTranslation(['security', 'common']);
   const { refresh } = useAppState();
   const { data, error, reload } = usePoll(() => api<Sec>('/me/security'), 0);
   const [codes, setCodes] = useState<string[] | null>(null);
@@ -325,7 +326,11 @@ export function AccountSecurity({ bare = false }: { bare?: boolean }) {
   const [totp, setTotp] = useState<{ secret: string; qr: string } | null>(null);
   const [totpCode, setTotpCode] = useState('');
   const [pkName, setPkName] = useState(() =>
-    /Mac/i.test(navigator.userAgent) ? 'MacBook' : /iPhone/i.test(navigator.userAgent) ? 'iPhone' : 'Bu cihaz',
+    /Mac/i.test(navigator.userAgent)
+      ? 'MacBook'
+      : /iPhone/i.test(navigator.userAgent)
+        ? 'iPhone'
+        : t('passkey.defaultName'),
   );
 
   const after = async (r?: { recoveryCodes?: string[] | null }) => {
@@ -354,50 +359,50 @@ export function AccountSecurity({ bare = false }: { bare?: boolean }) {
       {bare ? (
         data.trustedIp && (
           <div className="pt-4">
-            <Notice>Güvenilir bir IP adresindesin; buradan girişte ikinci adım sorulmaz.</Notice>
+            <Notice>{t('account.trustedIpNotice')}</Notice>
           </div>
         )
       ) : (
         <div className="pt-4">
-          <div className="font-medium">İki adımlı giriş</div>
+          <div className="font-medium">{t('account.title')}</div>
           <div className="text-sm text-muted">
-            Girişte şifreden sonra ikinci bir doğrulama. Birden fazla yöntem ekleyebilirsin.
-            {data.trustedIp && ' Güvenilir bir IP adresindesin; burada ikinci adım sorulmaz.'}
+            {t('account.desc')}
+            {data.trustedIp && <> {t('account.trustedIp')}</>}
           </div>
         </div>
       )}
 
       <Row
-        title="Passkey"
-        desc="Touch ID, Face ID ya da güvenlik anahtarı. En güvenli ve en kolay yöntem; şifresiz giriş de sağlar."
-        status={m.passkeys ? `✓ ${m.passkeys} kayıtlı` : 'kapalı'}
+        title={t('passkey.title')}
+        desc={t('passkey.desc')}
+        status={m.passkeys ? `✓ ${t('passkey.registered', { count: m.passkeys })}` : t('status.off')}
       >
         {data.passkeys.map((p) => (
           <div key={p.id} className="flex items-center justify-between gap-2 text-sm">
             <span className="min-w-0">
               {p.name}{' '}
               <span className="text-xs text-muted">
-                · eklendi {new Date(p.createdAt.replace(' ', 'T') + 'Z').toLocaleDateString('tr-TR')}
+                · {t('passkey.added', { date: formatDate(p.createdAt, 'date') })}
               </span>
             </span>
             <Button
               variant="ghost"
               onClick={async () =>
                 (await ask({
-                  title: `${p.name} silinsin mi?`,
-                  body: 'Bu geçiş anahtarıyla artık giriş yapılamaz.',
-                  confirm: 'Sil',
+                  title: t('common:confirm.delete', { name: p.name }),
+                  body: t('passkey.deleteBody'),
+                  confirm: t('common:actions.delete'),
                 })) && act(`pk-${p.id}`, () => api(`/me/passkeys/${encodeURIComponent(p.id)}`, { method: 'DELETE' }))
               }
             >
-              Sil
+              {t('common:actions.delete')}
             </Button>
           </div>
         ))}
         {passkeySupported() ? (
           <div className="flex flex-wrap items-end gap-2">
             <div className="w-full sm:w-56">
-              <Field label="Passkey adı">
+              <Field label={t('passkey.nameLabel')}>
                 <input value={pkName} onChange={(e) => setPkName(e.target.value)} />
               </Field>
             </div>
@@ -416,35 +421,31 @@ export function AccountSecurity({ bare = false }: { bare?: boolean }) {
                 })
               }
             >
-              Bu cihaza passkey ekle
+              {t('passkey.add')}
             </Button>
           </div>
         ) : (
-          <div className="text-xs text-muted">Bu tarayıcı passkey desteklemiyor.</div>
+          <div className="text-xs text-muted">{t('passkey.unsupported')}</div>
         )}
       </Row>
 
-      <Row
-        title="Doğrulama uygulaması"
-        desc="Google Authenticator, 1Password ya da Apple Şifreler'den 6 haneli kod."
-        status={m.totp ? '✓ açık' : 'kapalı'}
-      >
+      <Row title={t('totp.title')} desc={t('totp.desc')} status={m.totp ? `✓ ${t('status.on')}` : t('status.off')}>
         {m.totp ? (
           <Button
             variant="ghost"
             onClick={async () =>
               (await ask({
-                title: 'Doğrulama uygulaması kapatılsın mı?',
-                body: 'Girişte artık uygulamadaki kod sorulmaz.',
-                confirm: 'Kapat',
+                title: t('totp.offTitle'),
+                body: t('totp.offBody'),
+                confirm: t('totp.off'),
               })) && act('totp-off', () => api('/me/2fa/totp', { method: 'DELETE' }))
             }
           >
-            Kapat
+            {t('totp.off')}
           </Button>
         ) : totp ? (
           <div className="flex flex-wrap items-start gap-4">
-            <img src={totp.qr} alt="QR kod" className="h-40 w-40 rounded-inner bg-white p-2" />
+            <img src={totp.qr} alt={t('totp.qrAlt')} className="h-40 w-40 rounded-inner bg-white p-2" />
             <form
               className="min-w-56 flex-1 space-y-2"
               onSubmit={(e) => {
@@ -457,9 +458,7 @@ export function AccountSecurity({ bare = false }: { bare?: boolean }) {
                 });
               }}
             >
-              <div className="text-sm text-muted">
-                QR kodu uygulamayla okut ve gösterilen kodu gir. Okutamazsan anahtarı elle ekle:
-              </div>
+              <div className="text-sm text-muted">{t('totp.scan')}</div>
               <CopyField value={totp.secret} />
               <input
                 value={totpCode}
@@ -470,7 +469,7 @@ export function AccountSecurity({ bare = false }: { bare?: boolean }) {
                 required
               />
               <Button variant="primary" type="submit" loading={busy === 'totp-ok'}>
-                Doğrula ve aç
+                {t('totp.confirm')}
               </Button>
             </form>
           </div>
@@ -484,44 +483,40 @@ export function AccountSecurity({ bare = false }: { bare?: boolean }) {
               })
             }
           >
-            Kur
+            {t('totp.setup')}
           </Button>
         )}
       </Row>
 
       <Row
-        title="Kurtarma kodları"
-        desc="Diğer yöntemlere erişemediğinde kullanılan tek seferlik kodlar."
-        status={m.recovery ? `${m.recovery} kod kaldı` : '—'}
+        title={t('recovery.title')}
+        desc={t('recovery.desc')}
+        status={m.recovery ? t('recovery.left', { count: m.recovery }) : '—'}
       >
         {(m.totp || m.passkey) && (
           <Button
             loading={busy === 'rec'}
             onClick={async () =>
               (await ask({
-                title: 'Yeni kurtarma kodları üretilsin mi?',
-                body: 'Eski kodlar geçersiz olur.',
-                confirm: 'Yeni kodlar üret',
+                title: t('recovery.newTitle'),
+                body: t('recovery.newBody'),
+                confirm: t('recovery.new'),
                 danger: false,
               })) && act('rec', () => api('/me/2fa/recovery', { method: 'POST' }))
             }
           >
-            Yeni kodlar üret
+            {t('recovery.new')}
           </Button>
         )}
       </Row>
 
-      <Row
-        title="Hatırlanan cihazlar"
-        desc="“Bu cihazı 30 gün hatırla” dediğin tarayıcılar ve diğer açık oturumlar."
-        status=""
-      >
+      <Row title={t('devices.title')} desc={t('devices.desc')} status="">
         <Button
           variant="ghost"
           loading={busy === 'forget'}
           onClick={() => act('forget', () => api('/me/devices/forget', { method: 'POST' }))}
         >
-          Tüm cihazları unut ve diğer oturumları kapat
+          {t('devices.forget')}
         </Button>
       </Row>
 
@@ -542,15 +537,15 @@ export function AccountSecurity({ bare = false }: { bare?: boolean }) {
 }
 
 export function SetupRequiredPage() {
+  const { t } = useTranslation('security');
   const { refresh } = useAppState();
   return (
     <div className="mx-auto max-w-2xl space-y-4">
       <Notice tone="warn">
-        <b>Hesabın için iki adımlı giriş zorunlu.</b> Devam etmek için en az bir yöntem ekle: passkey ya da doğrulama
-        uygulaması.
+        <Trans t={t} i18nKey="setupRequired.notice" components={{ b: <b /> }} />
       </Notice>
       <AccountSecurity />
-      <Button onClick={refresh}>Devam</Button>
+      <Button onClick={refresh}>{t('setupRequired.continue')}</Button>
     </div>
   );
 }
@@ -558,26 +553,10 @@ export function SetupRequiredPage() {
 // ---------------- admin: settings ----------------
 
 type Require = 'admins' | 'all' | 'none';
-const REQUIRE_OPTIONS: OptionCard<Require>[] = [
-  {
-    id: 'admins',
-    label: 'Yöneticiler için zorunlu',
-    tag: 'önerilen',
-    hint: 'İkinci adımı olmayan yöneticilerden panele girince önce onu kurmaları istenir. Üyeler isterse Hesap sayfasından açar.',
-  },
-  {
-    id: 'all',
-    label: 'Herkes için zorunlu',
-    hint: 'Yöneticiler ve üyeler, ikinci adımı kurmadan panele devam edemez.',
-  },
-  {
-    id: 'none',
-    label: 'Zorunlu değil',
-    hint: 'Herkes isterse açar. İkinci adımı açık olanlara girişte yine sorulur.',
-  },
-];
+const REQUIRE: Require[] = ['admins', 'all', 'none'];
 
 export function SecuritySettingsPage() {
+  const { t } = useTranslation(['security', 'common']);
   const { state } = useAppState();
   const { data, error, reload, setData } = usePoll(
     () => api<{ require: Require; trustedIps: string[]; yourIp: string }>('/security'),
@@ -612,57 +591,51 @@ export function SecuritySettingsPage() {
   const meWithout = mine && !mine.totp && !mine.passkey;
   const hitsMe = data.require === 'all' || (data.require === 'admins' && state.user?.role === 'admin');
   const listed = data.trustedIps.includes(data.yourIp);
+  const requireOptions: OptionCard<Require>[] = REQUIRE.map((id) => ({
+    id,
+    label: t(`require.${id}.label`),
+    hint: t(`require.${id}.hint`),
+    tag: id === 'admins' ? t('require.recommended') : undefined,
+  }));
 
   return (
     <SettingsStack>
       <SettingsSection
-        title="İki adımlı giriş"
+        title={t('require.title')}
         desc={
-          <>
-            Şifreden sonra passkey ya da doğrulama uygulaması kodu istenir; şifre ele geçse bile hesaba girilemez. Kendi
-            yöntemlerini{' '}
-            <Link to="/account" className="underline">
-              Hesap
-            </Link>{' '}
-            sayfasında yönetirsin.
-          </>
+          <Trans t={t} i18nKey="require.desc" components={{ account: <Link to="/account" className="underline" /> }} />
         }
       >
-        <div className="text-[13px] font-medium text-[var(--text)]/90">Kimler için zorunlu olsun?</div>
+        <div className="text-[13px] font-medium text-[var(--text)]/90">{t('require.question')}</div>
         <OptionCards
-          label="İki adımlı giriş kimler için zorunlu"
-          options={REQUIRE_OPTIONS}
+          label={t('require.ariaLabel')}
+          options={requireOptions}
           value={data.require}
           disabled={busy === 'require'}
           onChange={(v) => v !== data.require && save('require', { require: v })}
         />
-        {meWithout && hitsMe && (
-          <Notice tone="warn">Senin hesabında henüz ikinci adım yok; devam etmeden önce onu kurman istenecek.</Notice>
-        )}
+        {meWithout && hitsMe && <Notice tone="warn">{t('require.meWithout')}</Notice>}
         {err?.part === 'require' && <ErrorBox error={err.text} />}
-        {saved === 'require' && <p className="text-sm text-[var(--accent-text)]">Kaydedildi.</p>}
+        {saved === 'require' && <p className="text-sm text-[var(--accent-text)]">{t('saved')}</p>}
       </SettingsSection>
 
-      <SettingsSection
-        title="Güvenilir IP adresleri"
-        desc="Bu adreslerden girişte ikinci adım istenmez; ör. ofisinin sabit IP'si. Kafe ya da mobil hat gibi paylaşılan ağları ekleme: aynı IP'yi başkaları da kullanır."
-      >
+      <SettingsSection title={t('trustedIps.title')} desc={t('trustedIps.desc')}>
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-inner border border-line bg-surface-0 px-4 py-3">
           <div className="min-w-0 text-sm">
-            <div className="text-muted">Senin şu anki adresin</div>
+            <div className="text-muted">{t('trustedIps.yours')}</div>
             <code className="font-mono break-all">{data.yourIp}</code>
           </div>
           {listed ? (
-            <span className="text-sm text-muted">✓ Listede</span>
+            <span className="text-sm text-muted">✓ {t('trustedIps.listed')}</span>
           ) : !/^[\d.]+$|:/.test(data.yourIp) ? null : (
             <Button loading={busy === 'ips' && !newIp} onClick={() => setIps([...data.trustedIps, data.yourIp])}>
-              Ekle
+              {t('common:actions.add')}
             </Button>
           )}
         </div>
 
         {data.trustedIps.length === 0 ? (
-          <p className="text-sm text-muted">Liste boş: her yerden girişte ikinci adım sorulur.</p>
+          <p className="text-sm text-muted">{t('trustedIps.empty')}</p>
         ) : (
           <ul className="divide-y divide-[var(--line)] rounded-inner border border-line">
             {data.trustedIps.map((ip) => (
@@ -672,9 +645,9 @@ export function SecuritySettingsPage() {
                   variant="ghost"
                   disabled={!!busy}
                   onClick={() => setIps(data.trustedIps.filter((x) => x !== ip))}
-                  aria-label={`${ip} adresini kaldır`}
+                  aria-label={t('trustedIps.removeAria', { ip })}
                 >
-                  Kaldır
+                  {t('common:actions.remove')}
                 </Button>
               </li>
             ))}
@@ -691,7 +664,7 @@ export function SecuritySettingsPage() {
           }}
         >
           <label htmlFor="trusted-ip" className="block text-[13px] font-medium text-[var(--text)]/90">
-            Adres ya da aralık ekle
+            {t('trustedIps.addLabel')}
           </label>
           <div className="flex gap-2">
             <input
@@ -704,15 +677,13 @@ export function SecuritySettingsPage() {
               spellCheck={false}
             />
             <Button type="submit" className="shrink-0" disabled={!newIp.trim()} loading={busy === 'ips' && !!newIp}>
-              Ekle
+              {t('common:actions.add')}
             </Button>
           </div>
-          <p className="text-xs text-muted">
-            Tek adres (203.0.113.7) ya da aralık (203.0.113.0/24, 2001:db8::/48). En fazla 20 kayıt.
-          </p>
+          <p className="text-xs text-muted">{t('trustedIps.hint')}</p>
         </form>
         {err?.part === 'ips' && <ErrorBox error={err.text} />}
-        {saved === 'ips' && <p className="text-sm text-[var(--accent-text)]">Kaydedildi.</p>}
+        {saved === 'ips' && <p className="text-sm text-[var(--accent-text)]">{t('saved')}</p>}
       </SettingsSection>
     </SettingsStack>
   );

@@ -1,1 +1,84 @@
-{}
+{
+  "saved": "Saved.",
+  "status": {
+    "on": "on",
+    "off": "off"
+  },
+  "account": {
+    "title": "Two-step sign-in",
+    "desc": "A second check after your password at sign-in. You can add more than one method.",
+    "trustedIp": "You're on a trusted IP address; the second step isn't asked here.",
+    "trustedIpNotice": "You're on a trusted IP address; signing in from here doesn't ask for the second step."
+  },
+  "passkey": {
+    "title": "Passkey",
+    "desc": "Touch ID, Face ID or a security key. The safest and easiest method; it also lets you sign in without a password.",
+    "registered_one": "{{count}} registered",
+    "registered_other": "{{count}} registered",
+    "added": "added {{date}}",
+    "deleteBody": "You can no longer sign in with this passkey.",
+    "nameLabel": "Passkey name",
+    "defaultName": "This device",
+    "add": "Add a passkey on this device",
+    "unsupported": "This browser doesn't support passkeys."
+  },
+  "totp": {
+    "title": "Authenticator app",
+    "desc": "A 6-digit code from Google Authenticator, 1Password or Apple Passwords.",
+    "off": "Turn off",
+    "offTitle": "Turn off the authenticator app?",
+    "offBody": "Sign-in no longer asks for the code from the app.",
+    "qrAlt": "QR code",
+    "scan": "Scan the QR code with the app and enter the code it shows. If you can't scan it, add the key by hand:",
+    "confirm": "Verify and turn on",
+    "setup": "Set up"
+  },
+  "recovery": {
+    "title": "Recovery codes",
+    "desc": "One-time codes for when you can't use your other methods.",
+    "left_one": "{{count}} code left",
+    "left_other": "{{count}} codes left",
+    "new": "Generate new codes",
+    "newTitle": "Generate new recovery codes?",
+    "newBody": "The old codes stop working."
+  },
+  "devices": {
+    "title": "Remembered devices",
+    "desc": "Browsers where you chose “Remember this device for 30 days”, and your other open sessions.",
+    "forget": "Forget all devices and sign out other sessions"
+  },
+  "setupRequired": {
+    "notice": "<b>Two-step sign-in is required for your account.</b> To continue, add at least one method: a passkey or an authenticator app.",
+    "continue": "Continue"
+  },
+  "require": {
+    "title": "Two-step sign-in",
+    "desc": "After the password, sign-in asks for a passkey or an authenticator code, so a stolen password alone isn't enough. You manage your own methods on the <account>Account</account> page.",
+    "question": "Who must use it?",
+    "ariaLabel": "Who two-step sign-in is required for",
+    "recommended": "recommended",
+    "meWithout": "Your account has no second step yet; you'll be asked to set one up before you continue.",
+    "admins": {
+      "label": "Required for admins",
+      "hint": "Admins without a second step are asked to set one up when they open the panel. Members can turn it on from their Account page."
+    },
+    "all": {
+      "label": "Required for everyone",
+      "hint": "Admins and members can't continue to the panel until they set up a second step."
+    },
+    "none": {
+      "label": "Not required",
+      "hint": "Anyone can turn it on. Those who have it on are still asked at sign-in."
+    }
+  },
+  "trustedIps": {
+    "title": "Trusted IP addresses",
+    "desc": "Signing in from these addresses doesn't ask for the second step; for example, your office's static IP. Don't add shared networks such as a café or a mobile connection: other people use the same IP.",
+    "yours": "Your current address",
+    "listed": "On the list",
+    "empty": "The list is empty: the second step is asked everywhere.",
+    "removeAria": "Remove {{ip}}",
+    "addLabel": "Add an address or range",
+    "hint": "A single address (203.0.113.7) or a range (203.0.113.0/24, 2001:db8::/48). Up to 20 entries."
+  }
+}

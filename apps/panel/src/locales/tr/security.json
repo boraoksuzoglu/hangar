@@ -1,1 +1,84 @@
-{}
+{
+  "saved": "Kaydedildi.",
+  "status": {
+    "on": "açık",
+    "off": "kapalı"
+  },
+  "account": {
+    "title": "İki adımlı giriş",
+    "desc": "Girişte şifreden sonra ikinci bir doğrulama. Birden fazla yöntem ekleyebilirsin.",
+    "trustedIp": "Güvenilir bir IP adresindesin; burada ikinci adım sorulmaz.",
+    "trustedIpNotice": "Güvenilir bir IP adresindesin; buradan girişte ikinci adım sorulmaz."
+  },
+  "passkey": {
+    "title": "Passkey",
+    "desc": "Touch ID, Face ID ya da güvenlik anahtarı. En güvenli ve en kolay yöntem; şifresiz giriş de sağlar.",
+    "registered_one": "{{count}} kayıtlı",
+    "registered_other": "{{count}} kayıtlı",
+    "added": "eklendi {{date}}",
+    "deleteBody": "Bu geçiş anahtarıyla artık giriş yapılamaz.",
+    "nameLabel": "Passkey adı",
+    "defaultName": "Bu cihaz",
+    "add": "Bu cihaza passkey ekle",
+    "unsupported": "Bu tarayıcı passkey desteklemiyor."
+  },
+  "totp": {
+    "title": "Doğrulama uygulaması",
+    "desc": "Google Authenticator, 1Password ya da Apple Şifreler'den 6 haneli kod.",
+    "off": "Kapat",
+    "offTitle": "Doğrulama uygulaması kapatılsın mı?",
+    "offBody": "Girişte artık uygulamadaki kod sorulmaz.",
+    "qrAlt": "QR kod",
+    "scan": "QR kodu uygulamayla okut ve gösterilen kodu gir. Okutamazsan anahtarı elle ekle:",
+    "confirm": "Doğrula ve aç",
+    "setup": "Kur"
+  },
+  "recovery": {
+    "title": "Kurtarma kodları",
+    "desc": "Diğer yöntemlere erişemediğinde kullanılan tek seferlik kodlar.",
+    "left_one": "{{count}} kod kaldı",
+    "left_other": "{{count}} kod kaldı",
+    "new": "Yeni kodlar üret",
+    "newTitle": "Yeni kurtarma kodları üretilsin mi?",
+    "newBody": "Eski kodlar geçersiz olur."
+  },
+  "devices": {
+    "title": "Hatırlanan cihazlar",
+    "desc": "“Bu cihazı 30 gün hatırla” dediğin tarayıcılar ve diğer açık oturumlar.",
+    "forget": "Tüm cihazları unut ve diğer oturumları kapat"
+  },
+  "setupRequired": {
+    "notice": "<b>Hesabın için iki adımlı giriş zorunlu.</b> Devam etmek için en az bir yöntem ekle: passkey ya da doğrulama uygulaması.",
+    "continue": "Devam"
+  },
+  "require": {
+    "title": "İki adımlı giriş",
+    "desc": "Şifreden sonra passkey ya da doğrulama uygulaması kodu istenir; şifre ele geçse bile hesaba girilemez. Kendi yöntemlerini <account>Hesap</account> sayfasında yönetirsin.",
+    "question": "Kimler için zorunlu olsun?",
+    "ariaLabel": "İki adımlı giriş kimler için zorunlu",
+    "recommended": "önerilen",
+    "meWithout": "Senin hesabında henüz ikinci adım yok; devam etmeden önce onu kurman istenecek.",
+    "admins": {
+      "label": "Yöneticiler için zorunlu",
+      "hint": "İkinci adımı olmayan yöneticilerden panele girince önce onu kurmaları istenir. Üyeler isterse Hesap sayfasından açar."
+    },
+    "all": {
+      "label": "Herkes için zorunlu",
+      "hint": "Yöneticiler ve üyeler, ikinci adımı kurmadan panele devam edemez."
+    },
+    "none": {
+      "label": "Zorunlu değil",
+      "hint": "Herkes isterse açar. İkinci adımı açık olanlara girişte yine sorulur."
+    }
+  },
+  "trustedIps": {
+    "title": "Güvenilir IP adresleri",
+    "desc": "Bu adreslerden girişte ikinci adım istenmez; ör. ofisinin sabit IP'si. Kafe ya da mobil hat gibi paylaşılan ağları ekleme: aynı IP'yi başkaları da kullanır.",
+    "yours": "Senin şu anki adresin",
+    "listed": "Listede",
+    "empty": "Liste boş: her yerden girişte ikinci adım sorulur.",
+    "removeAria": "{{ip}} adresini kaldır",
+    "addLabel": "Adres ya da aralık ekle",
+    "hint": "Tek adres (203.0.113.7) ya da aralık (203.0.113.0/24, 2001:db8::/48). En fazla 20 kayıt."
+  }
+}

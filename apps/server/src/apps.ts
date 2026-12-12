@@ -765,15 +765,27 @@ function finish(id: number, status: Deployment['status'], fields: Partial<Deploy
   ).run(status, ...cols.map((c) => (fields as any)[c]), id);
 }
 
-// Wait until the proxy has applied the change for this domain.
-async function waitForProxy(domain: string | null, since: number) {
+// Wait until the proxy reports that it applied this change for the domain
+// (a result newer than `since`). An error (nginx -t refused the new vhost
+// and the helper put the old one back; Caddy refused the config), no
+// report at all or no fresh one in time all mean the traffic may still go
+// to the old version: the cutover is not confirmed and the caller keeps it.
+const PROXY_CONFIRM_MS = { tries: 120, every: 1500 };
+async function confirmProxy(domain: string | null, since: number) {
   if (!domain || config.proxyMode === 'none') return;
-  for (let i = 0; i < 40; i++) {
-    const st = (await proxyStatus().catch(() => ({}) as Record<string, { state: string; at: string }>))[domain];
-    if (st && Date.parse(st.at) >= since - 1000 && st.state !== 'pending') return;
-    if (!st && i >= 4) return; // this proxy does not report per-domain status
-    await new Promise((r) => setTimeout(r, 1500));
+  let last = 'no report from the proxy';
+  for (let i = 0; i < PROXY_CONFIRM_MS.tries; i++) {
+    const st = (
+      await proxyStatus().catch(() => ({}) as Record<string, { state: string; at: string; message?: string }>)
+    )[domain];
+    if (st && Date.parse(st.at) >= since - 1000) {
+      if (st.state === 'ok') return;
+      if (st.state === 'error') throw new Error(`The proxy did not take the new version: ${st.message ?? 'error'}`);
+      last = `${st.state}: ${st.message ?? ''}`;
+    }
+    await new Promise((r) => setTimeout(r, PROXY_CONFIRM_MS.every));
   }
+  throw new Error(`The proxy did not confirm the new version in time (${last}).`);
 }
 
 async function runDeployment(d: Deployment) {
@@ -782,6 +794,8 @@ async function runDeployment(d: Deployment) {
   db.prepare(`UPDATE deployments SET status = 'building', started_at = datetime('now') WHERE id = ?`).run(d.id);
   db.prepare(`UPDATE apps SET status = 'building' WHERE id = ?`).run(a.id);
   const hostPort = a.active_port === a.port_a ? a.port_b : a.port_a;
+  // Set once the new version is live: later errors (clean-up) do not undo it.
+  let committed = false;
   try {
     const linked = await serviceEnvFor(linkedServices(a));
     const extraEnv = { ...(await supabaseEnv(a)), ...linked.env };
@@ -881,13 +895,13 @@ async function runDeployment(d: Deployment) {
         45 * 60_000,
       );
     }
-    // Switch traffic, then retire the old version.
+    // Switch traffic: the proxy is pointed at the new version first (its
+    // site comes from the app row and the deployment's fields). Only once the
+    // proxy confirms it is the new version committed (live, the old one
+    // superseded) and the old one retired; otherwise everything goes back to
+    // the old version, which never stopped serving.
     const previous = a.live_deployment_id;
-    db.prepare(
-      `UPDATE apps SET active_port = ?, live_deployment_id = ?, status = 'live', files_live_hash = ? WHERE id = ?`,
-    ).run(r.static ? null : hostPort, d.id, filesHash, a.id);
-    import('./uptime.ts').then((u) => u.autoWatch(`app:${a.slug}`)).catch(() => {});
-    finish(d.id, 'live', {
+    const fields: Partial<Deployment> = {
       image: r.image,
       container: r.container,
       container_port: r.containerPort,
@@ -898,17 +912,35 @@ async function runDeployment(d: Deployment) {
       commit_message: (r.commitMessage ?? '').slice(0, 300),
       kind: r.kind ?? '',
       base_images: JSON.stringify(r.baseImages ?? {}),
-    });
+    };
+    const cols = Object.keys(fields);
+    db.prepare(`UPDATE deployments SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`).run(
+      ...cols.map((c) => (fields as any)[c]),
+      d.id,
+    );
+    db.prepare(`UPDATE apps SET active_port = ?, live_deployment_id = ?, status = 'live' WHERE id = ?`).run(
+      r.static ? null : hostPort,
+      d.id,
+      a.id,
+    );
+    try {
+      const since = Date.now();
+      await syncProxy();
+      if (previous) await confirmProxy(a.domain, since);
+    } catch (e) {
+      await cutoverBack(a, previous, r.container);
+      throw e;
+    }
+    db.prepare(`UPDATE apps SET files_live_hash = ? WHERE id = ?`).run(filesHash, a.id);
+    finish(d.id, 'live');
     if (previous)
       db.prepare(`UPDATE deployments SET status = 'superseded' WHERE id = ? AND status = 'live'`).run(previous);
+    committed = true;
+    import('./uptime.ts').then((u) => u.autoWatch(`app:${a.slug}`)).catch(() => {});
     // Background workers move to the new image too.
     import('./jobs.ts')
       .then((j) => j.syncWorkers(a))
       .catch((e) => log.error('apps', `workers ${a.slug}: ${(e as Error).message}`));
-    const since = Date.now();
-    await syncProxy();
-    // Keep the old version until the proxy points at the new one.
-    if (previous) await waitForProxy(a.domain, since);
     const keepImages = (
       db
         .prepare(
@@ -929,6 +961,11 @@ async function runDeployment(d: Deployment) {
       { key: String(d.id), everyMs: 0 },
     );
   } catch (e) {
+    if (committed) {
+      // The new version serves; only retiring the old one failed.
+      log.error('apps', `deploy ${d.id} of ${a.slug} is live; clean-up failed: ${(e as Error).message}`);
+      return;
+    }
     notify(
       'deploy_failed',
       {
@@ -948,6 +985,26 @@ async function runDeployment(d: Deployment) {
     db.prepare(`UPDATE apps SET status = ? WHERE id = ?`).run(a.live_deployment_id ? 'live' : 'failed', a.id);
     finish(d.id, 'failed', { error: (e as Error).message.slice(0, 2000) });
   }
+}
+
+// A cutover the proxy did not confirm: the app points at its previous
+// version again (the proxy too), whose container is started in case a
+// single-instance deploy stopped it; the new container is stopped so it
+// holds no port the next deploy needs.
+async function cutoverBack(a: App, previous: number | null, container: string | null) {
+  db.prepare(`UPDATE apps SET active_port = ?, live_deployment_id = ? WHERE id = ?`).run(a.active_port, previous, a.id);
+  await syncProxy().catch((e) => log.error('apps', `proxy sync back to the old version: ${e.message}`));
+  const old = previous
+    ? (db.prepare('SELECT container FROM deployments WHERE id = ?').get(previous) as { container: string | null })
+    : undefined;
+  if (old?.container)
+    await agent('POST', `/apps/${a.slug}/containers/${old.container}/start`).catch((e) =>
+      log.error('apps', `start ${old.container} again: ${e.message}`),
+    );
+  if (container && container !== old?.container)
+    await agent('POST', `/apps/${a.slug}/containers/${container}/stop`).catch((e) =>
+      log.error('apps', `stop ${container}: ${e.message}`),
+    );
 }
 
 export function deployments(a: App, limit = 30): Deployment[] {

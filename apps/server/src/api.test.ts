@@ -139,6 +139,8 @@ const appDeploys: {
 }[] = [];
 const appEnv: Record<string, Record<string, string>> = {};
 const proxyState: Record<string, { state: string; message: string; at: string }> = {};
+// Domains whose new vhost the fake proxy refuses (nginx -t failed; the old one stays).
+const proxyRefuses = new Set<string>();
 const settingsCalls: { slug: string; values: Record<string, string> }[] = [];
 const cloudCalls: { method: string; url: string; body: any }[] = [];
 const migrationCalls: { url: string; body: any }[] = [];
@@ -315,7 +317,9 @@ before(async () => {
     if (url === '/proxy/sites') {
       proxySyncs.push(body.sites);
       for (const site of body.sites)
-        proxyState[site.domain] = { state: 'ok', message: 'active', at: new Date().toISOString() };
+        proxyState[site.domain] = proxyRefuses.has(site.domain)
+          ? { state: 'error', message: 'nginx -t failed: unknown directive', at: new Date().toISOString() }
+          : { state: 'ok', message: 'active', at: new Date().toISOString() };
       for (const site of body.sites)
         if (site.catchAll)
           proxyState[`@catch-all:${site.slug}`] = { state: 'ok', message: 'active', at: new Date().toISOString() };
@@ -1662,6 +1666,28 @@ test('apps: create -> deployed, env, Supabase link, rollback, delete', async () 
   );
   assert.equal(failed.app.status, 'live');
   assert.equal(failed.app.liveDeploymentId, second.deployments[0].id);
+
+  // A healthy new version the proxy refuses (nginx kept the old vhost): the
+  // old version stays live and running, the new one is stopped, not committed.
+  await call('/api/apps/web', { method: 'PATCH', cookie: member, body: { repoUrl: 'https://github.com/acme/web' } });
+  proxyRefuses.add('web.example.com');
+  const activatedBefore = activateCalls.length;
+  containerActions.length = 0;
+  await call('/api/apps/web/deploy', { method: 'POST', cookie: member });
+  const refused = await waitApp(
+    'web',
+    member,
+    (j) => j.deployments[0].status === 'failed' && j.app.status !== 'building',
+  );
+  proxyRefuses.delete('web.example.com');
+  assert.match(refused.deployments[0].error, /proxy did not take the new version: nginx -t failed/);
+  assert.equal(refused.app.status, 'live');
+  assert.equal(refused.app.liveDeploymentId, second.deployments[0].id, 'the old version is still the live one');
+  assert.equal(refused.deployments.find((x: { id: number }) => x.id === second.deployments[0].id).status, 'live');
+  assert.equal(activateCalls.length, activatedBefore, 'the old container was not removed');
+  assert.deepEqual(containerActions, ['web start', 'web stop'], 'old one (re)started, new one stopped');
+  const site = proxySyncs.at(-1)!.find((x: { domain: string }) => x.domain === 'web.example.com');
+  assert.equal(site.port, appDeploys[1].hostPort, 'the proxy points at the old version again');
 
   // Roll back to the first version.
   const firstId = second.deployments[1].id;

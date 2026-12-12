@@ -709,6 +709,11 @@ export type RestoreInput = {
   keepKeys: boolean;
   // A move's id: written into the new folder (receipts.ts).
   receipt?: string;
+  // A move's acceptance (its original is the only other copy): the backup's
+  // row counts are required and must all be back, the project's own rules on
+  // Auth, Storage and Vault tables and its grants must restore without an
+  // error, and Vault's secrets must decrypt. The answer says `strict: true`.
+  strict?: boolean;
 };
 
 export async function withIdentity<T>(identity: string, fn: (file: string) => Promise<T>): Promise<T> {
@@ -880,6 +885,30 @@ async function restoreCounts(s3: S3, idFile: string, source: string): Promise<Re
   return c && Object.keys(c).length ? c : null;
 }
 
+/**
+ * Vault's secrets on a restored project must decrypt: they are encrypted
+ * with a key that lives outside the database (the project's db-config
+ * volume, not in the backup), so rows can come back that no one can read.
+ * Null when they do (or there are none), else why not.
+ */
+async function vaultUnreadable(dir: string): Promise<string | null> {
+  const q = (sql: string) =>
+    run('docker', ['compose', 'exec', '-T', 'db', 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-tAc', sql], {
+      cwd: dir,
+      timeoutMs: 300_000,
+    });
+  const has = await q(`select to_regclass('vault.secrets') is not null`);
+  if (has.code !== 0) return `could not check Vault: ${tail(has.stderr, 3)}`;
+  if (has.stdout.trim() !== 't') return null;
+  const n = await q('select count(*) from vault.secrets');
+  if (n.code !== 0) return `could not count Vault's secrets: ${tail(n.stderr, 3)}`;
+  if (n.stdout.trim() === '0') return null;
+  const bad = await q('select count(*) from vault.decrypted_secrets where decrypted_secret is null');
+  if (bad.code !== 0 || bad.stdout.trim() !== '0')
+    return `Vault's ${n.stdout.trim()} secret(s) cannot be decrypted on the restored copy (Vault's key is not part of the backup)${bad.code !== 0 ? `: ${tail(bad.stderr, 2)}` : ''}`;
+  return null;
+}
+
 export async function restoreProject(slug: string, input: RestoreInput) {
   const { s3 } = requireConfig();
   if (!/^[a-z][a-z0-9-]{1,30}[a-z0-9]\/\d{4}-\d{2}-\d{2}\/\d{6}Z$/.test(input.source))
@@ -1016,7 +1045,11 @@ export async function restoreProject(slug: string, input: RestoreInput) {
             { cwd: dir, okCodes: [0, 1], stderrMax: 5_000_000 },
           );
           await download(s3, idFile, `${input.source}/db.dump.age`, restore, true);
-          const problems = checkPgRestore(restore.err.s, { supabase: true, exitCode: restore.exit.code });
+          const problems = checkPgRestore(restore.err.s, {
+            supabase: true,
+            strict: input.strict === true,
+            exitCode: restore.exit.code,
+          });
           const check = await run(
             'docker',
             [
@@ -1063,6 +1096,10 @@ export async function restoreProject(slug: string, input: RestoreInput) {
         // without an error and still leave a table short). Backups from
         // before row counts were written have none to compare with.
         const atBackup = await restoreCounts(s3, idFile, input.source);
+        if (!atBackup && input.strict)
+          throw new Error(
+            'this backup has no row counts (counting the rows failed when it was taken), so the restore cannot be checked',
+          );
         if (atBackup) {
           const counted = await run(
             'docker',
@@ -1071,13 +1108,18 @@ export async function restoreProject(slug: string, input: RestoreInput) {
           );
           const now = counted.code === 0 ? parseCounts(counted.stdout.trim() || '{}') : null;
           if (!now) throw new Error(`could not count the restored rows: ${tail(counted.stderr, 3)}`);
-          const missing = missingRows(now, atBackup);
+          const missing = missingRows(now, atBackup, { exact: input.strict === true });
           if (missing.length)
             throw new Error(
               `the restored database is missing rows the backup has: ${missing.slice(0, 6).join('; ')}${missing.length > 6 ? ` (+${missing.length - 6} more)` : ''}`,
             );
           report.push(`row counts match the backup (${Object.keys(atBackup).length} tables)`);
         } else report.push('row counts not checked (this backup has none)');
+        if (input.strict) {
+          const vault = await vaultUnreadable(dir);
+          if (vault) throw new Error(vault);
+          report.push('Vault secrets decrypt');
+        }
 
         await fs.rm(path.join(dir, 'volumes', 'storage'), { recursive: true, force: true });
         await download(
@@ -1141,7 +1183,12 @@ export async function restoreProject(slug: string, input: RestoreInput) {
           cwd: dir,
           timeoutMs: 600_000,
         });
-        return { slug, report, warnings: restored.warnings.slice(0, 10).join('\n') };
+        return {
+          slug,
+          report,
+          warnings: restored.warnings.slice(0, 10).join('\n'),
+          ...(input.strict ? { strict: true } : {}),
+        };
       } catch (e) {
         await run('docker', ['compose', '--profile', '*', 'down', '-v', '--remove-orphans'], {
           cwd: dir,

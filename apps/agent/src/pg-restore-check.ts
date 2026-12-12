@@ -160,13 +160,22 @@ export function parseTocEntry(text: string): TocEntry | null {
   return { kind, schema, name };
 }
 
+// Strict acceptance (a move, whose original is the only other copy): the
+// project's own access rules on Auth, Storage and Vault tables (an app's
+// policy on storage.objects, its trigger on auth.users) and grants on its
+// own tables must come back too.
+const STRICT_DATA_KINDS = new Set(['POLICY', 'ROW SECURITY', 'TRIGGER', 'ACL']);
+
+export type CheckOptions = { supabase: boolean; strict?: boolean };
+
 /** Does an error on this entry leave a hole in the restored data or schema? */
-export function isCritical(e: TocEntry, opts: { supabase: boolean }): boolean {
-  if (!CRITICAL.has(e.kind)) return false;
-  if (opts.supabase && e.schema && SUPABASE_SCHEMAS.has(e.schema))
-    return e.kind === 'TABLE DATA' && DATA_SCHEMAS.has(e.schema);
+export function isCritical(e: TocEntry, opts: CheckOptions): boolean {
   if (e.schema && /^pg_/.test(e.schema)) return false;
-  return true;
+  if (opts.supabase && e.schema && SUPABASE_SCHEMAS.has(e.schema)) {
+    if (!DATA_SCHEMAS.has(e.schema)) return false;
+    return e.kind === 'TABLE DATA' || (!!opts.strict && STRICT_DATA_KINDS.has(e.kind));
+  }
+  return CRITICAL.has(e.kind) || (!!opts.strict && e.kind === 'ACL');
 }
 
 export type RestoreCheck = { critical: string[]; tolerated: string[] };
@@ -178,7 +187,7 @@ export type RestoreCheck = { critical: string[]; tolerated: string[] };
  * cut off) is a critical problem of its own. `supabase`: the database of a
  * Supabase project (its own schemas' errors are tolerated).
  */
-export function checkPgRestore(stderr: string, opts: { supabase: boolean; exitCode: number | null }): RestoreCheck {
+export function checkPgRestore(stderr: string, opts: CheckOptions & { exitCode: number | null }): RestoreCheck {
   const out: RestoreCheck = { critical: [], tolerated: [] };
   let entry: { text: string; parsed: TocEntry | null } | null = null;
   for (const line of stderr.split('\n')) {
@@ -213,16 +222,22 @@ export function checkPgRestore(stderr: string, opts: { supabase: boolean; exitCo
  * (counts.ts; taken just before the dump, so writes in between move a count
  * a little: up to 5 rows or 1 %). Only missing rows count; a table the
  * backup counted that the restore does not have is missing entirely.
+ * `exact`: a move, whose backup was taken with every writer stopped: not a
+ * single row may be missing.
  * "<table>: <n> in the backup, <m> restored" lines; empty when nothing is
  * missing. Pure: no I/O.
  */
-export function missingRows(restored: Record<string, number>, atBackup: Record<string, number>): string[] {
+export function missingRows(
+  restored: Record<string, number>,
+  atBackup: Record<string, number>,
+  opts: { exact?: boolean } = {},
+): string[] {
   const out: string[] = [];
   for (const [t, raw] of Object.entries(atBackup)) {
     const n = Number(raw);
     if (!Number.isFinite(n)) continue;
     const got = t in restored ? Number(restored[t]) : null;
-    if (got === null || n - got > Math.max(5, n * 0.01))
+    if (got === null || n - got > (opts.exact ? 0 : Math.max(5, n * 0.01)))
       out.push(`${t}: ${n} in the backup, ${got ?? 'none'} restored`);
   }
   return out;

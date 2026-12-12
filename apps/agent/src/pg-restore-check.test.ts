@@ -112,3 +112,45 @@ test('row counts: rows the backup counted must come back (small drift during the
   // Tables the backup did not count (an older manifest) are not compared.
   assert.deepEqual(missingRows({ ...atBackup, 'auth.sessions': 0 }, atBackup), []);
 });
+
+test("a move's strict acceptance: the project's own rules on Auth, Storage and Vault tables and its grants", () => {
+  const policy = err(
+    '4500; 0 0 POLICY storage objects own_files supabase_storage_admin',
+    'could not execute query: ERROR:  function storage.foldername(text) does not exist',
+  );
+  const trigger = err(
+    '4501; 2620 0 TRIGGER auth users on_auth_user_created supabase_auth_admin',
+    'could not execute query: ERROR:  function public.handle_new_user() does not exist',
+  );
+  const grant = err(
+    '900; 0 0 ACL public TABLE orders postgres',
+    'could not execute query: ERROR:  role "anon_old" does not exist',
+  );
+  // Supabase's own bookkeeping and the comment on an extension stay warnings.
+  const own =
+    err('77; 1259 17000 TABLE realtime messages supabase_realtime_admin', 'ERROR:  relation exists') +
+    err('6; 0 0 COMMENT - EXTENSION pg_net ', 'could not execute query: ERROR:  must be owner of extension pg_net');
+  const stderr = policy + trigger + grant + own + ignored(5);
+  // An ordinary restore (best effort): only warnings.
+  assert.deepEqual(checkPgRestore(stderr, { supabase: true, exitCode: 1 }).critical, []);
+  const strict = checkPgRestore(stderr, { supabase: true, strict: true, exitCode: 1 });
+  assert.deepEqual(
+    strict.critical.map((c) => c.split(':')[0]),
+    ['POLICY storage.objects own_files', 'TRIGGER auth.users on_auth_user_created', 'ACL public.TABLE orders'],
+  );
+  assert.equal(strict.tolerated.length, 2);
+});
+
+test('row counts of a move are exact: a frozen snapshot loses no row at all', () => {
+  const atBackup = { 'public.orders': 1000, 'auth.mfa_factors': 3 };
+  // Within the best-effort tolerance, but every MFA factor is gone.
+  assert.deepEqual(missingRows({ 'public.orders': 1000, 'auth.mfa_factors': 0 }, atBackup), []);
+  assert.deepEqual(missingRows({ 'public.orders': 1000, 'auth.mfa_factors': 0 }, atBackup, { exact: true }), [
+    'auth.mfa_factors: 3 in the backup, 0 restored',
+  ]);
+  assert.deepEqual(missingRows({ 'public.orders': 999, 'auth.mfa_factors': 3 }, atBackup, { exact: true }), [
+    'public.orders: 1000 in the backup, 999 restored',
+  ]);
+  // More rows than counted is no loss.
+  assert.deepEqual(missingRows({ 'public.orders': 1001, 'auth.mfa_factors': 3 }, atBackup, { exact: true }), []);
+});

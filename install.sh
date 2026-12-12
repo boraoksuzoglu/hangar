@@ -14,7 +14,8 @@
 #      systemd-triggered helper that issues certificates and writes Hangar's
 #      own vhosts; existing sites are not touched),
 #   5. builds and starts Hangar, then shows the one-time setup link
-#      (the first admin chooses their own password there).
+#      (the first admin chooses their own password there); the last line,
+#      "hangar-install: done panel=… public=… proxy=… admin=…", sums it up.
 #
 # Non-interactive: set the answers as environment variables. The panel
 # address has no default and is required (example.com and other
@@ -342,3 +343,9 @@ if [ -t 1 ] && [ -z "${HANGAR_QUIET:-}" ]; then
 else
   say "Show the one-time admin setup link with: sudo $SRC/hangar setup-link"
 fi
+# The outcome in one line for scripts and AI agents (docs: install-with-ai);
+# no secrets. public: ok, untrusted (certificate) or unreachable. admin:
+# pending (the setup link is waiting) or exists.
+admin=exists
+[ -f "$HANGAR_HOME/data/setup-url.txt" ] && admin=pending
+say "hangar-install: done panel=$panel public=${public:-unreachable} proxy=$mode admin=$admin"

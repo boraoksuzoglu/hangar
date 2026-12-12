@@ -96,10 +96,13 @@ Projeler [zamanlanmış yedeklere](/docs/backups) dahildir. Projenin **Yedekler*
 
 **Belirli bir ana geri dönüş (PITR)**, yedekleme kurulunca aynı sekmede:
 
-- Postgres write-ahead log'unu en geç beş dakikada bir arşivler; agent her dakika yeni parçaları şifreleyip yedek deposuna yükler. PITR açılınca bir temel yedek alınır, sonra her 24 saatte bir.
-- PITR'ı açmak veritabanını birkaç saniyeliğine yeniden başlatır ve kimliğini doğrulamanı ister. Kapatmak arşivi depoda bırakır.
-- Sekme dönülebilecek en eski anı ve en yeni arşivi gösterir.
-- **Belirli bir andan kopya oluştur**, canlı projenin yanında **yeni bir projeye** geri yükler: zamanı ve bir kısa ad seç, yedek özel anahtarını yapıştır (saklanmaz). Yeni proje kaynağın anahtarlarını korur. Storage dosyaları ve Edge Functions seçilen andan değil, kaynağın şimdiki halinden gelir.
+- Postgres write-ahead log'unu (WAL) en geç beş dakikada bir arşivler; agent her dakika yeni parçaları şifreleyip yedek deposuna yükler. PITR açılınca bir temel yedek alınır, sonra her 24 saatte bir (başarısız olursa 30 dakika sonra yeniden denenir). Bir temel yedek, ihtiyaç duyduğu WAL depoya ulaşınca geçerli sayılır.
+- PITR'ı açmak veritabanını birkaç saniyeliğine yeniden başlatır ve kimliğini doğrulamanı ister. Kapatmak arşivi depoda bırakır; sunucuda bekleyen WAL önce yüklenir (depo erişilemiyorsa depo geri gelince: o zamana kadar sekme "kapatılıyor" der).
+- PITR her açıldığında ve taşınan bir proje için yeni sunucusunda arşiv yeni bir **nesil** başlatır: kendi temel yedekleri ve WAL'i olan bir `<proje>/pitr/<veritabanı kimliği>-<zaman>/` klasörü. İki veritabanının ya da iki ayrı arşivleme döneminin WAL'i asla karışmaz, üzerine yazılmaz; agent başka bir veritabanına ait WAL'i yüklemeyi reddeder.
+- Sekme depodaki arşivin ulaşabildiği en eski ve en yeni anı, son yüklemeyi, temel yedekleri ve sunucuda bekleyen dosyaları, ayrıca ilgilenilmesi gerekenleri gösterir: depo ayarlanmamış, listeleme ya da yerel arşiv okunamıyor, 15 dakikadan uzun bekleyen WAL, son 24 saatte temel yedek yok, son hata. Birden fazla nesil varsa dönülebilecek aralıkları listeler.
+- **Belirli bir andan kopya oluştur**, canlı projenin yanında **yeni bir projeye** geri yükler: zamanı (ya da **arşivdeki en yeni durumu**) ve bir kısa ad seç, yedek özel anahtarını yapıştır (saklanmaz). Yeni proje kaynağın anahtarlarını korur. Storage dosyaları ve Edge Functions seçilen andan değil, kaynağın şimdiki halinden gelir.
+- Arşivin ulaşamadığı bir an reddedilir, yerine asla daha eski bir an konmaz: en son yüklenen WAL'den sonraki bir zaman, WAL'de bir boşluk ya da PITR'ın kapalı olduğu bir zaman. Arşivdeki en yeni durum ayrı bir seçimdir ve canlı veritabanından birkaç dakika geride olabilir (henüz arşivlenmemiş ya da yüklenmemiş WAL).
+- Bir projeyi başka bir sunucuya taşımak PITR'ı orada açar (kendi temel yedeği olan yeni bir nesil). Eski nesil depoda kalır ve kullanılabilir; eski kopya ancak bekleyen WAL'i yüklendikten sonra silinir. Bir projeyi silmek de önce bekleyen WAL'ini yükler (son yedek olmadan silmediğin sürece). Aynı adla sonradan oluşturulan bir proje, öncekinin arşivini asla almaz.
 
 Saklama süresini deponun yaşam döngüsü kuralları belirler; Hangar arşivleri asla silmez.
 

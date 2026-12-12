@@ -96,10 +96,13 @@ Projects are included in the [scheduled backups](/docs/backups). A project's **B
 
 **Point-in-time recovery (PITR)**, in the same tab once backups are set up:
 
-- Postgres archives its write-ahead log at least every five minutes; every minute the agent encrypts the new segments and uploads them to the backup bucket. A base backup is taken when PITR is turned on and then every 24 hours.
-- Turning PITR on restarts the database for a few seconds and asks you to confirm your sign-in. Turning it off keeps the archive in the bucket.
-- The tab shows the earliest moment you can return to and the newest archive.
-- **Create a copy from a moment** restores into a **new project**, next to the live one: pick the time, a short name and paste the backup private key (it is not stored). The new project keeps the source's keys. Storage files and Edge Functions come from the source as they are now, not from the chosen moment.
+- Postgres archives its write-ahead log (WAL) at least every five minutes; every minute the agent encrypts the new segments and uploads them to the backup bucket. A base backup is taken when PITR is turned on and then every 24 hours (after a failed one, again 30 minutes later). A base backup counts only once the WAL it needs is in the bucket.
+- Turning PITR on restarts the database for a few seconds and asks you to confirm your sign-in. Turning it off keeps the archive in the bucket; WAL still waiting on the server is uploaded first (during a storage outage, as soon as the storage is back: the tab says "turning off" until then).
+- Each time PITR is turned on, and for a moved project on its new server, the archive starts a new **generation**: a folder `<project>/pitr/<database id>-<time>/` with its own base backups and WAL. WAL from two databases or two stretches of archiving is never mixed or overwritten, and the agent refuses to upload WAL that belongs to another database.
+- The tab shows the earliest and the newest moment the archive in storage can reach, the last upload, the base backups and the files waiting on the server, and what needs attention: storage not set up, a listing or a local archive that cannot be read, WAL waiting for more than 15 minutes, no base backup in the last 24 hours, the last error. With more than one generation it lists the periods that can be recovered.
+- **Create a copy from a moment** restores into a **new project**, next to the live one: pick the time (or **the newest archived state**), a short name and paste the backup private key (it is not stored). The new project keeps the source's keys. Storage files and Edge Functions come from the source as they are now, not from the chosen moment.
+- A moment the archive cannot reach is refused, never replaced by an earlier one: a time after the newest uploaded WAL, a hole in the WAL, or a time when PITR was off. The newest archived state is a separate choice and can be up to a few minutes older than the live database (WAL not archived or uploaded yet).
+- Moving a project to another server turns PITR on there (a new generation with its own base backup). The old generation stays in the bucket and can still be used; the old copy is only deleted after its waiting WAL is uploaded. Deleting a project uploads its waiting WAL first too (unless you delete without a last backup). A later project with the same name never gets an earlier one's archive.
 
 Retention is up to your bucket's lifecycle rules; Hangar never deletes archives.
 

@@ -1,6 +1,7 @@
 name: Release
 
-# A pushed tag vX.Y.Z (made by scripts/release.sh, see docs/RELEASING.md):
+# A pushed tag vX.Y.Z (made by scripts/release.sh, see
+# https://hangar.borao.dev/en/docs/contributing/releasing/):
 # check that VERSION and CHANGELOG.md match the tag, run the full CI and the
 # clean-install end-to-end test (install, backups, restores, disaster
 # recovery) on the tagged commit, then create the GitHub release with that
@@ -41,8 +42,12 @@ jobs:
           file_version="$(head -n 1 VERSION | tr -d ' \r')"
           [ "$file_version" = "$version" ] ||
             { echo "::error file=VERSION::VERSION is '$file_version' but the tag is $TAG (cut releases with scripts/release.sh)"; exit 1; }
-          grep -qF "## [$version]" CHANGELOG.md ||
-            { echo "::error file=CHANGELOG.md::CHANGELOG.md has no '## [$version]' section"; exit 1; }
+          # The section must be dated ("## [X.Y.Z] - YYYY-MM-DD"), not "- Unreleased".
+          awk -v h="## [$version] - " '
+            index($0, h) == 1 && substr($0, length(h) + 1) ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ { f = 1 }
+            END { exit !f }
+          ' CHANGELOG.md ||
+            { echo "::error file=CHANGELOG.md::CHANGELOG.md has no dated '## [$version] - YYYY-MM-DD' section (cut releases with scripts/release.sh)"; exit 1; }
           echo "VERSION and CHANGELOG.md match $TAG."
 
   ci:

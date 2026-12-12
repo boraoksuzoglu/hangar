@@ -32,7 +32,17 @@ Hangar'ı çalıştıranların fark edeceği her değişiklik için `## [Unrelea
    ```bash
    git push origin main && git push origin v0.3.0
    ```
-5. Etiket **Release** iş akışını (`.github/workflows/release.yml`) başlatır. `VERSION` ve `CHANGELOG.md`'yi etiketle karşılaştırır, etiketlenen commit'te CI'ı ve E2E testini yeniden çalıştırır ve yalnızca ikisi de geçerse o sürümün değişiklik günlüğü bölümünü not olarak kullanan GitHub sürümünü oluşturur. Başarısız olursa yeni bir yama sürümüyle ileriye doğru düzelt.
+5. Etiket **Release** iş akışını (`.github/workflows/release.yml`) başlatır. `VERSION` ve `CHANGELOG.md`'yi etiketle karşılaştırır (sürümün bölümü `Unreleased` değil tarihli olmalı), etiketlenen commit'te CI'ı ve E2E testini yeniden çalıştırır ve yalnızca ikisi de geçerse o sürümün değişiklik günlüğü bölümünü not olarak kullanan GitHub sürümünü oluşturur. Başarısız olursa yeni bir yama sürümüyle ileriye doğru düzelt.
+
+### VERSION'daki sürümü çıkarmak
+
+Bir sürüm önceden hazırlanabilir: `VERSION` onu zaten içerir ve `CHANGELOG.md`'deki bölümünün başlığı `## [0.1.0] - Unreleased` olur (ilk sürüm 0.1.0 böyle hazırlandı). Betiği sürüm vermeden (ya da aynı sürümle) çalıştır:
+
+```bash
+scripts/release.sh
+```
+
+Aynı kontrollerden sonra (temiz çalışma ağacı, bu commit'te geçmiş bir E2E çalışması) bölüme tarih koyar (`## [0.1.0] - <bugün>`), bir sonraki sürüm için en üste boş bir `## [Unreleased]` ekler, `Release v0.1.0` commit'ini atar ve `v0.1.0` etiketini oluşturur; `VERSION` olduğu gibi kalır. Sonraki her sürüm için yukarıdaki normal akış çalışır. Release iş akışı, bölümü hâlâ `Unreleased` diyen bir etiketi reddeder.
 
 Kararlı kanaldaki kurulumlar sürümü bir sonraki günlük kontrolde (ya da **Kontrol et** ile hemen) görür ve yöneticilerine haber verir.
 

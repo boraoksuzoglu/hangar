@@ -32,7 +32,17 @@ Add a line under `## [Unreleased]` for each change that people who run Hangar wi
    ```bash
    git push origin main && git push origin v0.3.0
    ```
-5. The tag starts the **Release** workflow (`.github/workflows/release.yml`). It checks `VERSION` and `CHANGELOG.md` against the tag, runs CI and the E2E test again on the tagged commit, and only if both pass creates the GitHub release with that version's changelog section as its notes. If it fails, fix forward with a new patch version.
+5. The tag starts the **Release** workflow (`.github/workflows/release.yml`). It checks `VERSION` and `CHANGELOG.md` against the tag (the version's section must be dated, not `Unreleased`), runs CI and the E2E test again on the tagged commit, and only if both pass creates the GitHub release with that version's changelog section as its notes. If it fails, fix forward with a new patch version.
+
+### Releasing the version already in VERSION
+
+A version can be prepared ahead: `VERSION` already holds it and `CHANGELOG.md` has its section headed `## [0.1.0] - Unreleased` (this is how the first release, 0.1.0, is prepared). Run the script without a version (or with that same version):
+
+```bash
+scripts/release.sh
+```
+
+After the same checks (a clean tree, a passed E2E run on this commit), it dates the section (`## [0.1.0] - <today>`), puts an empty `## [Unreleased]` on top for the next release, commits `Release v0.1.0` and creates the tag `v0.1.0`; `VERSION` stays as it is. The normal flow above then works for every later version. The Release workflow refuses a tag whose section still says `Unreleased`.
 
 Installs on the stable channel see the release at their next daily check (or at once with **Check**) and notify their admins.
 

@@ -125,6 +125,7 @@ Ana sunucu (ve panel) hâlâ çalışıyor. Ne kadar sürer: tatbikat raporundak
 
 - Yalnızca kurulum adımı sürdürülebilir. `restore-all` projeleri, servisleri ve uygulamaları geri yüklerken panel yeniden başlarsa, henüz geri yüklenmemiş olanlar hata durumunda kalır ("Disaster recovery was interrupted…"): her birini en yeni yedeğinden geri yükle (projeyi yeni bir kısa adla, servisi **Yedekler** bölümünden), sonra uygulamalarını deploy et.
 - Eski sunucuda durdurulmuş uygulamalar deploy edilir ve yeniden başlar.
+- Kısmen başarısız olan bir katılmış sunucu geri kurulumu, projelerinin ya da servislerinin bir kısmı yeni makinedeyken yeniden başlatılamaz (çalışan bir sunucunun üzerine asla yazılmaz): gerisini tek tek geri yükle.
 - Kaybolan bir katılmış sunucunun yerine bağlanan ve projelerinin ya da servislerinin bir kısmı hâlâ üzerinde olan yeni bir makinede, eksik servisler verileri **Yedekler**'den geri yüklenene kadar boş kurulur (durdurulmuş, hata durumunda).
 
 ## Ne kadar sürer?

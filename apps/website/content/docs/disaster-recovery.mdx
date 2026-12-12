@@ -125,6 +125,7 @@ The main server (and the panel) still works. How long it takes: the drill report
 
 - Only the install step can be resumed. If the panel restarts while `restore-all` is restoring projects, services and apps, what was not restored yet ends in error ("Disaster recovery was interrupted…"): restore each from its newest backup (a project into a new short name, a service from its **Backups** section), then deploy its apps.
 - Apps that were stopped on the old server are deployed and started again.
+- A rebuild of a joined server that partly failed cannot be started again while some of its projects or services are on the new machine (a running server is never overwritten): restore the rest one by one.
 - A new machine connected in place of a lost joined server that still has some of its projects or services gets the missing services created empty (stopped, in error) until their data is restored from **Backups**.
 
 ## How long does it take?

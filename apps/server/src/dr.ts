@@ -503,6 +503,14 @@ export async function startRebuild(user: User, serverId: number, identity: unkno
       }
       for (const a of uploads.filter((x) => !(x in code)))
         log(`app ${a}: no uploaded code in the backups, upload it again`);
+      // Stopped before the server was lost: stopped again once restored.
+      const stoppedOn = (t: 'projects' | 'services') =>
+        (
+          db.prepare(`SELECT slug FROM ${t} WHERE server_id = ? AND status = 'stopped'`).all(serverId) as {
+            slug: string;
+          }[]
+        ).map((r) => r.slug);
+      o.stopped = { projects: stoppedOn('projects'), services: stoppedOn('services') };
       const msg = 'Rebuilding the server: restoring from the backups';
       db.prepare(`UPDATE projects SET status = 'restoring', status_message = ? WHERE server_id = ?`).run(msg, serverId);
       db.prepare(`UPDATE services SET status = 'restoring', status_message = ? WHERE server_id = ?`).run(msg, serverId);

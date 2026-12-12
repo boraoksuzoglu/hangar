@@ -43,6 +43,7 @@ import { sourceMarkers } from './drill-plan.ts';
 const W = path.join(HANGAR_HOME, 'restore');
 const STAGED = path.join(W, 'hangar');
 const STAGED_TARGET = path.join(W, 'backup.env.staged');
+const STAGED_FROM = path.join(STAGED, '.hangar-staged-from');
 const AT_RE = /^\d{4}-\d{2}-\d{2}\/\d{6}Z$/;
 
 // The backup a project or service comes back from: the newest complete one,
@@ -155,6 +156,9 @@ async function stage(force: boolean, at: string | null) {
   );
   const reg = path.join(STAGED, 'data', 'registry-backup.db');
   if (!existsSync(reg)) throw new Error('the Hangar backup has no registry');
+  // Which backup this is, for install (not a name the tarball can hold).
+  await fs.rm(STAGED_FROM, { recursive: true, force: true });
+  await fs.writeFile(STAGED_FROM, pick.prefix, { mode: 0o600 });
   const c = counts(reg);
 
   // Which backup each of them comes back from (none: missing).
@@ -255,21 +259,25 @@ async function install(rehearsal: boolean) {
     await fs.chmod(kept, 0o700);
   }
 
+  const from = (await isFile(STAGED_FROM)) ? (await fs.readFile(STAGED_FROM, 'utf8')).trim() : '';
   const db = new DatabaseSync(path.join(data, 'hangar.db'));
   try {
     // Only what lived on this (main) server: joined servers keep theirs.
     const main = (t: string) => (hasServerId(db, t) ? ' WHERE server_id IS NULL' : '');
-    db.prepare(
-      `UPDATE projects SET status = 'restoring', status_message = 'Felaket kurtarma: yedekten geri geliyor'${main('projects')}`,
-    ).run();
-    db.prepare(
-      `UPDATE services SET status = 'restoring', status_message = 'Felaket kurtarma: yedekten geri geliyor'${main('services')}`,
-    ).run();
+    const msg = 'Disaster recovery: coming back from its backup';
+    db.prepare(`UPDATE projects SET status = 'restoring', status_message = ?${main('projects')}`).run(msg);
+    db.prepare(`UPDATE services SET status = 'restoring', status_message = ?${main('services')}`).run(msg);
     // The core's first start must leave these "restoring" rows to dr apply
     // (server/recover.ts); dr apply removes the marker when it is done.
     db.prepare(
       `INSERT INTO kv (key, value) VALUES ('restore_all', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-    ).run(JSON.stringify({ since: new Date().toISOString() }));
+    ).run(JSON.stringify({ since: new Date().toISOString(), from }));
+    // The registry was copied while its own backup was running: that is
+    // the backup being restored, and it finished.
+    if (from)
+      db.prepare(
+        `UPDATE backups SET status = 'ok', prefix = ?, finished_at = coalesce(finished_at, datetime('now')) WHERE project_slug = '_hangar' AND status = 'running'`,
+      ).run(from);
     db.prepare(
       `UPDATE apps SET active_port = NULL, live_deployment_id = NULL, status = 'restoring'${main('apps')}`,
     ).run();

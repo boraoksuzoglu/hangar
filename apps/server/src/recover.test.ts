@@ -139,6 +139,16 @@ test('restore-all: every start before dr apply keeps the "restoring" rows; one w
       .status_message,
     /^Interrupted by a restart of Hangar while restoring it\./,
   );
+  assert.deepEqual(statuses()[0], 'demo:error', 'an ordinary restore is not held');
+
+  // A joined server's rebuild (dr.ts startRebuild) holds its rows when it
+  // marks them "restoring", without restore-all's marker: a restart in the
+  // middle leaves them in error and still held (never served again empty).
+  db.prepare(`UPDATE services SET status = 'restoring', recovery_hold = 1 WHERE slug = 'drdb'`).run();
+  const fifth = reconcileOnBoot(db);
+  assert.equal(fifth.restoreAll, null);
+  assert.deepEqual(fifth.services, ['drdb']);
+  assert.equal(statuses()[3], 'drdb:error:held');
 });
 
 test('interrupted moves: a message per resource, apps back on their server, leftovers known', async () => {

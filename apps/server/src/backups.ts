@@ -28,6 +28,7 @@ import { isDue, lastSlot, sqlTime, type Attempt, type Freq } from './backup-sche
 import { heldBack, inRehearsal } from './rehearsal.ts';
 import { RESTORE_ALL_KEY } from './recover.ts';
 import { runningMove } from './move-journal.ts';
+import type { Service } from './services.ts';
 
 export type BackupRow = {
   id: number;
@@ -616,6 +617,7 @@ export async function putBackServerEnv(serverId: number) {
       !registered('projects').some((x) => hasP.includes(x)) && !registered('services').some((x) => hasS.includes(x));
     let created = 0;
     let waiting = 0;
+    const missing: Service[] = [];
     for (const [slug, state] of Object.entries(r.services ?? {})) {
       const s = state === 'staged' ? getService(slug) : undefined;
       if (!s) continue;
@@ -632,11 +634,30 @@ export async function putBackServerEnv(serverId: number) {
       // its "error" may serve or open it. Created on 127.0.0.1 (agent
       // createService), and the registry says so.
       db.prepare(`UPDATE services SET status = 'creating', recovery_hold = 1, public = 0 WHERE id = ?`).run(s.id);
+      missing.push(s);
+    }
+    // The server's proxy may still have their addresses (the sync when it
+    // connected): they go first, and nothing is created while one may be left.
+    let withdrawn = '';
+    if (missing.length)
+      withdrawn = await syncProxy().then(
+        (x) => x.failed.find((f) => f.server === serverId)?.message ?? '',
+        (e) => (e as Error).message || 'proxy sync failed',
+      );
+    for (const s of missing) {
+      if (withdrawn) {
+        set(
+          s.id,
+          'error',
+          `Disaster recovery: the service was not on this server, and it was not created again because the proxy there did not take the list without its address (${withdrawn.slice(0, 300)}). Restore it from Backups.`,
+        );
+        continue;
+      }
       try {
         await nodes.agentOn(
           serverId,
           'POST',
-          `/services/${slug}`,
+          `/services/${s.slug}`,
           {
             template: s.template,
             port: s.port,
@@ -649,7 +670,7 @@ export async function putBackServerEnv(serverId: number) {
         // that no app writes into it and no empty backup becomes the newest,
         // until its data is restored or someone starts it to accept it empty.
         const stopped = await nodes
-          .agentOn(serverId, 'POST', `/services/${slug}/actions/stop`, undefined, 10 * 60_000)
+          .agentOn(serverId, 'POST', `/services/${s.slug}/actions/stop`, undefined, 10 * 60_000)
           .then(
             () => true,
             () => false,

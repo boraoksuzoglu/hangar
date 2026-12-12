@@ -547,6 +547,8 @@ export async function startRebuild(user: User, serverId: number, identity: unkno
     const m = /^_hangar\/(\d{4}-\d{2}-\d{2}\/\d{6}Z)\//.exec(key);
     return !skip || !m || !(m[1] > skip.after && m[1] <= skip.upTo);
   };
+  // The rows this rebuild marked "restoring" (below).
+  const selected: Record<'projects' | 'services', number[]> = { projects: [], services: [] };
   void (async () => {
     const t = Date.now();
     try {
@@ -620,11 +622,30 @@ export async function startRebuild(user: User, serverId: number, identity: unkno
         ).map((r) => r.slug);
       o.stopped = { projects: stoppedOn('projects'), services: stoppedOn('services') };
       const msg = 'Rebuilding the server: restoring from the backups';
-      db.prepare(`UPDATE projects SET status = 'restoring', status_message = ? WHERE server_id = ?`).run(msg, serverId);
-      db.prepare(`UPDATE services SET status = 'restoring', status_message = ? WHERE server_id = ?`).run(msg, serverId);
-      db.prepare(
-        `UPDATE apps SET active_port = NULL, live_deployment_id = NULL, status = 'restoring' WHERE server_id = ?`,
-      ).run(serverId);
+      // Held (recovery_hold) in the same write that marks them "restoring":
+      // a restart of Hangar in the middle turns them into errors (recover.ts)
+      // that stay held, never into errors the proxy serves again.
+      db.exec('BEGIN');
+      try {
+        for (const t of ['projects', 'services'] as const) {
+          db.prepare(
+            `UPDATE ${t} SET status = 'restoring', status_message = ?, recovery_hold = 1 WHERE server_id = ?`,
+          ).run(msg, serverId);
+          selected[t] = (db.prepare(`SELECT id FROM ${t} WHERE server_id = ?`).all(serverId) as { id: number }[]).map(
+            (r) => r.id,
+          );
+        }
+        db.prepare(
+          `UPDATE apps SET active_port = NULL, live_deployment_id = NULL, status = 'restoring' WHERE server_id = ?`,
+        ).run(serverId);
+        db.exec('COMMIT');
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
+      }
+      // Their addresses go first (the server's proxy may have them from when
+      // it connected): nothing is created there while a route still leads to it.
+      await withdrawRoutes(serverId, name);
       const p = await restoreProjects(identity, log, serverId, o);
       const s = await restoreServices(identity, log, serverId, o);
       const a = await redeployApps(log, serverId, o);
@@ -637,10 +658,33 @@ export async function startRebuild(user: User, serverId: number, identity: unkno
       state.failed = true;
       log(`FAILED: ${(e as Error).message.slice(0, 500)}`);
     } finally {
+      // Whatever is still "restoring" here was not brought back: in error
+      // and held, as after a restart.
+      for (const t of ['projects', 'services'] as const)
+        for (const id of selected[t])
+          db.prepare(
+            `UPDATE ${t} SET status = 'error', status_message = ?, recovery_hold = 1 WHERE id = ? AND status = 'restoring'`,
+          ).run(REBUILD_STOPPED, id);
       state.finished = new Date().toISOString();
     }
   })();
   return state;
+}
+
+const REBUILD_STOPPED =
+  'Rebuilding the server stopped before this was restored. Restore it from its newest backup, or rebuild the server again.';
+
+/**
+ * A rebuilt server's projects and services leave every proxy (they are held
+ * and "restoring" now); throws unless that server's proxy took the list.
+ */
+async function withdrawRoutes(serverId: number, name: string) {
+  const sync = await syncProxy();
+  const down = sync.failed.find((f) => f.server === serverId);
+  if (down)
+    throw new Error(
+      `the proxy on ${name} did not take the list without its old addresses (${down.message}); nothing was restored`,
+    );
 }
 
 export { getProject, getService };

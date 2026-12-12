@@ -124,7 +124,7 @@ The main server (and the panel) still works. How long it takes: the drill report
    - each service with its old passwords and its latest backup;
    - each app rebuilt (from Git or the restored code).
 
-   The window shows the progress line by line and ends with `done: projects 1/1, services 2/2, apps 3/3`. The key is used for this run only and not stored. After a `restore-all --at`, a rebuild keeps that point in time: this server's backups taken after it and before that restore (the abandoned timeline) are not used; ones taken after the restore are. As in A, a failure of one item does not stop the rest, and an app is not started while its project or services did not come back.
+   Before anything is restored, its projects and services are held (as in A: no proxy route, no opening to the internet, no app deploy, job or worker against them) and their addresses are taken off that server's proxy; if its proxy does not take that change, nothing is restored. Each is released once it is restored. The window shows the progress line by line and ends with `done: projects 1/1, services 2/2, apps 3/3`. The key is used for this run only and not stored. After a `restore-all --at`, a rebuild keeps that point in time: this server's backups taken after it and before that restore (the abandoned timeline) are not used; ones taken after the restore are. As in A, a failure of one item does not stop the rest, and an app is not started while its project or services did not come back.
 
 5. **DNS**: point the addresses on that server at the new machine (the DNS automation page lists each server's IP; records Hangar added follow by themselves).
 6. **Certificates**: as in A.5.
@@ -135,8 +135,9 @@ The main server (and the panel) still works. How long it takes: the drill report
 - Only the install step, and the start of the restore, can be resumed or rolled back. If the panel restarts while `restore-all` is restoring projects, services and apps, what was not restored yet ends in error ("Disaster recovery was interrupted…") and is held (see above): restore each from its newest backup (a project into a new short name, a service from its **Backups** section), then deploy its apps.
 - Apps that were stopped on the old server are deployed and started again.
 - A service whose restore failed or that came back empty is stopped; if stopping it fails, the log says so (`could not be stopped`): stop it by hand. It stays held either way (no public address, no app against it).
+- If the panel restarts (or the rebuild stops) before a project or service of a rebuilt joined server is restored, it ends in error and stays held: restore it from its newest backup, or run the rebuild again on the empty machine.
 - A rebuild of a joined server that partly failed cannot be started again while some of its projects or services are on the new machine (a running server is never overwritten): restore the rest one by one.
-- A new machine connected in place of a lost joined server that still has some of its projects or services gets the missing services created empty (stopped, in error) until their data is restored from **Backups**.
+- A new machine connected in place of a lost joined server that still has some of its projects or services gets the missing services created empty (stopped, in error, held) until their data is restored from **Backups**. Their addresses are taken off that server's proxy first; if its proxy does not take that change, they are not created.
 
 ## How long does it take?
 

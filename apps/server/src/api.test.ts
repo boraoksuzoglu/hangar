@@ -5985,6 +5985,10 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
   const probeOk = true;
   // A new, empty machine joined in place of a lost one.
   let freshNode = false;
+  // The site lists its proxy got (`at`: the index in `seen`), and a look at
+  // each request as it arrives.
+  const nodeSites: { at: number; domains: string[] }[] = [];
+  let onNodeReq: ((call: string) => void) | null = null;
   const join = (tk = token) => {
     const ws = new WebSocket(wsUrl);
     const welcome = new Promise<string>((r) => {
@@ -5994,6 +5998,9 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
         if (m.t !== 'req') return;
         seen.push(`${m.method} ${m.path}`);
         if (m.body !== undefined) bodies.set(`${m.method} ${m.path}`, m.body);
+        if (m.method === 'PUT' && m.path === '/proxy/sites')
+          nodeSites.push({ at: seen.length - 1, domains: m.body.sites.map((x: { domain: string }) => x.domain) });
+        onNodeReq?.(`${m.method} ${m.path}`);
         const host = {
           cpuPercent: 3,
           cpus: 2,
@@ -6463,10 +6470,28 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
   // gets back its own (not others'), a service it lost is created again with
   // its old passwords, and the kept copies are dropped.
   keptEnv = { apps: { farapp: 'A=1\n', notmine: 'B=2\n' }, services: { farsvc: 'REDIS_PASSWORD=pw\n' } };
+  // With an address: the server's proxy may have it from the sync when it
+  // connected; it goes before the empty service is made there.
+  const farDomain = (domain: string | null) => {
+    const x = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
+    x.prepare(`UPDATE services SET domain = ? WHERE slug = 'farsvc'`).run(domain);
+    x.close();
+  };
+  // The last site list the server's proxy got before `call` reached it.
+  const sitesBefore = (call: string) => {
+    const i = seen.indexOf(call);
+    assert.ok(i >= 0, seen.join(','));
+    return nodeSites.filter((x) => x.at < i).at(-1)?.domains;
+  };
+  farDomain('farsvc.example.com');
   seen.length = 0;
+  nodeSites.length = 0;
   ({ ws, welcome } = join());
   await welcome;
   await waitFor(() => keptForgets.length > 0);
+  assert.ok(sitesBefore('POST /services/farsvc'), 'a site list went there first');
+  assert.ok(!sitesBefore('POST /services/farsvc')!.includes('farsvc.example.com'), seen.join(','));
+  farDomain(null);
   assert.deepEqual(bodies.get('PUT /restore/env-files'), {
     apps: { farapp: 'A=1\n' },
     services: { farsvc: 'REDIS_PASSWORD=pw\n' },
@@ -6772,7 +6797,33 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
   // Registry backups from before the uploaded code was kept (or an older
   // main agent): everything else still comes back; the upload app is named.
   serverSources = undefined;
+  // As if the server was lost while it ran: the registry still serves its
+  // service. The rebuild holds it before restoring (a restart in the middle
+  // leaves it held) and takes its address off the proxy before anything is
+  // made there.
+  {
+    const x = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
+    x.prepare(
+      `UPDATE services SET status = 'running', recovery_hold = 0, domain = 'farsvc.example.com' WHERE slug = 'farsvc'`,
+    ).run();
+    x.close();
+  }
+  let heldWhileMade: number | undefined;
+  onNodeReq = (c) => {
+    if (c !== 'POST /services/farsvc') return;
+    const x = new DatabaseSync(path.join(dir, 'hangar.db'), { readOnly: true, timeout: 10_000 });
+    heldWhileMade = (x.prepare(`SELECT recovery_hold FROM services WHERE slug = 'farsvc'`).get() as any).recovery_hold;
+    x.close();
+  };
+  seen.length = 0;
+  nodeSites.length = 0;
   const rbOld = await rebuildRun();
+  onNodeReq = null;
+  assert.equal(heldWhileMade, 1, 'held while it is rebuilt');
+  assert.ok(!sitesBefore('POST /services/farsvc')!.includes('farsvc.example.com'), seen.join(','));
+  assert.ok(!sitesBefore('POST /services/farsvc')!.includes('far.example.com'), 'the app is not served either');
+  assert.ok(nodeSites.at(-1)!.domains.includes('farsvc.example.com'), 'served again once restored');
+  farDomain(null);
   assert.ok(!seen.includes('POST /restore/app-sources'));
   assert.match(rbOld.log.join('\n'), /app farapp: no uploaded code in the backups, upload it again/);
   assert.match(rbOld.log.join('\n'), /done: projects 0\/0, services 1\/1, apps \d\/1/);

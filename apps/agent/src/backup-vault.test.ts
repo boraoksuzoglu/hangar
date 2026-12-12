@@ -134,6 +134,15 @@ test("a backup fails when Vault's key cannot be read and Vault holds secrets, or
   assert.deepEqual(backupsIn(), []);
 });
 
+test('a missing key file is not "no key" while Vault holds secrets (Postgres keeps the key it loaded)', async () => {
+  reset(); // no key file: the folder lists without it
+  set('vault-secrets', '2');
+  await assert.rejects(backupProject('demo'), /Vault's key .* is missing, and Vault holds 2 secret\(s\).*not made/);
+  set('vault-secrets', '?');
+  await assert.rejects(backupProject('demo'), /is missing, and it could not be checked whether Vault holds secrets/);
+  assert.deepEqual(backupsIn(), [], 'nothing uploaded, no manifest');
+});
+
 test("a backup says in its manifest whether it carries Vault's key", async () => {
   reset();
   set('vault-key', `${KEY}\n`);
@@ -144,7 +153,7 @@ test("a backup says in its manifest whether it carries Vault's key", async () =>
   const stored = JSON.parse(fs.readFileSync(objectOf(withKey.prefix, 'manifest.json'), 'utf8'));
   assert.equal(stored.vaultKey, true);
 
-  // No key file (confirmed: the folder lists without it): nothing to carry.
+  // No key file (confirmed: the folder lists without it) and no secret: nothing to carry.
   await nextSecond();
   reset();
   const none = await backupProject('demo');

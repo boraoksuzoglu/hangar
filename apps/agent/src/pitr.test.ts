@@ -548,7 +548,7 @@ test("a base backup carries Vault's key (it is not in the data directory)", asyn
   } finally {
     fs.rmSync(flag('vault-key'));
   }
-  // An image without a key: the base is made all the same, and says it has none.
+  // An image without a key (and no secret in Vault): the base is made all the same, and says it has none.
   fs.rmSync(genDir(), { recursive: true, force: true }); // (a base in the same second has the same folder)
   const m = await P.pitrBaseBackup('demo');
   assert.equal(m.vaultKey, false);
@@ -612,6 +612,26 @@ test('a base backup whose Vault key cannot be read fails while Vault has secrets
     assert.equal(m.vaultKey, false);
   } finally {
     fs.rmSync(flag('docker-down'), { force: true });
+    fs.rmSync(flag('vault-secrets'), { force: true });
+  }
+});
+
+test('a missing key file is not taken for no key while Vault holds secrets', async () => {
+  reset();
+  setMarker({ lastBase: undefined });
+  fs.rmSync(genDir(), { recursive: true, force: true });
+  // No key file (the folder lists without it), but the running Postgres
+  // still has the key it loaded: its secrets need it.
+  try {
+    fs.writeFileSync(flag('vault-secrets'), '2');
+    await assert.rejects(P.pitrBaseBackup('demo'), /Vault's key .* is missing, and Vault holds 2 secret\(s\)/);
+    fs.writeFileSync(flag('vault-secrets'), '?');
+    await assert.rejects(
+      P.pitrBaseBackup('demo'),
+      /is missing, and it could not be checked whether Vault holds secrets/,
+    );
+    assert.equal(fs.existsSync(path.join(genDir(), 'base')), false, 'nothing uploaded');
+  } finally {
     fs.rmSync(flag('vault-secrets'), { force: true });
   }
 });

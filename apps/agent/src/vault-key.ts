@@ -8,8 +8,9 @@
 // can decrypt. A project backup and a PITR base backup therefore carry the
 // key (vault-key.age, encrypted like everything else); a restore, a clone
 // and a point-in-time copy put the source's key in place before the copy is
-// used, and say so when they could not. A key that cannot be read is not
-// taken for "no key": a backup then fails unless Vault holds no secret, the
+// used, and say so when they could not. A key that is missing or cannot be
+// read is not taken for "no key": a backup then fails unless Vault is
+// confirmed to hold no secret, the
 // manifest says whether the key is in it, and a restore or a verification
 // of a backup that says so fails when the key is missing or not valid.
 
@@ -81,20 +82,22 @@ export async function vaultSecretCount(dir: string): Promise<number | null> {
 
 /**
  * The key a backup (or a PITR base backup) must carry: the key, or null
- * when there is nothing to carry (no key file, or a key that could not be
- * read while Vault holds no secret). A key that could not be read while
- * Vault holds secrets, or when that cannot be told, throws: such a backup
- * would bring the secrets back unreadable, and a last backup before a
- * delete must not pass for a complete one.
+ * when there is nothing to carry: no key (no key file, or one that could
+ * not be read) AND Vault confirmed to hold no secret. Without a key while
+ * Vault holds secrets, or when that cannot be told, it throws: such a
+ * backup would bring the secrets back unreadable, and a last backup before
+ * a delete must not pass for a complete one. A missing key file is not
+ * enough on its own: a running Postgres keeps the key it loaded at start,
+ * so its secrets still decrypt there although the file is gone.
  */
 export async function captureVaultKey(dir: string): Promise<string | null> {
   const p = await probeVaultKey(dir);
   if (p.state === 'present') return p.key;
-  if (p.state === 'absent') return null;
   const n = await vaultSecretCount(dir);
   if (n === 0) return null;
+  const why = p.state === 'absent' ? 'is missing' : p.why;
   throw new Error(
-    `Vault's key (${VAULT_KEY_FILE}) ${p.why}, and ${n === null ? 'it could not be checked whether Vault holds secrets' : `Vault holds ${n} secret(s)`}: a backup without the key would bring them back unreadable, so this backup is not made`,
+    `Vault's key (${VAULT_KEY_FILE}) ${why}, and ${n === null ? 'it could not be checked whether Vault holds secrets' : `Vault holds ${n} secret(s)`}: a backup without the key would bring them back unreadable, so this backup is not made`,
   );
 }
 

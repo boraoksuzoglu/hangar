@@ -1,0 +1,19 @@
+{
+  "name": "agent",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "start": "node src/main.ts",
+    "typecheck": "tsc -p .",
+    "test": "node --test src/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "typescript": "~5.9.3"
+  },
+  "dependencies": {
+    "@supabase/pg-delta": "1.0.0-alpha.62",
+    "ignore": "^7.0.17"
+  }
+}

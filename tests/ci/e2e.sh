@@ -1,0 +1,238 @@
+#!/usr/bin/env bash
+# Clean-machine end-to-end test: install Hangar the way the README says
+# (built-in Caddy, local certificates) and exercise everything for real.
+#
+#   sudo tests/ci/e2e.sh
+#
+# Needs: a fresh Linux box with Docker + Compose, ports 80/443 free, ~10 GB
+# disk and ~6 GB RAM. Used by GitHub Actions; can be run on any throwaway VM.
+# Uses *.ci.test names (added to /etc/hosts) and RustFS as the backup target.
+set -euo pipefail
+
+SRC="$(cd "$(dirname "$0")/../.." && pwd)"
+export HANGAR_HOME=/opt/hangar
+D=ci.test
+PANEL="https://panel.$D"
+WORK="$(mktemp -d)"
+CA="$WORK/caddy-root.crt"
+JAR="$WORK/cookies"
+PASS=0
+FAIL=0
+step() { echo; echo "=== $*"; }
+ok() { echo "PASS $*"; PASS=$((PASS + 1)); }
+bad() { echo "FAIL $*"; FAIL=$((FAIL + 1)); }
+check() { # name, command...
+  local name="$1"; shift
+  if "$@"; then ok "$name"; else bad "$name"; fi
+}
+api() { # method path [json]
+  curl -sS --cacert "$CA" -b "$JAR" -c "$JAR" -X "$1" "$PANEL/api$2" -H 'content-type: application/json' -H 'x-hangar: 1' ${3:+-d "$3"}
+}
+cli() { docker exec -i hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts "$@"; }
+wait_running() { # slug
+  for _ in $(seq 1 120); do
+    st="$(api GET "/projects/$1" | sed -n 's/.*"status":"\([a-z]*\)".*/\1/p' | head -1)"
+    [ "$st" = running ] && return 0
+    [ "$st" = error ] && { api GET "/projects/$1"; return 1; }
+    sleep 5
+  done
+  return 1
+}
+
+dump_logs() {
+  echo "---- core"; docker logs --tail 80 hangar-core-1 2>&1 || true
+  echo "---- agent"; docker logs --tail 80 hangar-agent-1 2>&1 || true
+  echo "---- caddy"; docker logs --tail 40 hangar-caddy-1 2>&1 || true
+}
+trap 'echo; echo "PASSED $PASS, FAILED $FAIL"; [ $FAIL -eq 0 ] || dump_logs' EXIT
+
+step "hosts, backup target (RustFS, S3-compatible), backup key"
+for h in panel demo demo2 restored; do grep -q " $h.$D\$" /etc/hosts || echo "127.0.0.1 $h.$D" >> /etc/hosts; done
+S3_USER=hangarci
+S3_PASS="$(openssl rand -hex 16)"
+# RustFS: the S3-compatible store Supabase's own compose uses (MinIO images
+# are no longer published on Docker Hub).
+docker run -d --name hangar-ci-s3 --restart unless-stopped -p 127.0.0.1:9000:9000 \
+  -e RUSTFS_ACCESS_KEY="$S3_USER" -e RUSTFS_SECRET_KEY="$S3_PASS" rustfs/rustfs:1.0.6 >/dev/null
+for _ in $(seq 1 60); do curl -fs http://127.0.0.1:9000/health >/dev/null && break; sleep 1; done
+docker run --rm --network host --entrypoint sh -e RCLONE_CONFIG_S_TYPE=s3 -e RCLONE_CONFIG_S_PROVIDER=Other \
+  -e RCLONE_CONFIG_S_ENDPOINT=http://127.0.0.1:9000 -e RCLONE_CONFIG_S_REGION=us-east-1 \
+  -e RCLONE_CONFIG_S_ACCESS_KEY_ID="$S3_USER" -e RCLONE_CONFIG_S_SECRET_ACCESS_KEY="$S3_PASS" \
+  rclone/rclone:1.69 -c "rclone mkdir s:hangar-ci" 2>/dev/null
+mkdir -p "$HANGAR_HOME/config"
+umask 077
+cat > "$HANGAR_HOME/config/backup.env" <<EOF
+BACKUP_S3_ENDPOINT=http://127.0.0.1:9000
+BACKUP_S3_REGION=us-east-1
+BACKUP_S3_BUCKET=hangar-ci
+BACKUP_S3_ACCESS_KEY_ID=$S3_USER
+BACKUP_S3_SECRET_ACCESS_KEY=$S3_PASS
+EOF
+umask 022
+KEY="$WORK/backup.agekey"
+RECIPIENT="$(node "$SRC/tools/age-keygen.mjs" "$KEY" | sed -n 's/^public key: //p')"
+
+step "install (README: ./install.sh, caddy mode)"
+HANGAR_PANEL_URL="$PANEL" HANGAR_PROXY_MODE=caddy HANGAR_CADDY_LOCAL_CERTS=true HANGAR_DOMAIN_SUFFIX="$D" \
+  HANGAR_BACKUP_AGE_RECIPIENT="$RECIPIENT" HANGAR_YES=1 HANGAR_QUIET=1 "$SRC/install.sh"
+for _ in $(seq 1 60); do docker cp hangar-caddy-1:/data/caddy/pki/authorities/local/root.crt "$CA" 2>/dev/null && break; sleep 2; done
+for _ in $(seq 1 60); do curl -fsS --cacert "$CA" -o /dev/null "$PANEL/" && break; sleep 2; done
+check "panel over HTTPS" curl -fsS --cacert "$CA" -o /dev/null "$PANEL/"
+
+step "first admin via the one-time setup link"
+TOKEN="$(sed 's/.*#token=//' "$HANGAR_HOME/data/setup-url.txt")"
+ADMIN_PW="$(openssl rand -hex 16)"
+check "setup" bash -c "curl -fsS --cacert '$CA' -c '$JAR' -X POST '$PANEL/api/setup' -H 'content-type: application/json' -H 'x-hangar: 1' \
+  -d '{\"token\":\"$TOKEN\",\"email\":\"admin@$D\",\"password\":\"$ADMIN_PW\"}' >/dev/null"
+check "setup link removed" test ! -f "$HANGAR_HOME/data/setup-url.txt"
+check "API needs a session" bash -c "[ \"\$(curl -s --cacert '$CA' -o /dev/null -w '%{http_code}' '$PANEL/api/projects')\" = 401 ]"
+
+step "admins must set up 2-step login first (TOTP)"
+blocked_until_2fa() { api GET /projects | grep -q 2fa_setup; }
+check "blocked until 2FA" blocked_until_2fa
+TOTP_SECRET="$(api POST /me/2fa/totp/start '{}' | sed -n 's/.*"secret":"\([A-Z2-7]*\)".*/\1/p')"
+TOTP_CODE="$(node -e '
+const s = process.argv[1], A = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+let bits = 0, val = 0; const bytes = [];
+for (const ch of s) { val = (val << 5) | A.indexOf(ch); bits += 5; if (bits >= 8) { bytes.push((val >>> (bits - 8)) & 255); bits -= 8; } }
+const msg = Buffer.alloc(8); msg.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+const h = require("crypto").createHmac("sha1", Buffer.from(bytes)).update(msg).digest(), o = h[h.length - 1] & 15;
+console.log(String((h.readUInt32BE(o) & 0x7fffffff) % 1000000).padStart(6, "0"));' "$TOTP_SECRET")"
+totp_enrolled() { api POST /me/2fa/totp/confirm "{\"code\":\"$TOTP_CODE\"}" | grep -q recoveryCodes; }
+check "TOTP enrolled" totp_enrolled
+
+step "create two projects from the API"
+api POST /projects '{"name":"Demo","slug":"demo"}' >/dev/null
+api POST /projects '{"name":"Demo 2","slug":"demo2"}' >/dev/null
+check "demo running" wait_running demo
+check "demo2 running" wait_running demo2
+# Wait until Caddy serves the new project domains (any HTTP answer).
+for h in demo demo2; do
+  for _ in $(seq 1 30); do
+    [ "$(curl -s --cacert "$CA" -o /dev/null -w '%{http_code}' "https://$h.$D/auth/v1/health" || true)" != 000 ] && break
+    sleep 2
+  done
+done
+
+step "supabase-js through https://demo.$D"
+check "smoke" env HANGAR_E2E_CA="$CA" "$SRC/scripts/smoke.sh" demo "https://demo.$D"
+
+step "Studio gate"
+code="$(curl -s --cacert "$CA" -o /dev/null -w '%{http_code} %{redirect_url}' "https://demo.$D/project/default")"
+check "Studio without session -> sign-in redirect ($code)" bash -c "[[ '$code' == 302*__hangar/studio-login ]]"
+check "/pg closed" bash -c "[ \"\$(curl -s --cacert '$CA' -o /dev/null -w '%{http_code}' 'https://demo.$D/pg/query')\" = 404 ]"
+TICKET_URL="$(api POST /projects/demo/studio | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')"
+SJAR="$WORK/studio-cookies"
+final="$(curl -s --cacert "$CA" -c "$SJAR" -b "$SJAR" -L -o "$WORK/studio.html" -w '%{http_code} %{url_effective}' "$TICKET_URL")"
+check "Studio opens with a ticket ($final)" bash -c "[[ '$final' == '200 https://demo.$D/project/default'* ]] && grep -qi '<html' '$WORK/studio.html'"
+check "Studio API with session" bash -c "[ \"\$(curl -s --cacert '$CA' -b '$SJAR' -o /dev/null -w '%{http_code}' 'https://demo.$D/api/platform/projects/default')\" = 200 ]"
+check "Studio cookie is useless on another project" bash -c "[ \"\$(curl -s --cacert '$CA' -b '$SJAR' -o /dev/null -w '%{http_code}' 'https://demo2.$D/project/default')\" = 302 ]"
+
+step "MCP: one connection, two projects"
+cli token create admin ci-all /data/.ci-all >/dev/null
+cli token create admin ci-ro /data/.ci-ro --project demo --read-only >/dev/null
+check "mcp" docker run --rm --network host -v "$SRC/tests/e2e/mcp.mjs:/t/mcp.mjs:ro" -v "$CA:/ca.crt:ro" \
+  -v "$HANGAR_HOME/data/.ci-all:/t/all:ro" -v "$HANGAR_HOME/data/.ci-ro:/t/ro:ro" -e NODE_EXTRA_CA_CERTS=/ca.crt \
+  -e MCP_URL="$PANEL/mcp" -e MCP_TOKEN_FILE=/t/all -e MCP_RO_TOKEN_FILE=/t/ro -e PROJECTS=demo,demo2 --user 0 node:24-alpine node /t/mcp.mjs
+
+step "backup -> restore into a new project"
+umask 077
+printf 'E2E_EMAIL=restore@%s\nE2E_PASSWORD=%s\n' "$D" "$(openssl rand -hex 16)" > "$WORK/cred.env"
+umask 022
+cp "$SRC/tests/e2e/restore-check.mjs" "$HANGAR_HOME/.cache/e2e/"
+rc() { # slug url mode
+  local port; port="$(grep ^HANGAR_GW_PORT= "$HANGAR_HOME/projects/$1/.env" | cut -d= -f2)"
+  docker run --rm --network host -v "$HANGAR_HOME/.cache/e2e:/e2e:ro" -w /e2e -v "$CA:/ca.crt:ro" -e NODE_EXTRA_CA_CERTS=/ca.crt \
+    --env-file "$HANGAR_HOME/projects/$1/.env" --env-file "$WORK/cred.env" -e SUPABASE_URL="$2" -e SUPABASE_ADMIN_URL="http://127.0.0.1:$port" \
+    node:24-alpine node restore-check.mjs "$3"
+}
+check "seed demo2" rc demo2 "https://demo2.$D" seed
+out="$(cli backup run admin demo2 || true)"; echo "$out"
+SOURCE="$(echo "$out" | awk '{print $4}')"
+check "backup ok" bash -c "[[ '$out' == *': ok '* ]]"
+check "restore (keep keys)" bash -c "docker exec -i hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts backup restore admin '$SOURCE' Restored restored --keep-keys < '$KEY' | tee /dev/stderr | grep -q ': running'"
+sleep 3
+check "restored data + same user" rc restored "https://restored.$D" verify
+check "delete with final backup" bash -c "docker exec hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts project delete admin restored | grep -q deleted"
+
+step "one-click services: Postgres + Redis, backup, wipe, restore"
+check "create postgres" bash -c "docker exec hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts service create admin postgres cidb | tee /dev/stderr | grep -q ': running'"
+check "create redis" bash -c "docker exec hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts service create admin redis cicache | tee /dev/stderr | grep -q ': running'"
+check "only on 127.0.0.1" bash -c "docker port hangar-svc-cidb 5432 | grep -q '^127.0.0.1:'"
+docker exec hangar-svc-cidb psql -U app -d app -qc "create table t(v text); insert into t values ('ci ok');"
+docker exec hangar-svc-cicache redis-cli set k 'ci ok' >/dev/null
+out="$(cli service backup admin cidb || true)"; echo "$out"; SRC_DB="$(echo "$out" | awk '{print $3}')"
+check "backup postgres" bash -c "[[ '$out' == 'backup: ok '* ]]"
+out="$(cli service backup admin cicache || true)"; echo "$out"; SRC_CACHE="$(echo "$out" | awk '{print $3}')"
+check "backup redis" bash -c "[[ '$out' == 'backup: ok '* ]]"
+docker exec hangar-svc-cidb psql -U app -d app -qc "drop table t;"
+docker exec hangar-svc-cicache redis-cli flushall >/dev/null
+check "restore postgres" bash -c "docker exec -i hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts service restore admin cidb '$SRC_DB' < '$KEY' | grep -q ': running'"
+check "restore redis" bash -c "docker exec -i hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts service restore admin cicache '$SRC_CACHE' < '$KEY' | grep -q ': running'"
+check "postgres data back" bash -c "[ \"\$(docker exec hangar-svc-cidb psql -U app -d app -tAc 'select v from t')\" = 'ci ok' ]"
+check "redis data back" bash -c "[ \"\$(docker exec hangar-svc-cicache redis-cli get k)\" = 'ci ok' ]"
+for s in cidb cicache; do cli service delete admin $s --no-backup; done
+
+rm -f "$HANGAR_HOME/data/.ci-all" "$HANGAR_HOME/data/.ci-ro"
+
+step "backup verification (newest backups opened in a throwaway Postgres)"
+cli backup run admin demo2 >/dev/null
+check "verify backups" bash -c "docker exec -i hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts backup verify admin < '$KEY' | tee /dev/stderr | grep -q 'verify project:demo2: ok'"
+
+step "point-in-time recovery: back to a moment between two inserts"
+check "pitr on" bash -c "docker exec hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts pitr enable admin demo2 | grep -q enabled.:true"
+pg2() { docker exec -i hangar-demo2-db-1 psql -U supabase_admin -d postgres -tAc "$1"; }
+pg2 "create table public.pitr_t (v int);" >/dev/null
+pg2 "insert into public.pitr_t values (1);" >/dev/null
+sleep 3
+T_MID="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+sleep 3
+# Separate calls: the commit must land before the WAL switch.
+pg2 "insert into public.pitr_t values (2);" >/dev/null
+pg2 "select pg_switch_wal();" >/dev/null
+# The agent ships archived WAL every minute.
+for _ in $(seq 1 30); do
+  st="$(cli pitr status admin demo2)"
+  echo "$st" | grep -q '"pending":0' && [ "$(ls "$HANGAR_HOME/projects/demo2/volumes/db/data/hangar_wal" 2>/dev/null | wc -l)" = 0 ] && echo "$st" | grep -q lastShippedAt && break
+  sleep 10
+done
+sleep 70
+check "pitr restore to $T_MID" bash -c "docker exec -i hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts pitr restore admin demo2 '$T_MID' 'Demo2 once' demo2-once < '$KEY' | tee /dev/stderr | grep -q ': running'"
+check "pitr: only the first row" bash -c "[ \"\$(docker exec hangar-demo2-once-db-1 psql -U supabase_admin -d postgres -tAc 'select count(*) from public.pitr_t where v = 1')\" = 1 ] && [ \"\$(docker exec hangar-demo2-once-db-1 psql -U supabase_admin -d postgres -tAc 'select count(*) from public.pitr_t')\" = 1 ]"
+check "pitr: live project untouched" bash -c "[ \"\$(docker exec hangar-demo2-db-1 psql -U supabase_admin -d postgres -tAc 'select count(*) from public.pitr_t')\" = 2 ]"
+cli project delete admin demo2-once --no-backup >/dev/null
+cli pitr disable admin demo2 >/dev/null
+
+step "disaster recovery: back up everything, wipe the server, ./hangar restore-all"
+check "dr: service with data" bash -c "docker exec hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts service create admin postgres drdb | grep -q ': running'"
+docker exec hangar-svc-drdb psql -U app -d app -qc "create table t(v text); insert into t values ('dr ok');"
+cli backup nightly admin
+# Wipe: every project and service with its data, Hangar itself, $HANGAR_HOME.
+for d in "$HANGAR_HOME"/projects/*/; do (cd "$d" && docker compose --profile '*' down -v --remove-orphans >/dev/null 2>&1) || true; done
+for d in "$HANGAR_HOME"/services/*/; do (cd "$d" && docker compose down -v --remove-orphans >/dev/null 2>&1) || true; done
+"$SRC/hangar" down >/dev/null 2>&1 || true
+docker volume ls -q | grep -E '^hangar' | xargs -r docker volume rm >/dev/null 2>&1 || true
+# The test's own tools (supabase-js for the data check) live under $HANGAR_HOME.
+cp -a "$HANGAR_HOME/.cache/e2e" "$WORK/e2e-tools"
+rm -rf "$HANGAR_HOME"
+check "dr: server is empty" bash -c "! docker ps -a --format '{{.Names}}' | grep -v '^hangar-ci-s3\$' | grep -q '^hangar-'"
+HANGAR_PANEL_URL="$PANEL" HANGAR_PROXY_MODE=caddy HANGAR_CADDY_LOCAL_CERTS=true HANGAR_DOMAIN_SUFFIX="$D" \
+  HANGAR_YES=1 HANGAR_QUIET=1 "$SRC/install.sh"
+for _ in $(seq 1 60); do docker cp hangar-caddy-1:/data/caddy/pki/authorities/local/root.crt "$CA" 2>/dev/null && break; sleep 2; done
+umask 077
+printf 'BACKUP_S3_ENDPOINT=http://127.0.0.1:9000\nBACKUP_S3_REGION=us-east-1\nBACKUP_S3_BUCKET=hangar-ci\nBACKUP_S3_ACCESS_KEY_ID=%s\nBACKUP_S3_SECRET_ACCESS_KEY=%s\n' "$S3_USER" "$S3_PASS" > "$WORK/target.env"
+umask 022
+HANGAR_YES=1 HANGAR_RESTORE_TARGET="$WORK/target.env" HANGAR_RESTORE_KEY="$KEY" "$SRC/hangar" restore-all 2>&1 | tee "$WORK/dr.log" || true
+check "dr: restore-all brought back 2 projects and 1 service" grep -q 'done: projects 2/2, services 1/1' "$WORK/dr.log"
+check "dr: key file not left on the server" test ! -f "$HANGAR_HOME/restore/identity"
+for _ in $(seq 1 30); do
+  [ "$(curl -s --cacert "$CA" -o /dev/null -w '%{http_code}' "https://demo2.$D/auth/v1/health" || true)" != 000 ] && break
+  sleep 2
+done
+mkdir -p "$HANGAR_HOME/.cache" && cp -a "$WORK/e2e-tools" "$HANGAR_HOME/.cache/e2e"
+check "dr: demo2 data and its user (same keys)" rc demo2 "https://demo2.$D" verify
+check "dr: service data back" bash -c "[ \"\$(docker exec hangar-svc-drdb psql -U app -d app -tAc 'select v from t')\" = 'dr ok' ]"
+check "dr: old admin account (asks for its 2FA)" bash -c "curl -sS --cacert '$CA' -X POST '$PANEL/api/login' -H 'content-type: application/json' -H 'x-hangar: 1' \
+  -d '{\"email\":\"admin@$D\",\"password\":\"$ADMIN_PW\"}' | grep -q needs2fa"
+check "dr: new backups still go to the same bucket" bash -c "docker exec hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts backup run admin demo2 | grep -q ': ok '"
+[ "$FAIL" -eq 0 ]

@@ -1,0 +1,247 @@
+// Backup verification: does the newest backup really open?
+//
+// Project backups are restored into a throwaway Postgres container (the
+// Supabase image, no network, removed afterwards) and the row counts are
+// compared with the counts taken when the backup was made. The Storage and
+// config archives are listed. Service backups are decrypted and their
+// format checked (tar listing, pg_dump header, Redis/MongoDB magic bytes).
+// Nothing touches the running projects.
+
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { run, runOk } from './exec.ts';
+import { composeImages } from './upgrade.ts';
+import { COUNT_SQL } from './counts.ts';
+import { AgentError } from './projects.ts';
+import { download, rcloneEnv, REMOTE, requireConfig, spawnLogged, withIdentity } from './backup.ts';
+import { manifestObjectNames } from './safe-names.ts';
+
+const TEMPLATES = process.env.HANGAR_TEMPLATES ?? path.resolve(import.meta.dirname, '../../../templates');
+
+export type Check = { name: string; ok: boolean; detail: string };
+
+export async function pgImage() {
+  const text = await fs.readFile(path.join(TEMPLATES, 'supabase/upstream/docker-compose.yml'), 'utf8');
+  const img = composeImages(text).db;
+  if (!img) throw new AgentError(500, 'no database image in the Supabase template');
+  return img;
+}
+
+async function manifestOf(prefix: string) {
+  const { s3 } = requireConfig();
+  const r = await run('rclone', ['cat', `${REMOTE}:${s3.bucket}/${prefix}/manifest.json`], {
+    timeoutMs: 60_000,
+    env: rcloneEnv(s3),
+  });
+  if (r.code !== 0) throw new AgentError(404, `no manifest at ${prefix}`);
+  return JSON.parse(r.stdout) as {
+    objects: Record<string, number>;
+    counts?: Record<string, number>;
+    template?: string;
+    createdAt?: string;
+  };
+}
+
+const MAGIC: [RegExp, string, (h: Buffer) => boolean][] = [
+  [/dump/, 'pg_dump', (h) => h.subarray(0, 5).toString() === 'PGDMP'],
+  [/rdb/, 'Redis RDB', (h) => h.subarray(0, 5).toString() === 'REDIS'],
+  [/archive|mongo/, 'mongodump', (h) => h.length >= 4 && h.readUInt32LE(0) === 0x8199e26d],
+];
+
+// Decrypt an object and look at it: a tar listing, or size + first bytes.
+async function checkObject(idFile: string, key: string, name: string): Promise<Check> {
+  const { s3 } = requireConfig();
+  const tar = name.endsWith('.tar.age');
+  const sink = tar ? spawnLogged('tar', ['-tf', '-']) : spawnLogged('cat', []);
+  let head = Buffer.alloc(0);
+  let bytes = 0;
+  sink.child.stdout!.on('data', (c: Buffer) => {
+    if (head.length < 16) head = Buffer.concat([head, c]).subarray(0, 16);
+    bytes += c.length;
+  });
+  try {
+    await download(s3, idFile, key, sink);
+  } catch (e) {
+    return { name, ok: false, detail: (e as Error).message.slice(0, 300) };
+  }
+  if (tar) return { name, ok: true, detail: 'arşiv açılıyor' };
+  const m = MAGIC.find(([re]) => re.test(name));
+  if (bytes === 0) return { name, ok: false, detail: 'boş' };
+  if (m && !m[2](head)) return { name, ok: false, detail: `${m[1]} biçiminde değil` };
+  return { name, ok: true, detail: `${(bytes / 1e6).toFixed(1)} MB${m ? `, ${m[1]}` : ''}` };
+}
+
+async function tarCount(idFile: string, key: string): Promise<number> {
+  const { s3 } = requireConfig();
+  const sink = spawnLogged('tar', ['-tvf', '-']);
+  let listing = '';
+  sink.child.stdout!.on('data', (d) => (listing += d));
+  await download(s3, idFile, key, sink);
+  return listing.split('\n').filter((l) => l.startsWith('-')).length;
+}
+
+export async function verifyProjectBackup(input: { source?: string; identity?: string }) {
+  const source = input.source ?? '';
+  if (!/^[a-z][a-z0-9-]{1,30}[a-z0-9]\/\d{4}-\d{2}-\d{2}\/\d{6}Z$/.test(source))
+    throw new AgentError(400, 'invalid backup source');
+  const { s3 } = requireConfig();
+  const man = await manifestOf(source);
+  const started = Date.now();
+  const checks: Check[] = [];
+  const name = `hangar-verify-${randomBytes(4).toString('hex')}`;
+  return withIdentity(input.identity ?? '', async (idFile) => {
+    const image = await pgImage();
+    try {
+      await runOk(
+        'docker',
+        [
+          'run',
+          '-d',
+          '--name',
+          name,
+          '--network',
+          'none',
+          '--memory',
+          '1g',
+          '-e',
+          `POSTGRES_PASSWORD=${randomBytes(16).toString('hex')}`,
+          image,
+        ],
+        { timeoutMs: 600_000 },
+      );
+      let ready = false;
+      for (let i = 0; i < 120 && !ready; i++) {
+        ready =
+          (
+            await run('docker', ['exec', name, 'pg_isready', '-U', 'supabase_admin', '-h', 'localhost'], {
+              timeoutMs: 10_000,
+            })
+          ).code === 0;
+        if (!ready) await new Promise((r) => setTimeout(r, 2000));
+      }
+      // The image's init scripts run before the final start; wait for them.
+      await new Promise((r) => setTimeout(r, 5000));
+      if (!ready) throw new Error('Postgres did not start');
+      const exec = (args: string[]) => spawnLogged('docker', ['exec', '-i', name, ...args]);
+      if ('roles.sql.age' in man.objects)
+        await download(
+          s3,
+          idFile,
+          `${source}/roles.sql.age`,
+          exec(['psql', '-U', 'supabase_admin', '-h', 'localhost', '-d', 'postgres', '-q']),
+          true,
+        );
+      await runOk(
+        'docker',
+        [
+          'exec',
+          name,
+          'psql',
+          '-U',
+          'supabase_admin',
+          '-h',
+          'localhost',
+          '-d',
+          'template1',
+          '-qc',
+          'drop database postgres with (force)',
+        ],
+        { timeoutMs: 120_000 },
+      );
+      const restore = exec(['pg_restore', '-U', 'supabase_admin', '-h', 'localhost', '-d', 'template1', '--create']);
+      try {
+        await download(s3, idFile, `${source}/db.dump.age`, restore, true);
+      } catch (e) {
+        checks.push({ name: 'veritabanı', ok: false, detail: (e as Error).message.slice(0, 300) });
+        throw e;
+      }
+      const r = await run(
+        'docker',
+        ['exec', name, 'psql', '-U', 'supabase_admin', '-h', 'localhost', '-d', 'postgres', '-tAc', COUNT_SQL],
+        { timeoutMs: 30 * 60_000 },
+      );
+      if (r.code !== 0) {
+        checks.push({ name: 'veritabanı', ok: false, detail: `açılmadı: ${r.stderr.slice(-300)}` });
+      } else {
+        const got = JSON.parse(r.stdout.trim() || '{}') as Record<string, number>;
+        const want = man.counts ?? null;
+        const tables = Object.keys(got).length;
+        const rows = Object.values(got).reduce((a, b) => a + Number(b), 0);
+        if (!want)
+          checks.push({
+            name: 'veritabanı',
+            ok: true,
+            detail: `açıldı: ${tables} tablo, ${rows} satır; bu yedekte karşılaştırma sayısı yok`,
+          });
+        else {
+          // Writes during the backup can move a count a little.
+          const diffs = Object.entries(want)
+            .filter(([t, n]) => {
+              const g = Number(got[t] ?? -1);
+              return g < 0 || Math.abs(g - Number(n)) > Math.max(5, Number(n) * 0.01);
+            })
+            .map(([t, n]) => `${t}: yedekte ${n}, açılan ${got[t] ?? 'yok'}`);
+          checks.push({
+            name: 'veritabanı',
+            ok: diffs.length === 0,
+            detail: diffs.length
+              ? `farklı: ${diffs.slice(0, 8).join('; ')}`
+              : `açıldı: ${tables} tablo, ${rows} satır; sayılar yedekle aynı`,
+          });
+        }
+        const objects = Number(got['storage.objects'] ?? 0);
+        try {
+          const files = await tarCount(idFile, `${source}/storage.tar.age`);
+          checks.push({ name: 'dosyalar', ok: files >= objects, detail: `${files} dosya, Storage kaydı ${objects}` });
+        } catch (e) {
+          checks.push({ name: 'dosyalar', ok: false, detail: (e as Error).message.slice(0, 300) });
+        }
+      }
+      const cfg = spawnLogged('tar', ['-tf', '-']);
+      let list = '';
+      cfg.child.stdout!.on('data', (d) => (list += d));
+      try {
+        await download(s3, idFile, `${source}/config.tar.age`, cfg);
+        checks.push({
+          name: 'ayarlar',
+          ok: /(^|\n)(\.\/)?\.env(\n|$)/.test(list),
+          detail: list.includes('.env') ? 'anahtarlar ve ayarlar var' : '.env yok',
+        });
+      } catch (e) {
+        checks.push({ name: 'ayarlar', ok: false, detail: (e as Error).message.slice(0, 300) });
+      }
+    } catch (e) {
+      if (!checks.some((c) => !c.ok))
+        checks.push({ name: 'doğrulama', ok: false, detail: (e as Error).message.slice(0, 300) });
+    } finally {
+      await run('docker', ['rm', '-f', '-v', name], { timeoutMs: 120_000 });
+    }
+    return {
+      source,
+      ok: checks.length > 0 && checks.every((c) => c.ok),
+      checks,
+      durationMs: Date.now() - started,
+      backupAt: man.createdAt ?? null,
+    };
+  });
+}
+
+export async function verifyServiceBackup(input: { source?: string; identity?: string }) {
+  const source = input.source ?? '';
+  if (!/^_services\/[a-z][a-z0-9-]{1,30}[a-z0-9]\/\d{4}-\d{2}-\d{2}\/\d{6}Z$/.test(source))
+    throw new AgentError(400, 'invalid backup source');
+  const man = await manifestOf(source);
+  const started = Date.now();
+  return withIdentity(input.identity ?? '', async (idFile) => {
+    const checks: Check[] = [];
+    for (const o of manifestObjectNames(man.objects)) checks.push(await checkObject(idFile, `${source}/${o}`, o));
+    return {
+      source,
+      ok: checks.length > 0 && checks.every((c) => c.ok),
+      checks,
+      durationMs: Date.now() - started,
+      backupAt: man.createdAt ?? null,
+    };
+  });
+}

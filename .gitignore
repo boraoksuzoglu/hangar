@@ -1,0 +1,28 @@
+# Local secret files: never commit
+secrets/
+.secrets/
+*.env
+.env
+.env.*
+!*.env.example
+!.env.example
+*.agekey
+
+# Dependencies and build output
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.eslintcache
+
+# Private working notes (keep them outside the repo)
+/notes/
+*.local.md
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+
+# Local tool config
+.claude/

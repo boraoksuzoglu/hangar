@@ -1,0 +1,43 @@
+name: hangar_svc_${HANGAR_SLUG}
+services:
+  mongodb:
+    image: mongo:8.0
+    container_name: hangar-svc-${HANGAR_SLUG}
+    restart: unless-stopped
+    # Memory settings from the size preset (HANGAR_SIZE, see .env). FTDC
+    # (diagnostic.data: metrics for MongoDB support, written every second) is off.
+    command:
+      - --wiredTigerCacheSizeGB
+      - "${MONGO_CACHE_GB}"
+      - --maxConns
+      - "${MONGO_MAX_CONNS}"
+      - --setParameter
+      - diagnosticDataCollectionEnabled=false
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD}
+    volumes:
+      - data:/data/db
+      - config:/data/configdb
+      - ./mongosh.conf:/etc/mongosh.conf:ro
+    ports:
+      - "${HANGAR_BIND}:${HANGAR_PORT}:27017"
+    mem_limit: ${HANGAR_MEM}
+    cpus: ${HANGAR_CPUS:-0}
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 20s
+    labels:
+      hangar.service: ${HANGAR_SLUG}
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+volumes:
+  data:
+  config:
+networks:
+  default:
+    name: hangar-svc-${HANGAR_SLUG}

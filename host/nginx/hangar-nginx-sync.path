@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch Hangar proxy changes
+
+[Path]
+PathChanged=/opt/hangar/proxy/nginx/trigger
+Unit=hangar-nginx-sync.service
+
+[Install]
+WantedBy=multi-user.target

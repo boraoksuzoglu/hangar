@@ -1,0 +1,135 @@
+// Supabase version upgrades: a backup first, then the agent swaps the
+// project's Supabase files and images for the ones shipped with this Hangar
+// version, health-checks it and goes back on its own if anything fails.
+
+import { agent } from './agent.ts';
+import { audit, type Project, type User } from './db.ts';
+import { esc, notify } from './notify.ts';
+import { config } from './config.ts';
+import { HttpError, getProject, jobRunning, setStatus, trackJob } from './projects.ts';
+
+export type Version = { version: string | null; commit: string; date: string };
+export type UpgradeNote = { version: string; breaking: boolean; requires: string[]; guide: string | null };
+export type UpgradePlan = {
+  slug: string;
+  current: Version | null;
+  available: Version;
+  upToDate: boolean;
+  incomplete: boolean;
+  changes: { service: string; from: string | null; to: string | null }[];
+  envAdded: string[];
+  notes: UpgradeNote[];
+  blocked: string | null;
+};
+
+export async function upgradePlan(p: Project) {
+  const plan = await agent<UpgradePlan>('GET', `/projects/${p.slug}/upgrade`);
+  // Keep the list's badge in step with what the project page shows.
+  if (cache)
+    cache.data[p.slug] = {
+      upToDate: plan.upToDate,
+      blocked: plan.blocked,
+      current: plan.current?.version ?? null,
+      incomplete: plan.incomplete,
+    };
+  return plan;
+}
+
+let cache: {
+  at: number;
+  data: Record<string, { upToDate: boolean; blocked: string | null; current: string | null; incomplete: boolean }>;
+} | null = null;
+
+// Which projects have an upgrade waiting (cached for a minute).
+export async function upgradesAvailable() {
+  if (!cache || Date.now() - cache.at > 60_000) {
+    try {
+      // Projects on joined servers are checked by those servers.
+      const all = await (await import('./nodes.ts')).onEveryServer<Record<string, unknown>>('GET', '/upgrades');
+      cache = { at: Date.now(), data: Object.assign({}, ...all.map((x) => x.r)) };
+    } catch {
+      return {};
+    }
+  }
+  return cache.data;
+}
+
+const label = (v: Version | null) =>
+  v ? (v.version ? `v${v.version}` : `${v.date} (${v.commit.slice(0, 7)})`) : 'eski sürüm';
+
+export async function startUpgrade(user: User, p: Project, options: { skipBackup?: boolean } = {}) {
+  if (jobRunning(p.slug)) throw new HttpError(409, 'Bu proje üzerinde bir işlem sürüyor.');
+  const plan = await upgradePlan(p);
+  // A failed start leaves the project in "error"; the upgrade can be retried.
+  if (p.status !== 'running' && !(p.status === 'error' && plan.incomplete))
+    throw new HttpError(409, 'Güncelleme için proje çalışıyor olmalı.');
+  if (plan.blocked) throw new HttpError(409, plan.blocked);
+  if (plan.upToDate) throw new HttpError(400, 'Proje zaten güncel.');
+  cache = null;
+  audit(user.id, 'project.upgrade.start', p.slug, `${label(plan.current)} -> ${label(plan.available)}`);
+  setStatus(p.id, 'upgrading', options.skipBackup ? 'Güncelleniyor…' : 'Güncellemeden önce yedek alınıyor…');
+  trackJob(
+    p.slug,
+    (async () => {
+      let agentCalled = false;
+      try {
+        if (!options.skipBackup) {
+          const { backupProject, backupStatus } = await import('./backups.ts');
+          if ((await backupStatus()).configured) {
+            const b = await backupProject(p.slug, 'before-upgrade', user.id);
+            if (b.status !== 'ok') throw new Error(`Yedek alınamadığı için güncelleme yapılmadı: ${b.message}`);
+          }
+        }
+        setStatus(p.id, 'upgrading', 'Yeni sürüm kuruluyor…');
+        agentCalled = true;
+        const r = await agent<UpgradePlan & { report: string[] }>(
+          'POST',
+          `/projects/${p.slug}/upgrade`,
+          undefined,
+          60 * 60_000,
+        );
+        setStatus(p.id, 'running', `Supabase güncellendi: ${label(plan.available)}`);
+        audit(
+          user.id,
+          'project.upgrade',
+          p.slug,
+          `${label(plan.current)} -> ${label(plan.available)}; ${r.report.join('; ')}`.slice(0, 1000),
+        );
+        notify(
+          'upgrade',
+          `⬆️ <b>${esc(p.name)}</b> Supabase güncellendi: ${esc(label(plan.available))}\n${esc(config.panelUrl)}/projects/${p.slug}`,
+          {
+            key: `upgrade:${p.slug}`,
+            everyMs: 0,
+          },
+        );
+      } catch (e) {
+        const raw = (e as Error).message;
+        // NOT_STARTED: download or config check failed; the agent put the old
+        // files back and the old containers never stopped. STARTED: the new
+        // containers ran (and may have migrated the database), so the agent
+        // does not switch back; retry, or restore the backup taken before.
+        // Anything else from the agent (a timeout, a lost connection) may
+        // have happened after the start: treat it as started.
+        const started = agentCalled && !/^NOT_STARTED: /.test(raw);
+        const msg = raw.replace(/^(NOT_)?STARTED: /, '');
+        const text = started
+          ? `Güncelleme yarım kaldı; yeni sürüm sağlıklı başlamadı. Tekrar dene ya da güncelleme öncesi yedeği yeni bir projeye geri yükle. Hata: ${msg}`
+          : `Güncelleme başarısız, proje eski sürümde çalışıyor. Hata: ${msg}`;
+        setStatus(p.id, started ? 'error' : 'running', text);
+        audit(user.id, 'project.upgrade.failed', p.slug, msg.slice(0, 500));
+        notify(
+          'upgrade',
+          `❌ <b>${esc(p.name)}</b> Supabase güncellemesi ${started ? 'yarım kaldı' : 'yapılamadı (eski sürüm çalışıyor)'}\n${esc(msg.slice(0, 400))}\n${esc(config.panelUrl)}/projects/${p.slug}/danger`,
+          {
+            key: `upgrade:${p.slug}`,
+            everyMs: 0,
+          },
+        );
+      } finally {
+        cache = null;
+      }
+    })(),
+  );
+  return getProject(p.slug)!;
+}

@@ -1,0 +1,1072 @@
+// Apps (Stage 7): records, deploy queue, zero-downtime switch, rollback,
+// env variables and the link to a Supabase project.
+//
+// Each app has two localhost ports (A/B). A deploy starts the new version on
+// the port that is not live, the agent health-checks it, then the proxy is
+// pointed at it and only after the proxy reports the change is the old
+// container removed. Builds run one at a time for the whole server.
+//
+// Static sites behind Hangar's proxy run no container: the agent copies the
+// built files to disk and the proxy serves them (deployments.static = 1; the
+// image tag names the files). Switching versions is a proxy change.
+
+import { agent } from './agent.ts';
+import { config } from './config.ts';
+import { audit, db, type User } from './db.ts';
+import { esc, notify } from './notify.ts';
+import { serviceEnvFor, validateLinks } from './services.ts';
+import {
+  HttpError,
+  allocatePort,
+  canAccess,
+  checkDomain,
+  getProject,
+  projectKeys,
+  proxyStatus,
+  publicUrl,
+  slugTaken,
+  syncProxy,
+  SLUG_RE,
+} from './projects.ts';
+import * as quota from './quotas.ts';
+
+export type App = {
+  id: number;
+  slug: string;
+  name: string;
+  owner_id: number | null;
+  repo_url: string;
+  branch: string;
+  root_dir: string;
+  output_dir: string;
+  build_type: 'auto' | 'dockerfile' | 'node' | 'static';
+  container_port: number | null;
+  memory: string;
+  health_path: string;
+  domain: string | null;
+  port_a: number;
+  port_b: number;
+  active_port: number | null;
+  live_deployment_id: number | null;
+  status: string;
+  supabase_project: string | null;
+  supabase_secret: number;
+  auto_deploy: number;
+  github_installation_id: number | null;
+  github_repo: string | null;
+  services: string; // JSON array of linked service slugs
+  created_at: string;
+  server_id: number | null;
+  clean_urls: number;
+  spa: 'auto' | 'on' | 'off';
+  watch_paths: string; // JSON array of path prefixes (app-watch.ts)
+  proxy_timeout_s: number | null; // own domain; null = the proxy's default
+  deploy_strategy: 'overlap' | 'single'; // single: the old version stops before the new one starts
+  files_live_hash: string | null; // secret files the live version was started with (secret-files.ts)
+  // 1: host names no other site serves on its server go to this app (at most one per server).
+  catch_all: number;
+  // Push deploys wait for the commit's GitHub checks (app-checks.ts).
+  deploy_after_checks: number;
+  required_checks: string; // JSON array of check names; [] = all
+  cpus: number | null; // CPU limit (cores) of its containers, workers and cron jobs; null = none
+};
+
+export const linkedServices = (a: Pick<App, 'services'>): string[] => {
+  try {
+    const v = JSON.parse(a.services ?? '[]');
+    return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+};
+
+export type Deployment = {
+  id: number;
+  app_id: number;
+  // waiting: a push waits for its commit's GitHub checks; skipped: they failed.
+  status: 'waiting' | 'queued' | 'building' | 'live' | 'failed' | 'superseded' | 'cancelled' | 'skipped';
+  trigger: 'manual' | 'push' | 'rollback' | 'create' | 'env';
+  rollback_of: number | null;
+  commit_sha: string;
+  commit_message: string;
+  image: string | null;
+  container: string | null;
+  container_port: number | null;
+  host_port: number | null;
+  kind: string;
+  base_images: string;
+  static: number; // 1: files served by the proxy, no container
+  site: string; // JSON facts of a static build (spa detected, 404 page, rule counts)
+  error: string;
+  checks: string; // JSON state of the GitHub checks waited for ('' = none; app-checks.ts)
+  created_by: number | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+};
+
+const BUILD_TYPES = ['auto', 'dockerfile', 'node', 'static'];
+
+export function canAccessApp(user: User, a: App) {
+  return user.role === 'admin' || a.owner_id === user.id;
+}
+
+export function getApp(slug: string): App | undefined {
+  return db.prepare('SELECT * FROM apps WHERE slug = ?').get(slug) as App | undefined;
+}
+
+export function appForUser(user: User, slug: string): App {
+  const a = getApp(slug);
+  if (!a || !canAccessApp(user, a)) throw new HttpError(404, 'Uygulama bulunamadı.');
+  return a;
+}
+
+export function listApps(user: User): (App & { owner_email: string | null })[] {
+  const sql = `SELECT a.*, u.email AS owner_email FROM apps a LEFT JOIN users u ON u.id = a.owner_id`;
+  return (
+    user.role === 'admin'
+      ? db.prepare(`${sql} ORDER BY a.created_at`).all()
+      : db.prepare(`${sql} WHERE a.owner_id = ? ORDER BY a.created_at`).all(user.id)
+  ) as (App & {
+    owner_email: string | null;
+  })[];
+}
+
+export const appUrl = (a: Pick<App, 'domain' | 'active_port'>) =>
+  a.domain ? `https://${a.domain}` : a.active_port ? `http://127.0.0.1:${a.active_port}` : null;
+
+// ---------------- validation ----------------
+
+type AppInput = {
+  server?: unknown;
+  name?: unknown;
+  slug?: unknown;
+  repoUrl?: unknown;
+  branch?: unknown;
+  rootDir?: unknown;
+  outputDir?: unknown;
+  buildType?: unknown;
+  containerPort?: unknown;
+  memory?: unknown;
+  healthPath?: unknown;
+  domain?: unknown;
+  supabaseProject?: unknown;
+  supabaseSecret?: unknown;
+  autoDeploy?: unknown;
+  services?: unknown;
+  cleanUrls?: unknown;
+  spa?: unknown;
+  redirectDomains?: unknown;
+  watchPaths?: unknown;
+  proxyTimeout?: unknown;
+  deployStrategy?: unknown;
+  deployAfterChecks?: unknown;
+  requiredChecks?: unknown;
+  catchAll?: unknown;
+  cpus?: unknown;
+  address?: unknown;
+};
+
+function str(v: unknown) {
+  return typeof v === 'string' ? v.trim() : '';
+}
+
+// `server`: where a new app goes (an existing one: its own server). `adopt`
+// is set when the new main domain is a path-only host the app takes over.
+async function validateSettings(
+  user: User,
+  input: AppInput,
+  current?: App,
+  server: number | null = current?.server_id ?? null,
+  adopt?: { host: string | null },
+) {
+  const out: Partial<App> = {};
+  if (input.services !== undefined) out.services = JSON.stringify(await validateLinks(user, input.services));
+  if (input.name !== undefined) {
+    const name = str(input.name);
+    if (!name || name.length > 60) throw new HttpError(400, 'Ad 1-60 karakter olmalı.');
+    out.name = name;
+  }
+  if (input.repoUrl !== undefined && !str(input.repoUrl)) {
+    // No repo: an upload app (its files are sent to Hangar).
+    out.repo_url = '';
+    out.github_repo = null;
+  } else if (input.repoUrl !== undefined) {
+    let url = str(input.repoUrl).replace(/\/+$/, '');
+    if (/^[\w.-]+\/[\w.-]+$/.test(url)) url = `https://github.com/${url}`;
+    if (!/^https:\/\/[^\s'"@]+$/.test(url))
+      throw new HttpError(400, 'Repo adresi https:// ile başlamalı ya da "kullanici/repo" biçiminde olmalı.');
+    url = url.replace(/\.git$/, '');
+    out.repo_url = url;
+    // GitHub repos: push webhooks and (for private repos) installation tokens.
+    const gm = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)$/i.exec(url);
+    out.github_repo = gm ? gm[1] : null;
+  }
+  if (input.branch !== undefined) {
+    const b = str(input.branch) || 'main';
+    if (!/^[A-Za-z0-9._/-]{1,200}$/.test(b) || b.startsWith('-')) throw new HttpError(400, 'Geçersiz branch.');
+    out.branch = b;
+  }
+  for (const [k, col] of [
+    ['rootDir', 'root_dir'],
+    ['outputDir', 'output_dir'],
+  ] as const) {
+    if (input[k] === undefined) continue;
+    const d = str(input[k]).replace(/^\/+|\/+$/g, '');
+    if (d && (!/^[A-Za-z0-9._/-]+$/.test(d) || d.split('/').includes('..')))
+      throw new HttpError(400, 'Geçersiz klasör.');
+    out[col] = d;
+  }
+  if (input.buildType !== undefined) {
+    const t = str(input.buildType) || 'auto';
+    if (!BUILD_TYPES.includes(t)) throw new HttpError(400, 'Geçersiz build türü.');
+    out.build_type = t as App['build_type'];
+  }
+  if (input.containerPort !== undefined) {
+    const v = input.containerPort === null || input.containerPort === '' ? null : Number(input.containerPort);
+    if (v !== null && (!Number.isInteger(v) || v < 1 || v > 65535)) throw new HttpError(400, 'Geçersiz port.');
+    out.container_port = v;
+  }
+  if (input.memory !== undefined) {
+    const m = str(input.memory) || '512m';
+    if (!/^\d+[mg]$/.test(m)) throw new HttpError(400, 'Bellek "512m" ya da "1g" gibi olmalı.');
+    const mb = m.endsWith('g') ? Number(m.slice(0, -1)) * 1024 : Number(m.slice(0, -1));
+    if (mb < 64 || mb > 8192) throw new HttpError(400, 'Bellek 64m ile 8g arası olmalı.');
+    out.memory = m;
+  }
+  if (input.cpus !== undefined) out.cpus = quota.parseCpus(input.cpus);
+  if (input.healthPath !== undefined) {
+    const h = str(input.healthPath) || '/';
+    if (!/^\/[^\s]*$/.test(h)) throw new HttpError(400, 'Sağlık kontrolü yolu "/" ile başlamalı.');
+    out.health_path = h;
+  }
+  if (input.supabaseProject !== undefined) {
+    const s = str(input.supabaseProject);
+    if (s) {
+      const p = getProject(s);
+      if (!p || !canAccess(user, p)) throw new HttpError(400, 'Supabase projesi bulunamadı.');
+    }
+    out.supabase_project = s || null;
+  }
+  if (input.supabaseSecret !== undefined) out.supabase_secret = input.supabaseSecret === true ? 1 : 0;
+  if (input.cleanUrls !== undefined) out.clean_urls = input.cleanUrls === false ? 0 : 1;
+  if (input.spa !== undefined) {
+    const v = input.spa === true ? 'on' : input.spa === false ? 'off' : str(input.spa) || 'auto';
+    if (!['auto', 'on', 'off'].includes(v)) throw new HttpError(400, 'SPA modu: auto, on ya da off.');
+    out.spa = v as App['spa'];
+  }
+  if (input.autoDeploy !== undefined) out.auto_deploy = input.autoDeploy === false ? 0 : 1;
+  if (input.watchPaths !== undefined)
+    out.watch_paths = JSON.stringify((await import('./app-watch.ts')).parseWatchPaths(input.watchPaths));
+  if (input.proxyTimeout !== undefined)
+    out.proxy_timeout_s = (await import('./app-routes.ts')).parseTimeout(input.proxyTimeout, null);
+  if (input.deployStrategy !== undefined) {
+    if (input.deployStrategy !== 'overlap' && input.deployStrategy !== 'single')
+      throw new HttpError(400, 'Dağıtım yöntemi: overlap ya da single.');
+    out.deploy_strategy = input.deployStrategy;
+  }
+  if (input.deployAfterChecks !== undefined) out.deploy_after_checks = input.deployAfterChecks === true ? 1 : 0;
+  if (input.requiredChecks !== undefined)
+    out.required_checks = JSON.stringify((await import('./app-checks.ts')).parseRequiredChecks(input.requiredChecks));
+  if (input.catchAll !== undefined) {
+    if (typeof input.catchAll !== 'boolean') throw new HttpError(400, 'catchAll: true ya da false.');
+    out.catch_all = input.catchAll ? 1 : 0;
+  }
+  if (input.domain !== undefined) {
+    let d = str(input.domain).toLowerCase().replace(/\.$/, '');
+    if (d && !d.includes('.') && config.domainSuffix) d = `${d}.${config.domainSuffix}`;
+    if (!d) out.domain = null;
+    // One of the app's own redirect domains may become the main one, and so
+    // may a path-only host on the app's server (its routes join the app's site).
+    else if (d !== current?.domain) {
+      if (current && redirectDomains(current).includes(d)) out.domain = checkDomainFormat(d);
+      else if ((await import('./app-routes.ts')).adoptable(user, d, { id: current?.id ?? 0, server_id: server })) {
+        out.domain = checkDomainFormat(d);
+        if (adopt) adopt.host = d;
+      } else out.domain = checkDomain(d);
+    }
+  }
+  // The catch-all answers with the main domain's certificate: it needs one.
+  const catchAll = out.catch_all ?? current?.catch_all ?? 0;
+  if (catchAll === 1 && !('domain' in out ? out.domain : current?.domain))
+    throw new HttpError(
+      400,
+      current?.catch_all === 1
+        ? 'Tanımsız alan adları bu uygulamaya yönlendirilirken ana alan adı kaldırılamaz.'
+        : 'Tanımsız alan adlarını yönlendirmek için uygulamanın bir alan adı olmalı.',
+    );
+  return out;
+}
+
+// ---------------- catch-all ----------------
+
+/** The app of this server (null = main) that gets host names no other site serves. */
+export function catchAllHolder(
+  server: number | null,
+  exceptAppId?: number,
+): Pick<App, 'id' | 'slug' | 'name'> | undefined {
+  return db
+    .prepare('SELECT id, slug, name FROM apps WHERE catch_all = 1 AND IFNULL(server_id, 0) = ? AND id != ?')
+    .get(server ?? 0, exceptAppId ?? 0) as Pick<App, 'id' | 'slug' | 'name'> | undefined;
+}
+
+export function catchAllTakenMessage(h: Pick<App, 'slug' | 'name'>) {
+  return `Bu sunucuda tanımsız alan adları zaten "${h.name}" (${h.slug}) uygulamasına gidiyor. Önce orada kapat.`;
+}
+
+function checkCatchAllFree(server: number | null, exceptAppId?: number) {
+  const h = catchAllHolder(server, exceptAppId);
+  if (h) throw new HttpError(409, catchAllTakenMessage(h));
+}
+
+// ---------------- redirect domains ----------------
+
+// Extra names that answer with a 301 to the app's main domain (same path and
+// query), e.g. www.example.com -> example.com. Each gets its own certificate
+// and DNS record like any other domain.
+const MAX_REDIRECT_DOMAINS = 10;
+
+export function redirectDomains(a: Pick<App, 'id'>): string[] {
+  return (
+    db.prepare('SELECT domain FROM app_domains WHERE app_id = ? ORDER BY domain').all(a.id) as { domain: string }[]
+  ).map((r) => r.domain);
+}
+
+function checkDomainFormat(d: string) {
+  if (!/^(?=.{3,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(d))
+    throw new HttpError(400, 'Geçersiz alan adı.');
+  return d;
+}
+
+function parseRedirectDomains(raw: unknown, main: string | null, current?: App): string[] | undefined {
+  if (raw === undefined) return undefined;
+  // A list, or text: comma/space separated, or a JSON array (some MCP clients send arrays as JSON text).
+  let list: unknown = raw;
+  if (typeof raw === 'string') {
+    const t = raw.trim();
+    if (t.startsWith('[')) {
+      try {
+        list = JSON.parse(t);
+      } catch {
+        throw new HttpError(400, 'Yönlendirme alan adları bir liste olmalı.');
+      }
+    } else list = t ? t.split(/[\s,]+/) : [];
+  }
+  if (!Array.isArray(list)) throw new HttpError(400, 'Yönlendirme alan adları bir liste olmalı.');
+  const own = current ? redirectDomains(current) : [];
+  const out: string[] = [];
+  for (const x of list) {
+    let d = str(x).toLowerCase().replace(/\.$/, '');
+    if (!d) continue;
+    if (!d.includes('.') && config.domainSuffix) d = `${d}.${config.domainSuffix}`;
+    if (d === main) throw new HttpError(400, 'Ana alan adı yönlendirme listesinde olamaz.');
+    if (out.includes(d)) continue;
+    // Its own names (the current main one too, when they are swapped) are free.
+    if (own.includes(d) || d === current?.domain) checkDomainFormat(d);
+    else checkDomain(d);
+    out.push(d);
+  }
+  if (out.length > MAX_REDIRECT_DOMAINS)
+    throw new HttpError(400, `En fazla ${MAX_REDIRECT_DOMAINS} yönlendirme alan adı eklenebilir.`);
+  if (out.length && !main) throw new HttpError(400, 'Yönlendirme için önce uygulamaya bir alan adı ver.');
+  return out;
+}
+
+function setRedirectDomains(appId: number, list: string[]) {
+  db.exec('BEGIN');
+  try {
+    db.prepare('DELETE FROM app_domains WHERE app_id = ?').run(appId);
+    for (const d of list) db.prepare('INSERT INTO app_domains (domain, app_id) VALUES (?, ?)').run(d, appId);
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
+
+// ---------------- static sites ----------------
+
+export type SiteInfo = { spa: boolean; has404: boolean; redirects: number; headers: number; warnings: number };
+
+/** How the live version is served: files from the proxy (static) or a container. */
+export function liveSite(a: Pick<App, 'live_deployment_id'>): { static: boolean; site: SiteInfo | null } {
+  if (!a.live_deployment_id) return { static: false, site: null };
+  const d = db.prepare('SELECT static, site FROM deployments WHERE id = ?').get(a.live_deployment_id) as
+    { static: number; site: string } | undefined;
+  if (!d || d.static !== 1) return { static: false, site: null };
+  try {
+    return { static: true, site: JSON.parse(d.site || 'null') as SiteInfo | null };
+  } catch {
+    return { static: true, site: null };
+  }
+}
+
+// ---------------- create / update / delete ----------------
+
+export async function createApp(user: User, input: AppInput) {
+  const slug = str(input.slug).toLowerCase();
+  if (!SLUG_RE.test(slug))
+    throw new HttpError(
+      400,
+      'Kısa ad 3-32 karakter olmalı ve harfle başlamalı; yalnızca küçük harf, rakam ve tire kullanılabilir.',
+    );
+  if (slugTaken(slug)) throw new HttpError(409, 'Bu kısa ad kullanılıyor.');
+  const upload = !str(input.repoUrl);
+  // An address with a path (example.com/api): no main domain, a path route
+  // on that host instead (domains.ts). `address` is an alias of `domain`.
+  if (input.address !== undefined && input.domain === undefined) input.domain = input.address;
+  let route: { host: string; path: string } | null = null;
+  if (typeof input.domain === 'string' && input.domain.includes('/')) {
+    const { parseAddress, hostServer } = await import('./domains.ts');
+    const a = parseAddress(input.domain);
+    if (a.path) {
+      route = { host: a.host, path: a.path };
+      input.domain = '';
+      const rdRaw = input.redirectDomains;
+      if (Array.isArray(rdRaw) ? rdRaw.length : !['', '[]'].includes(str(rdRaw)))
+        throw new HttpError(400, 'Yol adresiyle oluşturulan uygulamanın ana adresi yok; yönlendirme eklenemez.');
+      // No server chosen: the host's.
+      if (input.server === undefined || input.server === null || input.server === '')
+        input.server = hostServer(a.host) ?? undefined;
+    } else input.domain = a.host;
+  }
+  if (!route && (input.domain === undefined || !str(input.domain)))
+    input.domain = config.domainSuffix ? `${slug}.${config.domainSuffix}` : '';
+  if (config.proxyMode !== 'none' && !str(input.domain) && !route) throw new HttpError(400, 'Alan adı gerekli.');
+  const server = quota.serverFor(user.id, input.server);
+  const adopt = { host: null as string | null };
+  const v = await validateSettings(
+    user,
+    { name: input.name ?? slug, branch: input.branch ?? 'main', ...input, repoUrl: upload ? '' : input.repoUrl },
+    undefined,
+    server,
+    adopt,
+  );
+  const rd = parseRedirectDomains(input.redirectDomains, v.domain ?? null);
+  if (v.github_repo) v.github_installation_id = await installationForUser(user, v.github_repo);
+  const routes = await import('./app-routes.ts');
+  // The route is checked before anything is made.
+  const plan = route
+    ? routes.checkRoute(
+        user,
+        { id: 0, slug, domain: null, server_id: server, owner_id: user.id },
+        { domain: route.host, pathPrefix: route.path },
+        { allowNewHost: true },
+      )
+    : null;
+  checkPlacement(server, v.supabase_project ?? null, v.services ?? '[]');
+  if (v.catch_all === 1) checkCatchAllFree(server);
+  // The member's quota; their CPU ceiling is the default limit.
+  const { cpus } = await quota.enforce(user, user.id, {
+    kind: 'app',
+    slug,
+    isNew: true,
+    server,
+    memMb: quota.memMb(v.memory ?? '512m'),
+    cpus: 'cpus' in v ? v.cpus : undefined,
+    domains: [v.domain, ...(rd ?? []), ...(plan?.newHost ? [plan.domain] : [])],
+    disk: true,
+  });
+  const portA = await allocatePort([], server);
+  const portB = await allocatePort([portA], server);
+  db.prepare(
+    `INSERT INTO apps (slug, name, owner_id, repo_url, branch, root_dir, output_dir, build_type, container_port, memory, health_path,
+       domain, port_a, port_b, supabase_project, supabase_secret, auto_deploy, github_repo, github_installation_id, services, clean_urls, spa)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    slug,
+    v.name!,
+    user.id,
+    v.repo_url!,
+    v.branch ?? 'main',
+    v.root_dir ?? '',
+    v.output_dir ?? '',
+    v.build_type ?? 'auto',
+    v.container_port ?? null,
+    v.memory ?? '512m',
+    v.health_path ?? '/',
+    v.domain ?? null,
+    portA,
+    portB,
+    v.supabase_project ?? null,
+    v.supabase_secret ?? 0,
+    v.auto_deploy ?? 1,
+    v.github_repo ?? null,
+    v.github_installation_id ?? null,
+    v.services ?? '[]',
+    v.clean_urls ?? 1,
+    v.spa ?? 'auto',
+  );
+  if (server) db.prepare('UPDATE apps SET server_id = ? WHERE slug = ?').run(server, slug);
+  if (cpus) db.prepare('UPDATE apps SET cpus = ? WHERE slug = ?').run(cpus, slug);
+  if (v.watch_paths !== undefined || v.proxy_timeout_s !== undefined)
+    db.prepare('UPDATE apps SET watch_paths = ?, proxy_timeout_s = ? WHERE slug = ?').run(
+      v.watch_paths ?? '[]',
+      v.proxy_timeout_s ?? null,
+      slug,
+    );
+  if (v.deploy_strategy) db.prepare('UPDATE apps SET deploy_strategy = ? WHERE slug = ?').run(v.deploy_strategy, slug);
+  if (v.deploy_after_checks !== undefined || v.required_checks !== undefined)
+    db.prepare('UPDATE apps SET deploy_after_checks = ?, required_checks = ? WHERE slug = ?').run(
+      v.deploy_after_checks ?? 0,
+      v.required_checks ?? '[]',
+      slug,
+    );
+  if (rd?.length) setRedirectDomains(getApp(slug)!.id, rd);
+  if (adopt.host) routes.adoptHost(adopt.host, getApp(slug)!.id);
+  if (plan) routes.insertRoutes(getApp(slug)!, [plan]);
+  if (v.catch_all === 1) {
+    try {
+      db.prepare('UPDATE apps SET catch_all = 1 WHERE slug = ?').run(slug);
+    } catch {
+      // Taken in the meantime (unique index): the app is made without it.
+    }
+  }
+  audit(user.id, 'app.create', slug, `${v.repo_url || 'upload'}${route ? ` ${route.host}${route.path}` : ''}`);
+  const a = getApp(slug)!;
+  // The path-only host (or the adopted one) gets its certificate now; the route answers 503 until the first deploy.
+  if (plan || adopt.host) await syncProxy().catch((e) => console.error(`proxy sync failed: ${e.message}`));
+  // Upload apps are deployed once their files are there.
+  if (!upload) enqueueDeploy(a, 'create', user.id, undefined, { skipQuota: true });
+  return getApp(slug)!;
+}
+
+// Links that need the same server: a service (Docker network) and a
+// Supabase project without a domain (reached on 127.0.0.1).
+function checkPlacement(server: number | null, project: string | null, servicesJson: string) {
+  if (project) {
+    // Without a domain the project is only reachable on its own server (127.0.0.1).
+    const p = db.prepare('SELECT domain, server_id FROM projects WHERE slug = ?').get(project) as
+      { domain: string | null; server_id: number | null } | undefined;
+    if (p && !p.domain && (p.server_id ?? null) !== server)
+      throw new HttpError(
+        400,
+        'Alan adı olmayan bir Supabase projesine yalnızca aynı sunucudaki uygulamalar bağlanabilir.',
+      );
+  }
+  for (const slug of JSON.parse(servicesJson || '[]') as string[]) {
+    const s = db.prepare('SELECT server_id FROM services WHERE slug = ?').get(slug) as
+      { server_id: number | null } | undefined;
+    if (s && (s.server_id ?? null) !== server)
+      throw new HttpError(400, `"${slug}" servisi başka bir sunucuda; uygulama ile servis aynı sunucuda olmalı.`);
+  }
+}
+
+export async function updateApp(user: User, a: App, input: AppInput) {
+  const adopt = { host: null as string | null };
+  const v = await validateSettings(user, input, a, a.server_id ?? null, adopt);
+  if ('supabase_project' in v || 'services' in v)
+    checkPlacement(a.server_id ?? null, v.supabase_project ?? a.supabase_project, v.services ?? a.services);
+  // The owner's repos count (an admin may change a member's app; a member keeps their app's repo).
+  if ('github_repo' in v)
+    v.github_installation_id = v.github_repo
+      ? await installationForUser(user.role === 'admin' ? user : { ...user, id: a.owner_id ?? user.id }, v.github_repo)
+      : null;
+  const main = 'domain' in v ? (v.domain ?? null) : a.domain;
+  let rd = parseRedirectDomains(input.redirectDomains, main, a);
+  // The owner's quota: memory, CPU, new domain names.
+  const own = new Set([a.domain, ...redirectDomains(a)]);
+  const newDomains = [...('domain' in v ? [v.domain] : []), ...(rd ?? [])].filter((d) => d && !own.has(d));
+  // (The panel sends every field: only real changes count.)
+  const memChanged = 'memory' in v && v.memory !== a.memory;
+  const cpuChanged = 'cpus' in v && v.cpus !== a.cpus;
+  if (memChanged || cpuChanged || newDomains.length)
+    await quota.enforce(user, a.owner_id, {
+      kind: 'app',
+      slug: a.slug,
+      ...(memChanged ? { memMb: quota.appMemAfter(a, { memory: v.memory }) } : {}),
+      ...(cpuChanged ? { cpus: v.cpus } : {}),
+      domains: newDomains,
+    });
+  // A redirect domain that became the main domain leaves the list.
+  if (rd === undefined && main && redirectDomains(a).includes(main)) rd = redirectDomains(a).filter((d) => d !== main);
+  const cols = Object.keys(v);
+  if (!cols.length && rd === undefined) return a;
+  // Becoming a Git app: the uploaded files are not used any more.
+  if (v.repo_url && !a.repo_url) await agent('DELETE', `/apps/${a.slug}/source`).catch(() => {});
+  if (v.catch_all === 1 && a.catch_all !== 1) checkCatchAllFree(a.server_id ?? null, a.id);
+  if (cols.length) {
+    try {
+      db.prepare(`UPDATE apps SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`).run(
+        ...cols.map((c) => (v as any)[c]),
+        a.id,
+      );
+    } catch (e) {
+      // Another app of this server took the catch-all in the meantime (unique index).
+      const h = v.catch_all === 1 ? catchAllHolder(a.server_id ?? null, a.id) : undefined;
+      if (h) throw new HttpError(409, catchAllTakenMessage(h));
+      throw e;
+    }
+  }
+  if (rd !== undefined) setRedirectDomains(a.id, rd);
+  if (adopt.host && v.domain === adopt.host) (await import('./app-routes.ts')).adoptHost(adopt.host, a.id);
+  audit(user.id, 'app.update', a.slug, [...cols, ...(rd !== undefined ? ['redirect_domains'] : [])].join(','));
+  // The proxy config carries the domain names, the catch-all and a static site's settings.
+  const proxyChange =
+    'domain' in v ||
+    'proxy_timeout_s' in v ||
+    ('catch_all' in v && v.catch_all !== a.catch_all) ||
+    rd !== undefined ||
+    (('clean_urls' in v || 'spa' in v) && liveSite(a).static);
+  if (proxyChange) await syncProxy().catch((e) => console.error(`proxy sync failed: ${e.message}`));
+  return getApp(a.slug)!;
+}
+
+export async function deleteApp(user: User, a: App, confirm: unknown) {
+  if (confirm !== a.slug) throw new HttpError(400, 'Onaylamak için uygulamanın kısa adını yaz.');
+  if (current?.appId === a.id) throw new HttpError(409, 'Bu uygulamanın deploy işlemi sürüyor.');
+  audit(user.id, 'app.delete', a.slug);
+  await agent('DELETE', `/apps/${a.slug}`);
+  db.prepare('DELETE FROM apps WHERE id = ?').run(a.id);
+  db.prepare('DELETE FROM monitors WHERE target = ?').run(`app:${a.slug}`); // its uptime monitors go with it
+  await syncProxy().catch((e) => console.error(`proxy sync failed: ${e.message}`));
+}
+
+// ---------------- env ----------------
+
+export async function readEnv(a: App): Promise<Record<string, string>> {
+  return (await agent<{ values: Record<string, string> }>('GET', `/apps/${a.slug}/env`)).values;
+}
+
+export async function writeEnv(user: User, a: App, values: unknown) {
+  if (!values || typeof values !== 'object' || Array.isArray(values)) throw new HttpError(400, 'Geçersiz değişkenler.');
+  for (const [k, v] of Object.entries(values)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) throw new HttpError(400, `Geçersiz değişken adı: ${k}`);
+    if (typeof v !== 'string' || /[\r\n]/.test(v)) throw new HttpError(400, `${k}: değer tek satır olmalı.`);
+  }
+  await agent('PUT', `/apps/${a.slug}/env`, { values });
+  audit(user.id, 'app.env', a.slug, Object.keys(values).join(','));
+}
+
+// Variables generated from the linked Supabase project.
+export async function supabaseEnv(a: App): Promise<Record<string, string>> {
+  if (!a.supabase_project) return {};
+  const p = getProject(a.supabase_project);
+  if (!p) return {};
+  const k = await projectKeys(p, a.supabase_secret === 1);
+  const url = publicUrl(p);
+  const env: Record<string, string> = {
+    SUPABASE_URL: url,
+    SUPABASE_ANON_KEY: k.ANON_KEY,
+    SUPABASE_PUBLISHABLE_KEY: k.SUPABASE_PUBLISHABLE_KEY,
+    NEXT_PUBLIC_SUPABASE_URL: url,
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: k.ANON_KEY,
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: k.SUPABASE_PUBLISHABLE_KEY,
+    VITE_SUPABASE_URL: url,
+    VITE_SUPABASE_ANON_KEY: k.ANON_KEY,
+    VITE_SUPABASE_PUBLISHABLE_KEY: k.SUPABASE_PUBLISHABLE_KEY,
+  };
+  if (a.supabase_secret === 1) {
+    env.SUPABASE_SECRET_KEY = k.SUPABASE_SECRET_KEY;
+    env.SUPABASE_SERVICE_ROLE_KEY = k.SERVICE_ROLE_KEY;
+  }
+  return env;
+}
+
+/** Names the linked Supabase project adds (no values). */
+export const supabaseEnvNames = (secret: boolean) =>
+  secret ? SUPABASE_ENV_NAMES.concat(['SUPABASE_SECRET_KEY', 'SUPABASE_SERVICE_ROLE_KEY']) : SUPABASE_ENV_NAMES;
+
+export const SUPABASE_ENV_NAMES = [
+  'SUPABASE_URL',
+  'SUPABASE_ANON_KEY',
+  'SUPABASE_PUBLISHABLE_KEY',
+  'NEXT_PUBLIC_SUPABASE_URL',
+  'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+  'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY',
+  'VITE_SUPABASE_URL',
+  'VITE_SUPABASE_ANON_KEY',
+  'VITE_SUPABASE_PUBLISHABLE_KEY',
+];
+
+// ---------------- deploy queue ----------------
+
+const queue: number[] = [];
+let current: { appId: number; deploymentId: number } | null = null;
+
+export function enqueueDeploy(
+  a: App,
+  trigger: Deployment['trigger'],
+  userId: number | null,
+  rollbackOf?: number,
+  opts: { skipQuota?: boolean } = {},
+): Deployment {
+  // New builds need disk: the owner's soft disk limit (rollbacks reuse an image).
+  if (!opts.skipQuota && trigger !== 'rollback') quota.checkDisk(userId ? ({ id: userId } as User) : null, a.owner_id);
+  // A newer queued deploy of the same app replaces older queued ones.
+  db.prepare(
+    `UPDATE deployments SET status = 'cancelled', finished_at = datetime('now') WHERE app_id = ? AND status = 'queued'`,
+  ).run(a.id);
+  // A manual deploy (or a newer push once the wait is turned off) builds the
+  // branch's latest commit: pushes waiting for their checks are not needed.
+  if (trigger === 'manual' || trigger === 'push')
+    db.prepare(
+      `UPDATE deployments SET status = 'cancelled', error = ?, finished_at = datetime('now') WHERE app_id = ? AND status = 'waiting'`,
+    ).run(
+      trigger === 'manual'
+        ? "Elle deploy başlatıldı; branch'in son commit'i onunla yayına alınır."
+        : 'Yerine daha yeni bir push geçti; yalnızca en son commit deploy edilir.',
+      a.id,
+    );
+  const id = Number(
+    db
+      .prepare('INSERT INTO deployments (app_id, status, trigger, rollback_of, created_by) VALUES (?, ?, ?, ?, ?)')
+      .run(a.id, 'queued', trigger, rollbackOf ?? null, userId).lastInsertRowid,
+  );
+  queue.push(id);
+  void pump();
+  return db.prepare('SELECT * FROM deployments WHERE id = ?').get(id) as Deployment;
+}
+
+/**
+ * A push deployment that waited for its GitHub checks goes into the queue
+ * (app-checks.ts). False if it is not waiting any more (superseded, cancelled).
+ */
+export function releaseWaiting(id: number, checks: string): boolean {
+  const d = db.prepare(`SELECT app_id FROM deployments WHERE id = ? AND status = 'waiting'`).get(id) as
+    { app_id: number } | undefined;
+  if (!d) return false;
+  // Older queued deploys of the app are replaced (a newer one, e.g. a push after the wait was turned off, stays).
+  db.prepare(
+    `UPDATE deployments SET status = 'cancelled', finished_at = datetime('now') WHERE app_id = ? AND status = 'queued' AND id < ?`,
+  ).run(d.app_id, id);
+  if (
+    Number(
+      db
+        .prepare(`UPDATE deployments SET status = 'queued', checks = ? WHERE id = ? AND status = 'waiting'`)
+        .run(checks, id).changes,
+    ) !== 1
+  )
+    return false;
+  queue.push(id);
+  void pump();
+  return true;
+}
+
+async function pump() {
+  if (current) return;
+  while (queue.length) {
+    const id = queue.shift()!;
+    const d = db.prepare('SELECT * FROM deployments WHERE id = ?').get(id) as Deployment | undefined;
+    if (!d || d.status !== 'queued') continue;
+    current = { appId: d.app_id, deploymentId: id };
+    try {
+      await runDeployment(d);
+    } catch (e) {
+      console.error(`deploy ${id}: ${(e as Error).message}`);
+    } finally {
+      current = null;
+    }
+  }
+  // Queue empty: let the build environment go idle.
+  import('./nodes.ts').then((n) => n.onEveryServer('POST', '/builder/stop')).catch(() => {});
+}
+
+function finish(id: number, status: Deployment['status'], fields: Partial<Deployment> = {}) {
+  const cols = Object.keys(fields);
+  db.prepare(
+    `UPDATE deployments SET status = ?, finished_at = datetime('now')${cols.map((c) => `, ${c} = ?`).join('')} WHERE id = ?`,
+  ).run(status, ...cols.map((c) => (fields as any)[c]), id);
+}
+
+// Wait until the proxy has applied the change for this domain.
+async function waitForProxy(domain: string | null, since: number) {
+  if (!domain || config.proxyMode === 'none') return;
+  for (let i = 0; i < 40; i++) {
+    const st = (await proxyStatus().catch(() => ({}) as Record<string, { state: string; at: string }>))[domain];
+    if (st && Date.parse(st.at) >= since - 1000 && st.state !== 'pending') return;
+    if (!st && i >= 4) return; // this proxy does not report per-domain status
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+}
+
+async function runDeployment(d: Deployment) {
+  const a = db.prepare('SELECT * FROM apps WHERE id = ?').get(d.app_id) as App | undefined;
+  if (!a) return finish(d.id, 'cancelled');
+  db.prepare(`UPDATE deployments SET status = 'building', started_at = datetime('now') WHERE id = ?`).run(d.id);
+  db.prepare(`UPDATE apps SET status = 'building' WHERE id = ?`).run(a.id);
+  const hostPort = a.active_port === a.port_a ? a.port_b : a.port_a;
+  try {
+    const linked = await serviceEnvFor(linkedServices(a));
+    const extraEnv = { ...(await supabaseEnv(a)), ...linked.env };
+    const networks = linked.networks;
+    let r: {
+      image: string;
+      container: string | null;
+      static?: boolean;
+      site?: SiteInfo;
+      commit?: string;
+      commitMessage?: string;
+      kind?: string;
+      containerPort: number | null;
+      baseImages?: Record<string, string>;
+    };
+    // Secret files on the app's server before anything starts.
+    const filesHash = await (await import('./secret-files.ts')).pushSecretFiles(a);
+    const old =
+      d.trigger === 'rollback' && d.rollback_of
+        ? (db.prepare('SELECT * FROM deployments WHERE id = ? AND app_id = ?').get(d.rollback_of, a.id) as
+            Deployment | undefined)
+        : undefined;
+    if (d.trigger === 'rollback' && (!old?.image || (!old.container_port && old.static !== 1)))
+      throw new Error('Bu sürümün imajı yok.');
+    if (old?.image && old.static === 1) {
+      // A static version: its files (extracted again from the kept image if pruned).
+      await agent('POST', `/apps/${a.slug}/static/prepare`, { image: old.image }, 10 * 60_000);
+      r = {
+        image: old.image,
+        container: null,
+        static: true,
+        site: JSON.parse(old.site || 'null') ?? undefined,
+        commit: old.commit_sha,
+        commitMessage: `geri dönüş: ${old.commit_message}`,
+        kind: old.kind,
+        containerPort: null,
+        baseImages: JSON.parse(old.base_images || '{}'),
+      };
+    } else if (old?.image) {
+      const rr = await agent<{ container: string }>(
+        'POST',
+        `/apps/${a.slug}/run-image`,
+        {
+          deployId: d.id,
+          image: old.image,
+          hostPort,
+          containerPort: old.container_port,
+          memory: a.memory,
+          healthPath: a.health_path,
+          extraEnv,
+          networks,
+          ...(a.deploy_strategy === 'single' ? { single: true } : {}),
+          ...(a.cpus ? { cpus: a.cpus } : {}),
+        },
+        10 * 60_000,
+      );
+      r = {
+        image: old.image,
+        container: rr.container,
+        commit: old.commit_sha,
+        commitMessage: `geri dönüş: ${old.commit_message}`,
+        kind: old.kind,
+        containerPort: old.container_port,
+        baseImages: JSON.parse(old.base_images || '{}'),
+      };
+    } else {
+      const gitToken = await githubTokenFor(a);
+      // A push that waited for its checks builds exactly that commit, not a newer one on the branch.
+      const gated = d.checks ? (await import('./app-checks.ts')).buildPin(d) : null;
+      r = await agent(
+        'POST',
+        `/apps/${a.slug}/deploy`,
+        {
+          deployId: d.id,
+          source: a.repo_url ? 'git' : 'upload',
+          repoUrl: a.repo_url,
+          branch: a.branch,
+          rootDir: a.root_dir,
+          outputDir: a.output_dir,
+          buildType: a.build_type,
+          containerPort: a.container_port,
+          hostPort,
+          memory: a.memory,
+          // Only sent when set (older agents do not know it).
+          ...(a.cpus ? { cpus: a.cpus } : {}),
+          healthPath: a.health_path,
+          extraEnv,
+          networks,
+          // Static sites need an address the proxy answers on.
+          staticFiles: !!a.domain && config.proxyMode !== 'none',
+          // Only sent when set, so an older agent keeps working for overlap apps.
+          ...(a.deploy_strategy === 'single' ? { single: true } : {}),
+          ...(gitToken ? { gitToken } : {}),
+          ...(gated ? { commit: gated.commit, notes: gated.notes } : {}),
+        },
+        45 * 60_000,
+      );
+    }
+    // Switch traffic, then retire the old version.
+    const previous = a.live_deployment_id;
+    db.prepare(
+      `UPDATE apps SET active_port = ?, live_deployment_id = ?, status = 'live', files_live_hash = ? WHERE id = ?`,
+    ).run(r.static ? null : hostPort, d.id, filesHash, a.id);
+    import('./uptime.ts').then((u) => u.autoWatch(`app:${a.slug}`)).catch(() => {});
+    finish(d.id, 'live', {
+      image: r.image,
+      container: r.container,
+      container_port: r.containerPort,
+      host_port: r.static ? null : hostPort,
+      static: r.static ? 1 : 0,
+      site: r.static ? JSON.stringify(r.site ?? null) : '',
+      commit_sha: r.commit ?? '',
+      commit_message: (r.commitMessage ?? '').slice(0, 300),
+      kind: r.kind ?? '',
+      base_images: JSON.stringify(r.baseImages ?? {}),
+    });
+    if (previous)
+      db.prepare(`UPDATE deployments SET status = 'superseded' WHERE id = ? AND status = 'live'`).run(previous);
+    // Background workers move to the new image too.
+    import('./jobs.ts')
+      .then((j) => j.syncWorkers(a))
+      .catch((e) => console.error(`workers ${a.slug}: ${(e as Error).message}`));
+    const since = Date.now();
+    await syncProxy();
+    // Keep the old version until the proxy points at the new one.
+    if (previous) await waitForProxy(a.domain, since);
+    const keepImages = (
+      db
+        .prepare(
+          `SELECT image FROM deployments WHERE app_id = ? AND image IS NOT NULL AND status IN ('live', 'superseded') ORDER BY id DESC LIMIT 5`,
+        )
+        .all(a.id) as {
+        image: string;
+      }[]
+    ).map((x) => x.image);
+    // Static: no container to keep ('' removes an older container version);
+    // the files of the kept images stay for rollbacks.
+    const keepSites = keepImages.map((x) => Number(/:(\d+)$/.exec(x)?.[1])).filter((x) => x > 0);
+    await agent('POST', `/apps/${a.slug}/activate`, { container: r.container ?? '', keepImages, keepSites });
+    notify(
+      'deploy_ok',
+      `🚀 <b>${esc(a.name)}</b> yayında (#${d.id}${r.commit ? ` · ${esc(r.commit.slice(0, 7))}` : ''}${r.commitMessage ? ` ${esc(r.commitMessage.slice(0, 80))}` : ''})${appUrl(a) ? `\n${esc(appUrl(a)!)}` : ''}`,
+      { key: String(d.id), everyMs: 0 },
+    );
+  } catch (e) {
+    notify(
+      'deploy_failed',
+      {
+        title: `${a.name}: deploy #${d.id} başarısız`,
+        text: `${a.live_deployment_id ? 'Yayındaki sürüm çalışmaya devam ediyor.\n' : ''}${(e as Error).message.slice(0, 300)}`,
+        severity: 'critical',
+        icon: '❌',
+        link: `${config.panelUrl}/apps/${a.slug}`,
+        fields: [
+          { name: 'Uygulama', value: a.name },
+          { name: 'Deploy', value: `#${d.id}` },
+          ...(d.commit_sha ? [{ name: 'Commit', value: d.commit_sha.slice(0, 7) }] : []),
+        ],
+      },
+      { key: String(d.id), everyMs: 0 },
+    );
+    db.prepare(`UPDATE apps SET status = ? WHERE id = ?`).run(a.live_deployment_id ? 'live' : 'failed', a.id);
+    finish(d.id, 'failed', { error: (e as Error).message.slice(0, 2000) });
+  }
+}
+
+export function deployments(a: App, limit = 30): Deployment[] {
+  return db
+    .prepare('SELECT * FROM deployments WHERE app_id = ? ORDER BY id DESC LIMIT ?')
+    .all(a.id, limit) as Deployment[];
+}
+
+export function queueState() {
+  return { current, queued: queue.length };
+}
+
+// Deployments interrupted by a restart of the core.
+export function recoverDeployments() {
+  db.prepare(
+    `UPDATE deployments SET status = 'failed', error = 'Hangar yeniden başladı; deploy yarıda kaldı.', finished_at = datetime('now')
+              WHERE status IN ('building')`,
+  ).run();
+  for (const d of db.prepare(`SELECT id FROM deployments WHERE status = 'queued' ORDER BY id`).all() as {
+    id: number;
+  }[])
+    queue.push(d.id);
+  db.prepare(
+    `UPDATE apps SET status = CASE WHEN live_deployment_id IS NULL THEN 'failed' ELSE 'live' END WHERE status = 'building'`,
+  ).run();
+  void pump();
+}
+
+export async function appAction(user: User, a: App, act: 'stop' | 'start' | 'restart') {
+  // A static site has nothing running: stopping it makes the proxy answer 503.
+  if (liveSite(a).static) {
+    if (act !== 'restart') {
+      db.prepare('UPDATE apps SET status = ? WHERE id = ?').run(act === 'stop' ? 'stopped' : 'live', a.id);
+      await syncProxy();
+    }
+    audit(user.id, `app.${act}`, a.slug);
+    return;
+  }
+  const live = a.live_deployment_id
+    ? (db.prepare('SELECT container FROM deployments WHERE id = ?').get(a.live_deployment_id) as
+        { container: string } | undefined)
+    : undefined;
+  if (!live?.container) throw new HttpError(409, 'Çalışan bir sürüm yok. Önce deploy et.');
+  // Starting a stopped app takes memory again (the owner's quota).
+  if (act === 'start' && a.status === 'stopped')
+    await quota.enforce(user, a.owner_id, {
+      kind: 'app',
+      slug: a.slug,
+      memMb: quota.appMemAfter(a, { start: true }),
+      cpus: a.cpus ?? undefined,
+    });
+  // A (re)start reads the secret files again (new content of an existing path).
+  if (act !== 'stop') await (await import('./secret-files.ts')).pushSecretFiles(a);
+  await agent('POST', `/apps/${a.slug}/containers/${live.container}/${act}`);
+  db.prepare('UPDATE apps SET status = ? WHERE id = ?').run(act === 'stop' ? 'stopped' : 'live', a.id);
+  // Path routes of a stopped app answer 503.
+  if (act !== 'restart' && (await import('./app-routes.ts')).hasRoutes(a))
+    await syncProxy().catch((e) => console.error(`proxy sync failed: ${e.message}`));
+  audit(user.id, `app.${act}`, a.slug);
+  const { syncWorkers } = await import('./jobs.ts');
+  await syncWorkers(a).catch((e) => console.error(`workers ${a.slug}: ${(e as Error).message}`));
+}
+
+// For the panel's logo: nextjs, node, vite, react, html, docker (older
+// deployments only know node / static / dockerfile).
+export function liveFramework(a: App): string | null {
+  if (!a.live_deployment_id) return null;
+  const k =
+    (db.prepare('SELECT kind FROM deployments WHERE id = ?').get(a.live_deployment_id) as { kind: string } | undefined)
+      ?.kind ?? '';
+  const [kind, fw] = k.split(':');
+  return fw || ({ node: 'node', static: 'html', dockerfile: 'docker' } as Record<string, string>)[kind] || null;
+}
+
+export async function liveContainer(a: App) {
+  if (!a.live_deployment_id) return null;
+  return (
+    (
+      db.prepare('SELECT container FROM deployments WHERE id = ?').get(a.live_deployment_id) as
+        { container: string } | undefined
+    )?.container ?? null
+  );
+}
+
+/**
+ * GitHub repos a member may use through the GitHub App (its installation
+ * token): only those their own apps already use with it. The App can read
+ * every repo of its installations, so anything else would let a member
+ * build (and read) a private repo they have no access to on GitHub. Public
+ * repos need no App: they are cloned without a token. Admins: every repo.
+ * Lower-case names.
+ */
+export function memberRepos(user: Pick<User, 'id'>): Set<string> {
+  const rows = db
+    .prepare(
+      `SELECT DISTINCT lower(github_repo) AS r FROM apps WHERE owner_id = ? AND github_repo IS NOT NULL AND github_repo != '' AND github_installation_id IS NOT NULL`,
+    )
+    .all(user.id) as { r: string }[];
+  return new Set(rows.map((x) => x.r));
+}
+/** Whether an app of this owner may get the GitHub App's token for this repo. */
+export function mayUseInstallation(ownerId: number | null, fullName: string) {
+  if (ownerId === null) return false;
+  const role = (db.prepare('SELECT role FROM users WHERE id = ?').get(ownerId) as { role: string } | undefined)?.role;
+  return role === 'admin' || memberRepos({ id: ownerId }).has(fullName.toLowerCase());
+}
+const installationForUser = (user: User, fullName: string) =>
+  user.role === 'admin' || memberRepos(user).has(fullName.toLowerCase())
+    ? githubInstallationFor(fullName)
+    : Promise.resolve(null);
+
+// Filled in by the GitHub integration (7.2).
+let githubInstallationFor: (fullName: string) => Promise<number | null> = async () => null;
+export function setGithubInstallationResolver(fn: (fullName: string) => Promise<number | null>) {
+  githubInstallationFor = fn;
+}
+export let githubTokenFor: (a: App) => Promise<string | null> = async () => null;
+export function setGithubTokenProvider(fn: (a: App) => Promise<string | null>) {
+  githubTokenFor = fn;
+}

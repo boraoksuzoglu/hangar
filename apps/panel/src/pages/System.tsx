@@ -1,0 +1,787 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { api, fmtBytes } from '../api.ts';
+import {
+  Button,
+  Dot,
+  ErrorBox,
+  LoadGate,
+  LogBox,
+  Modal,
+  Notice,
+  OptionCards,
+  SettingsSection,
+  SettingsStack,
+  Spinner,
+  usePoll,
+} from '../ui.tsx';
+
+type Commit = { commit: string; date: string; author: string; subject: string };
+type Version = {
+  git: boolean;
+  src: string;
+  branch?: string;
+  commit?: string;
+  date?: string;
+  subject?: string;
+  version?: string | null;
+  remote?: string;
+  githubRepo?: string | null;
+};
+type Channel = 'main' | 'stable';
+type ReleaseNote = { version: string; date: string | null; body: string; source: 'changelog' | 'release' | 'none' };
+type Check = Version & {
+  channel?: Channel;
+  current?: { version: string; commit: string | null };
+  available?: { version: string | null; commit: string; tag: string | null } | null;
+  latestRelease?: string | null;
+  behind: Commit[];
+  ahead: number;
+  dirty: string[];
+  notes?: ReleaseNote[];
+  groups?: { title: string; commits: Commit[] }[];
+  totalCommits?: number;
+  compareUrl?: string | null;
+  checkedAt: string;
+};
+type Build = { version: string; commit: string | null };
+type HangarInfo = {
+  version: string;
+  commit: string | null;
+  channel: Channel;
+  lastUpdate: { at: string; from: Build; to: Build } | null;
+};
+type Cleanup = { freed: number; report: { step: string; freed: number; detail: string }[]; at: string };
+type Disk = {
+  docker: { type: string; total: number; active: number; bytes: number; reclaimable: number }[];
+  disk: { total: number; free: number } | null;
+};
+type JoinedServer = {
+  id: number;
+  name: string;
+  online: boolean;
+  commit: string | null;
+  version?: string | null;
+  upToDate: boolean;
+  disk: Disk | null;
+  cleanup: Cleanup | null;
+};
+type System = {
+  version: Version | null;
+  hangar?: HangarInfo;
+  update: Check | null;
+  disk: Disk | null;
+  cleanup: Cleanup | null;
+  mainName?: string;
+  servers?: JoinedServer[];
+};
+
+const when = (iso?: string) =>
+  iso
+    ? new Date(iso).toLocaleString('tr-TR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+    : '';
+const day = (iso?: string | null) =>
+  iso
+    ? new Date(`${iso.slice(0, 10)}T12:00:00Z`).toLocaleDateString('tr-TR', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      })
+    : '';
+const short = (c?: string | null) => (c ? c.slice(0, 7) : '');
+const STEPS: Record<string, string> = {
+  'dangling-images': 'Sahipsiz imaj katmanları',
+  'old-images': 'Eski Supabase ve servis imajları',
+  'app-build-cache': 'Uygulama build önbelleği',
+  'build-cache': 'Docker build önbelleği',
+  'build-logs': 'Eski build logları',
+};
+const TYPES: Record<string, string> = {
+  Images: 'İmajlar',
+  Containers: "Container'lar",
+  'Local Volumes': "Volume'lar",
+  'Build Cache': 'Build önbelleği',
+};
+
+function Section({
+  title,
+  desc,
+  right,
+  children,
+}: {
+  title: string;
+  desc?: string;
+  right?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <SettingsSection title={title} desc={desc} aside={right}>
+      {children}
+    </SettingsSection>
+  );
+}
+
+// ---------------- markdown-lite (release notes, changelog) ----------------
+
+// **bold**, `code` and [links](https://…); other link targets stay plain text.
+function inline(text: string): ReactNode[] {
+  const out: ReactNode[] = [];
+  const re = /\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\(([^)\s]+)\)/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text))) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    const k = out.length;
+    if (m[1] !== undefined)
+      out.push(
+        <strong key={k} className="font-semibold text-[var(--text)]">
+          {m[1]}
+        </strong>,
+      );
+    else if (m[2] !== undefined)
+      out.push(
+        <code key={k} className="rounded-code bg-surface-3 px-1 py-px font-mono text-[0.92em]">
+          {m[2]}
+        </code>,
+      );
+    else if (/^https?:\/\//.test(m[4]))
+      out.push(
+        <a
+          key={k}
+          href={m[4]}
+          target="_blank"
+          rel="noreferrer noopener"
+          className="text-[var(--accent)] hover:underline"
+        >
+          {m[3]}
+        </a>,
+      );
+    else out.push(m[3]);
+    last = re.lastIndex;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+/** Headings, bullet lists and paragraphs: enough for CHANGELOG.md (no raw HTML). */
+function Markdown({ text, skipTitle = false }: { text: string; skipTitle?: boolean }) {
+  type Block = { t: 'h'; level: number; text: string } | { t: 'ul'; items: string[] } | { t: 'p'; text: string };
+  const blocks: Block[] = [];
+  let list: string[] | null = null;
+  let para: string[] = [];
+  const flush = () => {
+    if (para.length) blocks.push({ t: 'p', text: para.join(' ') });
+    if (list) blocks.push({ t: 'ul', items: list });
+    para = [];
+    list = null;
+  };
+  for (const raw of text.replace(/\r\n/g, '\n').split('\n')) {
+    const line = raw.trimEnd();
+    const h = /^(#{1,4})\s+(.*)$/.exec(line);
+    const li = /^\s*[-*]\s+(.*)$/.exec(line);
+    if (/^\[[^\]]+\]:\s*\S+$/.test(line)) continue; // link definitions
+    if (h) {
+      flush();
+      if (!(skipTitle && h[1].length === 1))
+        blocks.push({ t: 'h', level: h[1].length, text: h[2].replace(/^\[([^\]]+)\]/, '$1') });
+    } else if (li) {
+      if (para.length) flush();
+      (list ??= []).push(li[1]);
+    } else if (!line.trim()) flush();
+    else if (list && /^\s+\S/.test(raw)) list[list.length - 1] += ` ${line.trim()}`;
+    else {
+      if (list) flush();
+      para.push(line.trim());
+    }
+  }
+  flush();
+  return (
+    <div className="space-y-2 text-sm leading-relaxed text-[var(--text)]/85">
+      {blocks.map((b, i) =>
+        b.t === 'h' ? (
+          b.level <= 2 ? (
+            <h3 key={i} className={`text-[15px] font-semibold tracking-tight text-[var(--text)] ${i ? 'pt-4' : ''}`}>
+              {inline(b.text)}
+            </h3>
+          ) : (
+            <h4 key={i} className="pt-1 text-xs font-semibold tracking-wide text-muted">
+              {inline(b.text)}
+            </h4>
+          )
+        ) : b.t === 'ul' ? (
+          <ul key={i} className="list-disc space-y-1 pl-5 marker:text-muted">
+            {b.items.map((x, j) => (
+              <li key={j}>{inline(x)}</li>
+            ))}
+          </ul>
+        ) : (
+          <p key={i} className="text-muted">
+            {inline(b.text)}
+          </p>
+        ),
+      )}
+    </div>
+  );
+}
+
+// ---------------- page ----------------
+
+export function SystemPage() {
+  const { data, error, reload } = usePoll(() => api<System>('/system'), 0);
+  if (!data) return <LoadGate error={error} onRetry={reload} />;
+  return (
+    <SettingsStack>
+      <UpdateSection v={data.version} info={data.hangar ?? null} last={data.update} reload={reload} />
+      {!!data.servers?.length && (
+        <ServersVersions servers={data.servers} main={data.version} info={data.hangar ?? null} reload={reload} />
+      )}
+      <DiskSection
+        name={data.servers?.length ? (data.mainName ?? 'Ana sunucu') : null}
+        server={0}
+        disk={data.disk}
+        cleanup={data.cleanup}
+        reload={reload}
+      />
+      {data.servers?.map((s) =>
+        s.online ? (
+          <DiskSection key={s.id} name={s.name} server={s.id} disk={s.disk} cleanup={s.cleanup} reload={reload} />
+        ) : (
+          <Notice key={s.id} tone="warn">
+            {s.name} bağlı değil. Disk bilgisi bağlantı kurulunca görünür.
+          </Notice>
+        ),
+      )}
+    </SettingsStack>
+  );
+}
+
+const CHANNELS = [
+  { id: 'stable' as const, label: 'Kararlı sürümler', hint: 'Yalnızca yayınlanan sürümler (vX.Y.Z).' },
+  { id: 'main' as const, label: 'En son (main)', hint: 'main dalındaki her değişiklik.' },
+];
+
+function UpdateSection({
+  v,
+  info,
+  last,
+  reload,
+}: {
+  v: Version | null;
+  info: HangarInfo | null;
+  last: Check | null;
+  reload: () => void;
+}) {
+  const [check, setCheck] = useState<Check | null>(last && last.commit === v?.commit ? last : null);
+  const [channel, setChannel] = useState<Channel>(info?.channel ?? 'main');
+  const [busy, setBusy] = useState<'check' | 'update' | 'channel' | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [log, setLog] = useState<{ text: string; running: boolean } | null>(null);
+  const [done, setDone] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(true);
+  const [changelog, setChangelog] = useState<string | null>(null);
+  const [pastLog, setPastLog] = useState<string | null>(null);
+  const boot = useRef<string | null>(null);
+  const logRef = useRef<HTMLPreElement>(null);
+
+  // While an update runs: follow its log; when the core comes back with a
+  // new boot id, the new version is live.
+  useEffect(() => {
+    if (!log?.running && busy !== 'update') return;
+    let alive = true;
+    const t = setInterval(async () => {
+      try {
+        const s = await api<{ bootId: string }>('/state');
+        if (boot.current && s.bootId !== boot.current) {
+          setDone(true);
+          setTimeout(() => location.reload(), 2500);
+        }
+        const l = await api<{ text: string; running: boolean }>('/system/update-log');
+        if (alive) setLog(l);
+      } catch {
+        /* the core is restarting */
+      }
+    }, 2000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [log?.running, busy]);
+  useEffect(() => {
+    logRef.current?.scrollTo(0, logRef.current.scrollHeight);
+  }, [log?.text]);
+
+  const doCheck = async () => {
+    setBusy('check');
+    setErr(null);
+    try {
+      setCheck(await api<Check>('/system/update-check', { method: 'POST' }));
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const changeChannel = async (c: Channel) => {
+    if (c === channel) return;
+    setBusy('channel');
+    setErr(null);
+    try {
+      await api('/system/update-channel', { method: 'PUT', body: { channel: c } });
+      setChannel(c);
+      setCheck(null);
+      setBusy(null);
+      // What the new channel offers.
+      if (v?.git) await doCheck();
+    } catch (e) {
+      setErr((e as Error).message);
+      setBusy(null);
+    }
+  };
+  const doUpdate = async () => {
+    setBusy('update');
+    setErr(null);
+    try {
+      boot.current = (await api<{ bootId: string }>('/state')).bootId;
+      const r = await api<{ started: boolean; reason?: string }>('/system/update', { method: 'POST' });
+      if (!r.started) {
+        setErr(r.reason === 'up to date' ? 'Zaten güncel.' : (r.reason ?? 'Başlatılamadı.'));
+        setBusy(null);
+        return;
+      }
+      setLog({ text: '', running: true });
+    } catch (e) {
+      setErr((e as Error).message);
+      setBusy(null);
+    }
+  };
+  const openChangelog = async () => {
+    setErr(null);
+    try {
+      // The releases only: no title and intro, no empty Unreleased section.
+      const text = (await api<{ text: string }>('/system/changelog')).text;
+      const from = text.search(/^## /m);
+      const releases = (from >= 0 ? text.slice(from) : text)
+        .replace(/^## \[?Unreleased\]?[ \t]*\n\s*(?=## |$)/i, '')
+        .trim();
+      setChangelog(releases || 'Değişiklik notu bulunamadı.');
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+  const openPastLog = async () => {
+    setErr(null);
+    try {
+      setPastLog((await api<{ text: string }>('/system/update-log')).text || 'Henüz güncelleme günlüğü yok.');
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+
+  const current = info?.version ?? check?.current?.version ?? v?.version ?? null;
+  const currentCommit = v?.commit ?? info?.commit ?? null;
+  const avail = check
+    ? (check.available ??
+      (check.channel ? null : check.behind[0] ? { version: null, commit: check.behind[0].commit, tag: null } : null))
+    : null;
+  const blocked = !!check && (check.dirty.length > 0 || check.ahead > 0);
+  const stable = channel === 'stable';
+  const versionChanges = !!avail?.version && avail.version !== current;
+  const lastUpdate = info?.lastUpdate ?? null;
+
+  return (
+    <Section
+      title="Sürüm"
+      desc="Güncelleme sırasında projeler, uygulamalar ve servisler çalışmaya devam eder."
+      right={
+        <>
+          {v?.git && !log && (
+            <Button onClick={doCheck} loading={busy === 'check'} disabled={busy === 'channel'}>
+              Kontrol et
+            </Button>
+          )}
+          <Button variant="ghost" onClick={openChangelog}>
+            Değişiklik notları
+          </Button>
+        </>
+      }
+    >
+      <div className="grid gap-4 sm:grid-cols-3">
+        <div>
+          <div className="eyebrow">Çalışan sürüm</div>
+          <div className="mt-1 flex items-baseline gap-2">
+            <span className="text-2xl font-light tracking-tight">{current ?? '—'}</span>
+            {currentCommit && <span className="font-mono text-xs text-muted">{short(currentCommit)}</span>}
+          </div>
+          {v?.date && <div className="text-xs text-muted">{when(v.date)}</div>}
+        </div>
+        <div className="sm:col-span-2">
+          <div className="eyebrow">Son güncelleme</div>
+          {lastUpdate ? (
+            <div className="mt-1 text-sm">
+              {when(lastUpdate.at)}
+              <span className="text-muted">
+                {' '}
+                ·{' '}
+                {lastUpdate.from.version === lastUpdate.to.version
+                  ? `${short(lastUpdate.from.commit)} → ${short(lastUpdate.to.commit)}`
+                  : `${lastUpdate.from.version} → ${lastUpdate.to.version}`}
+              </span>
+            </div>
+          ) : (
+            <div className="mt-1 text-sm text-muted">Kayıt yok</div>
+          )}
+          <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted">
+            {v?.git && (
+              <span>
+                {v.githubRepo ? `github.com/${v.githubRepo}` : v.remote} · {v.branch}
+              </span>
+            )}
+            <button type="button" className="text-[var(--accent)] hover:underline" onClick={openPastLog}>
+              Güncelleme günlüğü
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {!v ? (
+        <Notice tone="warn">Sürüm bilgisi alınamadı.</Notice>
+      ) : !v.git ? (
+        <Notice tone="warn">
+          <span className="font-mono text-xs">{v.src}</span> bir Git kopyası değil. Panelden güncellemek için Hangar ana
+          sunucuya <span className="font-mono text-xs">git clone</span> ile kurulmalı.
+        </Notice>
+      ) : (
+        <>
+          <div className="space-y-2">
+            <div className="eyebrow">Güncelleme kanalı</div>
+            <OptionCards
+              label="Güncelleme kanalı"
+              options={CHANNELS}
+              value={channel}
+              onChange={changeChannel}
+              columns={2}
+              disabled={!!log || busy === 'channel' || busy === 'update'}
+            />
+          </div>
+
+          {done ? (
+            <Notice tone="ok">Güncellendi. Sayfa yenileniyor…</Notice>
+          ) : log ? (
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 text-sm">
+                {log.running ? <Spinner /> : <Dot color="var(--ok)" />}
+                {log.running ? 'Güncelleniyor. Birkaç dakika sürebilir; panel kısa süre yanıt vermeyebilir.' : 'Bitti.'}
+              </div>
+              <LogBox ref={logRef} className="max-h-72">
+                {log.text || '…'}
+              </LogBox>
+              {!log.running && (
+                <Button
+                  onClick={() => {
+                    setLog(null);
+                    setBusy(null);
+                    reload();
+                  }}
+                >
+                  Kapat
+                </Button>
+              )}
+            </div>
+          ) : busy === 'check' && !check ? (
+            <div className="flex items-center gap-2 text-sm text-muted">
+              <Spinner /> Kontrol ediliyor…
+            </div>
+          ) : check && !avail ? (
+            <Notice tone="ok">
+              Güncel.{' '}
+              {stable &&
+                (check.latestRelease
+                  ? `En son kararlı sürüm: ${check.latestRelease}. `
+                  : 'Henüz yayınlanmış bir kararlı sürüm yok. ')}
+              Son kontrol: {when(check.checkedAt)}
+            </Notice>
+          ) : check && avail ? (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-2 text-sm font-medium">
+                    <Dot color="var(--accent)" pulse />
+                    {stable || versionChanges
+                      ? `Güncelleme var: ${avail.version}`
+                      : `Güncelleme var: ${check.totalCommits || check.behind.length} değişiklik`}
+                  </div>
+                  <div className="font-mono text-xs text-muted">
+                    {current ?? '?'} ({short(check.commit)}) → {avail.version ?? current ?? '?'} ({short(avail.commit)})
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <Button variant="ghost" onClick={() => setNotesOpen((x) => !x)} aria-expanded={notesOpen}>
+                    {notesOpen ? 'Neler yeni? ▴' : 'Neler yeni? ▾'}
+                  </Button>
+                  <Button variant="primary" onClick={doUpdate} loading={busy === 'update'} disabled={blocked}>
+                    Güncelle
+                  </Button>
+                </div>
+              </div>
+              {blocked && (
+                <Notice tone="warn">
+                  Ana sunucuda {stable ? 'bu sürümde' : "GitHub'da"} olmayan değişiklikler var:{' '}
+                  {[...check.dirty.slice(0, 3), check.ahead ? `${check.ahead} commit` : ''].filter(Boolean).join(', ')}.
+                  Panelden güncellenemez.
+                </Notice>
+              )}
+              {notesOpen && <WhatsNew check={check} stable={stable} />}
+            </div>
+          ) : (
+            <p className="text-sm text-muted">Yeni sürümler her gün kontrol edilir ve bildirilir.</p>
+          )}
+        </>
+      )}
+      <ErrorBox error={err} />
+      <Modal
+        open={changelog !== null}
+        onClose={() => setChangelog(null)}
+        title={`Değişiklik notları${current ? ` · ${current}` : ''}`}
+      >
+        <Markdown text={changelog ?? ''} skipTitle />
+      </Modal>
+      <Modal open={pastLog !== null} onClose={() => setPastLog(null)} title="Güncelleme günlüğü">
+        <LogBox>{pastLog}</LogBox>
+      </Modal>
+    </Section>
+  );
+}
+
+/** "Neler yeni?": release notes (stable) or the new commits grouped by area (main). */
+function WhatsNew({ check, stable }: { check: Check; stable: boolean }) {
+  const groups = check.groups ?? [{ title: 'Değişiklikler', commits: check.behind }];
+  const shown = groups.reduce((a, g) => a + g.commits.length, 0);
+  const total = check.totalCommits || check.behind.length;
+  return (
+    <div className="max-h-[28rem] space-y-4 overflow-y-auto rounded-inner border border-line bg-surface-0 p-4">
+      {stable && check.notes?.length ? (
+        check.notes.map((n) => (
+          <div key={n.version} className="space-y-2">
+            <div className="flex items-baseline gap-2">
+              <span className="text-[15px] font-semibold tracking-tight">{n.version}</span>
+              {n.date && <span className="text-xs text-muted">{day(n.date)}</span>}
+            </div>
+            {n.body ? <Markdown text={n.body} /> : <p className="text-sm text-muted">Bu sürüm için not yazılmamış.</p>}
+          </div>
+        ))
+      ) : stable ? (
+        <p className="text-sm text-muted">Sürüm notu bulunamadı.</p>
+      ) : (
+        groups.map((g) => (
+          <div key={g.title} className="space-y-1">
+            <div className="eyebrow">{g.title}</div>
+            {g.commits.map((c) => (
+              <div
+                key={c.commit}
+                className="flex items-baseline gap-3 rounded-row px-2 py-1 text-sm hover:bg-surface-1"
+              >
+                <span className="font-mono text-xs text-[var(--accent)]">{short(c.commit)}</span>
+                <span className="min-w-0 flex-1">
+                  {c.subject.replace(new RegExp(`^${g.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:\\s*`), '')}
+                </span>
+                <span className="shrink-0 text-xs text-muted">{when(c.date)}</span>
+              </div>
+            ))}
+          </div>
+        ))
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-xs text-muted">
+        <span>
+          {!stable && (total > shown ? `${total} değişiklikten ${shown} tanesi gösteriliyor` : `${total} değişiklik`)}
+        </span>
+        {check.compareUrl && (
+          <a
+            href={check.compareUrl}
+            target="_blank"
+            rel="noreferrer noopener"
+            className="text-[var(--accent)] hover:underline"
+          >
+            GitHub'da karşılaştır ↗
+          </a>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// Joined servers follow the main server's version: they update themselves when
+// they connect with an older one; here they can be nudged and their logs read.
+function ServersVersions({
+  servers,
+  main,
+  info,
+  reload,
+}: {
+  servers: JoinedServer[];
+  main: Version | null;
+  info: HangarInfo | null;
+  reload: () => void;
+}) {
+  const [busy, setBusy] = useState<number | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [log, setLog] = useState<{ id: number; text: string; running: boolean } | null>(null);
+  const update = async (id: number) => {
+    setBusy(id);
+    setErr(null);
+    try {
+      await api(`/servers/${id}/update`, { method: 'POST' });
+      reload();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const showLog = async (id: number) =>
+    setLog({ id, ...(await api<{ text: string; running: boolean }>(`/system/update-log?server=${id}`)) });
+  const mainLabel = [info?.version, short(main?.commit)].filter(Boolean).join(' · ');
+  return (
+    <Section title="Bağlı sunucuların sürümü" desc="Bağlı sunucular ana sunucunun sürümüne kendiliğinden güncellenir.">
+      <div className="divide-y divide-[var(--line)]">
+        {servers.map((s) => (
+          <div key={s.id} className="flex flex-wrap items-center justify-between gap-3 py-2 text-sm">
+            <span className="flex flex-wrap items-center gap-2">
+              <Dot color={!s.online ? 'var(--idle)' : s.upToDate ? 'var(--ok)' : 'var(--warn)'} />
+              <span className="font-medium">{s.name}</span>
+              {s.version && <span className="text-sm">{s.version}</span>}
+              <span className="font-mono text-xs text-muted">{short(s.commit) || '—'}</span>
+              <span className="text-xs text-muted">
+                {!s.online ? 'bağlı değil' : s.upToDate ? 'güncel' : `ana sunucu ${mainLabel}`}
+              </span>
+            </span>
+            <span className="flex gap-2">
+              {s.online && (
+                <Button variant="ghost" onClick={() => showLog(s.id).catch((e) => setErr((e as Error).message))}>
+                  Günlük
+                </Button>
+              )}
+              {s.online && !s.upToDate && (
+                <Button loading={busy === s.id} onClick={() => update(s.id)}>
+                  Güncelle
+                </Button>
+              )}
+            </span>
+          </div>
+        ))}
+      </div>
+      <ErrorBox error={err} />
+      {log && (
+        <LogBox className="max-h-72">
+          {servers.find((x) => x.id === log.id)?.name}: {log.running ? 'güncelleniyor…\n' : ''}
+          {log.text || 'Henüz güncelleme günlüğü yok.'}
+        </LogBox>
+      )}
+    </Section>
+  );
+}
+
+function DiskSection({
+  name,
+  server,
+  disk,
+  cleanup,
+  reload,
+}: {
+  name: string | null;
+  server: number;
+  disk: Disk | null;
+  cleanup: Cleanup | null;
+  reload: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [result, setResult] = useState<Cleanup | null>(null);
+  const d = disk;
+  const reclaim = d?.docker.reduce((a, x) => a + x.reclaimable, 0) ?? 0;
+  const last = result ?? cleanup;
+  const run = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      setResult(await api<Cleanup>(`/system/cleanup?server=${server}`, { method: 'POST' }));
+      reload();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const used = d?.disk ? d.disk.total - d.disk.free : 0;
+  return (
+    <Section
+      title={name ? `Disk ve temizlik · ${name}` : 'Disk ve temizlik'}
+      desc="Her pazar gece yedeğinden sonra çalışır. Yalnızca Hangar'a ait kullanılmayan imajları, önbelleği ve eski logları siler."
+      right={
+        <Button onClick={run} loading={busy}>
+          Şimdi temizle
+        </Button>
+      }
+    >
+      {d?.disk && (
+        <div className="space-y-1.5">
+          <div className="flex items-baseline justify-between text-sm">
+            <span>
+              <span className="num text-3xl">{fmtBytes(used)}</span>{' '}
+              <span className="text-muted">/ {fmtBytes(d.disk.total)} kullanılıyor</span>
+            </span>
+            <span className="text-xs text-muted">boş {fmtBytes(d.disk.free)}</span>
+          </div>
+          <div className="h-2 overflow-hidden rounded-full bg-surface-3">
+            <div
+              className="h-full rounded-full bg-[var(--text)]/60"
+              style={{ width: `${(100 * used) / d.disk.total}%` }}
+            />
+          </div>
+        </div>
+      )}
+      {d && (
+        <table className="w-full text-sm">
+          <thead className="text-left text-xs text-muted">
+            <tr className="border-b border-line">
+              <th className="py-1.5">Docker</th>
+              <th className="py-1.5 text-right">Adet</th>
+              <th className="py-1.5 text-right">Boyut</th>
+              <th className="py-1.5 text-right">Kullanılmayan</th>
+            </tr>
+          </thead>
+          <tbody>
+            {d.docker.map((x) => (
+              <tr key={x.type} className="border-b border-line last:border-0">
+                <td className="py-1.5">{TYPES[x.type] ?? x.type}</td>
+                <td className="py-1.5 text-right tabular-nums text-muted">
+                  {x.active}/{x.total}
+                </td>
+                <td className="py-1.5 text-right tabular-nums">{fmtBytes(x.bytes)}</td>
+                <td className="py-1.5 text-right tabular-nums text-muted">{fmtBytes(x.reclaimable)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {d && (
+        <p className="text-xs text-muted">
+          Kullanılmayan {fmtBytes(reclaim)} başka sistemlerin imajlarını da içerir; bunlara dokunulmaz.
+        </p>
+      )}
+      {last && (
+        <div className="space-y-1.5 rounded-inner bg-surface-1 p-4">
+          <div className="text-sm">
+            Son temizlik: <span className="font-medium">{when(last.at)}</span> ·{' '}
+            <span className="text-[var(--accent-text)]">{fmtBytes(last.freed)}</span> boşaldı
+          </div>
+          {last.report.map((r) => (
+            <div key={r.step} className="flex items-baseline justify-between gap-3 text-xs">
+              <span className="text-muted">{STEPS[r.step] ?? r.step}</span>
+              <span className="tabular-nums">{fmtBytes(r.freed)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      <ErrorBox error={err} />
+    </Section>
+  );
+}

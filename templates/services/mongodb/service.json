@@ -1,0 +1,16 @@
+{
+  "name": "MongoDB",
+  "category": "database",
+  "description": "Doküman veritabanı.",
+  "main": "mongodb",
+  "tcp": { "port": 27017 },
+  "memory": "512m",
+  "defaults": { "MONGO_USER": "root" },
+  "secrets": { "MONGO_PASSWORD": "hex24" },
+  "connection": {
+    "url": "mongodb://${MONGO_USER}:${MONGO_PASSWORD}@${HOST}:${PORT}/?authSource=admin",
+    "env": ["MONGODB_URI", "MONGO_URL"],
+    "fields": ["MONGO_USER", "MONGO_PASSWORD"]
+  },
+  "backup": [{ "type": "mongodump", "service": "mongodb", "user": "${MONGO_USER}", "password": "${MONGO_PASSWORD}", "file": "mongo.archive.gz" }]
+}

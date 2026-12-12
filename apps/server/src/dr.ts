@@ -1,0 +1,293 @@
+// Disaster recovery, core side (`./hangar restore-all`, after the agent has
+// put the old registry in place): bring back every project and service from
+// its newest backup, rebuild every app from Git, then the addresses. Only
+// what lived on the main server is marked "restoring" (agent dr.ts install);
+// joined servers' projects, services and apps stay where they are. A joined
+// server that is gone is rebuilt with startRebuild (below).
+
+import { agent } from './agent.ts';
+import { audit, db, type Project, type User } from './db.ts';
+import { HttpError, extraDomains, getProject, publicUrl, setStatus, syncProxy } from './projects.ts';
+import { enqueueDeploy, getApp, type App } from './apps.ts';
+import { getService, type Service } from './services.ts';
+
+type Log = (line: string) => void;
+type Listed = { backups: { prefix: string; complete: boolean; objects: Record<string, number> }[] };
+
+// Rows of one server only (a rebuilt joined server), or every "restoring" one.
+const on = (server?: number) => (server ? ` AND server_id = ${Number(server)}` : '');
+
+async function restoreProjects(identity: string, log: Log, server?: number) {
+  const rows = db
+    .prepare(`SELECT * FROM projects WHERE status = 'restoring'${on(server)} ORDER BY id`)
+    .all() as Project[];
+  let ok = 0;
+  for (const p of rows) {
+    const latest = (await agent<Listed>('GET', `/backups/${p.slug}`, undefined, 120_000)).backups.find(
+      (b) => b.complete,
+    );
+    if (!latest) {
+      setStatus(p.id, 'error', 'Felaket kurtarma: bu projenin yedeği yok.');
+      log(`project ${p.slug}: NO BACKUP`);
+      continue;
+    }
+    const t = Date.now();
+    try {
+      const r = await agent<{ report: string[] }>(
+        'POST',
+        `/projects/${p.slug}/restore`,
+        { source: latest.prefix, identity, gwPort: p.gw_port, publicUrl: publicUrl(p), keepKeys: true },
+        6 * 3600_000,
+      );
+      const extra = extraDomains(p);
+      if (extra.length)
+        await agent('PUT', `/projects/${p.slug}/domains`, { publicUrl: publicUrl(p), extraHosts: extra });
+      setStatus(p.id, 'running', `Felaket kurtarma: ${latest.prefix} yedeğinden geri geldi (${r.report.join('; ')})`);
+      log(`project ${p.slug}: ok from ${latest.prefix} in ${Math.round((Date.now() - t) / 1000)}s`);
+      ok++;
+    } catch (e) {
+      setStatus(p.id, 'error', `Felaket kurtarma başarısız: ${(e as Error).message}`);
+      log(`project ${p.slug}: FAILED ${(e as Error).message}`);
+    }
+  }
+  return { ok, total: rows.length };
+}
+
+async function restoreServices(identity: string, log: Log, server?: number) {
+  const rows = db
+    .prepare(`SELECT * FROM services WHERE status = 'restoring'${on(server)} ORDER BY id`)
+    .all() as Service[];
+  let ok = 0;
+  const set = (s: Service, status: string, msg: string) =>
+    db.prepare('UPDATE services SET status = ?, status_message = ? WHERE id = ?').run(status, msg, s.id);
+  for (const s of rows) {
+    try {
+      await agent(
+        'POST',
+        `/services/${s.slug}`,
+        {
+          template: s.template,
+          port: s.port,
+          url: s.domain ? `https://${s.domain}` : `http://127.0.0.1:${s.port}`,
+          restoreEnv: true,
+        },
+        30 * 60_000,
+      );
+      const latest = (await agent<Listed>('GET', `/service-backups/${s.slug}`, undefined, 120_000)).backups.find(
+        (b) => b.complete,
+      );
+      if (latest) {
+        await agent('POST', `/services/${s.slug}/restore`, { source: latest.prefix, identity }, 6 * 3600_000);
+        set(s, 'running', `Felaket kurtarma: ${latest.prefix} yedeğinden geri geldi`);
+        log(`service ${s.slug}: ok from ${latest.prefix}`);
+      } else {
+        set(s, 'running', 'Felaket kurtarma: yedeği yoktu, boş kuruldu');
+        log(`service ${s.slug}: created EMPTY (no backup)`);
+      }
+      ok++;
+    } catch (e) {
+      set(s, 'error', `Felaket kurtarma başarısız: ${(e as Error).message}`);
+      log(`service ${s.slug}: FAILED ${(e as Error).message}`);
+    }
+  }
+  return { ok, total: rows.length };
+}
+
+async function redeployApps(log: Log, server?: number) {
+  const rows = db.prepare(`SELECT * FROM apps WHERE status = 'restoring'${on(server)} ORDER BY id`).all() as App[];
+  let ok = 0;
+  for (const a of rows) {
+    db.prepare(`UPDATE apps SET status = 'new' WHERE id = ?`).run(a.id);
+    const d = enqueueDeploy(getApp(a.slug)!, 'manual', null);
+    for (let i = 0; i < 3600; i++) {
+      const row = db.prepare('SELECT status, error FROM deployments WHERE id = ?').get(d.id) as {
+        status: string;
+        error: string | null;
+      };
+      if (!['queued', 'building'].includes(row.status)) {
+        log(`app ${a.slug}: ${row.status}${row.error ? ` (${row.error.slice(0, 200)})` : ''}`);
+        if (row.status === 'live') ok++;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  }
+  return { ok, total: rows.length };
+}
+
+export async function restoreAll(identity: string, log: Log) {
+  if (!identity.includes('AGE-SECRET-KEY-1')) throw new Error('the private key (AGE-SECRET-KEY-1…) is required');
+  const t = Date.now();
+  audit(null, 'hangar.restore_all', '', 'started');
+  // Joined servers keep running theirs and reconnect by themselves (this
+  // process has no connection to them anyway); env files they are missing
+  // are put back when they connect (backups.ts putBackServerEnv).
+  for (const t of ['projects', 'services', 'apps'] as const) {
+    const rows = db
+      .prepare(`SELECT x.slug, s.name FROM ${t} x JOIN servers s ON s.id = x.server_id ORDER BY x.slug`)
+      .all() as { slug: string; name: string }[];
+    for (const r of rows)
+      log(`${t.slice(0, -1)} ${r.slug}: on server ${r.name}, left there (it comes back when that server connects)`);
+  }
+  const projects = await restoreProjects(identity, log);
+  const services = await restoreServices(identity, log);
+  // Apps after services and projects: they connect to them on start.
+  const apps = await redeployApps(log);
+  await syncProxy().catch((e) => log(`proxy sync: ${(e as Error).message}`));
+  const summary = `projects ${projects.ok}/${projects.total}, services ${services.ok}/${services.total}, apps ${apps.ok}/${apps.total} in ${Math.round((Date.now() - t) / 60_000)} min`;
+  audit(null, 'hangar.restore_all', '', summary);
+  log(`done: ${summary}`);
+  return {
+    projects,
+    services,
+    apps,
+    failed: projects.ok < projects.total || services.ok < services.total || apps.ok < apps.total,
+  };
+}
+
+// ---------------- a joined server that is gone ----------------
+//
+// The machine is lost; a new one joined in its place with the same name
+// (nodes.ts rejoinServer: a new token for the same server). Everything the
+// registry puts on that server comes back there: the env files of its apps
+// and services from the newest registry backup, the newest uploaded code of
+// its upload apps (stored next to the registry backups), every Supabase
+// project and service from its newest backup (old keys and passwords), every
+// app built again. Refused while the server still has any of them (a live
+// server is never overwritten).
+
+type Rebuild = { server: string; started: string; finished: string | null; log: string[]; failed: boolean };
+const rebuilds = new Map<number, Rebuild>();
+
+export const rebuildView = (id: number) => rebuilds.get(id) ?? null;
+
+export async function startRebuild(user: User, serverId: number, identity: unknown) {
+  const nodes = await import('./nodes.ts');
+  const name = nodes.serverName(serverId);
+  if (!name) throw new HttpError(404, 'Sunucu bulunamadı.');
+  if (!nodes.isOnline(serverId))
+    throw new HttpError(409, `${name} bağlı değil: önce yeni makineyi katılma komutuyla bağla.`);
+  if (typeof identity !== 'string' || !identity.includes('AGE-SECRET-KEY-1'))
+    throw new HttpError(400, 'AGE-SECRET-KEY-1… ile başlayan yedek anahtarı gerekli.');
+  if (rebuilds.get(serverId) && !rebuilds.get(serverId)!.finished)
+    throw new HttpError(409, 'Bu sunucu zaten geri kuruluyor.');
+  const slugs = (t: string) =>
+    (db.prepare(`SELECT slug FROM ${t} WHERE server_id = ? ORDER BY slug`).all(serverId) as { slug: string }[]).map(
+      (r) => r.slug,
+    );
+  const projects = slugs('projects');
+  const services = slugs('services');
+  const apps = slugs('apps');
+  if (!projects.length && !services.length && !apps.length)
+    throw new HttpError(400, `${name} sunucusunda geri kurulacak bir şey yok.`);
+  const [hasP, hasS] = await Promise.all([
+    nodes
+      .agentOn<{ projects: string[] }>(serverId, 'GET', '/projects', undefined, 60_000)
+      .then((r) => r.projects ?? []),
+    nodes
+      .agentOn<{ services: string[] }>(serverId, 'GET', '/services', undefined, 60_000)
+      .then((r) => r.services ?? []),
+  ]);
+  const present = [...projects.filter((p) => hasP.includes(p)), ...services.filter((x) => hasS.includes(x))];
+  if (present.length)
+    throw new HttpError(
+      409,
+      `${name} boş değil (${present.join(', ')} çalışıyor): geri kurma yalnızca yeni, boş bir makineye yapılır.`,
+    );
+  const state: Rebuild = { server: name, started: new Date().toISOString(), finished: null, log: [], failed: false };
+  rebuilds.set(serverId, state);
+  audit(
+    user.id,
+    'server.rebuild',
+    name,
+    `${projects.length} proje, ${services.length} servis, ${apps.length} uygulama`,
+  );
+  const log: Log = (l) => {
+    state.log.push(l);
+    console.log(`[rebuild ${name}] ${l}`);
+  };
+  void (async () => {
+    const t = Date.now();
+    try {
+      // The backup settings (restores on that server read the bucket).
+      const { content } = await agent<{ content: string | null }>('GET', '/backup/target/file');
+      if (content) await nodes.agentOn(serverId, 'PUT', '/backup/target/file', { content }, 30_000);
+      // `sources`: where the uploaded code of each of its apps is in the
+      // bucket, newest first (an older main agent does not send it).
+      const env = await agent<{
+        from: string | null;
+        apps: Record<string, string>;
+        services: Record<string, string>;
+        sources?: Record<string, string[]>;
+      }>('POST', '/restore/server-env/from-backup', { identity, server: name }, 30 * 60_000);
+      const pick = <T>(got: Record<string, T>, want: string[]) =>
+        Object.fromEntries(Object.entries(got).filter(([k]) => want.includes(k)));
+      const put = await nodes.agentOn<{ apps?: Record<string, string>; services?: Record<string, string> }>(
+        serverId,
+        'PUT',
+        '/restore/env-files',
+        { apps: pick(env.apps, apps), services: pick(env.services, services) },
+        120_000,
+      );
+      log(
+        env.from
+          ? `env files from ${env.from}: ${Object.keys(put.apps ?? {}).length} app(s), ${Object.keys(put.services ?? {}).length} service(s)`
+          : 'no env files of this server in the registry backups: apps and services start with new values',
+      );
+      for (const s of services.filter((x) => !(x in env.services)))
+        log(`service ${s}: no .env in the backup, created with new passwords`);
+      for (const a of apps.filter((x) => !(x in env.apps))) log(`app ${a}: no env file in the backup`);
+      // Upload apps (no Git repo) are built from their last uploaded code:
+      // it goes back on the server before the deploys below.
+      const uploads = (
+        db.prepare(`SELECT slug FROM apps WHERE server_id = ? AND repo_url = '' ORDER BY slug`).all(serverId) as {
+          slug: string;
+        }[]
+      ).map((r) => r.slug);
+      const code = pick(env.sources ?? {}, uploads);
+      if (Object.keys(code).length) {
+        try {
+          const r = await nodes.agentOn<{
+            written?: Record<string, string>;
+            present?: string[];
+            failed?: Record<string, string>;
+          }>(serverId, 'POST', '/restore/app-sources', { identity, sources: code }, 3 * 3600_000);
+          const written = Object.entries(r.written ?? {});
+          log(
+            `uploaded code from the backups: ${written.length} app(s)${(r.present ?? []).length ? `, ${(r.present ?? []).length} already there` : ''}`,
+          );
+          for (const [slug, key] of written)
+            log(`app ${slug}: uploaded code from ${key.split('/').slice(0, 3).join('/')}`);
+          for (const [slug, msg] of Object.entries(r.failed ?? {}))
+            log(`app ${slug}: uploaded code could not be restored (${String(msg).slice(0, 300)})`);
+        } catch (e) {
+          log(`uploaded code could not be restored: ${(e as Error).message.slice(0, 300)}`);
+        }
+      }
+      for (const a of uploads.filter((x) => !(x in code)))
+        log(`app ${a}: no uploaded code in the backups, upload it again`);
+      const msg = 'Sunucu geri kuruluyor: yedekten geri geliyor';
+      db.prepare(`UPDATE projects SET status = 'restoring', status_message = ? WHERE server_id = ?`).run(msg, serverId);
+      db.prepare(`UPDATE services SET status = 'restoring', status_message = ? WHERE server_id = ?`).run(msg, serverId);
+      db.prepare(
+        `UPDATE apps SET active_port = NULL, live_deployment_id = NULL, status = 'restoring' WHERE server_id = ?`,
+      ).run(serverId);
+      const p = await restoreProjects(identity, log, serverId);
+      const s = await restoreServices(identity, log, serverId);
+      const a = await redeployApps(log, serverId);
+      await syncProxy().catch((e) => log(`proxy sync: ${(e as Error).message}`));
+      state.failed = p.ok < p.total || s.ok < s.total || a.ok < a.total;
+      const summary = `projects ${p.ok}/${p.total}, services ${s.ok}/${s.total}, apps ${a.ok}/${a.total} in ${Math.round((Date.now() - t) / 60_000)} min`;
+      log(`done: ${summary}`);
+      audit(user.id, 'server.rebuild', name, summary);
+    } catch (e) {
+      state.failed = true;
+      log(`FAILED: ${(e as Error).message.slice(0, 500)}`);
+    } finally {
+      state.finished = new Date().toISOString();
+    }
+  })();
+  return state;
+}
+
+export { getProject, getService };

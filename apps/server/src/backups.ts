@@ -1,0 +1,645 @@
+// Backups: nightly run, manual runs, history and restore into a new project.
+// The agent does the work (pg_dump/tar -> age -> S3); the core keeps history
+// and schedules. Restores need the age private key, which the person pastes
+// in; it is passed to the agent once and never stored.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { agent } from './agent.ts';
+import { registrySummary } from '../../agent/src/drill-plan.ts';
+import { config } from './config.ts';
+import { audit, db, kvGet, kvSet, type Project, type User } from './db.ts';
+import { notify } from './notify.ts';
+import {
+  HttpError,
+  allocatePort,
+  canAccess,
+  getProject,
+  publicUrl,
+  setStatus,
+  syncProxy,
+  trackJob,
+  validateNew,
+} from './projects.ts';
+
+export type BackupRow = {
+  id: number;
+  project_slug: string;
+  prefix: string | null;
+  status: 'running' | 'ok' | 'error';
+  trigger: 'nightly' | 'manual' | 'before-delete' | 'before-upgrade';
+  started_at: string;
+  finished_at: string | null;
+  bytes: number;
+  message: string;
+};
+
+export async function backupStatus(): Promise<{ configured: boolean; bucket: string | null }> {
+  try {
+    return await agent('GET', '/backup/status');
+  } catch {
+    return { configured: false, bucket: null };
+  }
+}
+
+const running = new Set<string>();
+
+export async function backupProject(
+  slug: string,
+  trigger: BackupRow['trigger'],
+  userId: number | null = null,
+): Promise<BackupRow> {
+  if (running.has(slug)) throw new HttpError(409, 'Bu proje için bir yedek zaten alınıyor.');
+  running.add(slug);
+  const id = Number(
+    db.prepare(`INSERT INTO backups (project_slug, status, trigger) VALUES (?, 'running', ?)`).run(slug, trigger)
+      .lastInsertRowid,
+  );
+  try {
+    const m = await agent<{ prefix: string; objects: Record<string, number> }>(
+      'POST',
+      `/projects/${slug}/backup`,
+      undefined,
+      6 * 3600_000,
+    );
+    const bytes = Object.values(m.objects).reduce((a, b) => a + b, 0);
+    db.prepare(
+      `UPDATE backups SET status = 'ok', prefix = ?, bytes = ?, finished_at = datetime('now') WHERE id = ?`,
+    ).run(m.prefix, bytes, id);
+    if (userId) audit(userId, 'backup.manual', slug, m.prefix);
+  } catch (e) {
+    if (trigger !== 'nightly')
+      notify(
+        'backup_failed',
+        {
+          title: `${slug} yedeği alınamadı`,
+          text: (e as Error).message.slice(0, 300),
+          severity: 'critical',
+          icon: '❌',
+          link: `${config.panelUrl}/projects/${slug}/backups`,
+          fields: [{ name: 'Proje', value: slug }],
+        },
+        { key: `${slug}:${id}`, everyMs: 0 },
+      );
+    db.prepare(`UPDATE backups SET status = 'error', message = ?, finished_at = datetime('now') WHERE id = ?`).run(
+      (e as Error).message.slice(0, 2000),
+      id,
+    );
+  } finally {
+    running.delete(slug);
+  }
+  return db.prepare('SELECT * FROM backups WHERE id = ?').get(id) as BackupRow;
+}
+
+export function backupHistory(slug: string, limit = 60): BackupRow[] {
+  return db
+    .prepare('SELECT * FROM backups WHERE project_slug = ? ORDER BY id DESC LIMIT ?')
+    .all(slug, limit) as BackupRow[];
+}
+
+export function lastBackups(): Record<string, BackupRow> {
+  const rows = db
+    .prepare(
+      `SELECT * FROM backups WHERE id IN (SELECT max(id) FROM backups WHERE status = 'ok' GROUP BY project_slug)`,
+    )
+    .all() as BackupRow[];
+  return Object.fromEntries(rows.map((r) => [r.project_slug, r]));
+}
+
+// Slugs that have backups, including deleted projects (admin restore page).
+export function backupSources(user: User) {
+  const rows = db
+    .prepare(
+      `SELECT project_slug AS slug, count(*) AS n, max(finished_at) AS last FROM backups
+       WHERE status = 'ok' AND project_slug NOT LIKE 'svc:%' AND project_slug != '_hangar' GROUP BY project_slug ORDER BY project_slug`,
+    )
+    .all() as { slug: string; n: number; last: string }[];
+  return rows.filter((r) => {
+    const p = getProject(r.slug);
+    return user.role === 'admin' || (p && canAccess(user, p));
+  });
+}
+
+// ---------------- settings and schedule ----------------
+
+export type Freq = 'off' | 'daily' | '12h' | '6h';
+const FREQS: Freq[] = ['off', 'daily', '12h', '6h'];
+export type BackupSettings = {
+  time: string; // HH:MM UTC of the first run of the day
+  frequency: Freq; // default for projects and services
+  items: Record<string, Freq>; // "project:<slug>" / "service:<slug>" overrides
+  hangar: boolean; // Hangar's own state, daily
+};
+
+export function backupSettings(): BackupSettings {
+  const saved = JSON.parse(kvGet('backup_settings') ?? '{}') as Partial<BackupSettings>;
+  const time = saved.time ?? process.env.HANGAR_BACKUP_TIME_UTC ?? '00:30';
+  return {
+    time: /^\d{2}:\d{2}$/.test(time) ? time : '00:30',
+    frequency: saved.frequency && FREQS.includes(saved.frequency) ? saved.frequency : 'daily',
+    items: saved.items ?? {},
+    hangar: saved.hangar !== false,
+  };
+}
+
+export function setBackupSettings(
+  user: User,
+  input: { time?: unknown; frequency?: unknown; items?: unknown; hangar?: unknown },
+) {
+  const cur = backupSettings();
+  const next: BackupSettings = { ...cur };
+  if (input.time !== undefined) {
+    if (typeof input.time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(input.time))
+      throw new HttpError(400, 'Saat SS:DD olmalı.');
+    next.time = input.time;
+  }
+  if (input.frequency !== undefined) {
+    if (!FREQS.includes(input.frequency as Freq)) throw new HttpError(400, 'Geçersiz sıklık.');
+    next.frequency = input.frequency as Freq;
+  }
+  if (input.items !== undefined) {
+    if (!input.items || typeof input.items !== 'object') throw new HttpError(400, 'Geçersiz liste.');
+    next.items = {};
+    for (const [k, v] of Object.entries(input.items as Record<string, unknown>)) {
+      if (!/^(project|service):[a-z][a-z0-9-]{1,30}[a-z0-9]$/.test(k)) throw new HttpError(400, `Geçersiz öğe: ${k}`);
+      if (v === null || v === 'default') continue;
+      if (!FREQS.includes(v as Freq)) throw new HttpError(400, `Geçersiz sıklık: ${String(v)}`);
+      next.items[k] = v as Freq;
+    }
+  }
+  if (input.hangar !== undefined) next.hangar = input.hangar !== false;
+  kvSet('backup_settings', JSON.stringify(next));
+  audit(user.id, 'backup.settings', '', `${next.time} ${next.frequency} ${Object.keys(next.items).length} özel`);
+  return next;
+}
+
+export const freqOf = (s: BackupSettings, key: string): Freq => s.items[key] ?? s.frequency;
+
+// The latest scheduled moment at or before `now` for this frequency.
+export function lastSlot(time: string, freq: Freq, now = new Date()): Date | null {
+  if (freq === 'off') return null;
+  const [h, m] = time.split(':').map(Number);
+  const every = freq === 'daily' ? 24 : freq === '12h' ? 12 : 6;
+  const base = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), h, m);
+  let t = base;
+  while (t > now.getTime()) t -= every * 3600_000;
+  while (t + every * 3600_000 <= now.getTime()) t += every * 3600_000;
+  return new Date(t);
+}
+
+function lastAttempt(key: string): Date | null {
+  const r = db.prepare('SELECT max(started_at) AS at FROM backups WHERE project_slug = ?').get(key) as {
+    at: string | null;
+  };
+  return r.at ? new Date(r.at.replace(' ', 'T') + 'Z') : null;
+}
+
+type ServerEnv = { name: string; apps: Record<string, string>; services: Record<string, string> };
+
+// The env files of apps and services on joined servers (they live there, not
+// here), asked from each connected server for the slugs the registry puts on
+// it. Held in memory only and passed to the main agent, which encrypts them
+// into the same tarball. A server that is not connected or does not answer
+// is skipped with a warning, so the rest is still backed up. (The CLI's
+// `backup nightly` has no connections: there every joined server is skipped.)
+//
+// Upload apps' code (no Git repo) is too large for the connection: each
+// joined server encrypts and uploads its own under this registry backup's
+// prefix (agent app-sources.ts); `sources` names what arrived.
+async function collectServerEnv(
+  prefix: string,
+): Promise<{ servers: ServerEnv[]; sources: Record<string, string[]>; warnings: string[] }> {
+  const nodes = await import('./nodes.ts');
+  const servers: ServerEnv[] = [];
+  const sources: Record<string, string[]> = {};
+  const warnings: string[] = [];
+  for (const s of nodes.listServers()) {
+    const slugs = (t: string, where = '') =>
+      (
+        db.prepare(`SELECT slug FROM ${t} WHERE server_id = ?${where} ORDER BY slug`).all(s.id) as { slug: string }[]
+      ).map((r) => r.slug);
+    const apps = slugs('apps');
+    const services = slugs('services');
+    const uploads = slugs('apps', ` AND repo_url = ''`);
+    if (!apps.length && !services.length) continue;
+    const what = [apps.length && `${apps.length} uygulamanın`, services.length && `${services.length} servisin`]
+      .filter(Boolean)
+      .join(' ve ');
+    if (!s.online) {
+      warnings.push(
+        `${s.name} sunucusu bağlı değil: oradaki ${what} env dosyaları${uploads.length ? ` ile ${uploads.length} uygulamanın yüklenen kodu` : ''} bu yedekte yok`,
+      );
+      continue;
+    }
+    try {
+      const r = await nodes.agentOn<{ apps?: Record<string, string>; services?: Record<string, string> }>(
+        s.id,
+        'POST',
+        '/backup/env-files',
+        { apps, services },
+        120_000,
+      );
+      // Only the slugs that belong there.
+      const pick = (got: Record<string, string> | undefined, want: string[]) =>
+        Object.fromEntries(Object.entries(got ?? {}).filter(([k, v]) => want.includes(k) && typeof v === 'string'));
+      servers.push({ name: s.name, apps: pick(r.apps, apps), services: pick(r.services, services) });
+    } catch (e) {
+      warnings.push(
+        `${s.name} sunucusundan env dosyaları alınamadı (${(e as Error).message.slice(0, 200)}): oradaki ${what} env dosyaları bu yedekte yok`,
+      );
+    }
+    if (!uploads.length) continue;
+    try {
+      const r = await nodes.agentOn<{
+        uploaded?: Record<string, number>;
+        skipped?: Record<string, number>;
+        failed?: Record<string, string>;
+        limit?: number;
+      }>(s.id, 'POST', '/backup/app-sources', { apps: uploads, prefix, server: s.name }, 3 * 3600_000);
+      const got = Object.keys(r.uploaded ?? {}).filter((k) => uploads.includes(k));
+      if (got.length) sources[s.name] = got;
+      const mb = (b: number) => Math.round(b / 1e6);
+      for (const [slug, bytes] of Object.entries(r.skipped ?? {}))
+        warnings.push(
+          `${s.name}: ${slug} uygulamasının yüklenen kodu ${mb(bytes)} MB (sınır ${mb(r.limit ?? 0)} MB): bu yedekte yok`,
+        );
+      for (const [slug, msg] of Object.entries(r.failed ?? {}))
+        warnings.push(`${s.name}: ${slug} uygulamasının yüklenen kodu yedeklenemedi (${String(msg).slice(0, 200)})`);
+    } catch (e) {
+      warnings.push(
+        `${s.name} sunucusundan yüklenen kod yedeklenemedi (${(e as Error).message.slice(0, 200)}): oradaki ${uploads.length} uygulamanın kodu bu yedekte yok`,
+      );
+    }
+  }
+  return { servers, sources, warnings };
+}
+
+// The prefix of a registry backup (as the agent's stamp() makes it), chosen
+// here so joined servers can put their uploaded code under it first.
+export function registryPrefix(d = new Date()) {
+  const iso = d.toISOString();
+  return `_hangar/${iso.slice(0, 10)}/${iso.slice(11, 19).replace(/:/g, '')}Z`;
+}
+
+// What a restore would bring back of the registry (apps, services, projects,
+// servers, addresses, users...). When it changes, the registry is backed up
+// again within the hour instead of waiting for the next night, so an app added
+// today is not lost with the server tonight.
+function registryFingerprint(): string {
+  return crypto
+    .createHash('sha256')
+    .update(JSON.stringify(registrySummary(db as unknown as Parameters<typeof registrySummary>[0])))
+    .digest('hex');
+}
+const REGISTRY_FP = 'registry_backup_fp';
+function registryChanged(): boolean {
+  const last = lastAttempt('_hangar');
+  if (last && Date.now() - last.getTime() < 3600_000) return false;
+  try {
+    return kvGet(REGISTRY_FP) !== registryFingerprint();
+  } catch (e) {
+    console.error(`registry fingerprint: ${(e as Error).message}`);
+    return false;
+  }
+}
+
+async function backupRegistry(): Promise<BackupRow> {
+  let fp: string | null = null;
+  try {
+    fp = registryFingerprint();
+  } catch {}
+  const id = Number(
+    db.prepare(`INSERT INTO backups (project_slug, status, trigger) VALUES ('_hangar', 'running', 'nightly')`).run()
+      .lastInsertRowid,
+  );
+  const tmp = path.join(config.dataDir, 'registry-backup.db');
+  fs.rmSync(tmp, { force: true });
+  try {
+    db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
+    const prefix = registryPrefix();
+    const { servers, sources, warnings } = await collectServerEnv(prefix);
+    const r = await agent<{ prefix: string; bytes: number }>(
+      'POST',
+      '/backup/hangar',
+      { servers, prefix, sources },
+      30 * 60_000,
+    );
+    // Done, but possibly without some joined server's files: the message says which.
+    db.prepare(
+      `UPDATE backups SET status = 'ok', prefix = ?, bytes = ?, message = ?, finished_at = datetime('now') WHERE id = ?`,
+    ).run(r.prefix, r.bytes, warnings.join('\n'), id);
+    if (fp) kvSet(REGISTRY_FP, fp);
+  } catch (e) {
+    db.prepare(`UPDATE backups SET status = 'error', message = ?, finished_at = datetime('now') WHERE id = ?`).run(
+      (e as Error).message.slice(0, 2000),
+      id,
+    );
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+  return db.prepare('SELECT * FROM backups WHERE id = ?').get(id) as BackupRow;
+}
+
+async function ping(ok: boolean, detail: string) {
+  const url = process.env.HANGAR_BACKUP_PING_URL;
+  if (!url) return;
+  try {
+    await fetch(ok ? url : `${url.replace(/\/+$/, '')}/fail`, {
+      method: 'POST',
+      body: detail,
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch (e) {
+    console.error(`backup ping failed: ${(e as Error).message}`);
+  }
+}
+
+let running_ = false;
+export const scheduleRunning = () => running_;
+
+// Back up whatever is due (or everything that is not switched off, with
+// `all`). Projects and services in turn, then Hangar's own state.
+export async function runDue(all = false) {
+  if (running_) return { ran: 0, failures: [] as string[], warnings: [] as string[] };
+  running_ = true;
+  const failures: string[] = [];
+  let ran = 0;
+  let services = 0;
+  try {
+    const s = backupSettings();
+    const due = (key: string) => {
+      const f = freqOf(s, key);
+      if (f === 'off') return false;
+      if (all) return true;
+      const slot = lastSlot(s.time, f)!;
+      const last = lastAttempt(key === `project:${key.slice(8)}` ? key.slice(8) : key);
+      return !last || last < slot;
+    };
+    const projects = db
+      .prepare(`SELECT slug FROM projects WHERE status IN ('running', 'stopped') ORDER BY slug`)
+      .all() as { slug: string }[];
+    for (const { slug } of projects) {
+      if (!due(`project:${slug}`)) continue;
+      ran++;
+      const r = await backupProject(slug, 'nightly').catch(
+        (e) => ({ status: 'error', message: (e as Error).message }) as BackupRow,
+      );
+      if (r.status !== 'ok') failures.push(`${slug}: ${r.message}`);
+    }
+    const { backupService } = await import('./services.ts');
+    const svcs = db.prepare(`SELECT slug FROM services WHERE status = 'running' ORDER BY slug`).all() as {
+      slug: string;
+    }[];
+    for (const { slug } of svcs) {
+      const key = `service:${slug}`;
+      const f = freqOf(s, key);
+      if (f === 'off') continue;
+      if (!all) {
+        const last = lastAttempt(`svc:${slug}`);
+        if (last && last >= lastSlot(s.time, f)!) continue;
+      }
+      ran++;
+      services++;
+      const r = await backupService(slug, 'nightly').catch((e) => ({ status: 'error', message: (e as Error).message }));
+      if (r.status !== 'ok') failures.push(`servis ${slug}: ${r.message}`);
+    }
+    // Taken, but incomplete (a joined server was not reachable).
+    const warnings: string[] = [];
+    if (
+      s.hangar &&
+      (all ||
+        ran ||
+        !lastAttempt('_hangar') ||
+        lastAttempt('_hangar')! < lastSlot(s.time, 'daily')! ||
+        registryChanged())
+    ) {
+      const r = await backupRegistry();
+      if (r.status !== 'ok') failures.push(`Hangar kaydı: ${r.message}`);
+      else if (r.message) warnings.push(...r.message.split('\n').map((w) => `Hangar kaydı eksik: ${w}`));
+    }
+    if (ran || failures.length || warnings.length) {
+      console.log(`backups: ${ran} run, ${failures.length} failures, ${warnings.length} warnings`);
+      const warnText = warnings.join('\n').slice(0, 1000);
+      const link = `${config.panelUrl}/settings/backups`;
+      // An incomplete backup goes out with the failures (that event is on by default).
+      if (failures.length)
+        notify(
+          'backup_failed',
+          {
+            title: `Yedek: ${failures.length} hata`,
+            text: `${failures.join('\n').slice(0, 1500)}${warnText ? `\n\n${warnText}` : ''}`,
+            severity: 'critical',
+            icon: '❌',
+            link,
+            fields: [
+              { name: 'Alınan', value: String(ran - failures.length) },
+              { name: 'Hata', value: String(failures.length) },
+            ],
+          },
+          { key: 'scheduled', everyMs: 3600_000 },
+        );
+      else if (warnings.length)
+        notify(
+          'backup_failed',
+          { title: 'Yedek alındı ama eksik', text: warnText, severity: 'warn', icon: '⚠️', link },
+          { key: 'scheduled', everyMs: 3600_000 },
+        );
+      else
+        notify(
+          'backup_ok',
+          {
+            title: `Yedekler tamam: ${ran - services} proje${services ? `, ${services} servis` : ''}${s.hangar ? ' + Hangar kaydı' : ''}`,
+            severity: 'ok',
+            icon: '💾',
+            link,
+          },
+          { key: 'scheduled-ok', everyMs: 3600_000 },
+        );
+      await ping(failures.length === 0, [...failures, ...warnings].join('\n') || `${ran} backups ok`);
+    }
+    return { ran, failures, warnings };
+  } finally {
+    running_ = false;
+  }
+}
+
+// Everything now (CLI `backup nightly`, panel "Şimdi hepsini yedekle").
+export const runNightly = () => runDue(true);
+
+// After `./hangar restore-all`, the joined servers' env files from the
+// registry backup wait on this server (the agent's restore/servers) until
+// their server connects. That server then gets back the env files it is
+// missing (nothing it has is overwritten); a service it no longer has is
+// created again with its old passwords (its data comes back from its own
+// backups, which need the private key); and the kept copies are removed.
+const puttingBack = new Set<number>();
+export async function putBackServerEnv(serverId: number) {
+  if (puttingBack.has(serverId)) return;
+  puttingBack.add(serverId);
+  try {
+    const kept = await agent<{ apps?: Record<string, string>; services?: Record<string, string> }>(
+      'GET',
+      '/restore/server-env',
+      undefined,
+      60_000,
+    );
+    const mine = (table: 'apps' | 'services', got: Record<string, string> | undefined) =>
+      Object.fromEntries(
+        Object.entries(got ?? {}).filter(
+          ([slug]) =>
+            (
+              db.prepare(`SELECT server_id FROM ${table} WHERE slug = ?`).get(slug) as
+                { server_id: number | null } | undefined
+            )?.server_id === serverId,
+        ),
+      );
+    const apps = mine('apps', kept.apps);
+    const services = mine('services', kept.services);
+    if (!Object.keys(apps).length && !Object.keys(services).length) return;
+    const nodes = await import('./nodes.ts');
+    const r = await nodes.agentOn<{ apps?: Record<string, string>; services?: Record<string, string> }>(
+      serverId,
+      'PUT',
+      '/restore/env-files',
+      { apps, services },
+      120_000,
+    );
+    const set = (id: number, status: string, msg: string) =>
+      db.prepare('UPDATE services SET status = ?, status_message = ? WHERE id = ?').run(status, msg, id);
+    const { getService } = await import('./services.ts');
+    let created = 0;
+    for (const [slug, state] of Object.entries(r.services ?? {})) {
+      const s = state === 'staged' ? getService(slug) : undefined;
+      if (!s) continue;
+      try {
+        await nodes.agentOn(
+          serverId,
+          'POST',
+          `/services/${slug}`,
+          {
+            template: s.template,
+            port: s.port,
+            url: s.domain ? `https://${s.domain}` : `http://127.0.0.1:${s.port}`,
+            restoreEnv: true,
+          },
+          30 * 60_000,
+        );
+        set(
+          s.id,
+          'running',
+          "Felaket kurtarma: servis bu sunucuda yoktu, eski şifreleriyle boş kuruldu. Veriyi Yedekler'den geri yükle.",
+        );
+        created++;
+      } catch (e) {
+        set(s.id, 'error', `Felaket kurtarma: yeniden kurulamadı: ${(e as Error).message.slice(0, 500)}`);
+      }
+    }
+    await agent(
+      'POST',
+      '/restore/server-env/forget',
+      { apps: Object.keys(r.apps ?? {}), services: Object.keys(r.services ?? {}) },
+      60_000,
+    );
+    const written = Object.values(r.apps ?? {}).filter((x) => x === 'written').length;
+    audit(
+      null,
+      'hangar.restore_env',
+      nodes.serverName(serverId) ?? String(serverId),
+      `${written} uygulama env dosyası geri kondu, ${created} servis yeniden kuruldu`,
+    );
+    console.log(`server ${serverId}: ${written} app env file(s) put back, ${created} service(s) created again`);
+    if (created) await syncProxy().catch((e) => console.error(`proxy sync failed: ${(e as Error).message}`));
+  } catch (e) {
+    console.error(`server ${serverId}: putting back env files failed: ${(e as Error).message}`);
+  } finally {
+    puttingBack.delete(serverId);
+  }
+}
+
+export function startBackupScheduler() {
+  void import('./nodes.ts').then((n) => n.onNodeHello((id) => void putBackServerEnv(id)));
+  const tick = async () => {
+    if (!(await backupStatus()).configured) return;
+    await runDue(false).catch((e) => console.error(`scheduled backups: ${(e as Error).message}`));
+  };
+  setInterval(() => void tick(), 5 * 60_000).unref();
+  setTimeout(() => void tick(), 90_000).unref();
+}
+
+// ---------------- restore ----------------
+
+export async function restoreFromBackup(
+  user: User,
+  input: {
+    source?: unknown;
+    name?: unknown;
+    slug?: unknown;
+    domain?: unknown;
+    keepKeys?: unknown;
+    identity?: unknown;
+    server?: unknown;
+  },
+): Promise<Project> {
+  const source = typeof input.source === 'string' ? input.source : '';
+  const m = /^([a-z][a-z0-9-]{1,30}[a-z0-9])\/\d{4}-\d{2}-\d{2}\/\d{6}Z$/.exec(source);
+  if (!m) throw new HttpError(400, 'Geçersiz yedek.');
+  const srcProject = getProject(m[1]);
+  if (user.role !== 'admin' && !(srcProject && canAccess(user, srcProject)))
+    throw new HttpError(404, 'Yedek bulunamadı.');
+  if (!db.prepare(`SELECT 1 FROM backups WHERE prefix = ? AND status = 'ok'`).get(source))
+    throw new HttpError(404, 'Yedek bulunamadı.');
+  if (typeof input.identity !== 'string' || !input.identity.includes('AGE-SECRET-KEY-1'))
+    throw new HttpError(400, 'AGE-SECRET-KEY-1… ile başlayan yedek anahtarı gerekli.');
+  const v = validateNew(input);
+  // The new project can go to any server (default: the main one); its agent
+  // fetches the backup from the target itself (backup settings are shared).
+  // It belongs to the original's owner: their quota.
+  const owner = srcProject?.owner_id ?? user.id;
+  const quota = await import('./quotas.ts');
+  const server = quota.serverFor(owner, input.server);
+  const { cpus } = await quota.enforce(user, owner, {
+    kind: 'project',
+    slug: v.slug,
+    isNew: true,
+    server,
+    memMb: await quota.projectEstimateMb(srcProject?.components ?? null),
+    domains: [v.domain],
+    disk: true,
+  });
+  const port = await allocatePort([], server);
+  const res = db
+    .prepare(
+      `INSERT INTO projects (slug, name, domain, gw_port, owner_id, status, server_id, cpus) VALUES (?, ?, ?, ?, ?, 'restoring', ?, ?)`,
+    )
+    .run(v.slug, v.name, v.domain, port, owner, server, cpus ?? null);
+  const id = Number(res.lastInsertRowid);
+  audit(user.id, 'project.restore', v.slug, source);
+  const identity = input.identity;
+  const keepKeys = input.keepKeys === true;
+  trackJob(
+    v.slug,
+    (async () => {
+      try {
+        const r = await agent<{ report: string[]; warnings: string }>(
+          'POST',
+          `/projects/${v.slug}/restore`,
+          { source, identity, gwPort: port, publicUrl: publicUrl({ domain: v.domain, gw_port: port }), keepKeys },
+          6 * 3600_000,
+        );
+        setStatus(id, 'running', `Yedekten geri yüklendi (${source}): ${r.report.join('; ')}`);
+        // The owner's CPU cap (the backup's .env may carry another one).
+        if (cpus)
+          await agent('PUT', `/projects/${v.slug}/limits`, { cpus: String(cpus) }, 15 * 60_000).catch((e) =>
+            console.error(`limits ${v.slug}: ${(e as Error).message}`),
+          );
+        await syncProxy().catch((e) => console.error(`proxy sync failed: ${e.message}`));
+      } catch (e) {
+        // Keep the row so the panel shows why; deleting it cleans up.
+        setStatus(id, 'error', `Geri yükleme başarısız: ${(e as Error).message}`);
+        audit(user.id, 'project.restore.failed', v.slug, (e as Error).message.slice(0, 500));
+      }
+    })(),
+  );
+  return getProject(v.slug)!;
+}

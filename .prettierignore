@@ -1,0 +1,17 @@
+# Generated or managed by tools
+pnpm-lock.yaml
+**/node_modules/
+**/dist/
+coverage/
+
+# Rewritten by scripts/update-versions.mjs and read line by line by the
+# supabase-update workflow
+supabase-versions.yaml
+
+# Runtime templates: vendored upstream files (kept byte-identical to their
+# source) and files the agent copies to servers as they are
+templates/
+
+# License texts
+LICENSE
+NOTICE

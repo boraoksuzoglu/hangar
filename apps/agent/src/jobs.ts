@@ -1,0 +1,255 @@
+// App jobs: one-off/cron commands and long-running workers, both from the
+// app's live image with its env (and linked Supabase/services).
+//
+// Containers carry hangar.appjob=<slug> (not hangar.app, so a new deploy's
+// clean-up leaves workers alone; workers are replaced by syncWorkers).
+
+import crypto from 'node:crypto';
+import { hardeningArgs } from './hardening.ts';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { run, tail } from './exec.ts';
+import { AgentError } from './projects.ts';
+import { appDir, readAppEnv, validateEnv } from './apps.ts';
+import { secretFilesHash, secretMounts } from './secret-files.ts';
+import { cpusArgs, parseCpus } from './cpus.ts';
+
+const NAME_RE = /^[a-z0-9][a-z0-9-]{0,29}$/;
+const MEM_RE = /^\d{2,5}m$|^\d{1,2}g$/;
+// cpus: the app's CPU limit, for its jobs and workers too.
+type Common = { image?: string; extraEnv?: Record<string, string>; networks?: string[]; cpus?: number | string };
+
+function check(slug: string, i: Common) {
+  appDir(slug);
+  if (!i.image || !/^hangar-app\/[a-z0-9-]+:\d+$/.test(i.image)) throw new AgentError(400, 'invalid image');
+  if (i.extraEnv) validateEnv(i.extraEnv);
+  for (const n of i.networks ?? [])
+    if (!/^hangar-svc-[a-z0-9-]+$/.test(n)) throw new AgentError(400, `invalid network ${n}`);
+  parseCpus(i.cpus);
+}
+
+type JobSpec = Common & { memory: string; command: string; spec?: string; restart?: boolean };
+
+/** `docker create` arguments of a job or worker container (pure: tested). */
+export function jobArgs(name: string, slug: string, kind: string, i: JobSpec, env: string, mounts: string[] = []) {
+  return [
+    'create',
+    '--name',
+    name,
+    '--label',
+    `hangar.appjob=${slug}`,
+    '--label',
+    `hangar.kind=${kind}`,
+    ...(i.spec ? ['--label', `hangar.spec=${i.spec}`] : []),
+    ...(i.restart ? ['--restart', 'unless-stopped'] : []),
+    '--memory',
+    i.memory,
+    ...cpusArgs(parseCpus(i.cpus)),
+    '--pids-limit',
+    '512',
+    '--security-opt',
+    'no-new-privileges',
+    ...hardeningArgs(),
+    '--network',
+    `hangar-app-${slug}`,
+    '--env-file',
+    env,
+    '--log-opt',
+    'max-size=10m',
+    '--log-opt',
+    'max-file=3',
+    ...mounts,
+    '--entrypoint',
+    'sh',
+    i.image!,
+    '-c',
+    i.command,
+  ];
+}
+
+async function envFile(slug: string, extra: Record<string, string> = {}) {
+  const dir = path.join(appDir(slug), 'jobs');
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+  const file = path.join(dir, `env-${crypto.randomBytes(6).toString('hex')}`);
+  const env = { ...extra, ...(await readAppEnv(slug)) };
+  await fs.writeFile(
+    file,
+    Object.entries(env)
+      .map(([k, v]) => `${k}=${v}`)
+      .join('\n') + '\n',
+    { mode: 0o600 },
+  );
+  return file;
+}
+
+async function create(name: string, slug: string, kind: string, i: JobSpec, env: string) {
+  const net = `hangar-app-${slug}`;
+  if ((await run('docker', ['network', 'inspect', net], { timeoutMs: 20_000 })).code !== 0)
+    await run('docker', ['network', 'create', '--label', `hangar.app=${slug}`, net], { timeoutMs: 20_000 });
+  const mounts = await secretMounts(slug);
+  const r = await run('docker', jobArgs(name, slug, kind, i, env, mounts), { timeoutMs: 120_000 });
+  if (r.code !== 0) throw new AgentError(500, `could not create the container: ${tail(r.stderr)}`);
+  for (const extra of i.networks ?? []) {
+    const c = await run('docker', ['network', 'connect', extra, name], { timeoutMs: 30_000 });
+    if (c.code !== 0) {
+      await run('docker', ['rm', '-f', name], { timeoutMs: 60_000 });
+      throw new AgentError(500, `could not join ${extra}: ${tail(c.stderr)}`);
+    }
+  }
+}
+
+// Run a command once and wait for it (cron jobs, "run now").
+export async function runJob(
+  slug: string,
+  i: Common & { name?: string; command?: string; memory?: string; timeoutS?: number },
+) {
+  check(slug, i);
+  if (!i.command || i.command.length > 4000) throw new AgentError(400, 'command required');
+  const memory = i.memory && MEM_RE.test(i.memory) ? i.memory : '256m';
+  const name = `hangar-job-${slug}-${(i.name ?? 'run').slice(0, 20)}-${crypto.randomBytes(3).toString('hex')}`;
+  const env = await envFile(slug, i.extraEnv);
+  const started = Date.now();
+  try {
+    await create(name, slug, 'cron', { ...i, memory, command: i.command }, env);
+    const out = await new Promise<{ code: number; output: string; timedOut: boolean }>((resolve) => {
+      const child = spawn('docker', ['start', '-a', name], { stdio: ['ignore', 'pipe', 'pipe'] });
+      let output = '';
+      const add = (d: Buffer) => {
+        output += d.toString();
+        if (output.length > 64_000) output = output.slice(-32_000);
+      };
+      child.stdout.on('data', add);
+      child.stderr.on('data', add);
+      let timedOut = false;
+      const t = setTimeout(
+        () => {
+          timedOut = true;
+          void run('docker', ['kill', name], { timeoutMs: 30_000 });
+        },
+        Math.min(Math.max(i.timeoutS ?? 3600, 10), 6 * 3600) * 1000,
+      );
+      child.on('close', async () => {
+        clearTimeout(t);
+        const st = await run('docker', ['inspect', '-f', '{{.State.ExitCode}}', name], { timeoutMs: 30_000 });
+        resolve({ code: Number(st.stdout.trim() || 1), output, timedOut });
+      });
+    });
+    return { ...out, output: out.output.slice(-8000), durationMs: Date.now() - started };
+  } finally {
+    await run('docker', ['rm', '-f', name], { timeoutMs: 60_000 });
+    await fs.rm(env, { force: true });
+  }
+}
+
+type Worker = { name: string; command: string; memory: string };
+
+async function workerContainers(slug: string) {
+  const r = await run(
+    'docker',
+    [
+      'ps',
+      '-a',
+      '--filter',
+      `label=hangar.appjob=${slug}`,
+      '--filter',
+      'label=hangar.kind=worker',
+      '--format',
+      '{{.Names}}\t{{.State}}\t{{.Status}}\t{{.Label "hangar.spec"}}',
+    ],
+    {
+      timeoutMs: 30_000,
+    },
+  );
+  return r.stdout
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => {
+      const [name, state, status, spec] = l.split('\t');
+      return { name, state, status, spec };
+    });
+}
+
+// Make the running workers match the list (same image, env and command, or
+// they are replaced). An empty list stops them all.
+export async function syncWorkers(slug: string, i: Common & { workers?: Worker[] }) {
+  const workers = i.workers ?? [];
+  if (workers.length) check(slug, i);
+  else appDir(slug);
+  for (const w of workers) {
+    if (!NAME_RE.test(w.name)) throw new AgentError(400, `invalid worker name ${w.name}`);
+    if (!w.command || w.command.length > 4000) throw new AgentError(400, `${w.name}: command required`);
+    if (!MEM_RE.test(w.memory)) throw new AgentError(400, `${w.name}: memory like 256m`);
+  }
+  const appEnv = await readAppEnv(slug);
+  // New secret files replace the workers too.
+  const files = await secretFilesHash(slug);
+  const want = new Map(
+    workers.map((w) => {
+      // A new CPU limit replaces the workers too (absent: same hash as before limits existed).
+      const cpus = parseCpus(i.cpus);
+      const spec = crypto
+        .createHash('sha256')
+        .update(
+          JSON.stringify([
+            i.image,
+            w.command,
+            w.memory,
+            i.extraEnv ?? {},
+            appEnv,
+            i.networks ?? [],
+            ...(files ? [files] : []),
+            ...(cpus ? [`cpus=${cpus}`] : []),
+          ]),
+        )
+        .digest('hex')
+        .slice(0, 16);
+      return [`hangar-wrk-${slug}-${w.name}`, { ...w, spec }];
+    }),
+  );
+  const have = await workerContainers(slug);
+  for (const c of have) {
+    const w = want.get(c.name);
+    if (!w || w.spec !== c.spec) await run('docker', ['rm', '-f', c.name], { timeoutMs: 60_000 });
+  }
+  const left = new Set((await workerContainers(slug)).map((c) => c.name));
+  for (const [name, w] of want) {
+    if (left.has(name)) continue;
+    const env = await envFile(slug, i.extraEnv);
+    try {
+      await create(
+        name,
+        slug,
+        'worker',
+        { ...i, memory: w.memory, command: w.command, spec: w.spec, restart: true },
+        env,
+      );
+      const st = await run('docker', ['start', name], { timeoutMs: 120_000 });
+      if (st.code !== 0) throw new AgentError(500, `${w.name}: ${tail(st.stderr)}`);
+    } finally {
+      await fs.rm(env, { force: true });
+    }
+  }
+  return workerStatus(slug);
+}
+
+export async function workerStatus(slug: string) {
+  appDir(slug);
+  return {
+    workers: (await workerContainers(slug)).map((c) => ({
+      name: c.name.replace(`hangar-wrk-${slug}-`, ''),
+      state: c.state,
+      status: c.status,
+    })),
+  };
+}
+
+export async function workerLogs(slug: string, name: string, lines: number) {
+  if (!NAME_RE.test(name)) throw new AgentError(400, 'invalid worker');
+  const r = await run(
+    'docker',
+    ['logs', '--timestamps', '--tail', String(Math.min(Math.max(lines || 200, 1), 2000)), `hangar-wrk-${slug}-${name}`],
+    { timeoutMs: 30_000 },
+  );
+  return { text: (r.stdout + r.stderr).slice(-300_000) };
+}

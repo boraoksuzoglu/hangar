@@ -1,0 +1,648 @@
+// service_* tools (one-click templates: services the apps use behind the
+// scenes, such as Postgres, MongoDB and Redis, and ready-made web apps, such
+// as Umami, Plausible and Uptime Kuma, which the panel lists under
+// Uygulamalar) and hangar_* tools (Hangar itself: servers, DNS, URLs, the
+// restore drill).
+
+import * as nodes from '../nodes.ts';
+import { BlockedUrlError, guardedFetch } from '../../../agent/src/net-guard.ts';
+import * as S from '../services.ts';
+import { HttpError, listProjects } from '../projects.ts';
+import { listApps } from '../apps.ts';
+import { config } from '../config.ts';
+import { checkDns } from '../dns.ts';
+import { backupStatus } from '../backups.ts';
+import * as uptime from '../uptime.ts';
+import { groupRef, listGroups } from '../groups.ts';
+import { quotaView, fmtMb } from '../quotas.ts';
+import * as maint from '../maintenance.ts';
+import { type Tool, confirmArg, need, serviceArg, str, waitFor } from './tool.ts';
+
+async function serviceInfo(s: S.Service) {
+  const t = (await S.templates()).find((x) => x.id === s.template);
+  return {
+    slug: s.slug,
+    server: (await import('../nodes.ts')).serverName(s.server_id) ?? 'main',
+    name: s.name,
+    group: groupRef(s),
+    type: s.template,
+    // "app": a ready-made web app (the panel shows it with the apps); otherwise a service apps link to.
+    category: t?.category ?? 'app',
+    status: s.status,
+    status_message: s.status_message || undefined,
+    url: t?.web ? (s.domain ? `https://${s.domain}` : null) : null,
+    public_port: s.public === 1,
+    linked_apps: S.linkedApps(s.slug),
+    env_when_linked: t?.connection ? [...t.connection.env, `${s.slug.toUpperCase().replace(/-/g, '_')}_URL`] : [],
+  };
+}
+
+// A quota as an AI reads it: limits, usage, and what the limits mean.
+export function quotaForAi(v: Awaited<ReturnType<typeof quotaView>>) {
+  const q = v.quota!;
+  const u = v.usage;
+  const of = (used: number, max: number | null) => (max === null ? `${used} (no limit)` : `${used} of ${max}`);
+  return {
+    supabase_projects: of(u.projects, q.projects),
+    apps: of(u.apps, q.apps),
+    services: of(u.services, q.services),
+    memory:
+      q.memoryMb === null
+        ? `${fmtMb(u.memoryMb)} (no limit)`
+        : `${fmtMb(u.memoryMb)} of ${fmtMb(q.memoryMb)} (running resources: app memory limits and workers, service sizes, Supabase estimates)`,
+    cpu_per_resource: q.cpuMax ?? q.cpuTotal ?? 'no limit',
+    cpu_total: q.cpuTotal === null ? 'no limit' : `${u.cpuTotal} of ${q.cpuTotal} cores`,
+    disk_soft_limit:
+      q.diskGb === null
+        ? 'none'
+        : `${u.diskBytes === null ? 'not measured yet' : `${(u.diskBytes / 1e9).toFixed(1)} GB`} of ${q.diskGb} GB (over it: no new resources or deploys)`,
+    servers: v.servers ? v.servers.map((s) => s.name) : 'all',
+    domains: q.domains ? { allowed: q.domains, default_address: v.defaultDomain } : 'any',
+    note: 'Creating or growing past a limit fails with "Kotan dolu: …". Ask the admin for more instead of retrying.',
+  };
+}
+
+export function serviceTools(): Tool[] {
+  return [
+    {
+      name: 'service_list_types',
+      title: 'Service types',
+      description:
+        'The one-click templates Hangar can create with service_create (on any of its servers). Two kinds, by category: services the apps use behind the scenes (category "database" today: Postgres, MongoDB, Redis; more kinds such as queues or caches may come; linkable: apps link them with app_update services), and ready-made web apps (category "app": Umami, Plausible analytics, Uptime Kuma; they get their own address and the panel lists them under Uygulamalar, next to the user\'s own apps). app_create is only for the user\'s own code.',
+      input: { type: 'object', properties: {} },
+      read: true,
+      run: async () =>
+        (await S.templates()).map((t) => ({
+          type: t.id,
+          name: t.name,
+          category: t.category,
+          description: t.description,
+          linkable: !!t.connection,
+          ...(t.sizes
+            ? {
+                sizes: t.sizes.map((p) => ({ size: p.id, ram_limit_mb: p.mb, suits: p.hint })),
+                default_size: t.defaultSize,
+                ...(t.modes
+                  ? { modes: t.modes.map((m) => ({ mode: m.id, what: m.hint })), default_mode: t.defaultMode }
+                  : {}),
+              }
+            : { default_memory: t.memory }),
+        })),
+    },
+    {
+      name: 'service_list',
+      title: 'List services',
+      description:
+        'Everything made from a one-click template, with state, server, address and which apps use it. category "app" = a ready-made web app (Umami…; shown as an app in the panel), other categories = services apps link to (databases…).',
+      input: { type: 'object', properties: {} },
+      read: true,
+      run: async (_a, ctx) => Promise.all(S.listServices(ctx.user).map(serviceInfo)),
+    },
+    {
+      name: 'service_get',
+      title: 'Get service',
+      description:
+        "A service's state and its connection details (URLs, user, password) for use outside Hangar. Apps on the service's server should link the service instead (app_update services).",
+      input: { type: 'object', properties: { service: serviceArg }, required: ['service'] },
+      run: async (a, ctx) => {
+        const s = S.serviceForUser(ctx.user, need(a, 'service'));
+        const size = await S.sizeOf(s).catch(() => null);
+        return {
+          ...(await serviceInfo(s)),
+          ...(size
+            ? {
+                size: size.size ?? `none (made before sizes; memory limit ${size.memory})`,
+                ...(size.mode ? { mode: size.mode } : {}),
+              }
+            : {}),
+          connection: s.status === 'running' ? await S.connection(s).catch(() => null) : null,
+        };
+      },
+    },
+    {
+      name: 'service_create',
+      title: 'Create service',
+      description:
+        'Creates a service or a ready-made web app from a template (type from service_list_types). Services (databases…) are reachable only from their own server (link them to apps with app_update services: the app gets DATABASE_URL / REDIS_URL / MONGODB_URI). Ready-made web apps (umami, plausible, uptime-kuma) get an address and show up under Uygulamalar in the panel. Waits up to 60 s.',
+      input: {
+        type: 'object',
+        properties: {
+          type: { type: 'string', description: 'postgres, mongodb, redis, umami, plausible, uptime-kuma' },
+          slug: { type: 'string', description: '3-32 lowercase letters, digits, dashes.' },
+          name: { type: 'string' },
+          domain: { type: 'string', description: 'Ready-made web apps only. Default <slug>.<default domain>.' },
+          size: {
+            type: 'string',
+            enum: ['small', 'medium', 'large', 'unlimited'],
+            description:
+              'RAM, not storage (disk and data size are never limited). Each size sets the container memory limit and the settings inside (buffers, caches, connections). small/medium/large: postgres 256/512/1024 MB; mongodb 512/1024/2048; redis 128/256/1024; umami 576/768/1536; plausible 1280/2048/3584; uptime-kuma 256/384/768. unlimited: no limit (large settings inside). Default small; change later with service_update.',
+          },
+          mode: {
+            type: 'string',
+            enum: ['data', 'cache'],
+            description:
+              'Redis only. data (default): never drops keys, refuses writes when full, AOF on: for queues (BullMQ), sessions, counters. cache: drops least-recently-used keys when full, no AOF: only for data that can be rebuilt.',
+          },
+          server: {
+            type: 'string',
+            description:
+              'Optional: which server it runs on (see hangar_status servers). Default: the main server. Apps that use it must be on the same server.',
+          },
+          cpus: {
+            type: 'number',
+            description:
+              "Optional CPU limit in cores for each of its containers (e.g. 0.5, 1). Default: none, or the per-resource maximum of the user's quota (hangar_status quota).",
+          },
+        },
+        required: ['type', 'slug'],
+      },
+      run: async (a, ctx) => {
+        const s = await S.createService(ctx.user, {
+          template: a.type,
+          slug: a.slug,
+          name: a.name,
+          domain: a.domain,
+          size: a.size,
+          mode: a.mode,
+          server: a.server,
+          cpus: a.cpus,
+        });
+        await waitFor(() => S.getService(s.slug)?.status !== 'creating', 60_000);
+        const now = S.getService(s.slug)!;
+        return {
+          ...(await serviceInfo(now)),
+          ...(now.status === 'creating' ? { next: 'Still starting; call service_get in a little while.' } : {}),
+        };
+      },
+    },
+    {
+      name: 'service_manage',
+      title: 'Start, stop or restart service',
+      description: 'Starts, stops or restarts a service.',
+      input: {
+        type: 'object',
+        properties: { service: serviceArg, action: { type: 'string', enum: ['start', 'stop', 'restart'] } },
+        required: ['service', 'action'],
+      },
+      run: async (a, ctx) => {
+        const s = S.serviceForUser(ctx.user, need(a, 'service'));
+        await S.serviceAction(ctx.user, s, need(a, 'action'));
+        await S.waitForService(s.slug);
+        return serviceInfo(S.getService(s.slug)!);
+      },
+    },
+    {
+      name: 'service_update',
+      title: 'Update service',
+      description:
+        "Renames a service, changes a ready-made web app's address, changes its size (and Redis mode; the containers restart with the new limits, data is kept; see service_create for the sizes), or opens/closes a database port to the internet (admins; closed by default, open only if the user asks).",
+      input: {
+        type: 'object',
+        properties: {
+          service: serviceArg,
+          name: { type: 'string' },
+          domain: { type: 'string' },
+          size: { type: 'string', enum: ['small', 'medium', 'large', 'unlimited'] },
+          mode: {
+            type: 'string',
+            enum: ['data', 'cache'],
+            description: 'Redis only (with size; default: keep the current mode).',
+          },
+          cpus: {
+            type: ['number', 'null'],
+            description: 'CPU limit in cores for each container (e.g. 0.5, 1); null = none. The containers restart.',
+          },
+          public_port: { type: 'boolean' },
+        },
+        required: ['service'],
+      },
+      run: async (a, ctx) => {
+        let s = S.serviceForUser(ctx.user, need(a, 'service'));
+        if (a.name !== undefined || a.domain !== undefined)
+          s = await S.updateService(ctx.user, s, { name: a.name, domain: a.domain });
+        if (a.size !== undefined || a.mode !== undefined || a.cpus !== undefined) {
+          const cur = a.size === undefined ? await S.sizeOf(s) : null;
+          if (cur && !cur.size) throw new HttpError(400, 'pick a size too (this service was made before sizes)');
+          await S.setSize(ctx.user, s, {
+            size: a.size ?? cur!.size,
+            mode: a.mode,
+            ...(a.cpus !== undefined ? { cpus: a.cpus } : {}),
+          });
+          await S.waitForService(s.slug);
+          s = S.getService(s.slug)!;
+        }
+        if (a.public_port !== undefined) {
+          if (ctx.user.role !== 'admin') throw new HttpError(403, 'only admins open ports');
+          await S.setPublic(ctx.user, s, a.public_port === true);
+        }
+        return serviceInfo(S.getService(s.slug)!);
+      },
+    },
+    {
+      name: 'service_delete',
+      title: 'Delete service',
+      description:
+        'Deletes a service and its data (a final backup first if backups are set up). Refused while apps are linked to it. Ask the user first.',
+      input: {
+        type: 'object',
+        properties: { service: serviceArg, confirm: confirmArg('service') },
+        required: ['service', 'confirm'],
+      },
+      destructive: true,
+      run: async (a, ctx) => {
+        const s = S.serviceForUser(ctx.user, need(a, 'service'));
+        await S.deleteService(ctx.user, s, a.confirm);
+        await S.waitForService(s.slug);
+        return { deleted: !S.getService(s.slug) };
+      },
+    },
+    {
+      name: 'service_backup',
+      title: 'Back up service',
+      description:
+        'Takes an encrypted backup of a service now, or lists its backups. Restoring needs the private key (panel).',
+      input: {
+        type: 'object',
+        properties: { service: serviceArg, action: { type: 'string', enum: ['run', 'list'] } },
+        required: ['service', 'action'],
+      },
+      readOnlyOk: true,
+      run: async (a, ctx) => {
+        const s = S.serviceForUser(ctx.user, need(a, 'service'));
+        if (need(a, 'action') === 'list') return S.serviceBackupHistory(s.slug, 20);
+        if (ctx.readOnly) throw new HttpError(403, 'read-only token');
+        return S.backupService(s.slug, 'manual', ctx.user.id);
+      },
+    },
+  ];
+}
+
+export function hangarTools(): Tool[] {
+  return [
+    {
+      name: 'hangar_status',
+      title: 'Hangar overview',
+      description:
+        'What is on this Hangar (one or more servers): Supabase projects, apps, services (each with its server), the servers and their load, the default domain for new addresses, whether backups are set up. Start here.',
+      input: { type: 'object', properties: {} },
+      read: true,
+      projectScoped: true,
+      run: async (_a, ctx) => {
+        const q = await quotaView(ctx.user.id);
+        // Load of every connected server (admins only), keyed by server id (0 = main).
+        const loads = new Map(
+          (ctx.user.role === 'admin' ? await nodes.onEveryServer('GET', '/system/host', undefined, 8_000) : []).map(
+            (x) => [x.server ?? 0, x.r],
+          ),
+        );
+        const project = ctx.projectSlug ? listProjects(ctx.user).find((p) => p.slug === ctx.projectSlug) : undefined;
+        const mainServer = nodes.mainName() || 'main';
+        const hv = maint.hangarInfo();
+        return {
+          panel: config.panelUrl,
+          // Hangar's own version; admins also see the update channel and a pending update (from the last daily check).
+          hangar: {
+            version: hv.version,
+            commit: hv.commit,
+            ...(ctx.user.role === 'admin'
+              ? {
+                  update_channel: hv.channel === 'stable' ? 'stable (release tags)' : 'main (newest commit)',
+                  update_available: hv.available
+                    ? {
+                        version: hv.available.version,
+                        commit: hv.available.commit.slice(0, 7),
+                        release: hv.available.tag,
+                      }
+                    : null,
+                  checked_at: hv.checkedAt,
+                }
+              : {}),
+          },
+          default_domain: config.domainSuffix || null,
+          new_address_example: config.domainSuffix
+            ? `<name>.${config.domainSuffix}`
+            : 'a domain whose DNS points at the server that serves it',
+          backups: (await backupStatus()).configured ? 'on' : 'not set up',
+          // What this user may still create (quotas.ts); admins and users without a quota: unlimited.
+          quota: ctx.user.role === 'admin' || q.unlimited ? 'unlimited' : quotaForAi(q),
+          supabase_projects: listProjects(ctx.user)
+            .filter((p) => !ctx.projectSlug || p.slug === ctx.projectSlug)
+            .map((p) => ({
+              slug: p.slug,
+              status: p.status,
+              domain: p.domain,
+              server: nodes.serverName(p.server_id) ?? mainServer,
+              group: groupRef(p)?.slug ?? null,
+            })),
+          apps: ctx.projectSlug
+            ? []
+            : listApps(ctx.user).map((x) => ({
+                slug: x.slug,
+                status: x.status,
+                domain: x.domain,
+                supabase_project: x.supabase_project,
+                server: nodes.serverName(x.server_id) ?? mainServer,
+                group: groupRef(x)?.slug ?? null,
+              })),
+          services: ctx.projectSlug
+            ? []
+            : S.listServices(ctx.user).map((s) => ({
+                slug: s.slug,
+                type: s.template,
+                status: s.status,
+                server: nodes.serverName(s.server_id) ?? mainServer,
+                group: groupRef(s)?.slug ?? null,
+              })),
+          // Products made of several resources (hangar_groups); a resource's "group" is one of these slugs.
+          groups: ctx.projectSlug
+            ? []
+            : listGroups(ctx.user).map((g) => ({ slug: g.slug, name: g.name, members: g.members.length })),
+          // A project-scoped token sees only its project's server load.
+          ...(ctx.projectSlug ? { server: loads.get(project?.server_id ?? 0) ?? null } : {}),
+          // More servers joined to this Hangar (optional): pass "server" to app_create / service_create.
+          servers: ctx.projectSlug
+            ? []
+            : [
+                {
+                  name: mainServer,
+                  online: true,
+                  note: 'the server the panel runs on (default for new things)',
+                  load: loads.get(0) ?? null,
+                },
+                ...nodes.listServers().map((s) => ({
+                  name: s.name,
+                  online: s.online,
+                  arch: s.info.arch ?? null,
+                  cpus: s.info.cpus ?? null,
+                  memory_gb: s.info.memTotal ? Math.round(s.info.memTotal / 1e8) / 10 : null,
+                  load: loads.get(s.id) ?? null,
+                })),
+              ],
+        };
+      },
+    },
+    {
+      name: 'hangar_check_domain',
+      title: 'Check a domain',
+      description:
+        'Whether an address already points at the server that will serve it (DNS, directly or through Cloudflare), and if not, the exact DNS record to add. Also tells if Hangar will add it itself via Cloudflare.',
+      input: {
+        type: 'object',
+        properties: {
+          domain: { type: 'string' },
+          server: { type: 'string', description: 'Optional: the server that will serve it (default the main one).' },
+        },
+        required: ['domain'],
+      },
+      read: true,
+      projectScoped: true,
+      run: async (a) => checkDns(need(a, 'domain'), a.server),
+    },
+    {
+      name: 'hangar_check_url',
+      title: 'Open a URL from the main server',
+      description:
+        'Fetches a URL from the main Hangar server (the one the panel runs on), over the internet as a visitor would, and returns status, time, headers and the start of the body. Use it to check that a deployed app or API really works, on any server. Only public addresses (not this server, private networks or cloud metadata). POST needs a token that is not read-only.',
+      input: {
+        type: 'object',
+        properties: {
+          url: { type: 'string' },
+          method: { type: 'string', enum: ['GET', 'HEAD', 'POST'] },
+          body: { type: 'string' },
+        },
+        required: ['url'],
+      },
+      read: true,
+      projectScoped: true,
+      run: async (a, ctx) => {
+        const url = need(a, 'url');
+        const method = (str(a.method) || 'GET').toUpperCase();
+        if (!['GET', 'HEAD', 'POST'].includes(method)) throw new HttpError(400, 'method must be GET, HEAD or POST');
+        // A read-only token only reads: no POST (with a body) to other sites from this server.
+        if (method === 'POST' && ctx.readOnly)
+          throw new HttpError(403, 'POST needs a token that is not read-only; read-only tokens can GET and HEAD');
+        if (method !== 'POST' && a.body !== undefined && a.body !== '')
+          throw new HttpError(400, 'a body is only sent with POST');
+        const t = Date.now();
+        try {
+          // Every hop (up to 5 redirects) is checked again and connects to the checked address.
+          const {
+            res,
+            url: finalUrl,
+            truncated,
+          } = await guardedFetch(url, {
+            method,
+            body: method === 'POST' ? String(a.body ?? '') : undefined,
+            headers: { 'user-agent': 'Hangar-Check/1' },
+            timeoutMs: 20_000,
+            maxRedirects: 5,
+            maxBytes: 1_000_000,
+          });
+          const text = await res.text();
+          return {
+            status: res.status,
+            ms: Date.now() - t,
+            final_url: finalUrl,
+            content_type: res.headers.get('content-type'),
+            body_start: text.slice(0, 3000),
+            body_length: text.length,
+            ...(truncated ? { body_truncated: true } : {}),
+          };
+        } catch (e) {
+          if (e instanceof BlockedUrlError)
+            throw new HttpError(400, `${e.message}: only public addresses can be checked`);
+          return {
+            error: ((e as Error & { cause?: { code?: string } }).cause?.code ?? (e as Error).message).slice(0, 200),
+            ms: Date.now() - t,
+          };
+        }
+      },
+    },
+    {
+      name: 'hangar_uptime',
+      title: 'Uptime monitors',
+      description:
+        'Lists, adds or removes uptime monitors (checked every minute from every server; notifications after two failures). New monitors are private; public: true puts one on the public status page /status.',
+      input: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['list', 'add', 'remove'] },
+          url: { type: 'string' },
+          name: { type: 'string' },
+          id: { type: 'integer' },
+          public: { type: 'boolean' },
+        },
+        required: ['action'],
+      },
+      admin: true,
+      run: async (a, ctx) => {
+        const act = need(a, 'action');
+        if (act === 'add') uptime.createMonitor(ctx.user, { url: a.url, name: a.name, public: a.public });
+        if (act === 'remove') uptime.deleteMonitor(ctx.user, Number(a.id));
+        return uptime.listMonitors().map((m) => ({
+          id: m.id,
+          name: m.name,
+          url: m.url,
+          state: m.state,
+          last_ms: m.last_ms,
+          last_error: m.last_error || undefined,
+          public: !!m.public,
+        }));
+      },
+    },
+    {
+      name: 'hangar_notifications',
+      title: 'Notification channels (admin)',
+      description:
+        'Admin only. Where Hangar sends alerts: channels (telegram, email, discord, slack, ntfy, webhook), each with the event categories it receives, its on/off state and the last delivery (last_ok_at, last_error). Actions: list (channels and the event categories), test {channel: id or name} (sends a test message to that channel; without channel: to every enabled channel). Channels are added and edited in the panel (Ayarlar → Bildirimler); secrets are never returned.',
+      input: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['list', 'test'] },
+          channel: { type: ['integer', 'string'], description: 'Channel id or name (for test).' },
+        },
+        required: ['action'],
+      },
+      admin: true,
+      readOnlyOk: true,
+      run: async (a, ctx) => {
+        const N = await import('../notify.ts');
+        const act = need(a, 'action');
+        const view = () => {
+          const s = N.publicSettings();
+          return {
+            channels: s.channels.map((c) => ({
+              id: c.id,
+              type: c.type,
+              name: c.name,
+              enabled: c.enabled,
+              target: c.target,
+              events: c.events,
+              last_ok_at: c.lastOkAt,
+              last_error: c.lastError ?? undefined,
+            })),
+            events: s.events.map((e) => ({ key: e.key, label: e.label, group: e.group })),
+          };
+        };
+        if (act === 'list') return view();
+        if (act !== 'test') throw new HttpError(400, 'unknown action');
+        if (ctx.readOnly) throw new HttpError(403, 'read-only token');
+        const all = N.channels();
+        const want = a.channel === undefined || a.channel === null || a.channel === '' ? null : String(a.channel);
+        const list =
+          want === null
+            ? all.filter((c) => c.enabled)
+            : all.filter((c) => String(c.id) === want || c.name.toLowerCase() === want.toLowerCase());
+        if (!list.length) throw new HttpError(404, want === null ? 'no enabled channel' : 'channel not found');
+        const results = [];
+        for (const c of list) {
+          try {
+            await N.testChannel(ctx.user, c.id);
+            results.push({ id: c.id, name: c.name, ok: true });
+          } catch (e) {
+            results.push({ id: c.id, name: c.name, ok: false, error: (e as Error).message });
+          }
+        }
+        return { results };
+      },
+    },
+    {
+      name: 'hangar_restore_drill',
+      title: 'Restore drill (admin)',
+      description:
+        'Admin only. The restore drill ("Geri dönüş tatbikatı") opens the newest backup of everything (the Hangar registry, every Supabase project, every service) in throwaway containers on the server it belongs to, compares it with the live data, checks that every app can be deployed again from the registry backup, removes everything and estimates the total recovery time per server. Nothing live is touched. Actions: report (default: the last report, a running drill\'s progress, the history; report_id for an older report), start (only with the backup key the admin keeps on the server for the weekly verification; without it the user starts the drill in the panel, Ayarlar → Yedekler, and pastes the key there: never ask for the private key), cancel. A drill can take long: poll report. Runbook: docs/DISASTER-RECOVERY.md.',
+      input: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['report', 'start', 'cancel'] },
+          report_id: { type: 'string', description: 'An older report (id from history), for action report.' },
+        },
+      },
+      admin: true,
+      readOnlyOk: true,
+      run: async (a, ctx) => {
+        const D = await import('../drill.ts');
+        const act = str(a.action) || 'report';
+        if (act === 'report') {
+          if (!str(a.report_id)) return D.drillView();
+          const r = D.drillReport(str(a.report_id));
+          if (!r) throw new HttpError(404, 'report not found');
+          return { report: r };
+        }
+        if (ctx.readOnly) throw new HttpError(403, 'read-only token');
+        if (act === 'cancel') return D.cancelDrill(ctx.user);
+        if (act !== 'start') throw new HttpError(400, 'unknown action');
+        const { storedIdentity } = await import('../verify.ts');
+        if (storedIdentity() === null)
+          throw new HttpError(
+            400,
+            'No backup key is kept on the server: the user starts the drill in the panel (Ayarlar → Yedekler → Geri dönüş tatbikatı) and pastes the key there. Do not ask for the private key.',
+          );
+        return D.startDrill(ctx.user, {}, 'mcp');
+      },
+    },
+    {
+      name: 'hangar_user_quota',
+      title: 'User quotas (admin)',
+      description:
+        'Admin only. Quotas of members sharing this Hangar: how many Supabase projects, apps and services they may have, total memory of their running resources (MB), CPU per resource and in total (cores), a soft disk limit (GB; over it no new resources or deploys, not a hard limit), allowed servers and domain suffixes. Actions: list (every member with quota and usage), get {user}, set {user, quota} (quota: {preset: small|medium|large, projects, apps, services, memoryMb, cpuMax, cpuTotal, diskGb, servers: ["main", "<server>"] or null = all, domains: ["*.friends.example.com"] or null = any, defaultDomain: true = <slug>.<default domain> allowed}; null fields = unlimited; quota null = no quota), defaults (get), set_defaults {quota} (for new members). Ask the user before changing a quota.',
+      input: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['list', 'get', 'set', 'defaults', 'set_defaults'] },
+          user: { type: 'string', description: 'E-mail of the member.' },
+          quota: {
+            type: ['object', 'null'],
+            description: 'See the description; omitted fields of a preset come from the preset.',
+          },
+        },
+        required: ['action'],
+      },
+      admin: true,
+      readOnlyOk: true,
+      run: async (a, ctx) => {
+        const Q = await import('../quotas.ts');
+        const { db } = await import('../db.ts');
+        const act = need(a, 'action');
+        const member = () => {
+          const u = db.prepare('SELECT id, email, role FROM users WHERE email = ?').get(need(a, 'user')) as
+            { id: number; email: string; role: string } | undefined;
+          if (!u) throw new HttpError(404, 'user not found');
+          return u;
+        };
+        const view = async (u: { id: number; email: string; role: string }) => {
+          if (u.role === 'admin') return { email: u.email, role: 'admin', quota: 'unlimited (admin)' };
+          const v = await Q.quotaView(u.id);
+          return {
+            email: u.email,
+            role: 'member',
+            quota: v.unlimited ? 'unlimited (no quota)' : { limits: v.quota, usage: quotaForAi(v) },
+          };
+        };
+        if (act === 'list')
+          return {
+            members: await Promise.all(
+              (
+                db.prepare('SELECT id, email, role FROM users ORDER BY id').all() as {
+                  id: number;
+                  email: string;
+                  role: string;
+                }[]
+              ).map(view),
+            ),
+          };
+        if (act === 'get') return view(member());
+        if (act === 'defaults') return { defaults: Q.quotaDefaults() ?? 'none: new members are unlimited' };
+        if (ctx.readOnly) throw new HttpError(403, 'read-only token');
+        if (act === 'set') {
+          const u = member();
+          Q.setQuota(ctx.user, u.id, a.quota ?? null);
+          return view(u);
+        }
+        if (act === 'set_defaults')
+          return { defaults: Q.setQuotaDefaults(ctx.user, a.quota ?? null) ?? 'none: new members are unlimited' };
+        throw new HttpError(400, 'unknown action');
+      },
+    },
+  ];
+}

@@ -1,0 +1,15 @@
+{
+  "name": "Plausible",
+  "category": "app",
+  "description": "Gizlilik odaklı web analitiği.",
+  "main": "plausible",
+  "web": { "port": 8000, "health": "/api/health" },
+  "memory": "512m",
+  "defaults": {},
+  "secrets": { "PLAUSIBLE_DB_PASSWORD": "hex24", "PLAUSIBLE_SECRET_KEY_BASE": "b64_48", "PLAUSIBLE_TOTP_VAULT_KEY": "b64_32" },
+  "firstRun": "Adresi aç ve hesabını oluştur. İlk kayıt olan yönetici olur; sonraki kayıtlar davetle yapılır.",
+  "backup": [
+    { "type": "pg_dump", "service": "plausible_db", "user": "postgres", "db": "plausible_db", "file": "db.dump" },
+    { "type": "volume", "volume": "event-data", "stop": ["plausible", "plausible_events_db"], "file": "events.tar" }
+  ]
+}

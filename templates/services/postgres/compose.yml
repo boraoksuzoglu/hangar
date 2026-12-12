@@ -1,0 +1,53 @@
+name: hangar_svc_${HANGAR_SLUG}
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: hangar-svc-${HANGAR_SLUG}
+    restart: unless-stopped
+    # Memory settings from the size preset (HANGAR_SIZE, see .env).
+    command:
+      - postgres
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS}
+      - -c
+      - effective_cache_size=${PG_EFFECTIVE_CACHE_SIZE}
+      - -c
+      - work_mem=${PG_WORK_MEM}
+      - -c
+      - maintenance_work_mem=${PG_MAINTENANCE_WORK_MEM}
+      - -c
+      - max_connections=${PG_MAX_CONNECTIONS}
+      - -c
+      - autovacuum_max_workers=${PG_AUTOVACUUM_WORKERS}
+      - -c
+      - max_parallel_workers_per_gather=${PG_PARALLEL_WORKERS}
+      - -c
+      - jit=${PG_JIT}
+      - -c
+      - max_wal_size=${PG_MAX_WAL_SIZE}
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - data:/var/lib/postgresql/data
+    ports:
+      - "${HANGAR_BIND}:${HANGAR_PORT}:5432"
+    mem_limit: ${HANGAR_MEM}
+    cpus: ${HANGAR_CPUS:-0}
+    shm_size: ${PG_SHM}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    labels:
+      hangar.service: ${HANGAR_SLUG}
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+volumes:
+  data:
+networks:
+  default:
+    name: hangar-svc-${HANGAR_SLUG}

@@ -1,0 +1,334 @@
+#!/bin/sh
+# Hangar host helper for BYO nginx mode. Runs as root, started by systemd
+# (hangar-nginx-sync.path) whenever the agent touches $ROOT/trigger.
+#
+# For every domain in $ROOT/domains.list:
+#   1. if there is no certificate yet: install the HTTP-only (ACME) vhost,
+#      reload nginx, run `certbot certonly --webroot`, remove the ACME vhost.
+#      If certbot fails (e.g. Cloudflare redirects the challenge to https),
+#      reuse a valid certificate this nginx already serves that covers the
+#      name (a Cloudflare Origin wildcard, another certbot cert...); the
+#      choice is kept in $ROOT/external/<domain> while it stays valid;
+#   2. install the full vhost from $ROOT/rendered, filling in the
+#      placeholders for this nginx version;
+#   3. `nginx -t`; on failure the new file is removed again.
+# Domains no longer listed are removed, and so are their certificates if
+# Hangar requested them (marked in $ROOT/certs). nginx is reloaded only after a
+# successful `nginx -t`, so a bad file never takes the other sites down.
+# Results go to $ROOT/status/<domain> as "state<TAB>time<TAB>message".
+#
+# A site installed from its current rendered file (the agent rewrites a file
+# only when it changes) whose last result was ok is skipped.
+#
+# Shared files in $ROOT/rendered/extra/<name>.conf (the catch-all app, or the
+# default server that refuses unknown names) are installed as
+# $SITES/hangar-x-<name>.conf, status "hangar-x-<name>".
+# Header lines: "# hangar-cert: <domain>" (uses that domain's certificate;
+# installed once it exists), "# hangar-default-port: <port>" (a default_server:
+# skipped when the host nginx already has its own on that port),
+# "# hangar-min-nginx: <version>".
+set -u
+
+HANGAR_HOME="${HANGAR_HOME:-/opt/hangar}"
+# Settings such as HANGAR_NGINX_ACME_WEBROOT and HANGAR_CERTBOT_EMAIL.
+if [ -f "$HANGAR_HOME/hangar.env" ]; then set -a; . "$HANGAR_HOME/hangar.env"; set +a; fi
+ROOT="$HANGAR_HOME/proxy/nginx"
+SITES="$ROOT/sites"
+RENDERED="$ROOT/rendered"
+STATUS="$ROOT/status"
+CERTS="$ROOT/certs"
+EXTERNAL="$ROOT/external"
+WEBROOT="${HANGAR_NGINX_ACME_WEBROOT:-/var/www/letsencrypt}"
+CERTBOT_EMAIL="${HANGAR_CERTBOT_EMAIL:-}"
+
+mkdir -p "$SITES" "$RENDERED/extra" "$STATUS" "$CERTS" "$EXTERNAL" "$WEBROOT"
+exec 9>"$ROOT/.lock"
+flock 9
+
+TAB="$(printf '\t')"
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+set_status() { printf '%s\t%s\t%s\n' "$2" "$(now)" "$3" > "$STATUS/$1"; }
+status_ok() { # name: its last result was ok
+  [ -f "$STATUS/$1" ] || return 1
+  IFS="$TAB" read -r st _rest < "$STATUS/$1" || true
+  [ "${st:-}" = ok ]
+}
+
+# nginx >= 1.25.1 uses `http2 on;`; older versions `listen ... http2`.
+ver="$(nginx -v 2>&1 | sed -n 's|.*nginx/\([0-9.]*\).*|\1|p')"
+if printf '%s\n%s\n' "1.25.1" "$ver" | sort -V -C; then
+  LISTEN='listen 443 ssl;\n    listen [::]:443 ssl;\n    http2 on;'
+  LISTEN_DEFAULT='listen 443 ssl default_server;\n    listen [::]:443 ssl default_server;\n    http2 on;'
+else
+  LISTEN='listen 443 ssl http2;\n    listen [::]:443 ssl http2;'
+  LISTEN_DEFAULT='listen 443 ssl http2 default_server;\n    listen [::]:443 ssl http2 default_server;'
+fi
+if [ -f /etc/letsencrypt/options-ssl-nginx.conf ] && [ -f /etc/letsencrypt/ssl-dhparams.pem ]; then
+  SSLOPT='include /etc/letsencrypt/options-ssl-nginx.conf;\n    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;'
+else
+  SSLOPT='ssl_protocols TLSv1.2 TLSv1.3;\n    ssl_session_cache shared:hangar_ssl:10m;'
+fi
+
+render() { # src dest [domain]: with a domain, its reused certificate (if any) replaces the certbot paths
+  crt=""; key=""
+  if [ -n "${3:-}" ] && [ -f "$EXTERNAL/$3" ]; then read -r crt key < "$EXTERNAL/$3" || true; fi
+  if [ -n "$crt" ] && [ -n "$key" ]; then
+    sed -e "s|#HANGAR_LISTEN_443#|$LISTEN|" -e "s|#HANGAR_LISTEN_443_DEFAULT#|$LISTEN_DEFAULT|" -e "s|#HANGAR_SSL_OPTIONS#|$SSLOPT|" \
+      -e "s|/etc/letsencrypt/live/$3/fullchain.pem|$crt|" -e "s|/etc/letsencrypt/live/$3/privkey.pem|$key|" "$1" > "$2"
+  else
+    sed -e "s|#HANGAR_LISTEN_443#|$LISTEN|" -e "s|#HANGAR_LISTEN_443_DEFAULT#|$LISTEN_DEFAULT|" -e "s|#HANGAR_SSL_OPTIONS#|$SSLOPT|" "$1" > "$2"
+  fi
+}
+
+# A usable certificate for $1 that a non-Hangar nginx site already serves:
+# prints "crt key" or nothing. It must cover the name, stay valid for 14 more
+# days and match its key. Only plain paths (no variables) are considered.
+cert_ok() { # crt key domain
+  [ -r "$1" ] && [ -r "$2" ] || return 1
+  openssl x509 -in "$1" -noout -checkend 1209600 >/dev/null 2>&1 || return 1
+  openssl x509 -in "$1" -noout -checkhost "$3" 2>/dev/null | grep -q 'does match' || return 1
+  a="$(openssl x509 -in "$1" -noout -pubkey 2>/dev/null | openssl md5 2>/dev/null)"
+  b="$(openssl pkey -in "$2" -pubout 2>/dev/null | openssl md5 2>/dev/null)"
+  [ -n "$a" ] && [ "$a" = "$b" ]
+}
+find_existing_cert() { # domain
+  nginx -T 2>/dev/null | awk -v skip="$SITES/" '
+    /^# configuration file / { f = $4; sub(/:$/, "", f); crt = ""; next }
+    index(f, skip) == 1 { next }
+    $1 == "ssl_certificate" { crt = $2; sub(/;$/, "", crt); next }
+    $1 == "ssl_certificate_key" && crt != "" { k = $2; sub(/;$/, "", k); print crt, k; crt = "" }
+  ' | grep -E '^/[A-Za-z0-9._/@+-]+ /[A-Za-z0-9._/@+-]+$' | sort -u | while read -r c k; do
+    if cert_ok "$c" "$k" "$1"; then printf '%s %s\n' "$c" "$k"; break; fi
+  done
+}
+
+reload_if_ok() {
+  if nginx -t >/dev/null 2>&1; then
+    systemctl reload nginx
+    return 0
+  fi
+  return 1
+}
+
+valid_domain() {
+  printf '%s' "$1" | grep -Eq '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$'
+}
+
+# Names in stdin that are not in $ROOT/domains.list (one pass).
+not_listed() { awk 'NR == FNR { w[$0] = 1; next } $0 != "" && !($0 in w)' "$ROOT/domains.list" -; }
+
+# The whole configuration of this nginx, once (its default servers).
+DUMP="$ROOT/.nginx-T"
+# The host nginx got its own default_server after Hangar's: nginx -t fails
+# (and dumps nothing) until Hangar's default/catch-all files go.
+if nginx -t 2>&1 | grep -q 'duplicate default server'; then
+  rm -f "$SITES"/hangar-x-default-*.conf "$SITES"/hangar-x-catchall-*.conf
+  reload_if_ok || true
+fi
+nginx -T > "$DUMP" 2>/dev/null || true
+# Ports on which a non-Hangar server block is the default_server.
+HOST_DEFAULTS=" $(awk -v skip="$SITES/" '
+  /^# configuration file / { f = $4; sub(/:$/, "", f); next }
+  index(f, skip) == 1 { next }
+  $1 == "listen" && ($0 ~ /default_server/ || $0 ~ /[ \t]default[ \t;]/) {
+    a = $2; sub(/;$/, "", a); p = a
+    if (a ~ /^unix:/) next
+    if (a ~ /\]:[0-9]+$/) sub(/.*\]:/, "", p)
+    else if (a ~ /^\[/) p = 80
+    else if (a ~ /:[0-9]+$/) sub(/.*:/, "", p)
+    else if (a !~ /^[0-9]+$/) p = 80
+    print p
+  }' "$DUMP" | sort -u | tr '\n' ' ')"
+host_default() { case "$HOST_DEFAULTS" in *" $1 "*) return 0 ;; esac; return 1; }
+header() { sed -n "s/^# hangar-$2: //p" "$1" | head -1; }
+
+changed=0
+touch "$ROOT/domains.list"
+
+# 0) a default_server of Hangar on a port where the host nginx now has its own goes first
+for f in "$SITES"/hangar-x-*.conf; do
+  [ -e "$f" ] || continue
+  n="$(basename "$f" .conf)"; n="${n#hangar-x-}"
+  p="$(header "$RENDERED/extra/$n.conf" default-port 2>/dev/null)"
+  if [ -n "$p" ] && host_default "$p"; then rm -f "$f"; changed=1; fi
+done
+
+# 0b) leftovers of an older version: per-domain retry times, and the server
+# name hash sizes it set (kept only if this nginx no longer passes without them)
+rm -rf "$ROOT/retry"
+if [ -f "$SITES/hangar-tuning.conf" ]; then
+  mv "$SITES/hangar-tuning.conf" "$ROOT/.hangar-tuning.old"
+  if nginx -t >/dev/null 2>&1; then rm -f "$ROOT/.hangar-tuning.old"; changed=1; else mv "$ROOT/.hangar-tuning.old" "$SITES/hangar-tuning.conf"; fi
+fi
+
+# 1) remove sites that are no longer wanted
+gone="$(ls -1 "$SITES" | grep '\.conf$' | grep -v -e '^hangar-x-' -e '^hangar-tuning\.conf$' | sed -e 's/\.conf$//' -e 's/\.acme$//' | sort -u | not_listed)"
+while read -r d; do
+  [ -n "$d" ] || continue
+  rm -f "$SITES/$d.conf" "$SITES/$d.acme.conf" "$STATUS/$d"
+  changed=1
+done <<EOF
+$gone
+EOF
+if [ "$changed" = 1 ]; then reload_if_ok || echo "nginx -t failed after removing sites" >&2; fi
+
+# 1a) results of domains no longer wanted (a failed certificate leaves no
+# site behind, so step 1 does not see it, and the error would be reported
+# again and again for an address that is gone)
+for d in $(ls -1 "$STATUS" | grep -v '^hangar-x-' | not_listed); do
+  rm -f "$STATUS/$d"
+done
+
+# 1b) certificates Hangar requested for domains it no longer serves
+for d in $(ls -1 "$CERTS" | not_listed); do
+  [ -e "$SITES/$d.conf" ] && continue
+  if valid_domain "$d"; then certbot delete --cert-name "$d" --non-interactive >/dev/null 2>&1 || true; fi
+  rm -f "$CERTS/$d"
+done
+for d in $(ls -1 "$EXTERNAL" | not_listed); do rm -f "$EXTERNAL/$d"; done
+
+# 2) add or update wanted sites
+while read -r d; do
+  [ -n "$d" ] || continue
+  if ! valid_domain "$d" || [ ! -f "$RENDERED/$d.conf" ]; then
+    set_status "$d" error "invalid domain or no rendered config"
+    continue
+  fi
+
+  # A reused certificate that is no longer valid (or no longer covers the name) is dropped.
+  if [ -f "$EXTERNAL/$d" ]; then
+    read -r c k < "$EXTERNAL/$d" || true
+    cert_ok "${c:-}" "${k:-}" "$d" || rm -f "$EXTERNAL/$d"
+  fi
+  # Installed from the current rendered file (the agent rewrites it only when
+  # it changes), its certificate is there and the last result was ok: nothing to do.
+  if [ -f "$SITES/$d.conf" ] && [ "$SITES/$d.conf" -nt "$RENDERED/$d.conf" ] && [ ! -f "$EXTERNAL/$d" ] \
+    && [ -f "/etc/letsencrypt/live/$d/fullchain.pem" ] && status_ok "$d"; then continue; fi
+
+  if [ ! -f "/etc/letsencrypt/live/$d/fullchain.pem" ] && [ ! -f "$EXTERNAL/$d" ]; then
+    # No DNS yet: wait instead of failing (Let's Encrypt limits failed attempts).
+    if ! getent ahosts "$d" >/dev/null 2>&1; then
+      set_status "$d" pending "waiting for DNS: no record for $d yet"
+      continue
+    fi
+    set_status "$d" pending "requesting certificate"
+    render "$RENDERED/$d.acme.conf" "$SITES/$d.acme.conf"
+    if ! reload_if_ok; then
+      rm -f "$SITES/$d.acme.conf"
+      set_status "$d" error "nginx -t failed for the ACME config"
+      continue
+    fi
+    # `systemctl reload` returns before the new workers serve the ACME vhost;
+    # wait (up to 10 s) until it answers locally, or Let's Encrypt may hit the old config.
+    probe="hangar-probe-$$"
+    mkdir -p "$WEBROOT/.well-known/acme-challenge" && echo ok > "$WEBROOT/.well-known/acme-challenge/$probe"
+    i=0
+    while [ $i -lt 20 ]; do
+      if [ "$(curl -s --max-time 2 -H "Host: $d" "http://127.0.0.1/.well-known/acme-challenge/$probe" 2>/dev/null)" = ok ]; then break; fi
+      i=$((i + 1)); sleep 0.5
+    done
+    rm -f "$WEBROOT/.well-known/acme-challenge/$probe"
+    if [ -n "$CERTBOT_EMAIL" ]; then acct="-m $CERTBOT_EMAIL"; else acct="--register-unsafely-without-email"; fi
+    # shellcheck disable=SC2086
+    out="$(certbot certonly --webroot -w "$WEBROOT" -d "$d" --non-interactive --agree-tos $acct --keep-until-expiring 2>&1)"
+    rc=$?
+    rm -f "$SITES/$d.acme.conf"
+    if [ $rc -ne 0 ]; then
+      reload_if_ok || true
+      ext="$(find_existing_cert "$d")"
+      if [ -z "$ext" ]; then
+        set_status "$d" error "certbot failed: $(printf '%s' "$out" | grep -iE 'error|detail|problem' | tail -2 | tr '\n\t' '  ')"
+        continue
+      fi
+      printf '%s\n' "$ext" > "$EXTERNAL/$d"
+    else
+      : > "$CERTS/$d"
+    fi
+  fi
+
+  okmsg="active"
+  if [ -f "$EXTERNAL/$d" ]; then okmsg="active (existing certificate $(cut -d' ' -f1 "$EXTERNAL/$d"))"; fi
+  tmp="$SITES/.$d.new"
+  render "$RENDERED/$d.conf" "$tmp" "$d"
+  if [ -f "$SITES/$d.conf" ] && cmp -s "$tmp" "$SITES/$d.conf"; then
+    rm -f "$tmp"
+    touch "$SITES/$d.conf"
+    set_status "$d" ok "$okmsg"
+    continue
+  fi
+  old=""
+  if [ -f "$SITES/$d.conf" ]; then old="$SITES/.$d.old"; cp "$SITES/$d.conf" "$old"; fi
+  mv "$tmp" "$SITES/$d.conf"
+  if reload_if_ok; then
+    set_status "$d" ok "$okmsg"
+    rm -f "$old"
+  else
+    err="$(nginx -t 2>&1 | grep -E 'emerg|error' | head -2 | tr '\n\t' '  ')"
+    if [ -n "$old" ]; then mv "$old" "$SITES/$d.conf"; else rm -f "$SITES/$d.conf"; fi
+    reload_if_ok || true
+    set_status "$d" error "nginx -t failed: $err"
+  fi
+done < "$ROOT/domains.list"
+
+# 3) shared files: the catch-all app or the default server
+xchanged=0
+for f in "$SITES"/hangar-x-*.conf; do
+  [ -e "$f" ] || continue
+  n="$(basename "$f" .conf)"; n="${n#hangar-x-}"
+  if [ ! -f "$RENDERED/extra/$n.conf" ]; then rm -f "$f"; xchanged=1; fi
+done
+for f in "$STATUS"/hangar-x-*; do
+  [ -e "$f" ] || continue
+  n="$(basename "$f")"; n="${n#hangar-x-}"
+  [ -f "$RENDERED/extra/$n.conf" ] || rm -f "$f"
+done
+if [ "$xchanged" = 1 ]; then reload_if_ok || echo "nginx -t failed after removing shared files" >&2; fi
+
+for src in "$RENDERED"/extra/*.conf; do
+  [ -e "$src" ] || continue
+  n="$(basename "$src" .conf)"
+  case "$n" in *[!a-z0-9-]*) continue ;; esac
+  xkey="hangar-x-$n"; dst="$SITES/$xkey.conf"
+  cert="$(header "$src" cert)"
+  port="$(header "$src" default-port)"
+  minv="$(header "$src" min-nginx)"
+  if [ -n "$minv" ] && ! printf '%s\n%s\n' "$minv" "$ver" | sort -V -C; then
+    rm -f "$dst"; set_status "$xkey" ok "skipped: needs nginx $minv or newer"
+    continue
+  fi
+  if [ -n "$port" ] && host_default "$port"; then
+    rm -f "$dst"
+    case "$n" in
+      catchall-*) set_status "$xkey" error "the host nginx already has a default_server on port $port: remove it there to use the catch-all" ;;
+      *) set_status "$xkey" ok "skipped: the host nginx has its own default_server on port $port" ;;
+    esac
+    continue
+  fi
+  if [ -n "$cert" ]; then
+    if ! valid_domain "$cert"; then set_status "$xkey" error "invalid certificate domain"; continue; fi
+    if [ ! -f "/etc/letsencrypt/live/$cert/fullchain.pem" ] && [ ! -f "$EXTERNAL/$cert" ]; then
+      set_status "$xkey" pending "waiting for the certificate of $cert"
+      continue
+    fi
+  fi
+  if [ -f "$dst" ] && [ "$dst" -nt "$src" ] && [ -z "$cert" -o ! -f "$EXTERNAL/$cert" ] && status_ok "$xkey"; then continue; fi
+  tmp="$SITES/.$xkey.new"
+  render "$src" "$tmp" "$cert"
+  if [ -f "$dst" ] && cmp -s "$tmp" "$dst"; then
+    rm -f "$tmp"; touch "$dst"; set_status "$xkey" ok "active"
+    continue
+  fi
+  old=""
+  if [ -f "$dst" ]; then old="$SITES/.$xkey.old"; cp "$dst" "$old"; fi
+  mv "$tmp" "$dst"
+  if reload_if_ok; then
+    set_status "$xkey" ok "active"
+    rm -f "$old"
+  else
+    err="$(nginx -t 2>&1 | grep -E 'emerg|error' | head -2 | tr '\n\t' '  ')"
+    if [ -n "$old" ]; then mv "$old" "$dst"; else rm -f "$dst"; fi
+    reload_if_ok || true
+    set_status "$xkey" error "nginx -t failed: $err"
+  fi
+done
+rm -f "$DUMP"

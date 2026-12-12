@@ -1,0 +1,78 @@
+Hangar
+Copyright (C) 2026 Bora Öksüzoğlu and Hangar contributors
+
+This program is free software: you can redistribute it and/or modify it
+under the terms of the GNU Affero General Public License as published by the
+Free Software Foundation, version 3 of the License only (SPDX:
+AGPL-3.0-only). It is distributed in the hope that it will be useful, but
+WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License
+in the LICENSE file for more details.
+
+Hangar is an independent project. It is not affiliated with, endorsed by or
+sponsored by Supabase, Inc. or any other company or project named in this
+repository. "Supabase" and other names and logos are trademarks of their
+respective owners and are used only to identify the software Hangar works
+with.
+
+
+Third-party components
+======================
+
+The following files are included in this repository under their own
+licenses. Each license text is kept next to the files it covers.
+
+Supabase self-hosting setup (Apache License 2.0)
+  templates/supabase/upstream/
+  Unmodified copy of the docker/ directory of https://github.com/supabase/supabase
+  (the pinned commit is in supabase-versions.yaml). Hangar's changes live in
+  templates/supabase/hangar.override.yml, not in the copy.
+  Copyright 2024 Supabase. Licensed under the Apache License, Version 2.0;
+  see templates/supabase/upstream/LICENSE.
+  apps/agent/src/project-env.ts generates keys in the same formats as
+  upstream's docker/utils/generate-keys.sh and add-new-auth-keys.sh (no code
+  is copied from them).
+
+Supabase CLI database dump scripts (MIT License)
+  templates/migrate/dump_schema.sh, dump_data.sh, dump_role.sh
+  Derived from https://github.com/supabase/cli
+  (apps/cli/src/command-internal/pg-dump.scripts.ts).
+  Copyright (c) 2021 Supabase, Inc. and contributors.
+  See templates/migrate/LICENSE.
+
+splinter, the Supabase database linter (PostgreSQL License)
+  templates/splinter/splinter.sql
+  From https://github.com/supabase/splinter (the version is in
+  templates/splinter/VERSION).
+  Copyright (c) 2024, Supabase. See templates/splinter/LICENSE.
+
+Plausible Community Edition setup (MIT License)
+  templates/services/plausible/compose.yml and clickhouse/*.xml
+  Based on https://github.com/plausible/community-edition and modified for
+  Hangar (memory sizing; hangar-size*.xml are Hangar's own).
+  Copyright (c) 2024 Plausible Analytics.
+  See templates/services/plausible/LICENSE.
+
+Manrope font (SIL Open Font License 1.1)
+  Bundled into the panel's build from the @fontsource-variable/manrope npm
+  package. Copyright 2019 The Manrope Project Authors
+  (https://github.com/googlefonts/manrope). The license text ships with the
+  npm package.
+
+Simple Icons (CC0-1.0)
+  Brand logos in the panel come from Simple Icons (https://simpleicons.org),
+  dedicated to the public domain under CC0-1.0. The Slack logo in the panel
+  is drawn separately. All logos are trademarks of their respective owners;
+  they are shown only to identify the integrations they stand for.
+
+npm dependencies
+  Hangar's npm dependencies (see the package.json files and pnpm-lock.yaml)
+  are installed from the npm registry under their own licenses (MIT, ISC,
+  BSD, Apache-2.0, PostgreSQL, OFL-1.1, CC0-1.0 and similar permissive
+  licenses).
+
+Docker images
+  The container images Hangar starts (Supabase, the one-click services and
+  ready-made apps, Caddy and others) are pulled from their registries on the
+  server where Hangar runs. They are not part of this repository and keep
+  their own licenses.

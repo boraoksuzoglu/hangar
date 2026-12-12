@@ -1,0 +1,16 @@
+{
+  "name": "Redis",
+  "category": "database",
+  "description": "Önbellek, kuyruk ve oturumlar için anahtar-değer deposu.",
+  "main": "redis",
+  "tcp": { "port": 6379 },
+  "memory": "128m",
+  "defaults": {},
+  "secrets": { "REDIS_PASSWORD": "hex24" },
+  "connection": {
+    "url": "redis://default:${REDIS_PASSWORD}@${HOST}:${PORT}",
+    "env": ["REDIS_URL"],
+    "fields": ["REDIS_PASSWORD"]
+  },
+  "backup": [{ "type": "redis", "service": "redis", "file": "dump.rdb" }]
+}

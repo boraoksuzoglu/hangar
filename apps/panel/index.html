@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="tr" class="dark" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9' fill='%23050607'/><path d='M6 24V17a10 10 0 0 1 20 0v7' fill='none' stroke='%23cdf25f' stroke-width='3' stroke-linecap='round'/><path d='M12 24v-5h8v5' fill='none' stroke='%23cdf25f' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/></svg>"
+    />
+    <meta name="theme-color" content="#050607" />
+    <title>Hangar</title>
+    <script>
+      // Theme before the first paint (no flash). Same rules as src/theme.tsx:
+      // localStorage "hangar-theme" = light | dark, otherwise the system
+      // setting; the public status page always follows the system.
+      (function () {
+        var t;
+        try {
+          t = location.pathname === '/status' ? null : localStorage.getItem('hangar-theme');
+        } catch (e) {}
+        if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+        var r = document.documentElement;
+        r.dataset.theme = t;
+        r.classList.toggle('dark', t === 'dark');
+        r.style.colorScheme = t;
+        if (t === 'light') document.querySelector('meta[name="theme-color"]').setAttribute('content', '#f4f5f0');
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,115 @@
+# Based on github.com/plausible/community-edition (compose.yml and clickhouse/*.xml).
+# Copyright (c) 2024 Plausible Analytics. MIT License: see LICENSE in this directory.
+# Modified for Hangar (memory sizing, hangar-size*.xml).
+name: hangar_svc_${HANGAR_SLUG}
+services:
+  plausible:
+    image: ghcr.io/plausible/community-edition:v3.2.2
+    container_name: hangar-svc-${HANGAR_SLUG}
+    restart: unless-stopped
+    command: sh -c "/entrypoint.sh db createdb && /entrypoint.sh db migrate && /entrypoint.sh run"
+    depends_on:
+      plausible_db:
+        condition: service_healthy
+      plausible_events_db:
+        condition: service_healthy
+    volumes:
+      - plausible-data:/var/lib/plausible
+    ulimits:
+      nofile: { soft: 65535, hard: 65535 }
+    environment:
+      TMPDIR: /var/lib/plausible/tmp
+      BASE_URL: ${HANGAR_URL}
+      SECRET_KEY_BASE: ${PLAUSIBLE_SECRET_KEY_BASE}
+      TOTP_VAULT_KEY: ${PLAUSIBLE_TOTP_VAULT_KEY}
+      HTTP_PORT: "8000"
+      DISABLE_REGISTRATION: invite_only
+      DATABASE_URL: postgres://postgres:${PLAUSIBLE_DB_PASSWORD}@plausible_db:5432/plausible_db
+      CLICKHOUSE_DATABASE_URL: http://plausible_events_db:8123/plausible_events_db
+    ports:
+      - "127.0.0.1:${HANGAR_PORT}:8000"
+    mem_limit: ${HANGAR_MEM}
+    cpus: ${HANGAR_CPUS:-0}
+    labels:
+      hangar.service: ${HANGAR_SLUG}
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+  plausible_db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    # Memory settings from the size preset (HANGAR_SIZE, see .env).
+    command:
+      - postgres
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS}
+      - -c
+      - effective_cache_size=${PG_EFFECTIVE_CACHE_SIZE}
+      - -c
+      - work_mem=${PG_WORK_MEM}
+      - -c
+      - maintenance_work_mem=${PG_MAINTENANCE_WORK_MEM}
+      - -c
+      - max_connections=${PG_MAX_CONNECTIONS}
+      - -c
+      - autovacuum_max_workers=${PG_AUTOVACUUM_WORKERS}
+      - -c
+      - max_parallel_workers_per_gather=${PG_PARALLEL_WORKERS}
+      - -c
+      - jit=${PG_JIT}
+      - -c
+      - max_wal_size=${PG_MAX_WAL_SIZE}
+    environment:
+      POSTGRES_PASSWORD: ${PLAUSIBLE_DB_PASSWORD}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    mem_limit: ${HANGAR_MEM_DB}
+    cpus: ${HANGAR_CPUS:-0}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 1m
+    labels:
+      hangar.service: ${HANGAR_SLUG}
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+  plausible_events_db:
+    image: clickhouse/clickhouse-server:24.12-alpine
+    restart: unless-stopped
+    volumes:
+      - event-data:/var/lib/clickhouse
+      - event-logs:/var/log/clickhouse-server
+      - ./clickhouse/logs.xml:/etc/clickhouse-server/config.d/logs.xml:ro
+      - ./clickhouse/ipv4-only.xml:/etc/clickhouse-server/config.d/ipv4-only.xml:ro
+      - ./clickhouse/default-profile-low-resources-overrides.xml:/etc/clickhouse-server/users.d/default-profile-low-resources-overrides.xml:ro
+      # Caches, pools and the memory cap of the size preset (written by Hangar).
+      - ./clickhouse/hangar-size.xml:/etc/clickhouse-server/config.d/hangar-size.xml:ro
+      - ./clickhouse/hangar-size-users.xml:/etc/clickhouse-server/users.d/hangar-size-users.xml:ro
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    environment:
+      CLICKHOUSE_SKIP_USER_SETUP: "1"
+    mem_limit: ${HANGAR_MEM_CH}
+    cpus: ${HANGAR_CPUS:-0}
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 -O - http://127.0.0.1:8123/ping || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 1m
+    labels:
+      hangar.service: ${HANGAR_SLUG}
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+volumes:
+  db-data:
+  event-data:
+  event-logs:
+  plausible-data:
+networks:
+  default:
+    name: hangar-svc-${HANGAR_SLUG}

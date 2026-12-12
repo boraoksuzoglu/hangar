@@ -1,0 +1,324 @@
+// App jobs: cron jobs ("every night at 03:00 run npm run cleanup") and
+// background workers ("node worker.js", always running), both from the
+// app's live image with the same env. Workers follow every deploy.
+
+import { agent } from './agent.ts';
+import { audit, db, type User } from './db.ts';
+import { HttpError } from './projects.ts';
+import { notify } from './notify.ts';
+import { linkedServices, liveSite, supabaseEnv, type App } from './apps.ts';
+import { serviceEnvFor } from './services.ts';
+
+export type Job = {
+  id: number;
+  app_id: number;
+  kind: 'cron' | 'worker';
+  name: string;
+  command: string;
+  schedule: string;
+  tz: string;
+  enabled: number;
+  memory: string;
+  last_run: string | null;
+  last_status: string;
+  last_output: string;
+};
+
+// ---- cron expressions: minute hour day-of-month month day-of-week ----
+
+function field(spec: string, min: number, max: number): Set<number> | null {
+  const out = new Set<number>();
+  for (const part of spec.split(',')) {
+    const m = /^(\*|\d+(?:-\d+)?)(?:\/(\d+))?$/.exec(part);
+    if (!m) return null;
+    let [lo, hi] = m[1] === '*' ? [min, max] : (m[1].split('-').map(Number).concat([]) as number[]);
+    if (hi === undefined) hi = m[2] ? max : lo;
+    const step = m[2] ? Number(m[2]) : 1;
+    if (lo < min || hi > max || lo > hi || step < 1) return null;
+    for (let v = lo; v <= hi; v += step) out.add(v === 7 && max === 7 ? 0 : v);
+  }
+  return out;
+}
+
+const ALIASES: Record<string, string> = {
+  '@hourly': '0 * * * *',
+  '@daily': '0 0 * * *',
+  '@midnight': '0 0 * * *',
+  '@weekly': '0 0 * * 0',
+  '@monthly': '0 0 1 * *',
+};
+
+export function parseCron(expr: string) {
+  const e = ALIASES[expr.trim()] ?? expr.trim();
+  const parts = e.split(/\s+/);
+  if (parts.length !== 5) return null;
+  const f = [
+    field(parts[0], 0, 59),
+    field(parts[1], 0, 23),
+    field(parts[2], 1, 31),
+    field(parts[3], 1, 12),
+    field(parts[4], 0, 7),
+  ];
+  if (f.some((x) => !x)) return null;
+  return {
+    min: f[0]!,
+    hour: f[1]!,
+    dom: f[2]!,
+    mon: f[3]!,
+    dow: f[4]!,
+    domAny: parts[2] === '*',
+    dowAny: parts[4] === '*',
+  };
+}
+
+function partsIn(d: Date, tz: string) {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      hourCycle: 'h23',
+      minute: 'numeric',
+      hour: 'numeric',
+      day: 'numeric',
+      month: 'numeric',
+      weekday: 'short',
+    })
+      .formatToParts(d)
+      .map((x) => [x.type, x.value]),
+  );
+  return {
+    min: Number(p.minute),
+    hour: Number(p.hour),
+    dom: Number(p.day),
+    mon: Number(p.month),
+    dow: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(p.weekday),
+  };
+}
+
+export function cronMatches(expr: string, tz: string, d: Date) {
+  const c = parseCron(expr);
+  if (!c) return false;
+  const t = partsIn(d, tz);
+  const day =
+    c.domAny && c.dowAny
+      ? true
+      : c.domAny
+        ? c.dow.has(t.dow)
+        : c.dowAny
+          ? c.dom.has(t.dom)
+          : c.dom.has(t.dom) || c.dow.has(t.dow);
+  return c.min.has(t.min) && c.hour.has(t.hour) && c.mon.has(t.mon) && day;
+}
+
+export function nextRuns(expr: string, tz: string, n = 3) {
+  const out: string[] = [];
+  let t = Math.ceil(Date.now() / 60_000) * 60_000;
+  for (let i = 0; i < 366 * 24 * 60 && out.length < n; i++, t += 60_000)
+    if (cronMatches(expr, tz, new Date(t))) out.push(new Date(t).toISOString());
+  return out;
+}
+
+// ---- CRUD ----
+
+const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+
+function validTz(tz: string) {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function listJobs(a: App): Job[] {
+  return db.prepare('SELECT * FROM app_jobs WHERE app_id = ? ORDER BY kind, name').all(a.id) as Job[];
+}
+
+function getJob(a: App, id: number) {
+  const j = db.prepare('SELECT * FROM app_jobs WHERE id = ? AND app_id = ?').get(id, a.id) as Job | undefined;
+  if (!j) throw new HttpError(404, 'İş bulunamadı.');
+  return j;
+}
+
+function validated(input: Record<string, unknown>, cur?: Job) {
+  const kind = (cur?.kind ?? str(input.kind)) as Job['kind'];
+  if (!['cron', 'worker'].includes(kind)) throw new HttpError(400, 'Tür: cron ya da worker.');
+  const name = cur?.name ?? str(input.name).toLowerCase();
+  if (!/^[a-z0-9][a-z0-9-]{0,29}$/.test(name))
+    throw new HttpError(400, 'Ad en fazla 30 karakter olmalı; yalnızca küçük harf, rakam ve tire kullanılabilir.');
+  const command = input.command !== undefined ? str(input.command) : (cur?.command ?? '');
+  if (!command || command.length > 4000) throw new HttpError(400, 'Komut gerekli (ör. npm run cleanup).');
+  const memory = input.memory !== undefined ? str(input.memory).toLowerCase() : (cur?.memory ?? '256m');
+  if (!/^\d{2,5}m$|^\d{1,2}g$/.test(memory)) throw new HttpError(400, 'Bellek "256m" ya da "1g" gibi olmalı.');
+  let schedule = '';
+  let tz = 'UTC';
+  if (kind === 'cron') {
+    schedule = input.schedule !== undefined ? str(input.schedule) : (cur?.schedule ?? '');
+    if (!parseCron(schedule))
+      throw new HttpError(
+        400,
+        'Zamanlama geçersiz. Örnek: "0 3 * * *" (her gün 03:00), "*/15 * * * *" (15 dakikada bir).',
+      );
+    tz = input.tz !== undefined ? str(input.tz) : (cur?.tz ?? 'UTC');
+    if (!validTz(tz)) throw new HttpError(400, 'Saat dilimi geçersiz.');
+  }
+  const enabled = input.enabled !== undefined ? input.enabled === true : cur ? !!cur.enabled : true;
+  return { kind, name, command, memory, schedule, tz, enabled };
+}
+
+// A static site served by the proxy has no runtime to run commands in.
+function noStatic(a: App) {
+  if (liveSite(a).static) throw new HttpError(400, 'Statik sitede iş ve işçi çalışmaz: çalışan bir sunucu yok.');
+}
+
+// A worker runs all the time: its memory counts toward the owner's quota.
+async function checkWorker(user: User, a: App, id: number, v: { kind: string; memory: string; enabled: boolean }) {
+  if (v.kind !== 'worker') return;
+  const quota = await import('./quotas.ts');
+  await quota.enforce(user, a.owner_id, {
+    kind: 'app',
+    slug: a.slug,
+    memMb: quota.appMemAfter(a, { worker: { id, mb: v.enabled ? quota.memMb(v.memory) : 0 } }),
+  });
+}
+
+export async function createJob(user: User, a: App, input: Record<string, unknown>) {
+  noStatic(a);
+  const v = validated(input);
+  if (db.prepare('SELECT 1 FROM app_jobs WHERE app_id = ? AND name = ?').get(a.id, v.name))
+    throw new HttpError(409, 'Bu adda bir iş var.');
+  await checkWorker(user, a, 0, v);
+  const id = Number(
+    db
+      .prepare(
+        'INSERT INTO app_jobs (app_id, kind, name, command, schedule, tz, enabled, memory) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(a.id, v.kind, v.name, v.command, v.schedule, v.tz, v.enabled ? 1 : 0, v.memory).lastInsertRowid,
+  );
+  audit(user.id, `app.job.create`, a.slug, `${v.kind} ${v.name}`);
+  if (v.kind === 'worker') await syncWorkers(a);
+  return getJob(a, id);
+}
+
+export async function updateJob(user: User, a: App, id: number, input: Record<string, unknown>) {
+  const cur = getJob(a, id);
+  const v = validated(input, cur);
+  await checkWorker(user, a, id, v);
+  db.prepare('UPDATE app_jobs SET command = ?, schedule = ?, tz = ?, enabled = ?, memory = ? WHERE id = ?').run(
+    v.command,
+    v.schedule,
+    v.tz,
+    v.enabled ? 1 : 0,
+    v.memory,
+    id,
+  );
+  audit(user.id, 'app.job.update', a.slug, cur.name);
+  if (cur.kind === 'worker') await syncWorkers(a);
+  return getJob(a, id);
+}
+
+export async function deleteJob(user: User, a: App, id: number) {
+  const cur = getJob(a, id);
+  db.prepare('DELETE FROM app_jobs WHERE id = ?').run(id);
+  audit(user.id, 'app.job.delete', a.slug, cur.name);
+  if (cur.kind === 'worker') await syncWorkers(a);
+}
+
+// ---- running ----
+
+async function liveContext(a: App) {
+  const live = a.live_deployment_id
+    ? (db.prepare('SELECT image, static FROM deployments WHERE id = ?').get(a.live_deployment_id) as
+        { image: string | null; static: number } | undefined)
+    : undefined;
+  if (!live?.image || live.static === 1) return null;
+  const linked = await serviceEnvFor(linkedServices(a));
+  // The app's CPU limit applies to its jobs and workers too (only sent when set).
+  return {
+    image: live.image,
+    extraEnv: { ...(await supabaseEnv(a)), ...linked.env },
+    networks: linked.networks,
+    ...(a.cpus ? { cpus: a.cpus } : {}),
+  };
+}
+
+const runningJobs = new Set<number>();
+
+export async function runJobNow(user: User | null, a: App, id: number) {
+  const j = getJob(a, id);
+  if (j.kind !== 'cron') throw new HttpError(400, 'Yalnızca zamanlanmış işler elle çalıştırılabilir.');
+  noStatic(a);
+  if (runningJobs.has(j.id)) throw new HttpError(409, 'Bu iş şu an çalışıyor.');
+  const ctx = await liveContext(a);
+  if (!ctx) throw new HttpError(409, 'Uygulamanın yayında bir sürümü yok. Önce deploy et.');
+  if (user) audit(user.id, 'app.job.run', a.slug, j.name);
+  runningJobs.add(j.id);
+  db.prepare(`UPDATE app_jobs SET last_run = datetime('now'), last_status = 'running' WHERE id = ?`).run(j.id);
+  try {
+    const r = await agent<{ code: number; output: string; timedOut: boolean; durationMs: number }>(
+      'POST',
+      `/apps/${a.slug}/jobs/run`,
+      { ...ctx, name: j.name, command: j.command, memory: j.memory, timeoutS: 3600 },
+      2 * 3600_000,
+    );
+    const status = r.timedOut ? 'timeout' : r.code === 0 ? 'ok' : `exit ${r.code}`;
+    db.prepare('UPDATE app_jobs SET last_status = ?, last_output = ? WHERE id = ?').run(
+      status,
+      r.output.slice(-8000),
+      j.id,
+    );
+    if (status !== 'ok')
+      notify(
+        'job_failed',
+        `⚠️ <b>${a.name}</b> · iş <b>${j.name}</b>: ${status}\n<pre>${r.output.slice(-600).replace(/</g, '&lt;')}</pre>`,
+        { key: `job:${j.id}` },
+      );
+    return { status, ...r };
+  } catch (e) {
+    db.prepare('UPDATE app_jobs SET last_status = ?, last_output = ? WHERE id = ?').run(
+      'error',
+      (e as Error).message,
+      j.id,
+    );
+    throw e;
+  } finally {
+    runningJobs.delete(j.id);
+  }
+}
+
+// Workers of an app, after a deploy, a change or stop/start.
+export async function syncWorkers(a: App) {
+  const fresh = db.prepare('SELECT * FROM apps WHERE id = ?').get(a.id) as App | undefined;
+  if (!fresh) return;
+  const workers = db
+    .prepare(`SELECT name, command, memory FROM app_jobs WHERE app_id = ? AND kind = 'worker' AND enabled = 1`)
+    .all(a.id) as { name: string; command: string; memory: string }[];
+  const ctx = fresh.status === 'stopped' ? null : await liveContext(fresh);
+  return agent('PUT', `/apps/${a.slug}/workers`, ctx ? { ...ctx, workers } : { workers: [] }, 10 * 60_000);
+}
+
+export const workerStatus = (a: App) =>
+  agent<{ workers: { name: string; state: string; status: string }[] }>('GET', `/apps/${a.slug}/workers`);
+export const workerLogs = (a: App, name: string, lines: number) =>
+  agent<{ text: string }>('GET', `/apps/${a.slug}/workers/${encodeURIComponent(name)}/logs?lines=${lines}`);
+
+export function startJobScheduler() {
+  let lastMinute = 0;
+  setInterval(() => {
+    const minute = Math.floor(Date.now() / 60_000);
+    if (minute === lastMinute) return;
+    lastMinute = minute;
+    const now = new Date(minute * 60_000);
+    const due = db
+      .prepare(
+        `SELECT j.*, a.slug AS app_slug FROM app_jobs j JOIN apps a ON a.id = j.app_id JOIN deployments d ON d.id = a.live_deployment_id
+               WHERE j.kind = 'cron' AND j.enabled = 1 AND a.status != 'stopped' AND d.static = 0`,
+      )
+      .all() as (Job & { app_slug: string })[];
+    for (const j of due) {
+      if (!cronMatches(j.schedule, j.tz, now) || runningJobs.has(j.id)) continue;
+      const a = db.prepare('SELECT * FROM apps WHERE id = ?').get(j.app_id) as App;
+      runJobNow(null, a, j.id).catch((e) => console.error(`job ${j.app_slug}/${j.name}: ${(e as Error).message}`));
+    }
+  }, 10_000).unref();
+}

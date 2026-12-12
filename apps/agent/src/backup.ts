@@ -1,0 +1,862 @@
+// Encrypted backups to S3-compatible storage (Cloudflare R2, S3, B2, MinIO…).
+//
+// Per project and run, under <slug>/<YYYY-MM-DD>/<HHMMSS>Z/:
+//   db.dump.age       pg_dump -Fc of the "postgres" database
+//   storage.tar.age   Storage files (file backend)
+//   config.tar.age    .env + hangar.override.yml (keys, settings), Edge
+//                     Functions (volumes/functions without Supabase's main
+//                     router) and their secrets (functions.env)
+//   manifest.json     sizes and versions (no secrets, not encrypted)
+// Everything is encrypted on this machine with age to a public key; the
+// private key is never on the server. Objects are only ever added: retention
+// is the bucket's lifecycle rule and the bucket lock protects them.
+
+import { spawn, type ChildProcess } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import { closeSync, constants as fsConstants, existsSync, openSync, readFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Transform, type Readable } from 'node:stream';
+import { run, runOk, tail, withLock } from './exec.ts';
+import { generateEnv, parseEnv, patchEnv, urlValues, SLUG_RE } from './project-env.ts';
+import { AgentError, HANGAR_HOME, projectDir, status, upgradeComponentEnv } from './projects.ts';
+import { projectVersion, stampNewProject } from './upgrade.ts';
+import { COUNT_SQL } from './counts.ts';
+import { validateServers, withPrivateDir, writeServerEnvTree } from './envfiles.ts';
+
+const TEMPLATES = process.env.HANGAR_TEMPLATES ?? path.resolve(import.meta.dirname, '../../../templates');
+export const REMOTE = 'hb';
+
+export type S3 = { endpoint: string; region: string; bucket: string; accessKeyId: string; secretAccessKey: string };
+
+function readConfigFile(): Map<string, string> | null {
+  for (const f of ['backup.env', 'r2-backups.env']) {
+    const p = path.join(HANGAR_HOME, 'config', f);
+    if (existsSync(p)) return parseEnv(readFileSync(p, 'utf8'));
+  }
+  return null;
+}
+
+export function backupConfig(): { s3: S3 | null; recipient: string } {
+  const e = readConfigFile();
+  // The panel writes BACKUP_AGE_RECIPIENT next to the storage settings; older
+  // installs have it in hangar.env.
+  const recipient = e?.get('BACKUP_AGE_RECIPIENT') || process.env.HANGAR_BACKUP_AGE_RECIPIENT || '';
+  if (!e) return { s3: null, recipient };
+  const pick = (...keys: string[]) => keys.map((k) => e.get(k)).find((v) => v) ?? '';
+  const s3: S3 = {
+    endpoint: pick('BACKUP_S3_ENDPOINT', 'R2_ENDPOINT'),
+    region: pick('BACKUP_S3_REGION', 'R2_REGION') || 'auto',
+    bucket: pick('BACKUP_S3_BUCKET', 'R2_BUCKET'),
+    accessKeyId: pick('BACKUP_S3_ACCESS_KEY_ID', 'R2_ACCESS_KEY_ID'),
+    secretAccessKey: pick('BACKUP_S3_SECRET_ACCESS_KEY', 'R2_SECRET_ACCESS_KEY'),
+  };
+  return { s3: s3.endpoint && s3.bucket && s3.accessKeyId && s3.secretAccessKey ? s3 : null, recipient };
+}
+
+const AGE_RE = /^age1[0-9a-z]{58}$/;
+
+// Joined servers back up their services to the same place with the same key:
+// the panel copies the main server's settings to them (over its connection).
+export function backupConfigFile() {
+  const { s3, recipient } = backupConfig();
+  if (!s3) return { content: null };
+  const lines = [
+    `BACKUP_S3_ENDPOINT=${s3.endpoint}`,
+    `BACKUP_S3_REGION=${s3.region}`,
+    `BACKUP_S3_BUCKET=${s3.bucket}`,
+    `BACKUP_S3_ACCESS_KEY_ID=${s3.accessKeyId}`,
+    `BACKUP_S3_SECRET_ACCESS_KEY=${s3.secretAccessKey}`,
+    ...(recipient ? [`BACKUP_AGE_RECIPIENT=${recipient}`] : []),
+  ];
+  return { content: lines.join('\n') + '\n' };
+}
+
+export async function writeBackupConfigFile(input: { content?: unknown }) {
+  if (!process.env.HANGAR_NODE_TOKEN) throw new AgentError(409, 'only joined servers take the settings from the panel');
+  const content = typeof input.content === 'string' ? input.content : '';
+  if (!/^BACKUP_S3_ENDPOINT=/.test(content) || content.length > 4000)
+    throw new AgentError(400, 'invalid backup settings');
+  const dir = path.join(HANGAR_HOME, 'config');
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+  const file = path.join(dir, 'backup.env');
+  await fs.writeFile(`${file}.tmp`, content, { mode: 0o600 });
+  await fs.rename(`${file}.tmp`, file);
+  return { ok: true };
+}
+
+// The storage target without its secret (for the panel).
+export function backupTarget() {
+  const { s3, recipient } = backupConfig();
+  return {
+    configured: !!s3 && AGE_RE.test(recipient),
+    endpoint: s3?.endpoint ?? '',
+    region: s3?.region ?? '',
+    bucket: s3?.bucket ?? '',
+    accessKeyId: s3 ? `…${s3.accessKeyId.slice(-4)}` : '',
+    hasSecret: !!s3?.secretAccessKey,
+    recipient,
+  };
+}
+
+type TargetInput = {
+  endpoint?: string;
+  region?: string;
+  bucket?: string;
+  accessKeyId?: string;
+  secretAccessKey?: string;
+  recipient?: string;
+};
+
+function targetFrom(input: TargetInput): { s3: S3; recipient: string } {
+  const cur = backupConfig();
+  const s3: S3 = {
+    endpoint: (input.endpoint ?? cur.s3?.endpoint ?? '').trim(),
+    region: (input.region ?? cur.s3?.region ?? 'auto').trim() || 'auto',
+    bucket: (input.bucket ?? cur.s3?.bucket ?? '').trim(),
+    // Empty or the masked value from backupTarget(): keep the saved one.
+    accessKeyId:
+      input.accessKeyId && !input.accessKeyId.startsWith('…') ? input.accessKeyId.trim() : (cur.s3?.accessKeyId ?? ''),
+    secretAccessKey: input.secretAccessKey ? input.secretAccessKey.trim() : (cur.s3?.secretAccessKey ?? ''),
+  };
+  const recipient = (input.recipient ?? cur.recipient).trim();
+  if (!/^(https:\/\/[^\s'"]+|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?)$/.test(s3.endpoint))
+    throw new AgentError(400, 'endpoint must be an https URL');
+  if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(s3.bucket)) throw new AgentError(400, 'invalid bucket name');
+  if (!/^[A-Za-z0-9-]{1,40}$/.test(s3.region)) throw new AgentError(400, 'invalid region');
+  for (const v of [s3.accessKeyId, s3.secretAccessKey])
+    if (!v || /[\s'"\\]/.test(v)) throw new AgentError(400, 'access key and secret are required');
+  if (!AGE_RE.test(recipient)) throw new AgentError(400, 'the public key must look like age1… (59 characters)');
+  return { s3, recipient };
+}
+
+// Can we list the bucket with these settings?
+export async function testBackupTarget(input: TargetInput) {
+  const { s3 } = targetFrom(input);
+  const r = await run('rclone', ['lsf', '--max-depth', '1', `${REMOTE}:${s3.bucket}`], {
+    timeoutMs: 60_000,
+    env: rcloneEnv(s3),
+  });
+  if (r.code !== 0) throw new AgentError(400, `the storage did not accept these settings: ${tail(r.stderr, 3)}`);
+  return { ok: true, entries: r.stdout.split('\n').filter(Boolean).length };
+}
+
+export async function setBackupTarget(input: TargetInput) {
+  const { s3, recipient } = targetFrom(input);
+  await testBackupTarget(input);
+  const dir = path.join(HANGAR_HOME, 'config');
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+  const text = [
+    `BACKUP_S3_ENDPOINT=${s3.endpoint}`,
+    `BACKUP_S3_REGION=${s3.region}`,
+    `BACKUP_S3_BUCKET=${s3.bucket}`,
+    `BACKUP_S3_ACCESS_KEY_ID=${s3.accessKeyId}`,
+    `BACKUP_S3_SECRET_ACCESS_KEY=${s3.secretAccessKey}`,
+    `BACKUP_AGE_RECIPIENT=${recipient}`,
+    '',
+  ].join('\n');
+  const file = path.join(dir, 'backup.env');
+  await fs.writeFile(`${file}.tmp`, text, { mode: 0o600 });
+  await fs.rename(`${file}.tmp`, file);
+  // The old file name would otherwise shadow nothing but confuse people.
+  await fs.rm(path.join(dir, 'r2-backups.env'), { force: true });
+  return backupTarget();
+}
+
+export function backupStatus() {
+  const { s3, recipient } = backupConfig();
+  return {
+    configured: !!s3 && /^age1[0-9a-z]{58}$/.test(recipient),
+    bucket: s3?.bucket ?? null,
+    hasRecipient: !!recipient,
+  };
+}
+
+export function requireConfig() {
+  const { s3, recipient } = backupConfig();
+  if (!s3) throw new AgentError(400, 'backup storage is not configured ($HANGAR_HOME/config/backup.env)');
+  if (!/^age1[0-9a-z]{58}$/.test(recipient))
+    throw new AgentError(400, 'HANGAR_BACKUP_AGE_RECIPIENT (age public key) is not set');
+  return { s3, recipient };
+}
+
+// rclone takes its remote from the environment, so credentials never appear
+// on a command line.
+export function rcloneEnv(s3: S3): NodeJS.ProcessEnv {
+  const p = `RCLONE_CONFIG_${REMOTE.toUpperCase()}_`;
+  const cloudflare = /r2\.cloudflarestorage\.com/.test(s3.endpoint);
+  return {
+    PATH: process.env.PATH,
+    HOME: os.tmpdir(),
+    [`${p}TYPE`]: 's3',
+    [`${p}PROVIDER`]: cloudflare ? 'Cloudflare' : 'Other',
+    [`${p}ACCESS_KEY_ID`]: s3.accessKeyId,
+    [`${p}SECRET_ACCESS_KEY`]: s3.secretAccessKey,
+    [`${p}ENDPOINT`]: s3.endpoint,
+    [`${p}REGION`]: s3.region,
+    [`${p}NO_CHECK_BUCKET`]: 'true',
+  };
+}
+
+function waitExit(child: ChildProcess, name: string, stderr: { s: string }): Promise<void> {
+  return new Promise((resolve, reject) => {
+    child.on('error', (e) => reject(new Error(`${name}: ${e.message}`)));
+    child.on('close', (code) =>
+      code === 0 ? resolve() : reject(new Error(`${name} exited ${code}: ${tail(stderr.s, 4)}`)),
+    );
+  });
+}
+
+// `stdout`: a file descriptor to write to instead of a pipe.
+export function spawnLogged(
+  cmd: string,
+  args: string[],
+  opts: { cwd?: string; env?: NodeJS.ProcessEnv; stdout?: number } = {},
+) {
+  const child = spawn(cmd, args, {
+    cwd: opts.cwd,
+    env: opts.env ?? process.env,
+    stdio: ['pipe', opts.stdout ?? 'pipe', 'pipe'],
+  });
+  const err = { s: '' };
+  // A downstream process that exits early must not crash the agent (EPIPE).
+  child.stdin!.on('error', () => {});
+  child.stdout?.on('error', () => {});
+  child.stderr!.on('data', (d) => {
+    if (err.s.length < 20000) err.s += d;
+  });
+  return { child, err, done: waitExit(child, cmd === 'docker' ? `docker ${args.slice(0, 4).join(' ')}` : cmd, err) };
+}
+
+type Spawned = ReturnType<typeof spawnLogged>;
+
+// `a | b` without a shell: a's stdin is the sink's input, b's output goes
+// wherever b's goes. Done when both are.
+export function pipeTo(a: Spawned, b: Spawned): Spawned {
+  a.child.stdout!.pipe(b.child.stdin!);
+  return { child: a.child, err: a.err, done: Promise.all([a.done, b.done]).then(() => {}) };
+}
+
+// `cmd > file` without a shell: a new file (never an existing one or a
+// symlink), 0600. For a sink of download().
+export function spawnToFile(cmd: string, args: string[], file: string): Spawned {
+  const fd = openSync(
+    file,
+    fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW,
+    0o600,
+  );
+  try {
+    return spawnLogged(cmd, args, { stdout: fd });
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// source -> age -r <recipient> -> rclone rcat <key>. Returns encrypted bytes.
+export async function upload(
+  s3: S3,
+  recipient: string,
+  key: string,
+  source: { stdout: Readable; done: Promise<void> },
+) {
+  const age = spawnLogged('age', ['-r', recipient]);
+  const rc = spawnLogged('rclone', ['rcat', `${REMOTE}:${s3.bucket}/${key}`], { env: rcloneEnv(s3) });
+  let bytes = 0;
+  const counter = new Transform({
+    transform(chunk, _enc, cb) {
+      bytes += chunk.length;
+      cb(null, chunk);
+    },
+  });
+  source.stdout.pipe(age.child.stdin!);
+  age.child.stdout!.pipe(counter).pipe(rc.child.stdin!);
+  await Promise.all([source.done, age.done, rc.done]);
+  return bytes;
+}
+
+export async function uploadPlain(s3: S3, key: string, text: string) {
+  const r = await run('rclone', ['rcat', `${REMOTE}:${s3.bucket}/${key}`], {
+    input: text,
+    timeoutMs: 120_000,
+    env: rcloneEnv(s3),
+  });
+  if (r.code !== 0) throw new Error(`upload ${key} failed: ${tail(r.stderr)}`);
+}
+
+export function stamp(d = new Date()) {
+  const iso = d.toISOString();
+  return `${iso.slice(0, 10)}/${iso.slice(11, 19).replace(/:/g, '')}Z`;
+}
+
+async function dbRunning(slug: string) {
+  return (await status(slug)).services.some((s) => s.service === 'db' && s.state === 'running');
+}
+
+export async function backupProject(slug: string) {
+  const { s3, recipient } = requireConfig();
+  const dir = projectDir(slug);
+  if (!existsSync(path.join(dir, '.env'))) throw new AgentError(404, `project ${slug} not found`);
+  return withLock(slug, async () => {
+    const prefix = `${slug}/${stamp()}`;
+    const started = Date.now();
+    let startedDb = false;
+    if (!(await dbRunning(slug))) {
+      await runOk('docker', ['compose', 'up', '-d', '--wait', 'db'], { cwd: dir, timeoutMs: 300_000 });
+      startedDb = true;
+    }
+    try {
+      const objects: Record<string, number> = {};
+      // Row counts, for checking the backup later (verify.ts).
+      const cnt = await run(
+        'docker',
+        ['compose', 'exec', '-T', 'db', 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-tAc', COUNT_SQL],
+        { cwd: dir, timeoutMs: 600_000 },
+      );
+      let counts: Record<string, number> | null = null;
+      try {
+        counts = cnt.code === 0 ? JSON.parse(cnt.stdout.trim() || '{}') : null;
+      } catch {}
+      const dump = spawnLogged(
+        'docker',
+        ['compose', 'exec', '-T', 'db', 'pg_dump', '-U', 'supabase_admin', '-d', 'postgres', '-Fc'],
+        { cwd: dir },
+      );
+      dump.child.stdin!.end();
+      objects['db.dump.age'] = await upload(s3, recipient, `${prefix}/db.dump.age`, {
+        stdout: dump.child.stdout!,
+        done: dump.done,
+      });
+
+      // Roles are cluster-wide, so pg_dump does not include them (custom roles
+      // made by the user). No passwords: the restored project sets its own.
+      const roles = spawnLogged(
+        'docker',
+        ['compose', 'exec', '-T', 'db', 'pg_dumpall', '-U', 'supabase_admin', '--roles-only', '--no-role-passwords'],
+        { cwd: dir },
+      );
+      roles.child.stdin!.end();
+      objects['roles.sql.age'] = await upload(s3, recipient, `${prefix}/roles.sql.age`, {
+        stdout: roles.child.stdout!,
+        done: roles.done,
+      });
+
+      const storage = spawnLogged('tar', ['-C', path.join(dir, 'volumes'), '-cf', '-', 'storage']);
+      storage.child.stdin!.end();
+      objects['storage.tar.age'] = await upload(s3, recipient, `${prefix}/storage.tar.age`, {
+        stdout: storage.child.stdout!,
+        done: storage.done,
+      });
+
+      const configFiles = [
+        '.env',
+        'hangar.override.yml',
+        ...(existsSync(path.join(dir, 'functions.env')) ? ['functions.env'] : []),
+        ...(existsSync(path.join(dir, 'volumes/functions')) ? ['volumes/functions'] : []),
+      ];
+      const config = spawnLogged('tar', ['-C', dir, '--exclude=volumes/functions/main', '-cf', '-', ...configFiles]);
+      config.child.stdin!.end();
+      objects['config.tar.age'] = await upload(s3, recipient, `${prefix}/config.tar.age`, {
+        stdout: config.child.stdout!,
+        done: config.done,
+      });
+
+      const manifest = {
+        format: 1,
+        slug,
+        prefix,
+        createdAt: new Date(started).toISOString(),
+        durationMs: Date.now() - started,
+        objects,
+        encryption: { tool: 'age', recipient },
+        supabase: { ...supabaseVersionInfo(), project: await projectVersion(slug).catch(() => null) },
+        counts,
+      };
+      await uploadPlain(s3, `${prefix}/manifest.json`, JSON.stringify(manifest, null, 2));
+      return manifest;
+    } finally {
+      if (startedDb) await run('docker', ['compose', 'stop', 'db'], { cwd: dir, timeoutMs: 120_000 });
+    }
+  });
+}
+
+function supabaseVersionInfo() {
+  try {
+    const y = readFileSync(path.join(TEMPLATES, '..', 'supabase-versions.yaml'), 'utf8');
+    return { upstreamCommit: /commit:\s*(\S+)/.exec(y)?.[1] ?? null };
+  } catch {
+    return { upstreamCommit: null };
+  }
+}
+
+// Hangar's own state, for rebuilding a server: the registry copy made by
+// the core, the files next to it (GitHub App, notifications, the key of the
+// 2FA secrets), hangar.env, every app's env (and an upload app's source) and
+// every service's .env. Apps and
+// services on joined servers keep their env files there: the core collects
+// them over its connections and passes them in (`servers`); they go into the
+// same tarball under servers/<name>/ (laid out in a private temp dir for
+// tar, removed right after). Their upload apps' code is not passed through:
+// each joined server uploads it itself under this backup's prefix
+// (app-sources.ts), so the core picks the prefix (`prefix`) before asking
+// them, and `sources` names what they uploaded (for the manifest).
+export async function backupHangar(input: { servers?: unknown; prefix?: unknown; sources?: unknown } = {}) {
+  const { s3, recipient } = requireConfig();
+  const servers = validateServers(input?.servers);
+  if (
+    input?.prefix !== undefined &&
+    (typeof input.prefix !== 'string' || !/^_hangar\/\d{4}-\d{2}-\d{2}\/\d{6}Z$/.test(input.prefix))
+  )
+    throw new AgentError(400, 'invalid prefix');
+  const sources = validateSources(input?.sources);
+  const prefix = typeof input?.prefix === 'string' ? input.prefix : `_hangar/${stamp()}`;
+  const rel: string[] = [];
+  const add = (p: string) => existsSync(path.join(HANGAR_HOME, p)) && rel.push(p);
+  for (const f of [
+    'data/registry-backup.db',
+    'data/github-app.json',
+    'data/notify.json',
+    'data/secret.key',
+    'hangar.env',
+  ])
+    add(f);
+  // Upload apps keep their only copy of the code here (apps/<slug>/source):
+  // without it they could not be built again on a new server.
+  for (const a of await fs.readdir(path.join(HANGAR_HOME, 'apps')).catch(() => [])) {
+    add(`apps/${a}/env`);
+    add(`apps/${a}/source`);
+  }
+  for (const sv of await fs.readdir(path.join(HANGAR_HOME, 'services')).catch(() => [])) add(`services/${sv}/.env`);
+  if (!rel.includes('data/registry-backup.db'))
+    throw new AgentError(400, 'the registry copy (data/registry-backup.db) is missing');
+  return withPrivateDir(async (tmp) => {
+    const extra = await writeServerEnvTree(tmp, servers);
+    const tar = spawnLogged('tar', [
+      '-C',
+      HANGAR_HOME,
+      '-cf',
+      '-',
+      ...rel,
+      ...(extra.length ? ['-C', tmp, ...extra] : []),
+    ]);
+    tar.child.stdin!.end();
+    const bytes = await upload(s3, recipient, `${prefix}/hangar.tar.age`, {
+      stdout: tar.child.stdout!,
+      done: tar.done,
+    });
+    const files = [...rel, ...extra];
+    // Names only (no contents): which joined servers' files are in it.
+    const perServer: Record<string, { apps: string[]; services: string[]; sources?: string[] }> = Object.fromEntries(
+      servers.map((s) => [s.name, { apps: Object.keys(s.apps), services: Object.keys(s.services) }]),
+    );
+    for (const [name, slugs] of Object.entries(sources))
+      perServer[name] = { ...(perServer[name] ?? { apps: [], services: [] }), sources: slugs };
+    await uploadPlain(
+      s3,
+      `${prefix}/manifest.json`,
+      JSON.stringify({ createdAt: new Date().toISOString(), files, servers: perServer }, null, 2),
+    );
+    return { prefix, bytes, files: files.length };
+  });
+}
+
+// server name -> slugs of the apps whose code that server uploaded.
+function validateSources(v: unknown): Record<string, string[]> {
+  if (v === undefined) return {};
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new AgentError(400, 'sources: an object is expected');
+  const out: Record<string, string[]> = {};
+  for (const [name, slugs] of Object.entries(v as Record<string, unknown>)) {
+    if (!/^[a-z0-9][a-z0-9-]{0,30}$/.test(name)) throw new AgentError(400, 'sources: invalid server name');
+    if (!Array.isArray(slugs) || slugs.length > 1000 || slugs.some((x) => typeof x !== 'string' || !SLUG_RE.test(x)))
+      throw new AgentError(400, 'sources: invalid slugs');
+    out[name] = slugs as string[];
+  }
+  return out;
+}
+
+// Back up a file from $HANGAR_HOME (the registry copy made by the core).
+export async function backupFile(relPath: string, name: string) {
+  const { s3, recipient } = requireConfig();
+  const file = path.resolve(HANGAR_HOME, relPath);
+  if (!file.startsWith(path.join(HANGAR_HOME, 'data') + path.sep))
+    throw new AgentError(400, 'only files under data/ can be backed up');
+  if (!/^[a-z0-9._-]+$/.test(name)) throw new AgentError(400, 'invalid name');
+  const prefix = `_hangar/${stamp()}`;
+  const cat = spawnLogged('cat', [file]);
+  cat.child.stdin!.end();
+  const bytes = await upload(s3, recipient, `${prefix}/${name}.age`, { stdout: cat.child.stdout!, done: cat.done });
+  return { prefix, bytes };
+}
+
+export async function listBackups(slug: string) {
+  const { s3 } = requireConfig();
+  if (slug !== '_hangar' && !SLUG_RE.test(slug)) throw new AgentError(400, 'invalid slug');
+  const r = await run('rclone', ['lsjson', '--recursive', '--files-only', `${REMOTE}:${s3.bucket}/${slug}`], {
+    timeoutMs: 60_000,
+    env: rcloneEnv(s3),
+  });
+  if (r.code !== 0) {
+    if (/directory not found|not found/i.test(r.stderr)) return { backups: [] };
+    throw new AgentError(502, `listing failed: ${tail(r.stderr)}`);
+  }
+  const groups = new Map<string, { prefix: string; objects: Record<string, number>; modTime: string }>();
+  for (const o of JSON.parse(r.stdout || '[]') as { Path: string; Size: number; ModTime: string }[]) {
+    const m = /^(\d{4}-\d{2}-\d{2}\/\d{6}Z)\/([^/]+)$/.exec(o.Path);
+    if (!m) continue;
+    const prefix = `${slug}/${m[1]}`;
+    const g = groups.get(prefix) ?? { prefix, objects: {}, modTime: o.ModTime };
+    g.objects[m[2]] = o.Size;
+    groups.set(prefix, g);
+  }
+  const backups = [...groups.values()]
+    .map((g) => ({
+      ...g,
+      complete: ['db.dump.age', 'storage.tar.age', 'config.tar.age', 'manifest.json'].every((k) => k in g.objects),
+    }))
+
+    .sort((a, b) => b.prefix.localeCompare(a.prefix));
+  return { backups };
+}
+
+// A joined server that is gone, rebuilt on a new machine (server/dr.ts
+// rebuildServer): its apps' and services' env files from the newest registry
+// backup that holds them (servers/<name>/…). Only that server's part is
+// unpacked, into a private temp dir removed right after; the contents go
+// back to the core in the answer and are never logged.
+export async function serverEnvFromBackup(input: { identity?: unknown; server?: unknown }) {
+  const { s3 } = requireConfig();
+  const server =
+    typeof input.server === 'string' && /^[a-z0-9][a-z0-9-]{0,30}$/.test(input.server) ? input.server : null;
+  if (!server) throw new AgentError(400, 'invalid server name');
+  const list = (await listBackups('_hangar')).backups.filter((b) => 'hangar.tar.age' in b.objects).slice(0, 5);
+  if (!list.length) throw new AgentError(404, 'no Hangar backup (_hangar/…) in the bucket');
+  return withIdentity(typeof input.identity === 'string' ? input.identity : '', async (idFile) => {
+    for (const b of list) {
+      const found = await withPrivateDir(async (dir) => {
+        // tar fails when the server is not in this backup: that is "nothing here".
+        await download(
+          s3,
+          idFile,
+          `${b.prefix}/hangar.tar.age`,
+          spawnLogged('tar', ['-C', dir, '-xf', '-', `servers/${server}`]),
+          true,
+        );
+        const out = { apps: {} as Record<string, string>, services: {} as Record<string, string> };
+        for (const kind of ['apps', 'services'] as const)
+          for (const slug of await fs.readdir(path.join(dir, 'servers', server, kind)).catch(() => [] as string[])) {
+            if (!SLUG_RE.test(slug)) continue;
+            const text = await fs
+              .readFile(path.join(dir, 'servers', server, kind, slug, kind === 'apps' ? 'env' : '.env'), 'utf8')
+              .catch(() => null);
+            if (text !== null) out[kind][slug] = text;
+          }
+        return Object.keys(out.apps).length + Object.keys(out.services).length ? out : null;
+      });
+      if (found) return { from: b.prefix, ...found };
+    }
+    return { from: null, apps: {}, services: {} };
+  });
+}
+
+// ---------------- restore ----------------
+
+export type RestoreInput = {
+  source: string; // <slug>/<YYYY-MM-DD>/<HHMMSS>Z
+  identity: string; // age private key (AGE-SECRET-KEY-1…), used and forgotten
+  gwPort: number;
+  publicUrl: string;
+  keepKeys: boolean;
+};
+
+export async function withIdentity<T>(identity: string, fn: (file: string) => Promise<T>): Promise<T> {
+  const id = identity
+    .split('\n')
+    .map((l) => l.trim())
+    .find((l) => l.startsWith('AGE-SECRET-KEY-1'));
+  if (!id) throw new AgentError(400, 'the private key must contain a line starting with AGE-SECRET-KEY-1');
+  const dir = existsSync('/dev/shm') ? '/dev/shm' : os.tmpdir();
+  const file = path.join(dir, `hangar-id-${crypto.randomBytes(8).toString('hex')}`);
+  await fs.writeFile(file, id + '\n', { mode: 0o600 });
+  try {
+    return await fn(file);
+  } finally {
+    await fs.rm(file, { force: true });
+  }
+}
+
+// rclone cat <key> | age -d -i <identity> | sink
+// Returns false (instead of throwing) when only the sink failed and
+// tolerateSink is set: pg_restore exits non-zero on harmless errors.
+export async function download(
+  s3: S3,
+  idFile: string,
+  key: string,
+  sink: { child: ChildProcess; done: Promise<void> },
+  tolerateSink = false,
+) {
+  const rc = spawnLogged('rclone', ['cat', `${REMOTE}:${s3.bucket}/${key}`], { env: rcloneEnv(s3) });
+  const age = spawnLogged('age', ['-d', '-i', idFile]);
+  rc.child.stdin!.end();
+  rc.child.stdout!.pipe(age.child.stdin!);
+  age.child.stdout!.pipe(sink.child.stdin!);
+  const [a, b, c] = await Promise.allSettled([rc.done, age.done, sink.done]);
+  if (a.status === 'rejected') throw a.reason;
+  if (b.status === 'rejected')
+    throw new AgentError(400, `decryption failed (wrong private key?): ${(b.reason as Error).message}`);
+  if (c.status === 'rejected') {
+    if (!tolerateSink) throw c.reason;
+    return false;
+  }
+  return true;
+}
+
+export async function restoreProject(slug: string, input: RestoreInput) {
+  const { s3 } = requireConfig();
+  if (!/^[a-z][a-z0-9-]{1,30}[a-z0-9]\/\d{4}-\d{2}-\d{2}\/\d{6}Z$/.test(input.source))
+    throw new AgentError(400, 'invalid backup source');
+  if (!Number.isInteger(input.gwPort)) throw new AgentError(400, 'invalid port');
+  if (!/^https?:\/\/[^\s/']+$/.test(input.publicUrl)) throw new AgentError(400, 'invalid public URL');
+  const dir = projectDir(slug);
+  if (existsSync(dir)) throw new AgentError(409, `project ${slug} already exists`);
+
+  return withLock(slug, () =>
+    withIdentity(input.identity, async (idFile) => {
+      const report: string[] = [];
+      await fs.mkdir(path.dirname(dir), { recursive: true, mode: 0o700 });
+      await fs.mkdir(dir, { mode: 0o700 });
+      try {
+        await fs.cp(path.join(TEMPLATES, 'supabase/upstream'), dir, { recursive: true });
+        await fs.rm(path.join(dir, 'volumes/functions/hello'), { recursive: true, force: true });
+        await fs.copyFile(path.join(TEMPLATES, 'supabase/hangar.override.yml'), path.join(dir, 'hangar.override.yml'));
+        await run('chmod', ['-R', 'a+rX', dir]);
+        await fs.chmod(dir, 0o700);
+        const template = await fs.readFile(path.join(dir, '.env.example'), 'utf8');
+        await fs.rm(path.join(dir, '.env.example'));
+        await stampNewProject(slug);
+
+        let envText: string;
+        if (input.keepKeys) {
+          const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'hangar-cfg-'));
+          try {
+            await download(
+              s3,
+              idFile,
+              `${input.source}/config.tar.age`,
+              spawnLogged('tar', ['-C', tmp, '-xf', '-', '.env']),
+            );
+            const old = await fs.readFile(path.join(tmp, '.env'), 'utf8');
+            envText = patchEnv(old, {
+              ...urlValues(input.publicUrl),
+              API_GW_HTTP_PORT: String(input.gwPort),
+              KONG_HTTP_PORT: String(input.gwPort),
+              HANGAR_GW_PORT: String(input.gwPort),
+              HANGAR_SLUG: slug,
+              COMPOSE_PROJECT_NAME: `hangar-${slug}`,
+              POOLER_TENANT_ID: slug,
+              STUDIO_DEFAULT_PROJECT: slug,
+            });
+            report.push('kept the original keys and settings');
+          } finally {
+            await fs.rm(tmp, { recursive: true, force: true });
+          }
+        } else {
+          envText = generateEnv(template, { slug, gwPort: input.gwPort, publicUrl: input.publicUrl });
+          report.push('new keys generated');
+        }
+        await fs.writeFile(path.join(dir, '.env'), envText, { mode: 0o600 });
+
+        // Start the fresh project once, so Postgres' init scripts and every
+        // service's own migrations create their roles (e.g. Realtime makes
+        // supabase_realtime_admin). Then keep only db and replace the
+        // "postgres" database with the backup.
+        await runOk('docker', ['compose', 'up', '-d', '--wait', '--wait-timeout', '300'], {
+          cwd: dir,
+          timeoutMs: 600_000,
+        });
+        const others = (await status(slug)).services.map((s) => s.service).filter((s) => s !== 'db');
+        await runOk('docker', ['compose', 'stop', ...others], { cwd: dir, timeoutMs: 300_000 });
+        // Custom roles from the source (older backups have no roles.sql).
+        const keys =
+          (await listBackups(input.source.split('/')[0])).backups.find((b) => b.prefix === input.source)?.objects ?? {};
+        if ('roles.sql.age' in keys) {
+          const rolesSink = spawnLogged(
+            'docker',
+            ['compose', 'exec', '-T', 'db', 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-q'],
+            { cwd: dir },
+          );
+          await download(s3, idFile, `${input.source}/roles.sql.age`, rolesSink, true);
+          report.push('roles restored');
+        }
+        const psql = (sql: string) =>
+          runOk(
+            'docker',
+            [
+              'compose',
+              'exec',
+              '-T',
+              'db',
+              'psql',
+              '-U',
+              'supabase_admin',
+              '-d',
+              'template1',
+              '-v',
+              'ON_ERROR_STOP=1',
+              '-q',
+              '-c',
+              sql,
+            ],
+            {
+              cwd: dir,
+              timeoutMs: 120_000,
+            },
+          );
+        // Postgres must really take connections before the restore: on a
+        // fresh machine (images just pulled) the first start can still be
+        // settling after "healthy". A restore cut off by a lost connection is
+        // tried once more; a final failure carries the db log (the project
+        // folder is removed below, and its log with it).
+        const ready = async () => {
+          for (let i = 0; i < 60; i++) {
+            const r = await run(
+              'docker',
+              ['compose', 'exec', '-T', 'db', 'psql', '-U', 'supabase_admin', '-d', 'template1', '-tAc', 'select 1'],
+              { cwd: dir, timeoutMs: 15_000 },
+            );
+            if (r.code === 0 && r.stdout.trim() === '1') return;
+            await new Promise((res) => setTimeout(res, 2000));
+          }
+          throw new Error('Postgres did not accept connections in 2 minutes');
+        };
+        let restored: { auth: string; warnings: number; log: string } | null = null;
+        let lastErr = '';
+        for (let attempt = 1; attempt <= 2 && !restored; attempt++) {
+          await ready();
+          await psql('drop database if exists postgres with (force)');
+          const restore = spawnLogged(
+            'docker',
+            ['compose', 'exec', '-T', 'db', 'pg_restore', '-U', 'supabase_admin', '-d', 'template1', '--create'],
+            { cwd: dir },
+          );
+          // pg_restore exits non-zero on any error, including harmless ones
+          // ("already exists"); judge by what ended up in the database below.
+          await download(s3, idFile, `${input.source}/db.dump.age`, restore, true);
+          const restoreErr = restore.err.s;
+          const check = await run(
+            'docker',
+            [
+              'compose',
+              'exec',
+              '-T',
+              'db',
+              'psql',
+              '-U',
+              'supabase_admin',
+              '-d',
+              'postgres',
+              '-tAc',
+              'select count(*) from auth.users',
+            ],
+            {
+              cwd: dir,
+              timeoutMs: 60_000,
+            },
+          );
+          if (check.code === 0)
+            restored = {
+              auth: check.stdout.trim(),
+              warnings: (restoreErr.match(/^pg_restore: error:/gm) ?? []).length,
+              log: restoreErr,
+            };
+          else {
+            lastErr = tail(restoreErr || check.stderr, 6);
+            if (attempt === 1) report.push('database restore retried (the first attempt lost its connection)');
+          }
+        }
+        if (!restored) {
+          const logs = await run('docker', ['compose', 'logs', '--no-color', '--tail', '25', 'db'], {
+            cwd: dir,
+            timeoutMs: 30_000,
+          });
+          throw new Error(
+            `database restore failed: ${lastErr}\n--- db log ---\n${tail(logs.stdout + logs.stderr, 25)}`,
+          );
+        }
+        report.push(
+          `database restored (${restored.auth} auth users${restored.warnings ? `, ${restored.warnings} pg_restore warnings` : ''})`,
+        );
+
+        await fs.rm(path.join(dir, 'volumes', 'storage'), { recursive: true, force: true });
+        await download(
+          s3,
+          idFile,
+          `${input.source}/storage.tar.age`,
+          spawnLogged('tar', ['-C', path.join(dir, 'volumes'), '-xf', '-']),
+        );
+        report.push('storage files restored');
+
+        // Edge Functions and their secrets (backups from before they were
+        // included simply have none).
+        await download(
+          s3,
+          idFile,
+          `${input.source}/config.tar.age`,
+          spawnLogged('tar', [
+            '-C',
+            dir,
+            '--exclude=volumes/functions/main',
+            '-xf',
+            '-',
+            'volumes/functions',
+            'functions.env',
+          ]),
+          true,
+        );
+        if (existsSync(path.join(dir, 'functions.env'))) await fs.chmod(path.join(dir, 'functions.env'), 0o600);
+        const fns = (
+          await fs.readdir(path.join(dir, 'volumes/functions'), { withFileTypes: true }).catch(() => [])
+        ).filter(
+          (e) =>
+            e.isDirectory() &&
+            !['main', 'hello'].includes(e.name) &&
+            !e.name.startsWith('.') &&
+            !e.name.startsWith('_'),
+        );
+        {
+          // A backup from before components became optional: it had them all.
+          const next = upgradeComponentEnv(await fs.readFile(path.join(dir, '.env'), 'utf8'));
+          if (next) await fs.writeFile(path.join(dir, '.env'), next, { mode: 0o600 });
+        }
+        if (fns.length) {
+          const env = parseEnv(await fs.readFile(path.join(dir, '.env'), 'utf8'));
+          const prof = (env.get('COMPOSE_PROFILES') ?? '').split(',').filter(Boolean);
+          if (!prof.includes('functions')) {
+            const text = await fs.readFile(path.join(dir, '.env'), 'utf8');
+            await fs.writeFile(
+              path.join(dir, '.env'),
+              patchEnv(text, {
+                COMPOSE_PROFILES: [...prof, 'functions'].join(','),
+                FUNCTIONS_VERIFY_JWT: env.get('FUNCTIONS_VERIFY_JWT') === 'false' ? 'false' : 'true',
+              }),
+              { mode: 0o600 },
+            );
+          }
+          report.push(`${fns.length} edge function(s) restored`);
+        }
+
+        await runOk('docker', ['compose', 'up', '-d', '--wait', '--wait-timeout', '300'], {
+          cwd: dir,
+          timeoutMs: 600_000,
+        });
+        return { slug, report, warnings: restored.warnings ? tail(restored.log, 10) : '' };
+      } catch (e) {
+        await run('docker', ['compose', '--profile', '*', 'down', '-v', '--remove-orphans'], {
+          cwd: dir,
+          timeoutMs: 300_000,
+        });
+        await fs.rm(dir, { recursive: true, force: true });
+        throw e instanceof AgentError ? e : new AgentError(500, (e as Error).message);
+      }
+    }),
+  );
+}

@@ -1,0 +1,605 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/manrope';
+
+/* Two themes: Hangar Night (dark, the default) and Hangar Day (light). The
+   theme is picked before the first paint (index.html) and lives on <html>:
+   data-theme="dark|light", plus the .dark class in the dark theme only, so
+   `dark:` utilities apply only there and `light:` only in the light theme.
+   Colours come from the tokens in :root below, never from hard-coded white or
+   black: a white-alpha layer is a --surface-*, a scrim is --overlay, etc. */
+@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant light (&:where([data-theme='light'], [data-theme='light'] *));
+
+@theme {
+  --font-sans: 'Manrope Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+  /* Accent: acid lime. 600 is the button face (dark text on it). */
+  --color-brand-50: #f6fde4;
+  --color-brand-400: #e1fb8c;
+  --color-brand-500: #cdf25f;
+  --color-brand-600: #c0ea45;
+  --color-brand-700: #a8d12c;
+}
+
+/* Corner radius scale. Each token is also a Tailwind utility (rounded-control,
+   rounded-t-sheet, rounded-l-sheet, …); use these instead of ad-hoc values.
+   Controls are pill-shaped (the owner's choice): input, select, button,
+   CopyField, search box, tab bars and segmented controls, the header nav,
+   icon buttons. Textareas take the inner radius (a pill would cut into
+   several lines of text). Rows that are not controls (menu items, list rows,
+   mono value boxes, tooltips) use --radius-row. Pills also for chips,
+   badges and status. --radius-control switches every control at once.
+   Nesting: an inner corner is the outer corner minus the padding between
+   them (tab bar 12 - p-1 = tab 8; menu 18 - p-1.5 = item 12; dialog 28 -
+   p-3 = row 16), so concentric corners line up. */
+@theme static {
+  --radius-pill: 9999px; /* chips, badges, status pills, choice chips; (rounded-full: dots, avatars, switches, bars) */
+  --radius-code: 6px; /* inline code tokens, keyboard keys */
+  --radius-control-sm: 9999px; /* tabs inside a tab bar / segmented control, icon buttons (h-7/h-8), compact inputs */
+  --radius-control: 9999px; /* input, select, button, CopyField, search, tab bars, the header nav: pill-shaped */
+  --radius-row: 12px; /* menu items, list rows, mono value boxes, tooltips (not controls: they stay rounded rectangles) */
+  --radius-inner: 16px; /* surfaces nested in a card or dialog: notices, code blocks, sub-panels, option cards */
+  --radius-panel: 18px; /* small floating surfaces: menus, popovers, canvas nodes */
+  --radius-card: 24px; /* cards and glass panels, the SaveBar */
+  --radius-sheet: 28px; /* modals, the command palette, the mobile drawer, bottom sheets (top corners only) */
+  --radius-tile: 32%; /* icon tiles: the same shape at every size */
+}
+
+/* Semantic colours as Tailwind utilities: bg-surface-2, hover:bg-surface-3,
+   text-strong, bg-code, bg-overlay, bg-tab text-tab-ink, … */
+@theme inline {
+  --color-surface-0: var(--surface-0);
+  --color-surface-1: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-surface-4: var(--surface-4);
+  --color-strong: var(--text-strong);
+  --color-code: var(--code-bg);
+  --color-code-strong: var(--code-bg-strong);
+  --color-overlay: var(--overlay);
+  --color-tab: var(--tab-active-bg);
+  --color-tab-ink: var(--tab-active-text);
+}
+
+/* Hangar Night (dark). Also the theme without JavaScript. */
+:root {
+  color-scheme: dark;
+  --bg: #050607;
+  --panel: rgb(255 255 255 / 0.035);
+  --panel-2: rgb(255 255 255 / 0.065);
+  --panel-solid: #0e1011;
+  --line: rgb(255 255 255 / 0.085);
+  --line-strong: rgb(255 255 255 / 0.16);
+  --text: #eef1ec;
+  /* Hovered and emphasised text: a touch brighter than --text. */
+  --text-strong: #ffffff;
+  --muted: #8b928e;
+  /* Accent: a fill (with --accent-ink on it); --accent-text for words,
+     --accent-line for borders, rails and strokes (deeper in the light theme). */
+  --accent: #cdf25f;
+  --accent-ink: #0b0d06;
+  --accent-text: #cdf25f;
+  --accent-line: #cdf25f;
+  --cyan: #5ee6e6;
+  --ok: #cdf25f;
+  --warn: #f5b942;
+  --bad: #ff5d5d;
+  /* Words on a tinted error / warning box, and danger menu items. */
+  --bad-text: #ffb3b3;
+  --bad-strong: #ff9a9a;
+  --warn-text: #fcd34d;
+  /* Stopped / unknown state. */
+  --idle: #6b716e;
+  /* Layers over a surface: hover rows, chips, tracks (0 faintest … 4). */
+  --surface-0: rgb(255 255 255 / 0.025);
+  --surface-1: rgb(255 255 255 / 0.04);
+  --surface-2: rgb(255 255 255 / 0.055);
+  --surface-3: rgb(255 255 255 / 0.075);
+  --surface-4: rgb(255 255 255 / 0.1);
+  /* The 1px top light on tiles and chips. */
+  --highlight: inset 0 1px 0 rgb(255 255 255 / 0.06);
+  /* Glass panels (cards) and floating glass (menus, dialogs). */
+  --glass-bg: linear-gradient(180deg, rgb(255 255 255 / 0.06), rgb(255 255 255 / 0.02) 40%, rgb(255 255 255 / 0.025));
+  --glass-highlight: inset 0 1px 0 rgb(255 255 255 / 0.06);
+  --shadow-card: 0 20px 60px -30px rgb(0 0 0 / 0.8);
+  --glass-strong-bg: linear-gradient(180deg, rgb(28 31 32 / 0.92), rgb(14 16 17 / 0.94));
+  --glass-strong-highlight: inset 0 1px 0 rgb(255 255 255 / 0.07);
+  --shadow-pop: 0 40px 120px -20px rgb(0 0 0 / 0.9);
+  --shadow-float: 0 20px 60px -15px rgb(0 0 0 / 0.8);
+  --shadow-node: 0 16px 40px -24px rgb(0 0 0 / 0.6);
+  --shadow-node-hover: 0 30px 70px -20px rgb(0 0 0 / 0.75);
+  --shadow-node-selected: 0 24px 60px -24px rgb(0 0 0 / 0.7);
+  --shadow-primary: 0 0 0 1px rgb(205 242 95 / 0.3), 0 8px 30px -8px rgb(205 242 95 / 0.55);
+  --shadow-danger: 0 8px 30px -10px rgb(255 93 93 / 0.6);
+  --shadow-avatar: 0 6px 24px -8px rgb(205 242 95 / 0.7);
+  /* How strongly coloured dots, bars and rings glow (a color-mix share). */
+  --glow-strength: 100%;
+  --overlay: rgb(0 0 0 / 0.6);
+  --input-bg: rgb(255 255 255 / 0.04);
+  --input-bg-focus: rgb(255 255 255 / 0.06);
+  --placeholder: rgb(255 255 255 / 0.28);
+  --focus-border: rgb(205 242 95 / 0.6);
+  --focus-ring: rgb(205 242 95 / 0.25);
+  --focus-halo: rgb(205 242 95 / 0.1);
+  --tab-active-bg: #ffffff;
+  --tab-active-text: #000000;
+  --tab-active-shadow: 0 4px 20px -6px rgb(255 255 255 / 0.5);
+  --code-bg: rgb(0 0 0 / 0.3);
+  --code-bg-strong: rgb(0 0 0 / 0.4);
+  /* Syntax colours of the code editor. */
+  --syn-keyword: #c4a7ff;
+  --syn-string: #a8e06a;
+  --syn-number: #f5b942;
+  --syn-comment: #6b716e;
+  --syn-function: #5ee6e6;
+  --syn-type: #7fc8ff;
+  --syn-property: #dfe4dc;
+  --syn-punct: #8b928e;
+  --syn-regexp: #ff9a9a;
+  --syn-tag: #ff8f8f;
+  --syn-attr: #f5c451;
+  --knob: rgb(255 255 255 / 0.7);
+  --knob-shadow: none;
+  --track: rgb(255 255 255 / 0.1);
+  --scrollbar: rgb(255 255 255 / 0.15);
+  --selection: rgb(205 242 95 / 0.3);
+  --skeleton-a: rgb(255 255 255 / 0.045);
+  --skeleton-b: rgb(255 255 255 / 0.09);
+  /* The ambient background. */
+  --bg-glow-1: rgb(205 242 95 / 0.13);
+  --bg-glow-2: rgb(94 230 230 / 0.12);
+  --bg-glow-3: rgb(120 90 255 / 0.06);
+  --bg-dots: rgb(255 255 255 / 0.11);
+  --bg-vignette: rgb(0 0 0 / 0.55);
+  /* Maps and charts (Overview, group canvas, Stats). */
+  --map-node: #0b0d0e;
+  --map-line: rgb(255 255 255 / 0.07);
+  --map-ring: rgb(255 255 255 / 0.06);
+  --map-ring-2: rgb(255 255 255 / 0.035);
+  --map-core-1: #262f29;
+  --map-core-2: #0e1310;
+  --map-core-3: #040605;
+  --map-plate-1: #1c221f;
+  --map-plate-2: #070908;
+  --map-hangar: #cdf25f;
+  --map-glow: rgb(205 242 95 / 0.16);
+  --map-rim: rgb(205 242 95);
+  --map-rim-opacity: 0.2;
+  --map-orb-line: rgb(255 255 255 / 0.14);
+  --map-shine: #ffffff;
+  --map-satellite: #e9ff9e;
+  --map-tick: rgb(255 255 255 / 0.16);
+  --map-tick-on: #cdf25f;
+  --map-sweep-a: #cdf25f;
+  --map-sweep-b: #f0ffc0;
+  --map-uptime: #e9ff9e;
+  --gauge-track: rgb(255 255 255 / 0.065);
+  --gauge-knob: #ffffff;
+  --gauge-cpu-a: #8fc41f;
+  --gauge-cpu-b: #ecffa6;
+  --gauge-ram-a: #1fa7b8;
+  --gauge-ram-b: #a8fbf5;
+  --gauge-disk-a: #8b928e;
+  --gauge-disk-b: #ffffff;
+  /* Group identity (Overview legend, group nodes, the Groups list). */
+  --group: #b9c0bc;
+  --chart-grid: rgb(255 255 255 / 0.07);
+  --chart-cursor: rgb(255 255 255 / 0.25);
+  --chart-dot-ring: #0b0d10;
+  --canvas-dot: rgb(255 255 255 / 0.16);
+}
+
+/* Hangar Day (light): paper background, white glass, dark ink. The lime stays
+   a fill (with dark ink on it); words, borders and rails take a deeper olive
+   so they read on white. Text colours here are at least 4.5:1 on both --bg
+   and white. */
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg: #f4f5f0;
+  --panel: rgb(24 30 16 / 0.03);
+  --panel-2: rgb(24 30 16 / 0.05);
+  --panel-solid: #ffffff;
+  --line: rgb(24 30 16 / 0.1);
+  --line-strong: rgb(24 30 16 / 0.2);
+  --text: #15180f;
+  --text-strong: #070806;
+  --muted: #5c625b;
+  --accent: #c6ee48;
+  --accent-ink: #0b0d06;
+  --accent-text: #4a6b00;
+  --accent-line: #6b8f12;
+  --cyan: #0b7480;
+  --ok: #3f7a0a;
+  --warn: #9a5b00;
+  --bad: #c4281f;
+  --bad-text: #b42318;
+  --bad-strong: #b42318;
+  --warn-text: #8a5200;
+  --idle: #8a908b;
+  --surface-0: rgb(24 30 16 / 0.025);
+  --surface-1: rgb(24 30 16 / 0.035);
+  --surface-2: rgb(24 30 16 / 0.05);
+  --surface-3: rgb(24 30 16 / 0.07);
+  --surface-4: rgb(24 30 16 / 0.09);
+  --highlight: inset 0 1px 0 rgb(255 255 255 / 0.8);
+  --glass-bg: linear-gradient(180deg, rgb(255 255 255 / 0.92), rgb(255 255 255 / 0.76) 40%, rgb(255 255 255 / 0.8));
+  --glass-highlight: inset 0 1px 0 rgb(255 255 255 / 0.9);
+  --shadow-card: 0 1px 2px rgb(24 30 16 / 0.04), 0 14px 34px -20px rgb(24 30 16 / 0.22);
+  --glass-strong-bg: linear-gradient(180deg, rgb(255 255 255 / 0.97), rgb(251 252 249 / 0.97));
+  --glass-strong-highlight: inset 0 1px 0 rgb(255 255 255 / 1);
+  --shadow-pop: 0 1px 3px rgb(24 30 16 / 0.06), 0 30px 80px -24px rgb(24 30 16 / 0.3);
+  --shadow-float: 0 1px 3px rgb(24 30 16 / 0.06), 0 20px 50px -20px rgb(24 30 16 / 0.3);
+  --shadow-node: 0 1px 2px rgb(24 30 16 / 0.05), 0 12px 30px -18px rgb(24 30 16 / 0.25);
+  --shadow-node-hover: 0 1px 3px rgb(24 30 16 / 0.06), 0 22px 50px -20px rgb(24 30 16 / 0.32);
+  --shadow-node-selected: 0 1px 3px rgb(24 30 16 / 0.06), 0 18px 44px -20px rgb(24 30 16 / 0.3);
+  --shadow-primary: 0 0 0 1px rgb(107 143 18 / 0.45), 0 8px 24px -10px rgb(107 143 18 / 0.55);
+  --shadow-danger: 0 8px 24px -10px rgb(196 40 31 / 0.5);
+  --shadow-avatar: 0 0 0 1px rgb(107 143 18 / 0.35), 0 6px 18px -8px rgb(107 143 18 / 0.6);
+  --glow-strength: 35%;
+  --overlay: rgb(30 36 24 / 0.3);
+  --input-bg: #ffffff;
+  --input-bg-focus: #ffffff;
+  --placeholder: rgb(24 30 16 / 0.42);
+  --focus-border: #6b8f12;
+  --focus-ring: rgb(74 107 0 / 0.45);
+  --focus-halo: rgb(107 143 18 / 0.2);
+  --tab-active-bg: #15180f;
+  --tab-active-text: #ffffff;
+  --tab-active-shadow: 0 4px 14px -6px rgb(24 30 16 / 0.5);
+  --code-bg: rgb(24 30 16 / 0.04);
+  --code-bg-strong: rgb(24 30 16 / 0.045);
+  --syn-keyword: #6d28d9;
+  --syn-string: #3f7a0a;
+  --syn-number: #9a5b00;
+  --syn-comment: #858b86;
+  --syn-function: #0b6f7a;
+  --syn-type: #1f5fbf;
+  --syn-property: #2b3027;
+  --syn-punct: #5c625b;
+  --syn-regexp: #b42318;
+  --syn-tag: #b42318;
+  --syn-attr: #8a5200;
+  --knob: #ffffff;
+  --knob-shadow: 0 1px 3px rgb(24 30 16 / 0.3);
+  --track: rgb(24 30 16 / 0.1);
+  --scrollbar: rgb(24 30 16 / 0.22);
+  --selection: rgb(180 222 60 / 0.45);
+  --skeleton-a: rgb(24 30 16 / 0.05);
+  --skeleton-b: rgb(24 30 16 / 0.09);
+  --bg-glow-1: rgb(190 230 70 / 0.22);
+  --bg-glow-2: rgb(60 200 205 / 0.12);
+  --bg-glow-3: rgb(120 90 255 / 0.05);
+  --bg-dots: rgb(24 30 16 / 0.13);
+  --bg-vignette: rgb(24 30 16 / 0.03);
+  --map-node: #ffffff;
+  --map-line: rgb(24 30 16 / 0.13);
+  --map-ring: rgb(24 30 16 / 0.11);
+  --map-ring-2: rgb(24 30 16 / 0.06);
+  --map-core-1: #ffffff;
+  --map-core-2: #f4f7ec;
+  --map-core-3: #e4e9d8;
+  --map-plate-1: #ffffff;
+  --map-plate-2: #eef1e6;
+  --map-hangar: #4a6b00;
+  --map-glow: rgb(170 215 40 / 0.2);
+  --map-rim: rgb(107 143 18);
+  --map-rim-opacity: 0.16;
+  --map-orb-line: rgb(24 30 16 / 0.14);
+  --map-shine: #ffffff;
+  --map-satellite: #6b8f12;
+  --map-tick: rgb(24 30 16 / 0.16);
+  --map-tick-on: #6b8f12;
+  --map-sweep-a: #9cc72a;
+  --map-sweep-b: #4a6b00;
+  --map-uptime: #4a6b00;
+  --gauge-track: rgb(24 30 16 / 0.08);
+  --gauge-knob: #ffffff;
+  --gauge-cpu-a: #6b9a0c;
+  --gauge-cpu-b: #b5e02e;
+  --gauge-ram-a: #0b7480;
+  --gauge-ram-b: #3cc4cc;
+  --gauge-disk-a: #9aa09a;
+  --gauge-disk-b: #3d433b;
+  --group: #6f7671;
+  --chart-grid: rgb(24 30 16 / 0.08);
+  --chart-cursor: rgb(24 30 16 / 0.3);
+  --chart-dot-ring: #ffffff;
+  --canvas-dot: rgb(24 30 16 / 0.18);
+}
+
+html,
+body {
+  background: var(--bg);
+}
+body {
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-feature-settings:
+    'ss01',
+    'tnum' 0;
+  -webkit-font-smoothing: antialiased;
+  letter-spacing: -0.005em;
+}
+
+/* Ambient background: dotted floor + two soft lights, fixed behind everything. */
+.hangar-bg {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(1100px 650px at 10% -12%, var(--bg-glow-1), transparent 62%),
+    radial-gradient(900px 700px at 105% 112%, var(--bg-glow-2), transparent 62%),
+    radial-gradient(800px 560px at 62% 42%, var(--bg-glow-3), transparent 70%), var(--bg);
+}
+.hangar-bg::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(var(--bg-dots) 1px, transparent 1.2px);
+  background-size: 26px 26px;
+  mask-image: radial-gradient(ellipse 80% 70% at 50% 40%, black 30%, transparent 85%);
+}
+.hangar-bg::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at center, transparent 55%, var(--bg-vignette));
+}
+
+@utility bg-panel {
+  background: var(--panel);
+}
+@utility bg-panel-2 {
+  background: var(--panel-2);
+}
+@utility border-line {
+  border-color: var(--line);
+}
+@utility text-muted {
+  color: var(--muted);
+}
+
+/* Glass surface: the base of every card, menu and dialog. */
+@utility glass {
+  background: var(--glass-bg);
+  border: 1px solid var(--line);
+  box-shadow: var(--glass-highlight), var(--shadow-card);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+}
+@utility glass-strong {
+  background: var(--glass-strong-bg);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--glass-strong-highlight), var(--shadow-pop);
+  backdrop-filter: blur(24px) saturate(150%);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+}
+/* Big thin numbers. */
+@utility num {
+  font-weight: 250;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.035em;
+}
+@utility eyebrow {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+@layer base {
+  h1 {
+    letter-spacing: -0.03em;
+  }
+  input,
+  select,
+  textarea {
+    background: var(--input-bg);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-control);
+    padding: 9px 12px;
+    font-size: 14px;
+    width: 100%;
+    color: var(--text);
+    transition:
+      border-color 0.15s,
+      background 0.15s,
+      box-shadow 0.15s;
+  }
+  /* Several lines of text: a pill would cut into them. */
+  textarea {
+    border-radius: var(--radius-inner);
+  }
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--placeholder);
+  }
+  input:hover,
+  select:hover,
+  textarea:hover {
+    border-color: var(--line-strong);
+  }
+  input:focus,
+  select:focus,
+  textarea:focus {
+    outline: none;
+    border-color: var(--focus-border);
+    background: var(--input-bg-focus);
+    box-shadow: 0 0 0 4px var(--focus-halo);
+  }
+  select option {
+    background: var(--panel-solid);
+  }
+  input[type='checkbox'],
+  input[type='radio'] {
+    width: auto;
+    flex-shrink: 0;
+    padding: 0;
+    accent-color: var(--accent);
+  }
+  table th {
+    font-weight: 500;
+  }
+  /* SecretInput: a secret shown as dots without type="password" (no login
+     form for the browser or a password manager to save or fill). */
+  input.secret-masked {
+    -webkit-text-security: disc;
+  }
+  /* Grid cells may shrink below their content (long code, URLs, scrolling
+     tables) instead of pushing the page wider than a phone screen. */
+  :where(.grid) > * {
+    min-width: 0;
+  }
+  ::selection {
+    background: var(--selection);
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar) transparent;
+  }
+}
+
+/* Syntax colours of read-only code blocks (CodeBlock.tsx, highlight.ts);
+   the code editor takes the same --syn-* through syntax.ts. */
+.syn-keyword {
+  color: var(--syn-keyword);
+}
+.syn-string {
+  color: var(--syn-string);
+}
+.syn-number {
+  color: var(--syn-number);
+}
+.syn-comment {
+  color: var(--syn-comment);
+  font-style: italic;
+}
+.syn-function {
+  color: var(--syn-function);
+}
+.syn-type {
+  color: var(--syn-type);
+}
+.syn-property {
+  color: var(--syn-property);
+}
+.syn-punct {
+  color: var(--syn-punct);
+}
+.syn-regexp {
+  color: var(--syn-regexp);
+}
+.syn-tag {
+  color: var(--syn-tag);
+}
+.syn-attr {
+  color: var(--syn-attr);
+}
+.syn-invalid {
+  color: var(--bad);
+}
+
+/* Map animations. */
+@keyframes hangar-flow {
+  to {
+    stroke-dashoffset: -40;
+  }
+}
+@keyframes hangar-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0;
+    transform: scale(1.9);
+  }
+}
+@keyframes hangar-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes hangar-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.rise {
+  animation: hangar-rise 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+/* The mobile menu slides in from the right. */
+@keyframes hangar-drawer {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+.drawer-in {
+  animation: hangar-drawer 0.28s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+/* Loading and empty states (ui.tsx: Loading, EmptyState, ErrorState). */
+@keyframes hangar-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes hangar-shimmer {
+  from {
+    background-position: 150% 0;
+  }
+  to {
+    background-position: -50% 0;
+  }
+}
+/* Loading fades in after a beat, so a fast response does not flash it. */
+.loading-in {
+  animation: hangar-fade-in 0.3s ease-out 0.2s both;
+}
+.state-in {
+  animation: hangar-fade-in 0.25s ease-out both;
+}
+.loading-ring {
+  display: inline-block;
+  border-radius: var(--radius-pill);
+  border: 2px solid var(--track);
+  border-top-color: var(--accent);
+  box-shadow: 0 0 18px -6px color-mix(in srgb, var(--accent) var(--glow-strength), transparent);
+  animation: hangar-spin 0.8s linear infinite;
+}
+.skeleton {
+  background: linear-gradient(90deg, var(--skeleton-a) 30%, var(--skeleton-b) 50%, var(--skeleton-a) 70%);
+  background-size: 200% 100%;
+  animation: hangar-shimmer 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .loading-in,
+  .state-in,
+  .skeleton {
+    animation: none !important;
+  }
+  /* A still ring reads as frozen: slow it down instead of stopping it. */
+  .loading-ring {
+    animation-duration: 2.4s;
+  }
+  .drawer-in,
+  .rise,
+  .flow,
+  .pulse-ring {
+    animation: none !important;
+  }
+}

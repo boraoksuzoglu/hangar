@@ -1,0 +1,669 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router';
+import { api, type Project } from '../api.ts';
+import { useAppState } from '../App.tsx';
+import { DomainCheck, fullDomain } from '../DomainCheck.tsx';
+import { type Picked, SourcePicker, sendPicked } from './AppSource.tsx';
+import { BrandLogo, brandGlow, hasBrand } from '../brands.tsx';
+import { GroupFilter, GroupTag, matchGroup, type GroupRef } from '../Groups.tsx';
+import {
+  Button,
+  Card,
+  EmptyState,
+  ErrorBox,
+  Field,
+  LoadGate,
+  Modal,
+  Notice,
+  ServerPicker,
+  StatusBadge,
+  StatusPill,
+  Toggle,
+  usePoll,
+  KIND_COLOR,
+  KindIcon,
+  TelemetryCard,
+  splitMem,
+  ReadyBadge,
+  isReadyApp,
+  readyAppPath,
+} from '../ui.tsx';
+import { NewServiceForm, TemplateCard, useServiceTemplates, type ServiceItem, type Template } from './Services.tsx';
+
+export type AppItem = {
+  server?: number | null;
+  serverName?: string | null;
+  group?: GroupRef | null;
+  slug: string;
+  name: string;
+  repoUrl: string;
+  branch: string;
+  rootDir: string;
+  outputDir: string;
+  buildType: 'auto' | 'dockerfile' | 'node' | 'static';
+  containerPort: number | null;
+  memory: string;
+  healthPath: string;
+  domain: string | null;
+  url: string | null;
+  status: string;
+  liveDeploymentId: number | null;
+  supabaseProject: string | null;
+  supabaseSecret: boolean;
+  autoDeploy: boolean;
+  githubRepo: string | null;
+  services?: string[];
+  framework?: string | null;
+  ownerEmail: string | null;
+  createdAt: string;
+  memBytes: number | null;
+  building: boolean;
+  // The live version is a static site served by the proxy (no container).
+  static?: boolean;
+  site?: { spa: boolean; has404: boolean; redirects: number; headers: number; warnings: number } | null;
+  cleanUrls?: boolean;
+  spa?: 'auto' | 'on' | 'off';
+  redirectDomains?: string[];
+  // Host names no other site serves on its server go to this app.
+  catchAll?: boolean;
+  // Push deploys: only with a changed file under these (effective: the default when empty).
+  watchPaths?: string[];
+  effectiveWatchPaths?: string[];
+  // Seconds the proxy waits for data on the app's own domain (null: default).
+  proxyTimeout?: number | null;
+  deployStrategy?: 'overlap' | 'single';
+  // Secret files changed since the live version was deployed.
+  secretFilesPending?: boolean;
+  // CPU limit in cores (container, workers, cron jobs); null = none.
+  cpus?: number | null;
+};
+
+const STATUS: Record<string, { label: string; color: string; pulse?: boolean }> = {
+  new: { label: 'Yeni', color: 'var(--idle)' },
+  building: { label: 'Deploy ediliyor', color: 'var(--warn)', pulse: true },
+  live: { label: 'Yayında', color: 'var(--ok)' },
+  failed: { label: 'Hata', color: 'var(--bad)' },
+  stopped: { label: 'Durdu', color: 'var(--idle)' },
+};
+export function AppStatus({ status }: { status: string }) {
+  const s = STATUS[status] ?? { label: status, color: 'var(--idle)' };
+  return (
+    <StatusPill color={s.color} pulse={s.pulse}>
+      {s.label}
+    </StatusPill>
+  );
+}
+
+type GithubStatus =
+  | { connected: false }
+  | {
+      connected: true;
+      app: { name: string; slug: string; owner: string; url: string };
+      installUrl: string;
+      installations: { id: number; account: string }[];
+      error: string;
+    };
+type Repo = { fullName: string; private: boolean; defaultBranch: string; installationId: number };
+
+function GithubCard() {
+  const { state } = useAppState();
+  const [params, setParams] = useSearchParams();
+  const { data, reload } = usePoll(() => api<GithubStatus>('/github/status'), 0);
+  const [org, setOrg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(params.get('github_error'));
+  useEffect(() => {
+    if (params.get('github') || params.get('github_error')) {
+      setParams({}, { replace: true });
+      reload();
+    }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!data) return null;
+  const isAdmin = state.user?.role === 'admin';
+  if (!data.connected) {
+    if (!isAdmin) return null;
+    const connect = async () => {
+      setBusy(true);
+      setErr(null);
+      try {
+        const m = await api<{ action: string; manifest: string }>('/github/manifest', {
+          method: 'POST',
+          body: { org },
+        });
+        // GitHub's manifest flow needs a top-level form POST.
+        const form = document.createElement('form');
+        form.method = 'post';
+        form.action = m.action;
+        const input = document.createElement('input');
+        input.type = 'hidden';
+        input.name = 'manifest';
+        input.value = m.manifest;
+        form.appendChild(input);
+        document.body.appendChild(form);
+        form.submit();
+      } catch (e) {
+        setErr((e as Error).message);
+        setBusy(false);
+      }
+    };
+    return (
+      <Card className="space-y-3 p-5">
+        <div>
+          <div className="font-medium">GitHub'ı bağla</div>
+          <div className="text-sm text-muted">Private repolar ve her push'ta otomatik deploy için.</div>
+        </div>
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="w-64">
+            <Field label="Organizasyon">
+              <input value={org} onChange={(e) => setOrg(e.target.value.trim())} placeholder="Boşsa kişisel hesap" />
+            </Field>
+          </div>
+          <Button variant="primary" onClick={connect} loading={busy}>
+            GitHub'ı bağla
+          </Button>
+        </div>
+        <ErrorBox error={err} />
+      </Card>
+    );
+  }
+  return (
+    <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
+      <div className="text-sm">
+        <span className="font-medium">GitHub bağlı</span>{' '}
+        <span className="text-muted">
+          · {data.app.name}
+          {data.installations.length
+            ? ` · ${data.installations.map((i) => i.account).join(', ')}`
+            : ' · henüz hiçbir hesaba kurulmadı'}
+        </span>
+        {data.error && <div className="text-xs text-[var(--bad)]">{data.error}</div>}
+      </div>
+      <a href={data.installUrl} className="text-sm text-[var(--accent-text)] hover:underline">
+        {data.installations.length ? 'Repo erişimini düzenle ↗' : 'Hesabına kur ve repoları seç ↗'}
+      </a>
+    </Card>
+  );
+}
+
+export const repoLabel = (url: string) => url.replace(/^https:\/\/(www\.)?github\.com\//, '').replace(/\.git$/, '');
+
+export function AppsPage() {
+  // Re-renders the page when the app state changes (the value itself is not used here).
+  useAppState();
+  const [newParams, setNewParams] = useSearchParams();
+  // ?new=1: the chooser; ?new=own: own code; ?new=<template>: that ready-made app.
+  const [open, setOpen] = useState<string | null>(null);
+  useEffect(() => {
+    const v = newParams.get('new');
+    if (!v) return;
+    setOpen(v);
+    setNewParams({}, { replace: true });
+  }, [newParams, setNewParams]);
+  const { data, error, reload } = usePoll(() => api<{ apps: AppItem[] }>('/apps'), 5000);
+  // Ready-made web apps (Umami, Plausible, Uptime Kuma…) are template services.
+  const svc = usePoll(() => api<{ services: ServiceItem[] }>('/services'), 5000);
+  const upd = usePoll(() => api<{ apps: Record<string, { image: string }[]> }>('/app-updates'), 0);
+  const [group, setGroup] = useState('');
+  const own = data?.apps ?? [];
+  const ready = (svc.data?.services ?? []).filter(isReadyApp);
+  const all: { group?: GroupRef | null }[] = [...own, ...ready];
+  const apps = own.filter((a) => matchGroup(a, group));
+  const readyShown = ready.filter((s) => matchGroup(s, group));
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-4xl font-light tracking-tight">Uygulamalar</h1>
+          <p className="text-sm text-muted">
+            Kendi kodunu Git'ten ya da yükleyerek yayınla, ya da hazır bir uygulama kur.
+          </p>
+        </div>
+        <Button variant="primary" onClick={() => setOpen('1')}>
+          + Yeni uygulama
+        </Button>
+      </div>
+      <GithubCard />
+      {all.length > 0 && (
+        <GroupFilter items={all} value={group} onChange={setGroup} onGroupsChange={() => (reload(), svc.reload())} />
+      )}
+      {data && svc.data ? (
+        <ErrorBox error={error ?? svc.error} />
+      ) : (
+        <LoadGate error={error ?? svc.error} onRetry={() => (reload(), svc.reload())} variant="cards" />
+      )}
+      {data && svc.data && all.length === 0 && (
+        <EmptyState
+          icon={<KindIcon kind="app" size={20} />}
+          title="Henüz uygulama yok"
+          description="Kendi kodunu Git'ten ya da yükleyerek yayınla, ya da Umami, Plausible, Uptime Kuma gibi hazır bir uygulamayı tek tıkla kur."
+          action={{ label: '+ Yeni uygulama', onClick: () => setOpen('1') }}
+        />
+      )}
+      {all.length > 0 && apps.length + readyShown.length === 0 && (
+        <EmptyState
+          size="compact"
+          icon="search"
+          title="Bu grupta uygulama yok"
+          action={{ label: 'Tümünü göster', onClick: () => setGroup('') }}
+        />
+      )}
+      {/* Own apps first, then ready-made ones. */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {apps.map((a) => (
+          <Link key={a.slug} to={`/apps/${a.slug}`}>
+            <TelemetryCard
+              color={brandGlow(a.framework, KIND_COLOR.app)}
+              icon={hasBrand(a.framework) ? <BrandLogo id={a.framework} size={18} /> : <KindIcon kind="app" />}
+              title={a.name}
+              subtitle={a.domain ?? a.url ?? '—'}
+              status={<AppStatus status={a.building ? 'building' : a.status} />}
+              badge={<GroupTag group={a.group} />}
+              value={a.static ? '0' : splitMem(a.memBytes)[0]}
+              unit={a.static ? 'MB' : splitMem(a.memBytes)[1]}
+              label={a.static ? 'Bellek · statik' : 'Bellek'}
+              meta={
+                <>
+                  <div className="truncate">{a.repoUrl ? repoLabel(a.repoUrl) : 'yüklenen kod'}</div>
+                  {a.repoUrl && (
+                    <div>
+                      {a.branch}
+                      {a.githubRepo && a.autoDeploy ? ' · push ile' : ''}
+                    </div>
+                  )}
+                  {a.serverName && <div>sunucu: {a.serverName}</div>}
+                  {upd.data?.apps[a.slug] && <div className="text-[var(--warn-text)]">temel imaj güncellendi</div>}
+                </>
+              }
+            />
+          </Link>
+        ))}
+        {readyShown.map((s) => (
+          <Link key={s.slug} to={readyAppPath(s.slug)}>
+            <TelemetryCard
+              color={brandGlow(s.template, KIND_COLOR.app)}
+              icon={<BrandLogo id={s.template} size={18} />}
+              title={s.name}
+              subtitle={s.domain ?? s.url ?? '—'}
+              status={<StatusBadge status={s.status} />}
+              badge={
+                <>
+                  <ReadyBadge />
+                  <GroupTag group={s.group} />
+                </>
+              }
+              value={splitMem(s.memBytes)[0]}
+              unit={splitMem(s.memBytes)[1]}
+              label="Bellek"
+              meta={
+                <>
+                  <div className="truncate">{s.templateName}</div>
+                  {s.serverName && <div>sunucu: {s.serverName}</div>}
+                  {s.lastBackupAt !== undefined && (
+                    <div>
+                      yedek{' '}
+                      {s.lastBackupAt
+                        ? new Date(s.lastBackupAt.replace(' ', 'T') + 'Z').toLocaleDateString('tr-TR')
+                        : 'yok'}
+                    </div>
+                  )}
+                </>
+              }
+            />
+          </Link>
+        ))}
+      </div>
+      <NewAppModal open={open} onClose={() => setOpen(null)} />
+    </div>
+  );
+}
+
+const slugify = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[ıİ]/g, 'i')
+    .replace(/ğ/g, 'g')
+    .replace(/ü/g, 'u')
+    .replace(/ş/g, 's')
+    .replace(/ö/g, 'o')
+    .replace(/ç/g, 'c')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^[^a-z]+/, '')
+    .replace(/-+$/, '')
+    .slice(0, 32);
+
+/**
+ * "Yeni uygulama": first own code (Git repo or upload) or a ready-made app
+ * (a web-app template: Umami, Plausible, Uptime Kuma…), then that form.
+ * open: '1' the chooser, 'own' own code, a template id that template.
+ */
+function NewAppModal({ open, onClose }: { open: string | null; onClose: () => void }) {
+  const tpls = useServiceTemplates();
+  const readyTemplates = (tpls.data?.templates ?? []).filter(isReadyApp);
+  const [step, setStep] = useState<'choose' | 'own' | Template>('choose');
+  useEffect(() => {
+    if (!open) return;
+    if (open === 'own' || open === 'git' || open === 'upload') setStep('own');
+    else if (open === '1') setStep('choose');
+    else if (tpls.data) setStep(readyTemplates.find((t) => t.id === open) ?? 'choose');
+  }, [open, tpls.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const close = () => {
+    setStep('choose');
+    onClose();
+  };
+  const back = () => setStep('choose');
+  const title =
+    step === 'choose' ? 'Yeni uygulama' : step === 'own' ? 'Yeni uygulama · kendi kodun' : `Yeni ${step.name}`;
+  return (
+    <Modal open={!!open} onClose={close} title={title}>
+      {step === 'own' ? (
+        <OwnCodeForm initialMode={open === 'upload' ? 'upload' : 'git'} onClose={close} onBack={back} />
+      ) : step !== 'choose' ? (
+        <NewServiceForm key={step.id} tpl={step} onBack={back} onCreated={close} />
+      ) : (
+        <div className="space-y-5">
+          <button
+            type="button"
+            onClick={() => setStep('own')}
+            className="group flex w-full items-center gap-3.5 rounded-inner border border-[var(--line)] bg-surface-0 p-4 text-left transition hover:border-[var(--line-strong)] hover:bg-surface-2"
+          >
+            <span
+              className="grid h-10 w-10 shrink-0 place-items-center rounded-tile bg-surface-2 transition group-hover:scale-105"
+              style={{ color: KIND_COLOR.app }}
+            >
+              <KindIcon kind="app" size={20} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block font-medium">Kendi kodun</span>
+              <span className="block text-xs text-muted">
+                Git reposundan ya da dosyaları yükleyerek. Next.js, Node, statik site, Dockerfile.
+              </span>
+            </span>
+            <span className="text-muted transition group-hover:translate-x-0.5 group-hover:text-strong">→</span>
+          </button>
+          <div className="space-y-2">
+            <div className="text-xs font-medium text-muted">Hazır uygulama · tek tıkla kurulur, Hangar yedekler</div>
+            {!tpls.data ? (
+              <LoadGate error={tpls.error} onRetry={tpls.reload} variant="section" />
+            ) : (
+              <div className="grid gap-2 sm:grid-cols-2">
+                {readyTemplates.map((t) => (
+                  <TemplateCard key={t.id} t={t} onPick={setStep} />
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+/** Own code: a Git repo or uploaded files; creates the app, sends the code and opens its page. */
+// The host and the path of an address field ("example.com/api" -> "example.com", "/api/").
+const hostOf = (v: string) =>
+  v
+    .replace(/^https?:\/\//i, '')
+    .split('/')[0]
+    .toLowerCase();
+const pathOf = (v: string) => {
+  const rest = v
+    .replace(/^https?:\/\//i, '')
+    .split('/')
+    .slice(1)
+    .join('/')
+    .replace(/\/+$/, '');
+  return rest ? `/${rest}/` : '';
+};
+
+function OwnCodeForm({
+  initialMode,
+  onClose,
+  onBack,
+}: {
+  initialMode: 'git' | 'upload';
+  onClose: () => void;
+  onBack: () => void;
+}) {
+  const { state } = useAppState();
+  const navigate = useNavigate();
+  const projects = usePoll(() => api<{ projects: Project[] }>('/projects'), 0);
+  const gh = usePoll(() => api<{ repos: Repo[] }>('/github/repos').catch(() => ({ repos: [] as Repo[] })), 0);
+  const [manual, setManual] = useState(false);
+  const [mode, setMode] = useState<'git' | 'upload'>(initialMode);
+  const [picked, setPicked] = useState<Picked>(null);
+  const [progress, setProgress] = useState<number | null>(null);
+  const [branches, setBranches] = useState<string[]>([]);
+  const [repoUrl, setRepoUrl] = useState('');
+  const [name, setName] = useState('');
+  const [slug, setSlug] = useState('');
+  const [slugTouched, setSlugTouched] = useState(false);
+  const [branch, setBranch] = useState('main');
+  const [rootDir, setRootDir] = useState('');
+  const [domain, setDomain] = useState('');
+  const [supabaseProject, setSupabaseProject] = useState('');
+  const [server, setServer] = useState('');
+  const [advanced, setAdvanced] = useState(false);
+  const [buildType, setBuildType] = useState('auto');
+  const [containerPort, setContainerPort] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const fromRepo =
+    mode === 'upload'
+      ? picked?.kind === 'folder'
+        ? picked.name
+        : picked?.kind === 'archive'
+          ? picked.file.name.replace(/\.(zip|tgz|tar\.gz)$/, '')
+          : ''
+      : repoUrl
+        ? (repoLabel(repoUrl).split('/').pop() ?? '')
+        : '';
+  const effectiveName = name || fromRepo;
+  const effectiveSlug = slugTouched ? slug : slugify(effectiveName);
+  const suggested = state.domainSuffix && effectiveSlug ? `${effectiveSlug}.${state.domainSuffix}` : '';
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api<{ app: AppItem }>('/apps', {
+        method: 'POST',
+        body: {
+          name: effectiveName,
+          slug: effectiveSlug,
+          repoUrl: mode === 'git' ? repoUrl : '',
+          branch,
+          rootDir,
+          domain: domain || suggested,
+          supabaseProject,
+          server,
+          buildType,
+          containerPort: containerPort ? Number(containerPort) : null,
+        },
+      });
+      if (mode === 'upload' && picked) {
+        setProgress(0);
+        await sendPicked(r.app.slug, picked, true, setProgress);
+      }
+      onClose();
+      navigate(`/apps/${r.app.slug}`);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form className="space-y-4" onSubmit={submit}>
+      <div className="flex gap-1 rounded-control border border-line p-1 text-sm">
+        {(['git', 'upload'] as const).map((m) => (
+          <button
+            key={m}
+            type="button"
+            onClick={() => setMode(m)}
+            className={`flex-1 rounded-control-sm px-3 py-1.5 ${mode === m ? 'bg-tab text-tab-ink' : 'text-muted hover:text-strong'}`}
+          >
+            {m === 'git' ? 'Git reposundan' : 'Dosyaları yükle'}
+          </button>
+        ))}
+      </div>
+      {mode === 'upload' ? (
+        <div className="space-y-3">
+          <Field label="Kaynak kod" hint="Klasör ya da arşiv (.zip, .tar.gz). Boş bırakılırsa uygulama kodu bekler.">
+            <SourcePicker value={picked} onChange={setPicked} />
+          </Field>
+        </div>
+      ) : gh.data && gh.data.repos.length > 0 && !manual ? (
+        <Field
+          label="GitHub reposu"
+          hint={
+            <button type="button" className="underline" onClick={() => setManual(true)}>
+              Listede yok mu? Adresi elle yaz
+            </button>
+          }
+        >
+          <select
+            value={repoLabel(repoUrl)}
+            required
+            onChange={async (e) => {
+              const r = gh.data!.repos.find((x) => x.fullName === e.target.value);
+              setRepoUrl(r ? `https://github.com/${r.fullName}` : '');
+              setBranch(r?.defaultBranch ?? 'main');
+              setBranches([]);
+              if (r) {
+                const b = await api<{ branches: string[] }>(
+                  `/github/branches?installation=${r.installationId}&repo=${encodeURIComponent(r.fullName)}`,
+                ).catch(() => ({ branches: [] }));
+                setBranches(b.branches);
+              }
+            }}
+          >
+            <option value="">Seç…</option>
+            {gh.data.repos.map((r) => (
+              <option key={r.fullName} value={r.fullName}>
+                {r.fullName}
+                {r.private ? ' · private' : ''}
+              </option>
+            ))}
+          </select>
+        </Field>
+      ) : (
+        <Field
+          label="Git reposu"
+          hint="Kısaca kullanici/repo da yazabilirsin. Private repolar için önce GitHub'ı bağla."
+        >
+          <input
+            value={repoUrl}
+            onChange={(e) => setRepoUrl(e.target.value.trim())}
+            placeholder="https://github.com/kullanici/repo"
+            required
+            autoFocus
+          />
+        </Field>
+      )}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Ad">
+          <input value={effectiveName} onChange={(e) => setName(e.target.value)} required />
+        </Field>
+        <Field label="Kısa ad">
+          <input
+            value={effectiveSlug}
+            onChange={(e) => {
+              setSlugTouched(true);
+              setSlug(e.target.value.toLowerCase());
+            }}
+            pattern="[a-z][a-z0-9-]{1,30}[a-z0-9]"
+            required
+          />
+        </Field>
+        {mode === 'git' && (
+          <Field
+            label="Branch"
+            hint={repoUrl.includes('github.com') ? 'Bu branch’e her push otomatik deploy edilir.' : undefined}
+          >
+            {branches.length ? (
+              <select value={branch} onChange={(e) => setBranch(e.target.value)}>
+                {branches.map((b) => (
+                  <option key={b}>{b}</option>
+                ))}
+              </select>
+            ) : (
+              <input value={branch} onChange={(e) => setBranch(e.target.value.trim())} required />
+            )}
+          </Field>
+        )}
+        <Field label="Kök klasör" hint="Monorepo için. Boşsa repo kökü.">
+          <input value={rootDir} onChange={(e) => setRootDir(e.target.value.trim())} placeholder="apps/web" />
+        </Field>
+      </div>
+      <Field label="Adres" hint="example.com, app.example.com, kısa ad ya da bir yol: example.com/api">
+        <input
+          value={domain}
+          onChange={(e) => setDomain(e.target.value.trim())}
+          placeholder={suggested || 'app.example.com'}
+        />
+      </Field>
+      {/* With a path the app gets no main domain: it serves that path of the host (a path route). */}
+      {pathOf(domain) && (
+        <Notice>
+          Uygulama ana adressiz oluşturulur ve{' '}
+          <code>
+            {fullDomain(hostOf(domain), state.domainSuffix)}
+            {pathOf(domain)}
+          </code>{' '}
+          yolunu karşılar. Adresin kökü başka bir uygulamadaysa o uygulamayla aynı sunucuda olmalı; boşsa yalnızca
+          yollardan oluşan yeni bir adres açılır.
+        </Notice>
+      )}
+      <DomainCheck domain={fullDomain(hostOf(domain), state.domainSuffix, suggested)} server={server} />
+      <ServerPicker value={server} onChange={setServer} hint="Bağlanacak servisler aynı sunucuda olmalı." />
+      <Field label="Supabase projesine bağla" hint="Supabase ortam değişkenleri otomatik eklenir.">
+        <select value={supabaseProject} onChange={(e) => setSupabaseProject(e.target.value)}>
+          <option value="">Bağlama</option>
+          {projects.data?.projects.map((p) => (
+            <option key={p.slug} value={p.slug}>
+              {p.name} ({p.slug})
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Toggle checked={advanced} onChange={setAdvanced} label="Gelişmiş ayarlar" />
+      {advanced && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Build türü">
+            <select value={buildType} onChange={(e) => setBuildType(e.target.value)}>
+              <option value="auto">Otomatik</option>
+              <option value="dockerfile">Dockerfile</option>
+              <option value="node">Node sunucusu</option>
+              <option value="static">Statik site</option>
+            </select>
+          </Field>
+          <Field label="Uygulama portu" hint="Boşsa EXPOSE ya da 3000.">
+            <input
+              value={containerPort}
+              onChange={(e) => setContainerPort(e.target.value.replace(/\D/g, ''))}
+              placeholder="3000"
+            />
+          </Field>
+        </div>
+      )}
+      <Notice>
+        Build türü otomatik algılanır. Uygulama <code>$PORT</code> üzerinden dinlemeli.
+      </Notice>
+      <ErrorBox error={error} />
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="ghost" className="mr-auto" onClick={onBack}>
+          ← Geri
+        </Button>
+        <Button type="button" onClick={onClose}>
+          Vazgeç
+        </Button>
+        {progress !== null && <span className="self-center text-xs text-muted">yükleniyor… %{progress}</span>}
+        <Button variant="primary" type="submit" loading={busy}>
+          Oluştur ve deploy et
+        </Button>
+      </div>
+    </form>
+  );
+}

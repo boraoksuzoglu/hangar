@@ -1,0 +1,25 @@
+# Changelog
+
+All notable changes to Hangar are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Hangar uses
+[semantic versions](https://semver.org/) (0.x while it is young: a minor
+version can change things). The panel shows this file in its system
+settings, so entries are short and written for the people who run Hangar.
+How to cut a release: [docs/RELEASING.md](docs/RELEASING.md).
+
+## [0.1.0] - Unreleased
+
+First public release.
+
+### Added
+
+- **Supabase projects** on your own server: each project is an isolated stack built from Supabase's official images, with its own address and Studio behind the panel's login. Per-project components (Auth, Data API, Storage, imgproxy, Realtime, Edge Functions) with presets, Supabase version upgrades per project, Edge Functions deployed from the panel, schema diff, resource limits and stats, and moving projects from supabase.com.
+- **Backups:** scheduled, encrypted (age) backups to any S3-compatible storage, restore into a new project, point-in-time recovery, backup verification, a restore drill that opens every backup without touching live data, and `./hangar restore-all` to bring a whole server back after a disaster.
+- **Apps:** build from a Git repo (static sites, Next.js, Node, Dockerfile) or from uploaded source; zero-downtime deploys, rollback, environment variables, secret files, workers and cron jobs, watch paths, deploy after GitHub checks pass, and a GitHub App for private repos and deploy on push. Static sites are served by the proxy without a container, with `_redirects` / `_headers`, clean URLs and SPA mode.
+- **One-click services and ready-made apps:** Postgres, MongoDB and Redis, plus Umami, Plausible and Uptime Kuma, with size presets.
+- **Domains:** every address in one list, path routes between apps, redirects to any URL, automatic Cloudflare DNS records, and certificates through Hangar's own Caddy or the server's existing nginx.
+- **Several servers:** join a server with one command (its agent dials out to the panel, no open ports needed), run projects, apps and services on any server and move them between servers. Servers watch each other.
+- **Panel** for several users with two-step login (passkeys, TOTP, recovery codes, trusted networks), login alerts, an audit log, per-member quotas and CPU limits for sharing a server, groups with an architecture view, and a light and a dark theme.
+- **Monitoring and notifications:** Telegram, e-mail, Discord, Slack, ntfy and webhooks, each with its own events; alerts for 5xx responses and error logs, uptime checks from every server, a public status page and a weekly health report.
+- **One MCP server** for AI agents with `supabase_*`, `app_*`, `service_*` and `hangar_*` tools, and a skill for building an app end to end.
+- **Updates:** Hangar updates itself from its Git repository (latest `main` or stable release tags), shows what an update brings, and cleans up disk space every week.

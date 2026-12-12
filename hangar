@@ -1,0 +1,170 @@
+#!/bin/sh
+# Hangar command for the server.
+#
+#   ./hangar up            build (if needed) and start Hangar
+#   ./hangar down          stop Hangar (projects keep running)
+#   ./hangar restart
+#   ./hangar update        rebuild from this checkout and restart Hangar
+#                          (the panel's Ayarlar → Sistem pulls from GitHub first)
+#   ./hangar status        Hangar containers + all projects
+#   ./hangar version       version and commit of this checkout and of the running image
+#   ./hangar logs [core|agent]
+#   ./hangar setup-link    show the one-time link for the first admin
+#   ./hangar reset-2fa <email>   turn off 2-step login for a user (lost phone)
+#   ./hangar restore-all [--at <YYYY-MM-DD/HHMMSSZ>] [--force]
+#                          new server after a disaster: everything back from
+#                          the backup bucket (asks for the bucket and the key)
+#
+# HANGAR_HOME (default /opt/hangar) must contain hangar.env (see install.sh).
+set -eu
+
+HANGAR_HOME="${HANGAR_HOME:-/opt/hangar}"
+SRC="$(cd "$(dirname "$0")" && pwd)"
+ENV_FILE="$HANGAR_HOME/hangar.env"
+[ -f "$ENV_FILE" ] || { echo "$ENV_FILE not found. Run ./install.sh first." >&2; exit 1; }
+
+MODE="$(grep '^HANGAR_PROXY_MODE=' "$ENV_FILE" | cut -d= -f2)"
+PROFILE=""
+[ "$MODE" = caddy ] && PROFILE="--profile caddy"
+# shellcheck disable=SC2086
+# The commit being built: Git checkout, or the file a joined server's source comes with.
+if [ -d "$SRC/.git" ]; then
+  HANGAR_COMMIT="$(git -c safe.directory="*" -C "$SRC" rev-parse HEAD 2>/dev/null || true)"
+else
+  HANGAR_COMMIT="$(cat "$SRC/.hangar-commit" 2>/dev/null || true)"
+fi
+# The version being built (VERSION file, single source of truth).
+HANGAR_VERSION="$(head -n 1 "$SRC/VERSION" 2>/dev/null | tr -d ' \r' || true)"
+export HANGAR_COMMIT HANGAR_VERSION
+dc() { HANGAR_HOME="$HANGAR_HOME" docker compose --env-file "$ENV_FILE" -f "$SRC/compose/docker-compose.yml" $PROFILE "$@"; }
+# A joined server (HANGAR_ROLE=node) runs only the agent (and Caddy in caddy mode).
+ROLE="$(grep '^HANGAR_ROLE=' "$ENV_FILE" | cut -d= -f2)"
+SERVICES=""
+if [ "$ROLE" = node ]; then
+  SERVICES="agent"
+  [ "$MODE" = caddy ] && SERVICES="agent caddy"
+fi
+
+wait_core() {
+  port="$(grep '^HANGAR_CORE_PORT=' "$ENV_FILE" | cut -d= -f2)"
+  port="${port:-54000}"
+  i=0
+  while [ $i -lt 60 ]; do
+    if curl -fsS -o /dev/null "http://127.0.0.1:$port/api/state" -H "X-Forwarded-Host: $(panel_host)" 2>/dev/null; then return 0; fi
+    i=$((i + 1))
+    sleep 1
+  done
+  echo "core did not answer on 127.0.0.1:$port; see: ./hangar logs core" >&2
+  return 1
+}
+
+panel_host() {
+  grep '^HANGAR_PANEL_URL=' "$ENV_FILE" | cut -d= -f2- | sed -e 's|^https\?://||' -e 's|/.*||'
+}
+
+case "${1:-}" in
+  up)
+    if [ "$ROLE" = node ]; then
+      # The image is defined (build:) on the core service; build it, start the agent.
+      dc build core && dc up -d $SERVICES
+      echo "Hangar agent is running."
+      exit 0
+    fi
+    dc up -d --build
+    wait_core && echo "Hangar is running."
+    ;;
+  down) dc down ;;
+  restart) dc restart $SERVICES && { [ "$ROLE" = node ] || wait_core; } && echo "Hangar restarted." ;;
+  update)
+    if [ "$ROLE" = node ]; then dc build core; else dc build; fi
+    dc up -d $SERVICES
+    # The host helper for BYO nginx comes from this checkout too.
+    if [ "$MODE" = nginx ] && [ -d "$HANGAR_HOME/bin" ]; then
+      install -m 755 "$SRC/host/nginx/hangar-nginx-sync" "$HANGAR_HOME/bin/hangar-nginx-sync"
+    fi
+    if [ "$ROLE" = node ]; then echo "Hangar agent updated."; exit 0; fi
+    wait_core && echo "Hangar updated."
+    ;;
+  version)
+    echo "checkout: ${HANGAR_VERSION:-?} ($(echo "$HANGAR_COMMIT" | cut -c1-7))"
+    c="$(docker ps --filter label=com.docker.compose.project=hangar --format '{{.Names}}' 2>/dev/null | grep -E 'core|agent' | head -n 1 || true)"
+    if [ -n "$c" ]; then
+      env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$c")"
+      rv="$(echo "$env" | sed -n 's/^HANGAR_BUILD_VERSION=//p')"
+      rc="$(echo "$env" | sed -n 's/^HANGAR_BUILD_COMMIT=//p' | cut -c1-7)"
+      echo "running:  ${rv:-?} (${rc:-?})"
+    else
+      echo "running:  not running"
+    fi
+    ;;
+  status)
+    dc ps --format 'table {{.Service}}\t{{.Status}}'
+    echo
+    docker ps --filter 'label=com.docker.compose.project' --format '{{.Label "com.docker.compose.project"}}' |
+      grep '^hangar-' | sort | uniq -c | awk '{printf "%-30s %s containers\n", substr($2, 8), $1}'
+    ;;
+  logs) dc logs --tail 200 -f "${2:-core}" ;;
+  setup-link)
+    f="$HANGAR_HOME/data/setup-url.txt"
+    if [ -f "$f" ]; then
+      echo "Open this link once to create the first admin (it is single-use):"
+      cat "$f"
+    else
+      echo "No setup link: an admin account already exists."
+    fi
+    ;;
+  reset-2fa)
+    [ -n "${2:-}" ] || { echo "usage: ./hangar reset-2fa <email>" >&2; exit 2; }
+    docker exec hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts user reset-2fa "$2"
+    ;;
+  restore-all)
+    shift
+    W="$HANGAR_HOME/restore"
+    mkdir -p "$W" && chmod 700 "$W"
+    cleanup() { rm -f "$W/identity" "$W/target.env"; }
+    trap cleanup EXIT INT TERM
+    umask 077
+    # Where the backups are: a file (HANGAR_RESTORE_TARGET, BACKUP_S3_* lines)
+    # or asked here. The secret is not echoed.
+    if [ -n "${HANGAR_RESTORE_TARGET:-}" ]; then
+      cp "$HANGAR_RESTORE_TARGET" "$W/target.env"
+    else
+      echo "Backup bucket (the same S3/R2 details as on the old server)."
+      printf 'Endpoint (https://<account>.r2.cloudflarestorage.com): '; read -r ep
+      printf 'Bucket: '; read -r bucket
+      printf 'Region [auto]: '; read -r region
+      printf 'Access key ID: '; read -r akid
+      printf 'Secret access key (not shown): '; stty -echo 2>/dev/null || true; read -r secret; stty echo 2>/dev/null || true; echo
+      printf 'BACKUP_S3_ENDPOINT=%s\nBACKUP_S3_REGION=%s\nBACKUP_S3_BUCKET=%s\nBACKUP_S3_ACCESS_KEY_ID=%s\nBACKUP_S3_SECRET_ACCESS_KEY=%s\n' \
+        "$ep" "${region:-auto}" "$bucket" "$akid" "$secret" > "$W/target.env"
+    fi
+    keyfile="${HANGAR_RESTORE_KEY:-}"
+    if [ -z "$keyfile" ]; then
+      printf 'Path of the backup private key file (hangar-backup.agekey): '; read -r keyfile
+    fi
+    [ -f "$keyfile" ] || { echo "key file not found: $keyfile" >&2; exit 1; }
+    cp "$keyfile" "$W/identity"
+    umask 022
+    wait_core >/dev/null || { echo "Hangar is not running; start it first: ./hangar up" >&2; exit 1; }
+
+    echo "Reading the newest Hangar backup…"
+    docker exec hangar-agent-1 node --disable-warning=ExperimentalWarning apps/agent/src/dr.ts stage "$@"
+    if [ "${HANGAR_YES:-}" != 1 ]; then
+      printf 'Bring all of this back on this server now? [y/N] '; read -r yn
+      case "$yn" in y|Y|e|E) ;; *) echo "Stopped; nothing changed except config/backup.env."; exit 1 ;; esac
+    fi
+    dc stop core
+    docker exec hangar-agent-1 node --disable-warning=ExperimentalWarning apps/agent/src/dr.ts install
+    dc start core
+    wait_core
+    echo "Restoring projects, services and apps (this can take a while)…"
+    rc=0
+    docker exec -i hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts dr apply < "$W/identity" || rc=$?
+    rm -rf "$W/hangar"
+    echo
+    echo "Sign in with your old account. The old server's hangar.env is at $HANGAR_HOME/hangar.env.from-backup for comparison."
+    [ -d "$W/servers" ] && echo "Joined servers keep their projects, services and apps; the env files they are missing are put back when they connect (kept in $W/servers until then)."
+    exit $rc
+    ;;
+  *) sed -n '2,18p' "$0"; exit 2 ;;
+esac

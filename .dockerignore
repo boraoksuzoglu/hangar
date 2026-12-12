@@ -1,0 +1,21 @@
+# Only apps/, templates/ and a few root files are copied into the image (see
+# the Dockerfile); this keeps everything else out of the build context.
+**/node_modules
+**/dist
+**/coverage
+.git
+.github
+.claude
+.idea
+.vscode
+docs
+tests
+tools
+secrets
+.secrets
+**/*.agekey
+**/*.env
+**/.env*
+!templates/supabase/upstream/.env.example
+**/.DS_Store
+**/.eslintcache

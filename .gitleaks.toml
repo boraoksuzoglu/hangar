@@ -1,0 +1,30 @@
+# Secret scanning (https://github.com/gitleaks/gitleaks): the default rules,
+# plus allowlists for values that only look like secrets. Keep each allowlist
+# narrow: a real secret in the same file must still be reported.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Supabase's published demo keys in the vendored upstream .env.example (Hangar generates new keys for every project)"
+paths = ['''(^|/)templates/supabase/upstream/\.env\.example$''']
+
+[[allowlists]]
+description = "Made-up passwords of the dev-only fake agent"
+condition = "AND"
+paths = ['''(^|/)tools/dev-fake-agent\.mjs$''']
+regexes = ['''^[0-9a-f]{20,24}$''']
+
+[[allowlists]]
+description = "Test fixtures: a throw-away test key and fake tokens"
+condition = "AND"
+paths = ['''(^|/)apps/(server|agent)/src/[^/]+\.test\.ts$''']
+regexes = [
+  '''-----BEGIN PRIVATE KEY-----''',
+  '''^AGE-SECRET-KEY-1[A-Z]+$''',
+  '''^123456:ABCdefGHIjklMNOpqrSTUvwxYZ0123456789$''',
+  '''^cf_good_token''',
+  '''^sbp_(good|bad)token$''',
+  '''^ghs_testtoken$''',
+  '''^sk_live_x$''',
+]

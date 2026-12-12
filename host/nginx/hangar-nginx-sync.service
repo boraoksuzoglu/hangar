@@ -1,0 +1,8 @@
+[Unit]
+Description=Apply Hangar nginx sites and certificates
+After=nginx.service
+
+[Service]
+Type=oneshot
+Environment=HANGAR_HOME=/opt/hangar
+ExecStart=/opt/hangar/bin/hangar-nginx-sync

@@ -1,0 +1,131 @@
+# Hangar override for one project's official Supabase stack.
+#
+# Loaded after the unchanged upstream docker-compose.yml through COMPOSE_FILE
+# in the project's .env:
+#   COMPOSE_FILE=docker-compose.yml:hangar.override.yml
+#
+# What it changes:
+#   - Project name comes from COMPOSE_PROJECT_NAME (hangar-<slug>); fixed
+#     container names are removed so many projects can run side by side.
+#   - Only the API gateway publishes a port, and only on 127.0.0.1.
+#   - Optional services sit behind profiles:
+#       studio    -> started on demand by Hangar
+#       meta      -> postgres-meta, started on demand (Studio, SQL tools) and
+#                    stopped when idle
+#       auth, rest, storage, realtime, imgproxy -> the project's chosen
+#                    components (COMPOSE_PROFILES); db and api-gw always run
+#       imgproxy  -> image transformations
+#       functions -> Edge Functions
+#       pooler    -> Supavisor
+#   - Asymmetric (ES256) JWT keys and sb_publishable_/sb_secret_ keys are on.
+#   - Memory limits and log rotation on every service.
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  studio:
+    container_name: !reset null
+    profiles: ["studio"]
+    logging: *logging
+    mem_limit: ${HANGAR_MEM_STUDIO:-768m}
+    cpus: ${HANGAR_CPUS:-0}
+
+  api-gw:
+    container_name: !reset null
+    logging: *logging
+    mem_limit: ${HANGAR_MEM_API_GW:-256m}
+    cpus: ${HANGAR_CPUS:-0}
+    ports: !override
+      - "127.0.0.1:${HANGAR_GW_PORT:?HANGAR_GW_PORT is required}:8000/tcp"
+
+  auth:
+    profiles: ["auth"]
+    container_name: !reset null
+    logging: *logging
+    mem_limit: ${HANGAR_MEM_AUTH:-256m}
+    cpus: ${HANGAR_CPUS:-0}
+    environment:
+      GOTRUE_JWT_KEYS: ${JWT_KEYS:-[]}
+      # Extra project domains (Hangar "additional addresses"): Auth may build
+      # e-mail links for requests that arrive on them.
+      GOTRUE_MAILER_EXTERNAL_HOSTS: ${HANGAR_EXTERNAL_HOSTS:-}
+
+  rest:
+    profiles: ["rest"]
+    container_name: !reset null
+    logging: *logging
+    mem_limit: ${HANGAR_MEM_REST:-384m}
+    cpus: ${HANGAR_CPUS:-0}
+
+  realtime:
+    # Realtime reads its tenant from the Host header, which the gateway sets
+    # with host_rewrite_literal, so the container name is not needed.
+    profiles: ["realtime"]
+    container_name: !reset null
+    logging: *logging
+    mem_limit: ${HANGAR_MEM_REALTIME:-512m}
+    cpus: ${HANGAR_CPUS:-0}
+    environment:
+      API_JWT_JWKS: ${JWT_JWKS:-{"keys":[]}}
+
+  storage:
+    profiles: ["storage"]
+    container_name: !reset null
+    logging: *logging
+    mem_limit: ${HANGAR_MEM_STORAGE:-384m}
+    cpus: ${HANGAR_CPUS:-0}
+    # imgproxy is optional (profile), so storage must not depend on it.
+    depends_on: !override
+      db:
+        condition: service_healthy
+    environment:
+      JWT_JWKS: ${JWT_JWKS:-{"keys":[]}}
+      ENABLE_IMAGE_TRANSFORMATION: ${HANGAR_IMGPROXY_ENABLED:-false}
+      TENANT_ID: ${STORAGE_TENANT_ID}
+
+  imgproxy:
+    container_name: !reset null
+    profiles: ["imgproxy"]
+    logging: *logging
+    mem_limit: ${HANGAR_MEM_IMGPROXY:-512m}
+    cpus: ${HANGAR_CPUS:-0}
+
+  meta:
+    profiles: ["meta"]
+    container_name: !reset null
+    logging: *logging
+    mem_limit: ${HANGAR_MEM_META:-256m}
+    cpus: ${HANGAR_CPUS:-0}
+
+  functions:
+    container_name: !reset null
+    profiles: ["functions"]
+    logging: *logging
+    mem_limit: ${FUNCTIONS_MEMORY_LIMIT:-1g}
+    cpus: ${HANGAR_CPUS:-0}
+    # Edge Function secrets (set in the panel / MCP); the router passes the
+    # container's environment to every function.
+    env_file:
+      - path: ./functions.env
+        required: false
+    environment:
+      SUPABASE_JWKS: ${JWT_JWKS:-{"keys":[]}}
+
+  db:
+    container_name: !reset null
+    logging: *logging
+    mem_limit: ${HANGAR_MEM_DB:-1g}
+    cpus: ${HANGAR_CPUS:-0}
+    shm_size: ${HANGAR_DB_SHM:-256m}
+
+  supavisor:
+    container_name: !reset null
+    profiles: ["pooler"]
+    logging: *logging
+    mem_limit: ${HANGAR_MEM_POOLER:-512m}
+    cpus: ${HANGAR_CPUS:-0}
+    ports: !reset []

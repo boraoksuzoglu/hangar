@@ -1,0 +1,78 @@
+# Hangar itself (not the Supabase projects; those are separate compose
+# projects under $HANGAR_HOME/projects). Use the ./hangar command, which
+# passes --env-file $HANGAR_HOME/hangar.env.
+name: hangar
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: '10m'
+    max-file: '3'
+
+services:
+  core:
+    image: hangar:${HANGAR_IMAGE_TAG:-local}
+    build:
+      context: ..
+      args:
+        HANGAR_COMMIT: ${HANGAR_COMMIT:-}
+        HANGAR_VERSION: ${HANGAR_VERSION:-}
+    restart: unless-stopped
+    # Listens on 127.0.0.1 only and reaches the project gateways there.
+    network_mode: host
+    user: '1000:1000'
+    env_file: ${HANGAR_HOME:?}/hangar.env
+    environment:
+      HANGAR_DATA: /data
+      HANGAR_AGENT_SOCKET: /run/hangar/agent.sock
+    volumes:
+      - ${HANGAR_HOME}/data:/data
+      - hangar-run:/run/hangar
+    depends_on:
+      - agent
+    mem_limit: 512m
+    logging: *logging
+
+  # The only Hangar container with Docker access. No published ports: it
+  # answers on a unix socket shared with core only.
+  agent:
+    image: hangar:${HANGAR_IMAGE_TAG:-local}
+    restart: unless-stopped
+    command: ['node', 'apps/agent/src/main.ts']
+    # Host network so it can check which localhost ports are free.
+    network_mode: host
+    env_file: ${HANGAR_HOME}/hangar.env
+    environment:
+      HANGAR_AGENT_SOCKET: /run/hangar/agent.sock
+      HANGAR_SOCKET_GID: '1000'
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Same path inside and outside: compose resolves the projects' bind
+      # mounts against it.
+      - ${HANGAR_HOME}:${HANGAR_HOME}
+      - hangar-run:/run/hangar
+    mem_limit: 256m
+    logging: *logging
+
+  # Built-in proxy (HANGAR_PROXY_MODE=caddy): ports 80/443, automatic HTTPS.
+  # The agent writes $HANGAR_HOME/proxy/caddy/Caddyfile and reloads it.
+  caddy:
+    image: caddy:2.11.9-alpine
+    profiles: ['caddy']
+    restart: unless-stopped
+    network_mode: host
+    command: ['caddy', 'run', '--config', '/etc/caddy/Caddyfile', '--adapter', 'caddyfile']
+    volumes:
+      - ${HANGAR_HOME}/proxy/caddy:/etc/caddy
+      # Static sites (no container): their files, served straight from disk.
+      # Read-only and only this tree (not $HANGAR_HOME/apps with env files).
+      - ${HANGAR_HOME}/sites:${HANGAR_HOME}/sites:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    mem_limit: 256m
+    logging: *logging
+
+volumes:
+  hangar-run:
+  caddy-data:
+  caddy-config:

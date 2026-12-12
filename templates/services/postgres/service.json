@@ -1,0 +1,16 @@
+{
+  "name": "PostgreSQL",
+  "category": "database",
+  "description": "İlişkisel veritabanı. Supabase gerekmeyen uygulamalar için.",
+  "main": "postgres",
+  "tcp": { "port": 5432 },
+  "memory": "256m",
+  "defaults": { "POSTGRES_USER": "app", "POSTGRES_DB": "app" },
+  "secrets": { "POSTGRES_PASSWORD": "hex24" },
+  "connection": {
+    "url": "postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${HOST}:${PORT}/${POSTGRES_DB}",
+    "env": ["DATABASE_URL", "POSTGRES_URL"],
+    "fields": ["POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"]
+  },
+  "backup": [{ "type": "pg_dump", "service": "postgres", "user": "${POSTGRES_USER}", "db": "${POSTGRES_DB}", "file": "db.dump" }]
+}

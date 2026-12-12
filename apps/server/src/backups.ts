@@ -25,6 +25,7 @@ import {
 } from './projects.ts';
 import { log } from '../../agent/src/log.ts';
 import { isDue, lastSlot, sqlTime, type Attempt, type Freq } from './backup-schedule.ts';
+import { heldBack, inRehearsal } from './rehearsal.ts';
 
 export type BackupRow = {
   id: number;
@@ -629,6 +630,8 @@ export function startBackupScheduler() {
     }
     unknownSince = null;
     if (!st.configured) return;
+    // A rehearsal copy must not write backups into the live bucket.
+    if (inRehearsal()) return heldBack('scheduled backups');
     await runDue(false).catch((e) => log.error('backups', `scheduled backups: ${(e as Error).message}`));
   };
   setInterval(() => void tick(), 5 * 60_000).unref();

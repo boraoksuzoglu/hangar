@@ -15,6 +15,7 @@ import { notifyT } from './locale.ts';
 import { config } from './config.ts';
 import { BlockedUrlError, checkUrl } from '../../agent/src/net-guard.ts';
 import { probe as agentProbe, uptimeAllow } from '../../agent/src/uptime.ts';
+import { heldBack, inRehearsal } from './rehearsal.ts';
 
 export type Monitor = {
   id: number;
@@ -310,6 +311,7 @@ let busy = false;
 export function startUptime() {
   setInterval(async () => {
     if (busy) return;
+    if (inRehearsal()) return heldBack('uptime checks');
     busy = true;
     try {
       const now = Math.floor(Date.now() / 1000);

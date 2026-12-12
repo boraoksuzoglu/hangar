@@ -148,6 +148,7 @@ import {
 import { log } from '../../agent/src/log.ts';
 import { every } from './schedule.ts';
 import { reconcileOnBoot } from './recover.ts';
+import { endRehearsal, rehearsal } from './rehearsal.ts';
 
 type Env = { Variables: { user: User } };
 const app = new Hono<Env>();
@@ -338,7 +339,7 @@ api.get('/state', (c) => {
     domainSuffix: config.domainSuffix,
     proxyMode: config.proxyMode,
     bootId: BOOT_ID,
-    ...(user ? { version: runningVersion() } : {}),
+    ...(user ? { version: runningVersion(), rehearsal: rehearsal() } : {}),
   });
 });
 
@@ -699,6 +700,9 @@ api.post('/users/:id/reset-2fa', adminOnly, (c) => {
 
 // Audit log: newest first, paged by id. `kind` is an action prefix such as
 // "login" or "app"; `q` searches the action, target, detail and e-mail.
+// Rehearsal mode (rehearsal.ts): an admin ends it when this copy takes over.
+api.post('/rehearsal/end', adminOnly, (c) => c.json(endRehearsal(c.get('user'))));
+
 api.get('/audit', adminOnly, (c) => {
   const where: string[] = [];
   const args: (string | number)[] = [];

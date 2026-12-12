@@ -27,6 +27,7 @@ import {
   type Tag,
 } from './releases.ts';
 import { log } from '../../agent/src/log.ts';
+import { inRehearsal } from './rehearsal.ts';
 
 type Commit = { commit: string; date: string; author: string; subject: string };
 export type Version = {
@@ -428,7 +429,7 @@ export function startMaintenance() {
         .then((r) => log.info('maintenance', `weekly cleanup: freed ${Math.round(r.freed / 1024 ** 2)} MB`))
         .catch((e) => log.error('maintenance', `weekly cleanup: ${(e as Error).message}`));
     }
-    if (kvGet('update_check_day') !== day && now.getUTCHours() >= 6) {
+    if (kvGet('update_check_day') !== day && now.getUTCHours() >= 6 && !inRehearsal()) {
       kvSet('update_check_day', day);
       try {
         const r = await checkForUpdates();

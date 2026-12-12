@@ -8,6 +8,7 @@ import { config } from './config.ts';
 import { esc, notify } from './notify.ts';
 import { notifyT } from './locale.ts';
 import { log } from '../../agent/src/log.ts';
+import { heldBack, inRehearsal } from './rehearsal.ts';
 
 export type Outdated = { image: string; built: string; now: string };
 type State = { checkedAt: string | null; apps: Record<string, Outdated[]>; notified: string[] };
@@ -81,6 +82,7 @@ export function startAppUpdates() {
     const now = new Date();
     const s = load();
     if (now.getUTCDay() !== 1 || now.getUTCHours() < 6) return;
+    if (inRehearsal()) return heldBack('update checks');
     if (s.checkedAt && now.getTime() - new Date(s.checkedAt).getTime() < 3 * 86400_000) return;
     checkAppUpdates().catch((e) => log.error('appupdates', `app updates: ${(e as Error).message}`));
   }, 30 * 60_000).unref();

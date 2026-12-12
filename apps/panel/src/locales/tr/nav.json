@@ -44,6 +44,13 @@
     },
     "versionLink": "Sürüm ve güncellemeler"
   },
+  "rehearsal": {
+    "title": "Tatbikat modu",
+    "body": "Bu, pratik için geri yüklenmiş bir kopya: bildirim göndermez, zamanlanmış yedek almaz, DNS değiştirmez; uptime kontrolleri, uygulama cron işleri ve güncelleme kontrolleri çalışmaz.",
+    "end": "Tatbikat modunu bitir",
+    "endTitle": "Bu sunucu devralsın mı?",
+    "endBody": "Bildirimler, kovaya zamanlanmış yedekler, Cloudflare DNS değişiklikleri, uptime kontrolleri, uygulama cron işleri ve güncelleme kontrolleri hemen başlar. Bunu yalnızca canlı sunucunun yerine geçecek sunucuda yap."
+  },
   "setupMissing": {
     "title": "Kurulum tamamlanmadı",
     "body": "Yönetici hesabını oluşturmak için kurulumdaki tek kullanımlık bağlantıyı aç. Bağlantıyı sunucuda şu komutla görebilirsin:"

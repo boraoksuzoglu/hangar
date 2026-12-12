@@ -37,6 +37,7 @@ import {
 } from '../../agent/src/notify-format.ts';
 import { BlockedUrlError, checkUrl as guardUrl, resolveChecked } from '../../agent/src/net-guard.ts';
 import { log } from '../../agent/src/log.ts';
+import { heldBack, inRehearsal } from './rehearsal.ts';
 
 export { esc, type Message };
 
@@ -365,6 +366,7 @@ export function wants(event: EventName) {
 }
 
 export function notify(event: EventName, msg: string | Message, opts: { key?: string; everyMs?: number } = {}) {
+  if (inRehearsal()) return heldBack('notifications');
   let list: Channel[];
   try {
     list = channels().filter((c) => subscribed(c, event));
@@ -383,6 +385,7 @@ export function notify(event: EventName, msg: string | Message, opts: { key?: st
 
 /** "Send now" (weekly report): to every enabled channel that takes the category. */
 export async function sendNow(event: EventName, msg: string | Message) {
+  if (inRehearsal()) throw new HttpError(409, 'REHEARSAL_ACTIVE');
   const list = channels().filter((c) => subscribed(c, event));
   if (!list.length) throw new HttpError(400, 'NOTIFY_NO_CHANNEL_FOR_EVENT', { event });
   const m: Message = typeof msg === 'string' ? fromHtml(msg, { event }) : { ...msg, event };

@@ -1,9 +1,9 @@
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { api, type AppState } from './api.ts';
+import { api, errorText, type AppState } from './api.ts';
 import { applyAccountLocale, storedLocale } from './i18n/index.ts';
-import { ConfirmHost, Loading, Logo, SideNavLayout, type SideNavGroup } from './ui.tsx';
+import { ask, Button, ConfirmHost, ErrorBox, Loading, Logo, Notice, SideNavLayout, type SideNavGroup } from './ui.tsx';
 import { CodeBlock } from './CodeBlock.tsx';
 import { CommandPalette } from './Command.tsx';
 import { Header } from './Header.tsx';
@@ -102,6 +102,47 @@ export function App() {
   );
 }
 
+// A restored copy in rehearsal mode (./hangar restore-all --rehearsal): it
+// sends nothing, backs up nothing and changes no DNS until an admin ends it.
+function RehearsalBanner() {
+  const { t } = useTranslation('nav');
+  const { state, refresh } = useAppState();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const end = async () => {
+    if (!(await ask({ title: t('rehearsal.endTitle'), body: t('rehearsal.endBody'), confirm: t('rehearsal.end') })))
+      return;
+    setBusy(true);
+    setErr(null);
+    try {
+      await api('/rehearsal/end', { method: 'POST' });
+      await refresh();
+    } catch (e) {
+      setErr(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="mb-4">
+      <Notice tone="warn">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="font-medium">{t('rehearsal.title')}</div>
+            <div className="text-sm text-muted">{t('rehearsal.body')}</div>
+          </div>
+          {state.user?.role === 'admin' && (
+            <Button onClick={end} loading={busy}>
+              {t('rehearsal.end')}
+            </Button>
+          )}
+        </div>
+      </Notice>
+      <ErrorBox error={err} />
+    </div>
+  );
+}
+
 function SetupMissing() {
   const { t } = useTranslation('nav');
   return (
@@ -142,6 +183,7 @@ function Shell() {
       <CommandPalette open={palette} onClose={() => setPalette(false)} />
       <main className={`px-3 sm:px-4 lg:px-8 ${wide ? 'pt-2 sm:pt-4' : 'pt-4 pb-16 sm:pt-8'}`}>
         <div className={frame}>
+          {state.rehearsal && <RehearsalBanner />}
           {state.twoFactor?.setupRequired ? (
             <SetupRequiredPage />
           ) : (

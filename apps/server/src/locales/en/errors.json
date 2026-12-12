@@ -296,6 +296,7 @@
   "REDIRECT_TARGET_TOO_LONG": "The target address can be at most {{max}} characters.",
   "REDIRECT_TO_SELF": "An address cannot redirect to itself.",
   "REDIRECT_WHOLE_DOMAIN_ONLY": "A redirect applies to a whole domain; a path cannot be added.",
+  "REHEARSAL_ACTIVE": "This Hangar is in rehearsal mode: it sends no notifications and changes no DNS until an admin ends rehearsal mode.",
   "REPORT_NOT_FOUND": "Report not found.",
   "REQUEST_INVALID": "Invalid request.",
   "REQUEST_JSON_INVALID": "The request body is not valid JSON.",

@@ -2807,7 +2807,11 @@ test('restore-all --at: every service from its backup at or before that moment; 
     ['drapp', 'acme/drapp'],
     ['drgone', 'acme/gonecommit'],
   ]) {
-    const c = await call('/api/apps', { method: 'POST', cookie: member, body: { name: slug, slug, repoUrl, domain: `${slug}.example.com` } });
+    const c = await call('/api/apps', {
+      method: 'POST',
+      cookie: member,
+      body: { name: slug, slug, repoUrl, domain: `${slug}.example.com` },
+    });
     assert.equal(c.status, 201, c.text);
     await waitApp(slug, member, (j) => j.app.status === 'live');
   }
@@ -3742,6 +3746,77 @@ test('overview and notification channels', async () => {
     (await call('/api/notifications', { cookie: admin })).json.channels.map((c: any) => c.name),
     ['Ops'],
   );
+});
+
+test('rehearsal mode: shown, no notifications go out, ended by an admin only', async () => {
+  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'));
+  rdb
+    .prepare(`INSERT INTO kv (key, value) VALUES ('rehearsal', ?)`)
+    .run(JSON.stringify({ since: '2026-12-11T10:00:00.000Z' }));
+  rdb.close();
+  const ch = await call('/api/notifications/channels', {
+    method: 'POST',
+    cookie: admin,
+    body: {
+      type: 'webhook',
+      name: 'Rehearsal',
+      config: { url: `http://127.0.0.1:${GITHUB_PORT}/hooks/rehearsal` },
+      events: ['deploy_failed'],
+    },
+  });
+  assert.equal(ch.status, 200, ch.text);
+  const toChannel = () => hookCalls.filter((h) => h.path === '/hooks/rehearsal');
+  try {
+    assert.deepEqual((await call('/api/state', { cookie: member })).json.rehearsal, {
+      since: '2026-12-11T10:00:00.000Z',
+    });
+    assert.equal((await call('/api/state')).json.rehearsal, undefined, 'not for visitors');
+    // A failed deploy would notify every channel: in rehearsal, none.
+    hookCalls.length = 0;
+    const tg = tgMessages.length;
+    await call('/api/apps', {
+      method: 'POST',
+      cookie: admin,
+      body: {
+        name: 'RehBroken',
+        slug: 'reh-broken',
+        repoUrl: 'https://github.com/acme/broken',
+        domain: 'rehb.example.com',
+      },
+    });
+    await waitApp('reh-broken', admin, (j) => j.deployments[0]?.status === 'failed');
+    await new Promise((r) => setTimeout(r, 1500));
+    assert.deepEqual(toChannel(), []);
+    assert.equal(tgMessages.length, tg);
+
+    assert.equal((await call('/api/rehearsal/end', { method: 'POST', cookie: member })).status, 403);
+    const end = await call('/api/rehearsal/end', { method: 'POST', cookie: admin });
+    assert.deepEqual(end.json, { ended: true });
+    assert.equal((await call('/api/state', { cookie: admin })).json.rehearsal, null);
+    const audit = (await call('/api/audit?limit=20', { cookie: admin })).json.entries as { action: string }[];
+    assert.ok(audit.some((a) => a.action === 'hangar.rehearsal_end'));
+    // Once ended, the channels hear about failures again.
+    await call('/api/apps', {
+      method: 'POST',
+      cookie: admin,
+      body: {
+        name: 'RehBroken2',
+        slug: 'reh-broken2',
+        repoUrl: 'https://github.com/acme/broken',
+        domain: 'rehb2.example.com',
+      },
+    });
+    await waitApp('reh-broken2', admin, (j) => j.deployments[0]?.status === 'failed');
+    await waitFor(() => toChannel().length > 0);
+    assert.ok(toChannel().every((h) => !/RehBroken\b(?!2)/.test(JSON.stringify(h.body))));
+  } finally {
+    const w = new DatabaseSync(path.join(dir, 'hangar.db'));
+    w.prepare(`DELETE FROM kv WHERE key = 'rehearsal'`).run();
+    w.close();
+    await call(`/api/notifications/channels/${ch.json.channel.id}`, { method: 'DELETE', cookie: admin });
+    for (const slug of ['reh-broken', 'reh-broken2'])
+      await call(`/api/apps/${slug}`, { method: 'DELETE', cookie: admin, body: { confirm: slug } });
+  }
 });
 
 test('supabase upgrade: plan, failed download, failed start + retry', async () => {

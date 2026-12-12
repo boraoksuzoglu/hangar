@@ -10,6 +10,7 @@ import { notifyT } from './locale.ts';
 import { linkedServices, liveSite, supabaseEnv, type App } from './apps.ts';
 import { serviceEnvFor } from './services.ts';
 import { log } from '../../agent/src/log.ts';
+import { heldBack, inRehearsal } from './rehearsal.ts';
 
 export type Job = {
   id: number;
@@ -304,6 +305,8 @@ export function startJobScheduler() {
   setInterval(() => {
     const minute = Math.floor(Date.now() / 60_000);
     if (minute === lastMinute) return;
+    // A rehearsal copy runs no app cron jobs (they would act on the world: mails, payments, APIs).
+    if (inRehearsal()) return heldBack('app cron jobs');
     lastMinute = minute;
     const now = new Date(minute * 60_000);
     const due = db

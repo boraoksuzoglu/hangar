@@ -12,6 +12,7 @@ import { audit, db, kvGet, kvSet, type User } from './db.ts';
 import { decrypt, encrypt } from './security.ts';
 import { HttpError } from './errors.ts';
 import { config } from './config.ts';
+import { heldBack, inRehearsal } from './rehearsal.ts';
 
 const CF_API = config.cloudflareApi;
 const COMMENT = 'Hangar';
@@ -124,6 +125,8 @@ const stored = (): Stored | null => {
 };
 
 async function cf<T = any>(method: string, path: string, body?: unknown, token?: string): Promise<T> {
+  // A rehearsal copy reads, but never changes the live zone.
+  if (method !== 'GET' && inRehearsal()) throw new HttpError(409, 'REHEARSAL_ACTIVE');
   const tok = token ?? (stored() ? decrypt(stored()!.tokenEnc) : '');
   if (!tok) throw new HttpError(400, 'CLOUDFLARE_TOKEN_NOT_SAVED');
   const res = await fetch(`${CF_API}/client/v4${path}`, {
@@ -357,6 +360,7 @@ export async function syncDns(
 ) {
   const s = stored();
   if (!s) return;
+  if (inRehearsal()) return heldBack('Cloudflare DNS changes');
   const mainIps = await serverIps();
   if (!mainIps.v4 && !mainIps.v6 && !elsewhere.size) return;
   const own = owned();

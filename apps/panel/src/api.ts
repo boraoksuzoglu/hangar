@@ -110,6 +110,8 @@ export type AppState = {
   proxyMode: string;
   /** Hangar's version (signed in only). */
   version?: string;
+  /** Rehearsal mode (a restored copy that does not act on the world yet); signed in only. */
+  rehearsal?: { since: string | null } | null;
 };
 export type Project = {
   server?: number | null;

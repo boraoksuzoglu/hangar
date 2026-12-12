@@ -68,7 +68,7 @@ Sunucu kodundaki hata kataloğundan üretilir. `code` dile ve sürüme göre de�
 | `ARCHIVE_REQUIRED` | Arşiv gerekli. |
 | `ARCHIVE_TOO_LARGE` | Arşiv 200 MB'tan büyük. node_modules ve build klasörlerini dışarıda bırak. |
 | `AUTH_PROVIDER_UNKNOWN` | Bilinmeyen sağlayıcı: &#123;&#123;provider&#125;&#125; |
-| `BACKUPS_NOT_CONFIGURED` | Yedekleme ayarlı değil. |
+| `BACKUPS_NOT_CONFIGURED` | Yedekleme kurulu değil: Ayarlar → Yedekler'de yedek deposunu ve şifreleme anahtarını ekle. |
 | `BACKUP_ALREADY_RUNNING` | Bu proje için bir yedek zaten alınıyor. |
 | `BACKUP_FREQUENCY_INVALID` | Geçersiz sıklık. |
 | `BACKUP_INVALID` | Geçersiz yedek. |
@@ -179,15 +179,18 @@ Sunucu kodundaki hata kataloğundan üretilir. `code` dile ve sürüme göre de�
 | `MIGRATION_RESERVED_MARKER` | Migration ayrılmış bir işaret içeriyor. |
 | `MIGRATION_RUNNING` | Başka bir taşıma sürüyor; bitmesini bekle. |
 | `MOVE_APP_CATCH_ALL_TAKEN` | "&#123;&#123;app&#125;&#125;" tanımsız alan adlarını karşılıyor. Bu sunucuda tanımsız alan adları zaten "&#123;&#123;holderName&#125;&#125;" (&#123;&#123;holderSlug&#125;&#125;) uygulamasına gidiyor. Önce orada kapat. |
+| `MOVE_APP_DEPENDENCY_ELSEWHERE` | "&#123;&#123;app&#125;&#125;" uygulaması bu servisi ve &#123;&#123;server&#125;&#125; sunucusundaki "&#123;&#123;service&#125;&#125;" servisini kullanıyor; bu yüzden bu taşımaya katılamaz. Önce "&#123;&#123;service&#125;&#125;" servisini hedef sunucuya taşı. |
 | `MOVE_APP_PROJECT_NO_DOMAIN` | Bağlı Supabase projesinin alan adı yok; uygulama projeyle aynı sunucuda kalmalı. |
 | `MOVE_APP_SERVICE_ELSEWHERE` | Bu uygulama &#123;&#123;server&#125;&#125; sunucusundaki "&#123;&#123;service&#125;&#125;" servisini kullanıyor. Servisi taşı; uygulama onunla birlikte taşınır. |
 | `MOVE_BACKUPS_REQUIRED` | Taşıma yedekler üzerinden yapılır. Önce yedeklemeyi ayarla: Ayarlar → Yedekler. |
 | `MOVE_BACKUP_KEY_REQUIRED` | Taşıma için AGE-SECRET-KEY-1… ile başlayan yedek anahtarı gerekli. |
+| `MOVE_DESTINATION_EXISTS` | &#123;&#123;server&#125;&#125; sunucusunda Hangar'ın önceki bir taşımada bırakmadığı bir "&#123;&#123;slug&#125;&#125;" zaten var. Hiçbir şey değiştirilmedi; önce sunucudaki o kopyayı kaldır. |
 | `MOVE_IN_PROGRESS` | Bu taşıma zaten sürüyor. |
 | `MOVE_PROJECT_NOT_RUNNING` | Proje çalışır durumda olmalı. |
 | `MOVE_PROJECT_NO_DOMAIN` | Alan adı olmayan bir proje taşınamaz. |
 | `MOVE_SAME_SERVER` | Zaten o sunucuda. |
 | `MOVE_SERVICE_NOT_RUNNING` | Servis çalışır durumda olmalı. |
+| `MOVE_SERVICE_PUBLIC` | Bu servis internete açık: taşıma sürerken Hangar dışındaki istemciler yazmaya devam edebilir ve bu yazılanlar kaybolur. Önce genel erişimi kapat; yeni sunucuda yeniden açabilirsin. |
 | `MOVE_SOURCE_SERVER_OFFLINE` | "&#123;&#123;server&#125;&#125;" sunucusu bağlı değil. Taşımak için sunucunun bağlı olması gerekir. |
 | `NAME_LENGTH` | Ad 1-60 karakter olmalı. |
 | `NAME_TOO_LONG` | Ad en fazla &#123;&#123;max&#125;&#125; karakter. |
@@ -424,7 +427,8 @@ Sunucu kodundaki hata kataloğundan üretilir. `code` dile ve sürüme göre de�
 | `UNKNOWN_SERVICE_TYPE` | Bilinmeyen servis türü. |
 | `UPDATE_CHANNEL_INVALID` | Kanal "stable" ya da "main" olmalı. |
 | `UPDATE_GITHUB_REPO_NOT_FOUND` | GitHub repoyu bulamadı. Private bir repo için GitHub App bağlı olmalı (Uygulamalar → GitHub). |
-| `UPDATE_NOT_GIT_CHECKOUT` | &#123;&#123;path&#125;&#125; bir Git kopyası değil. Panelden güncelleme için Hangar git clone ile kurulmuş olmalı. |
+| `UPDATE_NOT_GIT_CHECKOUT` | Hangar klasörü (&#123;&#123;path&#125;&#125;) bir Git kopyası değil, bu yüzden Hangar panelden kendini güncelleyemez. Kurulum rehberindeki gibi git clone ile kur. |
+| `UPDATE_REMOTE_UNREACHABLE` | Sunucu Hangar reposuna ulaşamadı (ağ ya da DNS). Daha sonra yeniden dene. |
 | `UPDATE_STABLE_NEEDS_GITHUB` | Kararlı sürüm kanalı için Hangar GitHub'daki bir repodan kurulmuş olmalı. "En son (main)" kanalını kullan. |
 | `UPTIME_INTERVAL_INVALID` | Aralık 30, 60, 120, 300 ya da 600 saniye olabilir. |
 | `UPTIME_MONITOR_NOT_FOUND` | İzleme bulunamadı. |

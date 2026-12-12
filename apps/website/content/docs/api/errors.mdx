@@ -68,7 +68,7 @@ Generated from the error catalog in the server code. `code` never changes with t
 | `ARCHIVE_REQUIRED` | An archive is required. |
 | `ARCHIVE_TOO_LARGE` | The archive is larger than 200 MB. Leave out node_modules and build folders. |
 | `AUTH_PROVIDER_UNKNOWN` | Unknown provider: &#123;&#123;provider&#125;&#125; |
-| `BACKUPS_NOT_CONFIGURED` | Backups are not configured. |
+| `BACKUPS_NOT_CONFIGURED` | Backups are not set up: add backup storage and its encryption key in Settings → Backups. |
 | `BACKUP_ALREADY_RUNNING` | A backup of this project is already running. |
 | `BACKUP_FREQUENCY_INVALID` | Invalid frequency. |
 | `BACKUP_INVALID` | Invalid backup. |
@@ -179,15 +179,18 @@ Generated from the error catalog in the server code. `code` never changes with t
 | `MIGRATION_RESERVED_MARKER` | The migration contains a reserved marker. |
 | `MIGRATION_RUNNING` | Another migration is running; wait for it to finish. |
 | `MOVE_APP_CATCH_ALL_TAKEN` | "&#123;&#123;app&#125;&#125;" serves unknown host names. Unknown host names on that server already go to the app "&#123;&#123;holderName&#125;&#125;" (&#123;&#123;holderSlug&#125;&#125;). Turn it off there first. |
+| `MOVE_APP_DEPENDENCY_ELSEWHERE` | The app "&#123;&#123;app&#125;&#125;" uses this service and also "&#123;&#123;service&#125;&#125;" on server &#123;&#123;server&#125;&#125;, so it could not follow this move. Move "&#123;&#123;service&#125;&#125;" to the target server first. |
 | `MOVE_APP_PROJECT_NO_DOMAIN` | The linked Supabase project has no domain; the app must stay on the same server as the project. |
 | `MOVE_APP_SERVICE_ELSEWHERE` | This app uses the service "&#123;&#123;service&#125;&#125;" on server &#123;&#123;server&#125;&#125;. Move the service; the app moves along with it. |
 | `MOVE_BACKUPS_REQUIRED` | Moves go through backups. Set up backups first: Settings → Backups. |
 | `MOVE_BACKUP_KEY_REQUIRED` | Moving needs the backup private key (starting with AGE-SECRET-KEY-1…). |
+| `MOVE_DESTINATION_EXISTS` | Server &#123;&#123;server&#125;&#125; already has a "&#123;&#123;slug&#125;&#125;" that an earlier move of Hangar did not leave there. Nothing was changed; remove that copy on the server first. |
 | `MOVE_IN_PROGRESS` | This move is already in progress. |
 | `MOVE_PROJECT_NOT_RUNNING` | The project must be running. |
 | `MOVE_PROJECT_NO_DOMAIN` | A project without a domain cannot be moved. |
 | `MOVE_SAME_SERVER` | It is already on that server. |
 | `MOVE_SERVICE_NOT_RUNNING` | The service must be running. |
+| `MOVE_SERVICE_PUBLIC` | This service is open to the internet: clients outside Hangar could keep writing to it while it moves, and those writes would be lost. Close public access first; open it again on the new server. |
 | `MOVE_SOURCE_SERVER_OFFLINE` | Server "&#123;&#123;server&#125;&#125;" is not connected. It must be connected to move anything off it. |
 | `NAME_LENGTH` | The name must be 1-60 characters. |
 | `NAME_TOO_LONG` | The name can be at most &#123;&#123;max&#125;&#125; characters. |
@@ -424,7 +427,8 @@ Generated from the error catalog in the server code. `code` never changes with t
 | `UNKNOWN_SERVICE_TYPE` | Unknown service type. |
 | `UPDATE_CHANNEL_INVALID` | The channel must be "stable" or "main". |
 | `UPDATE_GITHUB_REPO_NOT_FOUND` | GitHub could not find the repository. A private repository needs the GitHub App to be connected (Apps → GitHub). |
-| `UPDATE_NOT_GIT_CHECKOUT` | &#123;&#123;path&#125;&#125; is not a Git checkout. Updating from the panel needs Hangar to be installed with git clone. |
+| `UPDATE_NOT_GIT_CHECKOUT` | Hangar's folder (&#123;&#123;path&#125;&#125;) is not a Git checkout, so Hangar cannot update itself from the panel. Install it from a git clone, as the installation guide shows. |
+| `UPDATE_REMOTE_UNREACHABLE` | The server could not reach the Hangar repository (network or DNS). Try again later. |
 | `UPDATE_STABLE_NEEDS_GITHUB` | The stable release channel needs Hangar to be installed from a repository on GitHub. Use the "Latest (main)" channel. |
 | `UPTIME_INTERVAL_INVALID` | The interval can be 30, 60, 120, 300 or 600 seconds. |
 | `UPTIME_MONITOR_NOT_FOUND` | Monitor not found. |

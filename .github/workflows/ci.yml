@@ -105,8 +105,19 @@ jobs:
         run: echo "apps/website/package.json not found; nothing to build."
       - if: hashFiles('apps/website/package.json') != ''
         uses: ./.github/actions/setup
+      # The API reference (endpoints, error codes) is generated from the
+      # server code and committed: it must match the code it describes.
+      - name: Generated API reference matches the code
+        if: hashFiles('apps/website/package.json') != ''
+        run: |
+          pnpm --filter website gen api errors
+          git diff --exit-code -- apps/website/content/docs/api ||
+            { echo "::error::The API reference is out of date: run 'pnpm --filter website gen api errors' and commit the result."; exit 1; }
       - if: hashFiles('apps/website/package.json') != ''
         run: pnpm --filter website build
+      - name: Internal links of both languages
+        if: hashFiles('apps/website/package.json') != ''
+        run: pnpm --filter website check-links
 
   shell:
     name: Shell scripts (sh -n, shellcheck)

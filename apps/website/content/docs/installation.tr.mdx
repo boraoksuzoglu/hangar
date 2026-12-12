@@ -94,6 +94,8 @@ Proxy'n şunları yönlendirir:
 
 Her proje ve uygulama sayfası portlarını **Adresler → Yerel adres** altında gösterir. API'de `GET /api/projects/:slug` ve `GET /api/apps/:slug` içinde `localAddress` (uygulamada ayrıca `localAddresses`), MCP araçları `supabase_get_project` ve `app_get` içinde `local_address` (ve `local_addresses`) olarak bulunur.
 
+**Alan adları** sayfasında eklenen adresler, yönlendirmeler ve yollar bu modda yalnızca kaydedilir: senin proxy'n sunana kadar onları hiçbir şey sunmaz.
+
 Bir nginx örneği:
 
 ```nginx

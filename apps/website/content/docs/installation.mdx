@@ -94,6 +94,8 @@ Your proxy forwards:
 
 Each project and app page shows its ports under **Addresses → Local address**. The API has them as `localAddress` (and `localAddresses` for an app) in `GET /api/projects/:slug` and `GET /api/apps/:slug`; the MCP tools `supabase_get_project` and `app_get` as `local_address` (and `local_addresses`).
 
+Addresses, redirects and path routes added on the **Domains** page are only recorded in this mode: nothing serves them until your proxy does.
+
 An nginx example:
 
 ```nginx

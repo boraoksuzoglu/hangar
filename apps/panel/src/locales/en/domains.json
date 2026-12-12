@@ -43,6 +43,7 @@
     "noMatchTitle": "No matching addresses",
     "noIssues": "No addresses with issues; everything works.",
     "noMatchDesc": "Change the search or the filter.",
+    "ownProxy": "Hangar runs without a proxy (proxy mode none): it keeps this list but serves none of it. Your own reverse proxy serves every address, redirects and paths included; each project and app page shows the local address to forward to.",
     "clearFilter": "Clear filter",
     "removeMainBody": "The app’s main address becomes empty.",
     "makeMainTitle": "Make “{{address}}” the main address?",
@@ -119,7 +120,10 @@
     "temporary": "Temporary",
     "temporaryHint": "For temporary cases like a campaign or maintenance.",
     "keepPath": "Keep the rest of the path",
-    "serverHint": "This address’s DNS record must point at this server."
+    "serverHint": "This address’s DNS record must point at this server.",
+    "ownProxy": "Proxy mode none: Hangar saves this address but doesn’t serve it. Point it at the resource’s local address in your own proxy.",
+    "ownProxyRedirect": "Proxy mode none: Hangar saves this redirect but nothing serves it. Set it up in your own proxy.",
+    "ownProxyPath": "Proxy mode none: Hangar saves this path but nothing serves it. Route it to the app’s local address in your own proxy."
   },
   "blocked": {
     "redirectOnProject": "{{host}} is the address of a Supabase project; a path redirect can only be added to an app’s address, an address made of paths only, or a redirected address.",
@@ -145,7 +149,8 @@
     "cloudflare": "If the domain is on Cloudflare, the record is created automatically.",
     "certificate": "Certificate",
     "failed": "Failed",
-    "pending": "Waiting"
+    "pending": "Waiting",
+    "ownProxy": "Proxy mode none: this takes effect once your own proxy serves it."
   },
   "section": {
     "title": "Addresses",

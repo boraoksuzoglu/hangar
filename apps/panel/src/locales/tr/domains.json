@@ -43,6 +43,7 @@
     "noMatchTitle": "Eşleşen adres yok",
     "noIssues": "Sorunlu adres yok; hepsi çalışıyor.",
     "noMatchDesc": "Aramayı ya da filtreyi değiştir.",
+    "ownProxy": "Hangar proxy'siz çalışıyor (proxy modu none): bu listeyi tutar ama hiçbirini sunmaz. Yönlendirmeler ve yollar dahil her adresi kendi ters proxy'n sunar; yönlendirilecek yerel adres her proje ve uygulama sayfasında yazar.",
     "clearFilter": "Filtreyi temizle",
     "removeMainBody": "Uygulamanın ana adresi boşalır.",
     "makeMainTitle": "{{address}} ana adres yapılsın mı?",
@@ -119,7 +120,10 @@
     "temporary": "Geçici",
     "temporaryHint": "Kampanya ya da bakım gibi geçici durumlar için.",
     "keepPath": "Yolun geri kalanını koru",
-    "serverHint": "Bu adresin DNS kaydı bu sunucuyu göstermeli."
+    "serverHint": "Bu adresin DNS kaydı bu sunucuyu göstermeli.",
+    "ownProxy": "Proxy modu none: Hangar bu adresi kaydeder ama sunmaz. Kendi proxy'nde kaynağın yerel adresine yönlendir.",
+    "ownProxyRedirect": "Proxy modu none: Hangar bu yönlendirmeyi kaydeder ama onu hiçbir şey sunmaz. Kendi proxy'nde kur.",
+    "ownProxyPath": "Proxy modu none: Hangar bu yolu kaydeder ama onu hiçbir şey sunmaz. Kendi proxy'nde uygulamanın yerel adresine yönlendir."
   },
   "blocked": {
     "redirectOnProject": "{{host}} bir Supabase projesinin adresi; yol yönlendirmesi yalnızca bir uygulamanın adresine, yalnızca yollardan oluşan ya da yönlendirilen bir adrese eklenebilir.",
@@ -145,7 +149,8 @@
     "cloudflare": "Alan adı Cloudflare'deyse kayıt otomatik açılır.",
     "certificate": "Sertifika",
     "failed": "Alınamadı",
-    "pending": "Bekleniyor"
+    "pending": "Bekleniyor",
+    "ownProxy": "Proxy modu none: bu, kendi proxy'n sunduğunda geçerli olur."
   },
   "section": {
     "title": "Adresler",

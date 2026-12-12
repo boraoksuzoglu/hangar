@@ -373,6 +373,7 @@ function AddressList() {
           />
         </p>
       ))}
+      {data.proxyMode === 'none' && <Notice>{t('list.ownProxy')}</Notice>}
       <ErrorBox error={err} />
       {note && <Notice tone="ok">{note}</Notice>}
       {total === 0 ? (
@@ -1109,6 +1110,12 @@ function AddressDialog({
       )}
 
       {blocked && <Notice tone="warn">{blocked}</Notice>}
+      {/* Proxy mode none: nothing serves what is saved here until the user's own proxy does. */}
+      {o.proxyMode === 'none' && mode && !blocked && (
+        <Notice>
+          {t(mode === 'redirect' ? 'dialog.ownProxyRedirect' : isPath ? 'dialog.ownProxyPath' : 'dialog.ownProxy')}
+        </Notice>
+      )}
       {summary && !blocked && (
         <div className="rounded-row border border-line bg-code px-3 py-2 font-mono text-[12.5px] [overflow-wrap:anywhere]">
           {summary}
@@ -1146,6 +1153,7 @@ function AddedView({ r, o, onClose }: { r: AddResult & { newHost: boolean }; o: 
   return (
     <div className="space-y-4">
       <Notice tone="ok">{r.message}</Notice>
+      {o.proxyMode === 'none' && <Notice>{t('added.ownProxy')}</Notice>}
       {r.action !== 'edit' && (
         <>
           {r.newHost && (

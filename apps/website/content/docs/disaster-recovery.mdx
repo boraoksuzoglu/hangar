@@ -8,7 +8,7 @@ What to do when a server is gone for good (disk failure, closed account, deleted
 - **A. The main server is lost** (the panel, the Hangar registry, and its projects, services and apps): a new server and `./hangar restore-all`.
 - **B. A joined server is lost** (the panel still works): a new join command and **Rebuild from backup** in the panel.
 
-If both are lost, do A first, then B for each joined server. What the backups contain is described in [Backups](/docs/backups).
+If both are lost, do A first, then B for each joined server. In between, a new machine connected in place of a lost joined server gets its env files but no empty services: its services wait (in error, "Rebuild it from the backups") for B. What the backups contain is described in [Backups](/docs/backups).
 
 ## Prepare now, while the server exists
 
@@ -57,14 +57,14 @@ The panel address must be the old one: joined servers, GitHub App webhooks and s
 sudo ./hangar restore-all     # in the same folder
 ```
 
-It asks for the bucket details (the secret is not shown) and the path of the private key file. It first downloads the newest Hangar backup, shows a summary (how many users, projects, services and apps; projects without a backup; what lives on joined servers) and asks for confirmation. Then, in order:
+It asks for the bucket details (the secret is not shown) and the path of the private key file. It first downloads the newest Hangar backup, shows a summary (how many users, projects, services and apps; projects and services without a backup; what lives on joined servers) and asks for confirmation. Until you confirm, nothing on the server changes (the bucket details wait in `restore/`); if you decline, what was downloaded is removed. Then, in order:
 
 1. The registry (users, two-step login, settings, GitHub App, notification channels, the data key), the apps' env files and uploaded code are put back.
 2. Each Supabase project is restored from its latest backup **with its old keys** (same address, same anon and service keys, user passwords, files, Edge Functions).
 3. Each service is created with its old passwords and its latest backup is loaded.
-4. Each app is rebuilt (from Git or from the restored code) and its secret files are written.
+4. Each app is rebuilt (from the restored code, or from Git at the commit that was live; if the repository no longer has that commit, from its branch, and the log says so) and its secret files are written.
 
-Every line looks like `[restore-all] project demo: ok from demo/2026-12-11/003015Z in 95s`, and it ends with `done: projects 5/5, services 3/3, apps 6/6 in 42 min`.
+Every line looks like `[restore-all] project demo: ok from demo/2026-12-11/003015Z in 95s`, and it ends with `done: projects 5/5, services 3/3, apps 6/6 in 42 min`. A service with no backup is created empty with its old passwords but **not counted as restored**: it stays in error (and out of the scheduled backups) until you restore its data or start it to accept it empty, and `restore-all` exits with an error.
 
 Without questions:
 
@@ -72,7 +72,7 @@ Without questions:
 sudo HANGAR_RESTORE_TARGET=/root/backup.env HANGAR_RESTORE_KEY=/root/hangar-backup.agekey HANGAR_YES=1 ./hangar restore-all
 ```
 
-`backup.env` holds the lines `BACKUP_S3_ENDPOINT=`, `BACKUP_S3_BUCKET=`, `BACKUP_S3_REGION=`, `BACKUP_S3_ACCESS_KEY_ID=` and `BACKUP_S3_SECRET_ACCESS_KEY=` (the old server's `config/backup.env` works as it is). From a specific backup: `--at 2026-12-10/003012Z`. If the new server already has projects, `--force` is needed. When it finishes, the key and the bucket details are removed from the server's temporary `restore/` folder.
+`backup.env` holds the lines `BACKUP_S3_ENDPOINT=`, `BACKUP_S3_BUCKET=`, `BACKUP_S3_REGION=`, `BACKUP_S3_ACCESS_KEY_ID=` and `BACKUP_S3_SECRET_ACCESS_KEY=` (the old server's `config/backup.env` works as it is). From a specific moment: `--at 2026-12-10/003012Z` takes the Hangar backup taken then, and every project and service from its newest backup taken **at or before** that moment (never a newer one); the summary lists which backup each comes from before you confirm. If the new server already has projects, `--force` is needed. When it finishes, the key and the bucket details are removed from the server's temporary `restore/` folder.
 
 ### 4. DNS
 
@@ -129,7 +129,7 @@ The total is for losing every server at once; for a single server, read its own 
 
 ## Rehearsing
 
-- **Main server**: without renting a server, install Hangar from scratch on a throwaway Docker-in-Docker machine (`HANGAR_PROXY_MODE=none`), run `restore-all`, and compare the registry with the live one. Before the restored core starts, turn off notification channels, scheduled backups and the Cloudflare connection in the copy, or it will write backups to the live bucket, send alerts and change DNS.
+- **Main server**: without renting a server, install Hangar from scratch on a throwaway Docker-in-Docker machine (`HANGAR_PROXY_MODE=none`), run `sudo ./hangar restore-all --rehearsal` (or `HANGAR_REHEARSAL=1`), and compare the registry with the live one. In **rehearsal mode** the restored copy sends no notifications, takes no scheduled backups into the live bucket, makes no Cloudflare DNS changes, and runs no uptime checks, app cron jobs or update checks; a banner at the top of the panel says so. An admin ends it there (**End rehearsal mode**) only on a server that takes over from the live one; a rehearsal copy is simply deleted.
 - **Joined server**: run a joined server as a temporary Docker-in-Docker container on the main server (`docker run -d --privileged … docker:dind`, the join command inside with `HANGAR_PROXY_MODE=none`), put a few services, a Supabase project and an app on it and back up. Delete the container with its volumes, connect a fresh one with a new join command, run **Rebuild from backup**, and compare keys, rows and files. Remove the rehearsal resources, the server and the container afterwards.
 
 The registry backup is taken by the main process. Do not start a separate `node` process in the core container to run a backup by hand: it is not connected to the joined servers and leaves an incomplete registry backup. Use **Back up all now** in the panel.
@@ -142,6 +142,6 @@ The registry backup is taken by the main process. Do not start a separate `node`
 | `this Hangar already has … project(s)`                | The server is not empty. If you are sure it is the right server, add `--force`.                                                                                                                  |
 | `no Hangar backup (_hangar/…) in this bucket`         | The registry was never backed up ("Also back up Hangar settings" was off). Projects can still be restored one by one (Supabase → Restore from backup), but users and settings must be recreated. |
 | A project failed to restore                           | Its status message says why. If disk or memory ran out, make room and restore it from its Backups tab under a new short name.                                                                    |
-| A service says it had no backup and was created empty | There was no backup of that service: no data, old passwords.                                                                                                                                     |
+| A service says it had no backup and was created empty | There was no backup of that service: no data, old passwords. Restore its data from another backup, or start it to accept it empty.                                                               |
 | An app does not build                                 | Read the deploy log; for a private repository, check that the GitHub App installation is still valid.                                                                                            |
 | The drill says there is not enough disk space         | A drill needs as much free space as the largest backup, plus 5% of the disk (at least 2 GB).                                                                                                     |

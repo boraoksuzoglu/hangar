@@ -76,6 +76,7 @@ Generated from the error catalog in the server code. `code` never changes with t
 | `BACKUP_ITEM_INVALID` | Invalid item: &#123;&#123;item&#125;&#125; |
 | `BACKUP_KEY_REQUIRED` | The backup private key (starting with AGE-SECRET-KEY-1…) is required. |
 | `BACKUP_NOT_FOUND` | Backup not found. |
+| `BACKUP_STATUS_UNAVAILABLE` | Could not read whether backups are set up (&#123;&#123;detail&#125;&#125;). Nothing was changed; try again when the agent answers. |
 | `BACKUP_TIME_INVALID` | The time must be HH:MM. |
 | `BUCKET_NAME_INVALID` | The bucket name may only contain lowercase letters, digits, dots, hyphens and underscores. |
 | `BUCKET_NOT_EMPTY` | The bucket has &#123;&#123;count&#125;&#125; files; delete them first. |
@@ -305,6 +306,7 @@ Generated from the error catalog in the server code. `code` never changes with t
 | `REDIRECT_TARGET_TOO_LONG` | The target address can be at most &#123;&#123;max&#125;&#125; characters. |
 | `REDIRECT_TO_SELF` | An address cannot redirect to itself. |
 | `REDIRECT_WHOLE_DOMAIN_ONLY` | A redirect applies to a whole domain; a path cannot be added. |
+| `REHEARSAL_ACTIVE` | This Hangar is in rehearsal mode: it sends no notifications and changes no DNS until an admin ends rehearsal mode. |
 | `REPORT_NOT_FOUND` | Report not found. |
 | `REQUEST_INVALID` | Invalid request. |
 | `REQUEST_JSON_INVALID` | The request body is not valid JSON. |

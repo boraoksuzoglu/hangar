@@ -5,7 +5,7 @@ description: Encrypted backups to S3-compatible storage, schedules, verification
 
 ## What is backed up, and where
 
-Backups go to any S3-compatible bucket (Cloudflare R2, AWS S3, Backblaze B2, MinIO…), encrypted on the server with [age](https://age-encryption.org/) to a **public key**. The **private key is not on the server** (unless you choose to store it for automatic verification, below), so a compromised server cannot read old backups. Hangar never deletes or overwrites anything in the bucket: every backup is a new folder. Retention is set by your bucket's **lifecycle rule**, protection against deletion by **object lock**.
+Backups go to any S3-compatible bucket (Cloudflare R2, AWS S3, Backblaze B2, MinIO…), encrypted on the server with [age](https://age-encryption.org/) to a **public key**. The **private key is not on the server** unless you store it for automatic verification (below), so by default a compromised server cannot read old backups. Restores, drills and verification runs use a pasted key for that run only: it is held in memory, written to a temporary file (0600, in `/dev/shm` where there is one) on the server that does the work (the main server, or a joined server for its own services and drills) and removed afterwards. Hangar never deletes or overwrites anything in the bucket: every backup is a new folder. Retention is set by your bucket's **lifecycle rule**, protection against deletion by **object lock**.
 
 ```text
 <project>/<YYYY-MM-DD>/<HHMMSS>Z/
@@ -40,10 +40,10 @@ The `_hangar` backup is what makes [disaster recovery](/docs/disaster-recovery) 
 ## Schedule
 
 - **Frequency**: off, once a day (default), every 12 hours or every 6 hours, with overrides per project and per service.
-- **Time**: when the first backup of the day runs, in UTC (the panel shows your local time); default 00:30 (`HANGAR_BACKUP_TIME_UTC`). A run missed while the server was down happens when it is back.
+- **Time**: when the first backup of the day runs, in UTC (the panel shows your local time); default 00:30 (`HANGAR_BACKUP_TIME_UTC`). A run missed while the server was down happens when it is back. A failed run is tried again after 15 minutes, then 30, 60… (at most every 4 hours) until it succeeds or the next scheduled time comes.
 - **Also back up Hangar settings** (on by default): the `_hangar` backup, daily and within the hour after the registry changes.
 - **Back up all now** runs everything at once.
-- A project is backed up before it is deleted or upgraded; if that backup fails, the deletion or upgrade does not happen.
+- A project or service is backed up before it is deleted (a project also before an upgrade); if that backup fails, or Hangar cannot tell whether backups are set up, the deletion or upgrade does not happen, also when it is tried again. A service whose backup cannot be taken (it no longer starts) can be deleted with **Delete without a last backup**, which the audit log records.
 - `HANGAR_BACKUP_PING_URL` (for example a healthchecks.io URL) is pinged after each scheduled run, or `<url>/fail` when something failed. Failures also send a **Backup failed** notification.
 
 Apps have no data to back up; what is needed to rebuild them (repository or uploaded source, env file, secret-file key, GitHub App, addresses) is in the `_hangar` backup. Uploaded source is limited to 300 MB per app (unpacked). A joined server that is offline during a run, or source over the limit, leaves that backup **taken, incomplete**: the backup list and the notification say what is missing, and a restore then uses the code from an older backup.
@@ -64,14 +64,14 @@ docker exec -i hangar-core-1 node apps/server/src/cli.ts \
   backup restore admin <project>/<YYYY-MM-DD>/<HHMMSS>Z "Name" <new-slug> --keep-keys < ~/hangar-backup.agekey
 ```
 
-Services are restored from their **Backups** section; the backup replaces the service's data. Point-in-time recovery for projects is described in [Supabase projects](/docs/supabase#backups-and-point-in-time-recovery).
+Services are restored from their **Backups** section; the backup replaces the service's data. The backup is downloaded, decrypted and checked first, and a copy of the service's current data is kept during the restore: a wrong key, a damaged backup or a failed restore leaves the service as it was (the error says so). A Postgres service is restored in one transaction. The copy needs as much free disk as the service's data. Point-in-time recovery for projects is described in [Supabase projects](/docs/supabase#backups-and-point-in-time-recovery).
 
 ## Verification
 
 **Backup verification** restores the newest backups into throwaway databases and compares row counts.
 
 - **Verify now** asks for the private key for that run.
-- **Verify automatically every Saturday** stores the private key on the server, encrypted with the server's data key, and runs on Saturdays after 03:30 UTC. This is a trade-off: someone who takes over the server can then read the backups too. Turning it off deletes the stored key.
+- **Verify automatically every Saturday** stores the private key on the server, encrypted with the server's data key, and runs on Saturdays after 03:30 UTC. This is a trade-off: whoever has root on the main server, or a copy of its data folder, can then decrypt the key and read every backup. The stored key is also sent, for that run only, to joined servers that verify or drill their own services, and it is inside the registry backup (encrypted with the data key, which is in the same backup, so only someone with the private key can open either). Turning automatic verification off in the panel deletes the stored key; through the API, send `removeKey: true`.
 
 ## Restore drill
 

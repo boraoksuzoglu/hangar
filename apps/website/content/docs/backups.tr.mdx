@@ -5,7 +5,7 @@ description: S3 uyumlu depoya şifreli yedekler, zamanlama, doğrulama, geri dö
 
 ## Ne, nereye yedeklenir
 
-Yedekler herhangi bir S3 uyumlu depoya (Cloudflare R2, AWS S3, Backblaze B2, MinIO…) gider; sunucuda [age](https://age-encryption.org/) ile bir **açık anahtara** şifrelenir. **Özel anahtar sunucuda yoktur** (aşağıdaki otomatik doğrulama için saklamayı sen seçmedikçe), bu yüzden ele geçirilmiş bir sunucu eski yedekleri okuyamaz. Hangar depodaki hiçbir şeyi silmez ya da üzerine yazmaz: her yedek yeni bir klasördür. Saklama süresini deponun **yaşam döngüsü kuralı**, silinmeye karşı korumayı **nesne kilidi** (object lock) belirler.
+Yedekler herhangi bir S3 uyumlu depoya (Cloudflare R2, AWS S3, Backblaze B2, MinIO…) gider; sunucuda [age](https://age-encryption.org/) ile bir **açık anahtara** şifrelenir. **Özel anahtar sunucuda yoktur**, aşağıdaki otomatik doğrulama için saklamayı seçmedikçe; bu yüzden varsayılan olarak ele geçirilmiş bir sunucu eski yedekleri okuyamaz. Geri yükleme, tatbikat ve doğrulama, yapıştırılan anahtarı yalnızca o çalıştırma için kullanır: bellekte tutulur, işi yapan sunucuda (ana sunucu, ya da kendi servisleri ve tatbikatları için katılmış bir sunucu) geçici bir dosyaya (0600, varsa `/dev/shm` içinde) yazılır ve ardından silinir. Hangar depodaki hiçbir şeyi silmez ya da üzerine yazmaz: her yedek yeni bir klasördür. Saklama süresini deponun **yaşam döngüsü kuralı**, silinmeye karşı korumayı **nesne kilidi** (object lock) belirler.
 
 ```text
 <proje>/<YYYY-AA-GG>/<SSddss>Z/
@@ -40,10 +40,10 @@ _hangar/<YYYY-AA-GG>/<SSddss>Z/
 ## Zamanlama
 
 - **Sıklık**: kapalı, günde bir (varsayılan), 12 saatte bir ya da 6 saatte bir; proje ve servis başına değiştirilebilir.
-- **Saat**: günün ilk yedeğinin zamanı, UTC olarak (panel yerel saatini gösterir); varsayılan 00:30 (`HANGAR_BACKUP_TIME_UTC`). Sunucu kapalıyken kaçırılan bir çalıştırma, sunucu geri gelince yapılır.
+- **Saat**: günün ilk yedeğinin zamanı, UTC olarak (panel yerel saatini gösterir); varsayılan 00:30 (`HANGAR_BACKUP_TIME_UTC`). Sunucu kapalıyken kaçırılan bir çalıştırma, sunucu geri gelince yapılır. Başarısız bir çalıştırma 15 dakika sonra, sonra 30, 60… (en fazla 4 saatte bir) başarılı olana ya da sıradaki zamanlanmış an gelene kadar yeniden denenir.
 - **Hangar ayarlarını da yedekle** (varsayılan açık): `_hangar` yedeği; günde bir ve kayıt değişince bir saat içinde.
 - **Tümünü şimdi yedekle** her şeyi hemen çalıştırır.
-- Bir proje silinmeden ya da güncellenmeden önce yedeklenir; o yedek alınamazsa silme ya da güncelleme yapılmaz.
+- Bir proje ya da servis silinmeden önce (proje güncellenmeden önce de) yedeklenir; o yedek alınamazsa ya da Hangar yedeklemenin ayarlı olup olmadığını öğrenemezse silme ya da güncelleme, yeniden denendiğinde de yapılmaz. Yedeği alınamayan bir servis (artık başlamıyorsa) **Son yedek almadan sil** ile silinebilir; denetim kaydı bunu yazar.
 - `HANGAR_BACKUP_PING_URL` (örneğin bir healthchecks.io adresi) her zamanlanmış çalıştırmadan sonra, bir şey başarısız olduysa `<adres>/fail` ile çağrılır. Hatalar ayrıca bir **Yedek başarısız** bildirimi gönderir.
 
 Uygulamaların yedeklenecek verisi yoktur; onları yeniden kurmak için gerekenler (repo ya da yüklenen kod, env dosyası, gizli dosya anahtarı, GitHub App, adresler) `_hangar` yedeğindedir. Yüklenen kod uygulama başına 300 MB (açılmış hali) ile sınırlıdır. Çalıştırma sırasında çevrimdışı olan katılmış bir sunucu ya da sınırı aşan kod, o yedeği **alındı, eksik** bırakır: yedek listesi ve bildirim neyin eksik olduğunu yazar; geri yükleme o zaman kodu daha eski bir yedekten kullanır.
@@ -64,14 +64,14 @@ docker exec -i hangar-core-1 node apps/server/src/cli.ts \
   backup restore admin <proje>/<YYYY-AA-GG>/<SSddss>Z "Ad" <yeni-kisa-ad> --keep-keys < ~/hangar-backup.agekey
 ```
 
-Servisler kendi **Yedekler** bölümünden geri yüklenir; yedek servisin verisinin yerine geçer. Projeler için belirli bir ana geri dönüş [Supabase projeleri](/docs/supabase#yedekler-ve-belirli-bir-ana-geri-dönüş) sayfasında.
+Servisler kendi **Yedekler** bölümünden geri yüklenir; yedek servisin verisinin yerine geçer. Yedek önce indirilir, çözülür ve kontrol edilir; geri yükleme sürerken servisin mevcut verisinin bir kopyası tutulur: yanlış anahtar, bozuk yedek ya da başarısız bir geri yükleme servisi olduğu gibi bırakır (hata bunu söyler). Bir Postgres servisi tek bir transaction içinde geri yüklenir. Kopya, servisin verisi kadar boş disk ister. Projeler için belirli bir ana geri dönüş [Supabase projeleri](/docs/supabase#yedekler-ve-belirli-bir-ana-geri-dönüş) sayfasında.
 
 ## Doğrulama
 
 **Yedek doğrulama**, en yeni yedekleri geçici veritabanlarına açar ve satır sayılarını karşılaştırır.
 
 - **Şimdi doğrula**, o çalıştırma için özel anahtarı ister.
-- **Her cumartesi otomatik doğrula**, özel anahtarı sunucunun veri anahtarıyla şifreleyerek sunucuda saklar ve cumartesileri 03:30 UTC'den sonra çalışır. Bu bir ödünleşimdir: sunucuyu ele geçiren biri o zaman yedekleri de okuyabilir. Kapatmak saklanan anahtarı siler.
+- **Her cumartesi otomatik doğrula**, özel anahtarı sunucunun veri anahtarıyla şifreleyerek sunucuda saklar ve cumartesileri 03:30 UTC'den sonra çalışır. Bu bir ödünleşimdir: ana sunucuda root yetkisi olan ya da veri klasörünün bir kopyasına sahip olan biri anahtarı çözüp bütün yedekleri okuyabilir. Saklanan anahtar, kendi servislerini doğrulayan ya da tatbikatını yapan katılmış sunuculara da yalnızca o çalıştırma için gönderilir ve kayıt yedeğinin içindedir (aynı yedekteki veri anahtarıyla şifreli; ikisini de yalnızca özel anahtarı olan açabilir). Panelde otomatik doğrulamayı kapatmak saklanan anahtarı siler; API üzerinden `removeKey: true` gönder.
 
 ## Geri dönüş tatbikatı
 

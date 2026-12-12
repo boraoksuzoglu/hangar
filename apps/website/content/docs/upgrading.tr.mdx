@@ -17,10 +17,10 @@ Günlük bir kontrol, yeni sürüm çıkınca yöneticilere haber verir (olay **
 
 ### Güncelleme kanalları
 
-- **En son (main)**, varsayılan: `main` dalındaki her commit'i izler. "Neler yeni?" yeni commit'leri konularına göre gruplar ve GitHub'da bir karşılaştırma bağlantısı verir.
-- **Kararlı sürümler**: yalnızca `vX.Y.Z` sürüm etiketlerini izler (ön sürümler atlanır) ve aradaki her sürümün notlarını gösterir.
+- **Kararlı sürümler**, yeni kurulumlarda varsayılan: yalnızca `vX.Y.Z` sürüm etiketlerini izler (ön sürümler atlanır) ve aradaki her sürümün notlarını gösterir.
+- **En son (main)**: `main` dalındaki her commit'i izler. "Neler yeni?" yeni commit'leri konularına göre gruplar ve GitHub'da bir karşılaştırma bağlantısı verir.
 
-Kanal panelden seçilir. Seçilene kadar `hangar.env`'deki `HANGAR_UPDATE_CHANNEL=stable` varsayılanı belirler. Herkese açık bir repo için token gerekmez; private bir fork'tan güncellenen kurulum repoyu [GitHub App](/docs/apps#private-repolar-ve-github-app) ile okur.
+Kanal panelden seçilir. Seçilene kadar `hangar.env`'deki `HANGAR_UPDATE_CHANNEL` (`stable` ya da `main`) varsayılanı belirler; o da yoksa yeni kurulumlar `stable` kullanır, kararlı sürümlerden önce yapılmış kurulumlar `main`'de kalır. Herkese açık bir repo için token gerekmez; private bir fork'tan güncellenen kurulum repoyu [GitHub App](/docs/apps#private-repolar-ve-github-app) ile okur.
 
 İki durumda da güncelleme, sunucudaki checkout'un (`origin/main`'e ya da etikete) ileri sarılması ve ardından yeniden derlenmesidir.
 

@@ -17,10 +17,10 @@ A daily check notifies the admins (event **Hangar update**) when a new version i
 
 ### Update channels
 
-- **Latest (main)**, the default: follows every commit on `main`. "What's new" lists the new commits grouped by area, with a compare link on GitHub.
-- **Stable releases**: follows release tags `vX.Y.Z` only (pre-releases are skipped) and shows the notes of every version in between.
+- **Stable releases**, the default for new installs: follows release tags `vX.Y.Z` only (pre-releases are skipped) and shows the notes of every version in between.
+- **Latest (main)**: follows every commit on `main`. "What's new" lists the new commits grouped by area, with a compare link on GitHub.
 
-The channel is chosen in the panel. Until it is, `HANGAR_UPDATE_CHANNEL=stable` in `hangar.env` sets the default. No token is needed for a public repository; an install that updates from a private fork reads it through the [GitHub App](/docs/apps#private-repositories-and-the-github-app).
+The channel is chosen in the panel. Until it is, `HANGAR_UPDATE_CHANNEL` (`stable` or `main`) in `hangar.env` sets the default; without it, new installs use `stable`, and installs made before stable releases existed keep `main`. No token is needed for a public repository; an install that updates from a private fork reads it through the [GitHub App](/docs/apps#private-repositories-and-the-github-app).
 
 Either way an update is a fast-forward of the checkout on the server (to `origin/main` or to the tag) followed by a rebuild.
 

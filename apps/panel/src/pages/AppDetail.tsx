@@ -1,8 +1,9 @@
-// i18n-pending: apps — strings here are not translated yet; translate them, then delete this line.
 import { useEffect, useRef, useState, type FormEvent, type HTMLAttributes, type ReactNode } from 'react';
 import { MoveCard } from '../MoveCard.tsx';
 import { Link, Navigate, Route, Routes, useNavigate, useParams } from 'react-router';
-import { api } from '../api.ts';
+import { useTranslation } from 'react-i18next';
+import { api, errorText } from '../api.ts';
+import { formatDate, formatDuration, formatList, formatNumber } from '../i18n/format.ts';
 import { GroupPicker } from '../Groups.tsx';
 import {
   ask,
@@ -29,7 +30,7 @@ import {
 import { JobsTab } from './Jobs.tsx';
 import { SourceTab } from './AppSource.tsx';
 import { StatsTab } from './Stats.tsx';
-import { AppStatus, repoLabel, type AppItem } from './Apps.tsx';
+import { AppStatus, BuildTypeOptions, repoLabel, type AppItem } from './Apps.tsx';
 import { SecretFilesSection } from './AppExtras.tsx';
 import { LinkedEnv, LinksSection, type EnvSource } from './AppLinks.tsx';
 import { cpuHint, useMyQuota } from '../Quota.tsx';
@@ -83,28 +84,23 @@ type Detail = {
   catchAllStatus?: DomainState;
 };
 
-const fmtDate = (s: string | null) => (s ? new Date(s.replace(' ', 'T') + 'Z').toLocaleString('tr-TR') : '—');
+const fmtDate = (s: string | null) => formatDate(s);
 const duration = (d: Deployment) =>
-  d.started_at && d.finished_at
-    ? `${Math.round((Date.parse(d.finished_at + 'Z') - Date.parse(d.started_at + 'Z')) / 1000)} sn`
-    : '';
-const DSTATUS: Record<string, string> = {
-  waiting: 'kontroller bekleniyor',
-  skipped: 'atlandı',
-  queued: 'sırada',
-  building: 'build ediliyor',
-  live: 'yayında',
-  failed: 'başarısız',
-  superseded: 'önceki',
-  cancelled: 'iptal edildi',
-};
-const TRIGGER: Record<string, string> = {
-  create: 'ilk deploy',
-  manual: 'elle',
-  push: 'push',
-  rollback: 'geri dönüş',
-  env: 'değişken',
-};
+  d.started_at && d.finished_at ? formatDuration(Date.parse(d.finished_at + 'Z') - Date.parse(d.started_at + 'Z')) : '';
+const DEPLOY_STATUSES = [
+  'waiting',
+  'skipped',
+  'queued',
+  'building',
+  'live',
+  'failed',
+  'superseded',
+  'cancelled',
+] as const satisfies readonly Deployment['status'][];
+const isDeployStatus = (s: string): s is (typeof DEPLOY_STATUSES)[number] =>
+  (DEPLOY_STATUSES as readonly string[]).includes(s);
+const TRIGGERS = ['create', 'manual', 'push', 'rollback', 'env'] as const;
+const isTrigger = (s: string): s is (typeof TRIGGERS)[number] => (TRIGGERS as readonly string[]).includes(s);
 
 /**
  * A section of the app's pages (SettingsSection): title and text on the
@@ -148,48 +144,50 @@ export function Section({
  * Marks a section whose actions take effect at once (not through the
  * settings save bar).
  */
-export function InstantTag({ children = 'hemen uygulanır' }: { children?: ReactNode }) {
+export function InstantTag({ children }: { children?: ReactNode }) {
+  const { t } = useTranslation('apps');
   return (
     <span
       className="inline-flex items-center gap-1 rounded-pill border border-line px-2 py-0.5 text-[11px] font-normal text-muted"
-      title="Bu bölümdeki işlemler ayrı kaydedilir; Kaydet düğmesini beklemez."
+      title={t('instant.title')}
     >
       <span className="h-1 w-1 rounded-full bg-[var(--cyan)]" />
-      {children}
+      {children ?? t('instant.applies')}
     </span>
   );
 }
 
 export function AppDetailPage() {
+  const { t } = useTranslation(['apps', 'common']);
   const { slug = '' } = useParams();
   const { data, error, reload } = usePoll(() => api<Detail>(`/apps/${slug}`), 3000, [slug]);
   if (!data) return <LoadGate error={error} onRetry={reload} />;
   const a = data.app;
   const base = `/apps/${slug}`;
-  // The app's pages, grouped like Ayarlar; the routes are the old tabs.
+  // The app's pages, grouped like Settings; the routes are the old tabs.
   const nav: SideNavGroup[] = [
     {
-      label: 'Uygulama',
+      label: t('nav.app'),
       items: [
-        { label: "Deploy'lar", to: base, end: true },
-        ...(!a.repoUrl ? [{ label: 'Kaynak', to: `${base}/source` }] : []),
-        { label: 'Değişkenler', to: `${base}/env` },
+        { label: t('nav.deploys'), to: base, end: true },
+        ...(!a.repoUrl ? [{ label: t('nav.source'), to: `${base}/source` }] : []),
+        { label: t('nav.env'), to: `${base}/env` },
         // A static site runs no process: no jobs, no runtime logs, no secret files.
-        ...(!a.static ? [{ label: 'İşler', to: `${base}/jobs` }] : []),
+        ...(!a.static ? [{ label: t('nav.jobs'), to: `${base}/jobs` }] : []),
       ],
     },
     {
-      label: 'İzleme',
+      label: t('nav.monitoring'),
       items: [
-        { label: 'İstatistik', to: `${base}/stats` },
-        ...(!a.static ? [{ label: 'Loglar', to: `${base}/logs` }] : []),
+        { label: t('nav.stats'), to: `${base}/stats` },
+        ...(!a.static ? [{ label: t('common:fields.logs'), to: `${base}/logs` }] : []),
       ],
     },
     {
-      label: 'Yapılandırma',
+      label: t('nav.configuration'),
       items: [
-        { label: 'Ayarlar', to: `${base}/settings` },
-        { label: 'Yönetim', to: `${base}/manage` },
+        { label: t('nav.settings'), to: `${base}/settings` },
+        { label: t('nav.manage'), to: `${base}/manage` },
       ],
     },
   ];
@@ -197,7 +195,7 @@ export function AppDetailPage() {
     <div className="space-y-6">
       <div>
         <Link to="/apps" className="text-sm text-muted hover:underline">
-          ← Uygulamalar
+          {t('detail.back')}
         </Link>
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <h1 className="text-4xl font-light tracking-tight">{a.name}</h1>
@@ -206,9 +204,9 @@ export function AppDetailPage() {
           {a.static && (
             <span
               className="rounded-pill border border-[var(--line)] px-2.5 py-1 text-xs text-muted"
-              title="Container çalışmaz; dosyaları doğrudan proxy sunar."
+              title={t('detail.staticTitle')}
             >
-              Statik · sunucusuz
+              {t('detail.static')}
             </span>
           )}
           {a.building && <Spinner />}
@@ -219,8 +217,8 @@ export function AppDetailPage() {
               stopped={a.status === 'stopped'}
               busy={a.building}
               restart={!a.static}
-              noun="Uygulama"
-              stopNote={a.static ? 'Durunca site 503 döner. İstediğin zaman yeniden başlatabilirsin.' : undefined}
+              kind="app"
+              stopNote={a.static ? t('detail.stopNoteStatic') : undefined}
               onDone={reload}
             />
           </div>
@@ -233,10 +231,10 @@ export function AppDetailPage() {
           ) : (
             '—'
           )}{' '}
-          · {a.repoUrl ? `${repoLabel(a.repoUrl)} (${a.branch})` : 'yüklenen kod'}
+          · {a.repoUrl ? `${repoLabel(a.repoUrl)} (${a.branch})` : t('uploadedCode')}
         </div>
       </div>
-      <SideNavLayout label={`${a.name} bölümleri`} groups={nav}>
+      <SideNavLayout label={t('detail.navLabel', { name: a.name })} groups={nav}>
         <Routes>
           <Route index element={<Deploys d={data} reload={reload} />} />
           <Route
@@ -274,6 +272,7 @@ export function AppDetailPage() {
 }
 
 function Deploys({ d, reload }: { d: Detail; reload: () => void }) {
+  const { t } = useTranslation(['apps', 'common']);
   const a = d.app;
   const [logFor, setLogFor] = useState<number | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -285,7 +284,7 @@ function Deploys({ d, reload }: { d: Detail; reload: () => void }) {
       await fn();
       reload();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setBusy(null);
     }
@@ -301,19 +300,20 @@ function Deploys({ d, reload }: { d: Detail; reload: () => void }) {
     <div className="space-y-6">
       {d.domainStatus && d.domainStatus.state !== 'ok' && (
         <Notice tone="warn">
-          {d.domainStatus.state === 'pending' ? 'Alan adı için sertifika bekleniyor' : 'Alan adı sorunu'}:{' '}
-          {d.domainStatus.message}
+          {d.domainStatus.state === 'pending'
+            ? t('deploys.domainPending', { message: d.domainStatus.message })
+            : t('deploys.domainProblem', { message: d.domainStatus.message })}
         </Notice>
       )}
       {a.secretFilesPending && !running && (
         <Notice tone="warn">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <span>Gizli dosyalar değişti; yayındaki sürümde henüz yoklar. Uygulamak için yeniden deploy et.</span>
+            <span>{t('deploys.secretFilesChanged')}</span>
             <Button
               loading={busy === 'files'}
               onClick={() => act('files', () => api(`/apps/${a.slug}/deploy`, { method: 'POST' }))}
             >
-              Yeniden deploy et
+              {t('redeploy')}
             </Button>
           </div>
         </Notice>
@@ -321,14 +321,12 @@ function Deploys({ d, reload }: { d: Detail; reload: () => void }) {
       {outdated.length > 0 && !running && (
         <Notice tone="warn">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <span>
-              Temel imajın yeni sürümü çıktı, genellikle güvenlik yaması içerir. Almak için yeniden deploy et.
-            </span>
+            <span>{t('deploys.baseImageUpdated')}</span>
             <Button
               loading={busy === 'upd'}
               onClick={() => act('upd', () => api(`/apps/${a.slug}/deploy`, { method: 'POST' }))}
             >
-              Yeniden deploy et
+              {t('redeploy')}
             </Button>
           </div>
         </Notice>
@@ -338,26 +336,21 @@ function Deploys({ d, reload }: { d: Detail; reload: () => void }) {
       </SettingsStack>
       <Section
         wide
-        title="Deploy'lar"
-        desc="Yeni sürüm sağlıklıysa yayına alınır; başarısız deploy yayındakini etkilemez."
+        title={t('deploys.title')}
+        desc={t('deploys.desc')}
         right={
           <Button
             variant="primary"
             loading={busy === 'deploy'}
             onClick={() => act('deploy', () => api(`/apps/${a.slug}/deploy`, { method: 'POST' }))}
           >
-            Şimdi deploy et
+            {t('deployNow')}
           </Button>
         }
       >
         <ErrorBox error={err} />
         {!d.deployments.length ? (
-          <EmptyState
-            size="compact"
-            icon="layers"
-            title="Henüz deploy yok"
-            description="İlk sürümü yayına almak için şimdi deploy et."
-          />
+          <EmptyState size="compact" icon="layers" title={t('deploys.empty')} description={t('deploys.emptyHint')} />
         ) : (
           <div className="-mx-1 overflow-x-auto px-1">
             <table className="w-full min-w-[30rem] text-sm">
@@ -368,7 +361,7 @@ function Deploys({ d, reload }: { d: Detail; reload: () => void }) {
                     className={`border-b border-line last:border-0 ${x.id === a.liveDeploymentId ? 'bg-brand-500/5' : ''}`}
                   >
                     <td className="py-2 pr-3 align-top whitespace-nowrap">
-                      #{x.id} {DSTATUS[x.status] ?? x.status}
+                      #{x.id} {isDeployStatus(x.status) ? t(`deploys.status.${x.status}`) : x.status}
                     </td>
                     <td className="py-2 pr-3 align-top">
                       <div className="truncate">
@@ -376,8 +369,8 @@ function Deploys({ d, reload }: { d: Detail; reload: () => void }) {
                         {x.commit_message || <span className="text-muted">—</span>}
                       </div>
                       <div className="text-xs text-muted">
-                        {TRIGGER[x.trigger] ?? x.trigger} · {fmtDate(x.created_at)} {duration(x) && `· ${duration(x)}`}{' '}
-                        {x.kind && `· ${x.kind}`}
+                        {isTrigger(x.trigger) ? t(`deploys.trigger.${x.trigger}`) : x.trigger} · {fmtDate(x.created_at)}{' '}
+                        {duration(x) && `· ${duration(x)}`} {x.kind && `· ${x.kind}`}
                       </div>
                       {(x.status === 'failed' || x.status === 'skipped') && x.error && (
                         <div className="mt-1 text-xs text-[var(--bad)]">{x.error}</div>
@@ -388,7 +381,7 @@ function Deploys({ d, reload }: { d: Detail; reload: () => void }) {
                     <td className="py-2 text-right align-top whitespace-nowrap">
                       {x.status !== 'waiting' && x.status !== 'skipped' && (
                         <Button variant="ghost" onClick={() => setLogFor(x.id)}>
-                          Log
+                          {t('deploys.log')}
                         </Button>
                       )}
                       {x.status === 'superseded' && x.image && (
@@ -397,14 +390,14 @@ function Deploys({ d, reload }: { d: Detail; reload: () => void }) {
                           loading={busy === `rb-${x.id}`}
                           onClick={async () =>
                             (await ask({
-                              title: `#${x.id} sürümüne geri dönülsün mü?`,
-                              body: 'Yayındaki sürüm bu sürümle değiştirilir.',
-                              confirm: 'Geri dön',
+                              title: t('deploys.rollbackTitle', { id: x.id }),
+                              body: t('deploys.rollbackBody'),
+                              confirm: t('deploys.rollback'),
                               danger: false,
                             })) && act(`rb-${x.id}`, () => api(`/apps/${a.slug}/rollback/${x.id}`, { method: 'POST' }))
                           }
                         >
-                          Geri dön
+                          {t('deploys.rollback')}
                         </Button>
                       )}
                     </td>
@@ -420,16 +413,17 @@ function Deploys({ d, reload }: { d: Detail; reload: () => void }) {
   );
 }
 
-const CHECK_STATE: Record<CheckItem['state'], { label: string; color: string }> = {
-  pending: { label: 'sürüyor', color: 'var(--warn)' },
-  success: { label: 'geçti', color: 'var(--ok)' },
-  failure: { label: 'geçmedi', color: 'var(--bad)' },
+const CHECK_COLOR: Record<CheckItem['state'], string> = {
+  pending: 'var(--warn)',
+  success: 'var(--ok)',
+  failure: 'var(--bad)',
 };
 // Same rule as the server: "test" also matches matrix jobs like "test (20)".
 const matchesCheck = (name: string, req: string) =>
   name.toLowerCase() === req.toLowerCase() || name.toLowerCase().startsWith(`${req.toLowerCase()} (`);
 
 function ChecksList({ c, waiting }: { c: ChecksState; waiting: boolean }) {
+  const { t } = useTranslation('apps');
   if (!waiting) return c.note ? <div className="mt-1 text-xs text-muted">{c.note}</div> : null;
   const shown = c.required.length ? c.items.filter((i) => c.required.some((r) => matchesCheck(i.name, r))) : c.items;
   const missing = c.required.filter((r) => !c.items.some((i) => matchesCheck(i.name, r)));
@@ -437,14 +431,12 @@ function ChecksList({ c, waiting }: { c: ChecksState; waiting: boolean }) {
     <div className="mt-1.5 space-y-0.5 text-xs">
       {!shown.length && !missing.length && (
         <div className="text-muted">
-          {c.busySuites.length
-            ? `Çalışan kontroller: ${c.busySuites.join(', ')}`
-            : "Commit'te henüz kontrol yok; CI geç başlayabilir diye kısa süre beklenir."}
+          {c.busySuites.length ? t('checks.running', { names: c.busySuites.join(', ') }) : t('checks.noneYet')}
         </div>
       )}
       {shown.map((i) => (
         <div key={`${i.kind}:${i.name}`} className="flex items-center gap-2">
-          <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: CHECK_STATE[i.state].color }} />
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: CHECK_COLOR[i.state] }} />
           {i.url ? (
             <a href={i.url} target="_blank" rel="noreferrer" className="hover:underline">
               {i.name}
@@ -452,16 +444,16 @@ function ChecksList({ c, waiting }: { c: ChecksState; waiting: boolean }) {
           ) : (
             <span>{i.name}</span>
           )}
-          <span className="text-muted">{CHECK_STATE[i.state].label}</span>
+          <span className="text-muted">{t(`checks.state.${i.state}`)}</span>
         </div>
       ))}
       {missing.map((r) => (
         <div key={`missing:${r}`} className="flex items-center gap-2 text-muted">
           <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--text)]/30" />
-          {r} <span>henüz başlamadı</span>
+          {r} <span>{t('checks.notStarted')}</span>
         </div>
       ))}
-      {c.error && <div className="text-[var(--warn)]">GitHub'a ulaşılamadı, tekrar denenecek: {c.error}</div>}
+      {c.error && <div className="text-[var(--warn)]">{t('checks.unreachable', { error: c.error })}</div>}
     </div>
   );
 }
@@ -477,6 +469,7 @@ function BuildLog({
   live: boolean;
   onClose: () => void;
 }) {
+  const { t } = useTranslation(['apps', 'common']);
   const [text, setText] = useState('');
   const offset = useRef(0);
   const box = useRef<HTMLPreElement>(null);
@@ -494,7 +487,7 @@ function BuildLog({
         if (!alive) return;
         if (r.text) {
           offset.current = r.offset;
-          setText((t) => (t + r.text).slice(-400_000));
+          setText((prev) => (prev + r.text).slice(-400_000));
           requestAnimationFrame(() => box.current && (box.current.scrollTop = box.current.scrollHeight));
         }
       } catch {
@@ -512,18 +505,19 @@ function BuildLog({
   return (
     <Section
       wide
-      title={`Build logu #${id}`}
-      desc={live ? 'Canlı' : undefined}
-      right={<Button onClick={onClose}>Kapat</Button>}
+      title={t('buildLog.title', { id })}
+      desc={live ? t('buildLog.live') : undefined}
+      right={<Button onClick={onClose}>{t('common:actions.close')}</Button>}
     >
       <LogBox ref={box} className="max-h-[55vh]">
-        {text || 'Log bekleniyor…'}
+        {text || t('buildLog.waiting')}
       </LogBox>
     </Section>
   );
 }
 
 function EnvEditor({ a }: { a: AppItem }) {
+  const { t } = useTranslation('apps');
   const [rows, setRows] = useState<KvRow[] | null>(null);
   const [sources, setSources] = useState<EnvSource[]>([]);
   const [loadErr, setLoadErr] = useState<string | null>(null);
@@ -538,7 +532,7 @@ function EnvEditor({ a }: { a: AppItem }) {
         setSources(r.sources ?? []);
         setLoadErr(null);
       })
-      .catch((e) => setLoadErr(e.message));
+      .catch((e) => setLoadErr(errorText(e)));
   }, [a.slug, attempt]);
   if (!rows) return <LoadGate error={loadErr} onRetry={() => setAttempt((n) => n + 1)} variant="rows" count={3} card />;
   const st = kvState(rows, ENV_RULES);
@@ -549,18 +543,15 @@ function EnvEditor({ a }: { a: AppItem }) {
     try {
       await api(`/apps/${a.slug}/env`, { method: 'PUT', body: { values: st.values, redeploy } });
       setRows(kvRows(st.values));
-      setSaved(redeploy ? 'Kaydedildi, deploy sıraya alındı.' : "Kaydedildi. Bir sonraki deploy'da geçerli olur.");
+      setSaved(redeploy ? t('env.savedDeploy') : t('env.saved'));
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setBusy(false);
     }
   };
   return (
-    <Section
-      title="Ortam değişkenleri"
-      desc="Build ve çalışma sırasında verilir. Değişiklikler bir sonraki deploy'da geçerli olur."
-    >
+    <Section title={t('env.title')} desc={t('env.desc')}>
       <LinkedEnv slug={a.slug} sources={sources} />
       <KeyValueEditor
         rows={rows}
@@ -571,18 +562,18 @@ function EnvEditor({ a }: { a: AppItem }) {
         }}
         rules={ENV_RULES}
         disabled={busy}
-        emptyHint="Tek tek ekle ya da bir .env dosyasının içeriğini yapıştır."
+        emptyHint={t('env.emptyHint')}
       />
       <SaveBar
         dirty={st.dirty}
         busy={busy}
-        error={err ?? (st.valid ? null : 'Kaydetmeden önce işaretli satırları düzelt.')}
+        error={err ?? (st.valid ? null : t('env.invalid'))}
         saved={saved}
         changed={st.changed}
         onSave={() => save(true)}
-        saveLabel="Kaydet ve deploy et"
+        saveLabel={t('env.saveDeploy')}
         saveDisabled={!st.valid}
-        alt={{ label: 'Yalnızca kaydet', onClick: () => save(false) }}
+        alt={{ label: t('env.saveOnly'), onClick: () => save(false) }}
         onReset={() => {
           setErr(null);
           setRows(kvReset(rows));
@@ -612,37 +603,40 @@ const formOf = (a: GatedApp) => ({
   deployStrategy: a.deployStrategy ?? 'overlap',
   deployAfterChecks: a.deployAfterChecks ?? false,
   requiredChecks: (a.requiredChecks ?? []).join('\n'),
-  cpus: a.cpus == null ? '' : String(a.cpus).replace('.', ','),
+  // In the language's own decimal form ("0.5" · "0,5"); either separator is read back.
+  cpus: a.cpus == null ? '' : formatNumber(a.cpus, { useGrouping: false, maximumFractionDigits: 3 }),
 });
 type SettingsForm = ReturnType<typeof formOf>;
 
 // Which part of the page a field is in (the save bar and the side list say what changed).
-const FIELD_GROUP: Record<keyof SettingsForm, string> = {
-  name: 'Kaynak',
-  repoUrl: 'Kaynak',
-  branch: 'Kaynak',
-  rootDir: 'Kaynak',
-  autoDeploy: 'Kaynak',
-  watchPaths: 'Kaynak',
-  deployAfterChecks: 'Kaynak',
-  requiredChecks: 'Kaynak',
-  buildType: 'Build ve çalıştırma',
-  outputDir: 'Build ve çalıştırma',
-  containerPort: 'Build ve çalıştırma',
-  memory: 'Build ve çalıştırma',
-  cleanUrls: 'Statik site',
-  spa: 'Statik site',
-  healthPath: 'Gelişmiş',
-  deployStrategy: 'Gelişmiş',
-  proxyTimeout: 'Gelişmiş',
-  cpus: 'Gelişmiş',
-  catchAll: 'Gelişmiş',
+type FieldGroup = 'source' | 'build' | 'static' | 'advanced';
+const FIELD_GROUP: Record<keyof SettingsForm, FieldGroup> = {
+  name: 'source',
+  repoUrl: 'source',
+  branch: 'source',
+  rootDir: 'source',
+  autoDeploy: 'source',
+  watchPaths: 'source',
+  deployAfterChecks: 'source',
+  requiredChecks: 'source',
+  buildType: 'build',
+  outputDir: 'build',
+  containerPort: 'build',
+  memory: 'build',
+  cleanUrls: 'static',
+  spa: 'static',
+  healthPath: 'advanced',
+  deployStrategy: 'advanced',
+  proxyTimeout: 'advanced',
+  cpus: 'advanced',
+  catchAll: 'advanced',
 };
-const NAV: { id: string; label: string; groups: string[] }[] = [
-  { id: 'set-source', label: 'Kaynak ve build', groups: ['Kaynak', 'Build ve çalıştırma', 'Statik site'] },
-  { id: 'set-domains', label: 'Alan adları', groups: [] },
-  { id: 'set-links', label: 'Bağlantılar', groups: [] },
-  { id: 'set-advanced', label: 'Gelişmiş', groups: ['Gelişmiş'] },
+type NavId = 'sourceAndBuild' | 'domains' | 'links' | 'advanced';
+const NAV: { id: string; key: NavId; groups: FieldGroup[] }[] = [
+  { id: 'set-source', key: 'sourceAndBuild', groups: ['source', 'build', 'static'] },
+  { id: 'set-domains', key: 'domains', groups: [] },
+  { id: 'set-links', key: 'links', groups: [] },
+  { id: 'set-advanced', key: 'advanced', groups: ['advanced'] },
 ];
 const FORM_ID = 'app-settings';
 
@@ -657,6 +651,7 @@ function Settings({
   catchAllStatus: DomainState;
   reload: () => void;
 }) {
+  const { t } = useTranslation(['apps', 'common']);
   const gh = usePoll(
     () => (a.githubRepo ? api<GithubChecksAccess>('/github/status').catch(() => null) : Promise.resolve(null)),
     0,
@@ -717,10 +712,10 @@ function Settings({
       const next = formOf(r.app);
       synced.current = JSON.stringify(next);
       setF(next);
-      setSaved("Kaydedildi. Build ayarları bir sonraki deploy'da geçerli olur.");
+      setSaved(t('settings.saved'));
       reload();
     } catch (e2) {
-      setErr((e2 as Error).message);
+      setErr(errorText(e2));
     } finally {
       setBusy(false);
     }
@@ -729,27 +724,31 @@ function Settings({
     setF(base);
     setErr(null);
   };
-  // The page's sections are listed under "Ayarlar" in the side navigation
+  // The page's sections are listed under "Settings" in the side navigation
   // (wide screens), marked while they have unsaved changes.
   useSideNavSections(
-    NAV.map((n) => ({ label: n.label, anchor: n.id, dot: n.groups.some((g) => changed.includes(g)) })),
+    NAV.map((n) => ({
+      label: t(`settings.nav.${n.key}`),
+      anchor: n.id,
+      dot: n.groups.some((g) => changed.includes(g)),
+    })),
   );
   return (
     <div>
       {/* The form element holds no fields: sections that save on their own sit between
           the form's sections, and their buttons must not submit it. Fields reach it
-          through the save bar's Kaydet (form attribute) and Enter (below). */}
+          through the save bar's Save (form attribute) and Enter (below). */}
       <form id={FORM_ID} onSubmit={submit} hidden />
       <div
         className="min-w-0"
         onKeyDown={(e) => {
-          const t = e.target as HTMLElement;
+          const el = e.target as HTMLElement;
           // Enter in a form field saves, as in a form; not in a modal (portal) or a section that saves on its own.
           if (
             e.key !== 'Enter' ||
-            t.tagName !== 'INPUT' ||
-            !e.currentTarget.contains(t) ||
-            t.closest('[data-own-save]')
+            el.tagName !== 'INPUT' ||
+            !e.currentTarget.contains(el) ||
+            el.closest('[data-own-save]')
           )
             return;
           e.preventDefault();
@@ -757,33 +756,45 @@ function Settings({
         }}
       >
         <SettingsStack>
-          <Section id="set-source" title="Kaynak" desc="Kodun nereden geldiği ve ne zaman deploy edildiği.">
+          <Section id="set-source" title={t('settings.source.title')} desc={t('settings.source.desc')}>
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Ad">
+              <Field label={t('common:fields.name')}>
                 <input value={f.name} onChange={(e) => set('name', e.target.value)} />
               </Field>
-              <Field label="Git reposu" hint="Boş bırakırsan kodu Kaynak sekmesinden yüklersin.">
-                <input value={f.repoUrl} onChange={(e) => set('repoUrl', e.target.value)} placeholder="yüklenen kod" />
+              <Field label={t('build.gitRepo')} hint={t('settings.source.gitRepoHint')}>
+                <input
+                  value={f.repoUrl}
+                  onChange={(e) => set('repoUrl', e.target.value)}
+                  placeholder={t('uploadedCode')}
+                />
               </Field>
-              <Field label="Branch">
+              <Field label={t('build.branch')}>
                 <input value={f.branch} onChange={(e) => set('branch', e.target.value)} />
               </Field>
-              <Field label="Kök klasör">
-                <input value={f.rootDir} onChange={(e) => set('rootDir', e.target.value)} placeholder="Repo kökü" />
+              <Field label={t('build.rootDir')}>
+                <input
+                  value={f.rootDir}
+                  onChange={(e) => set('rootDir', e.target.value)}
+                  placeholder={t('settings.source.rootDirPlaceholder')}
+                />
               </Field>
             </div>
             {a.githubRepo && (
               <Toggle
                 checked={f.autoDeploy}
                 onChange={(v) => set('autoDeploy', v)}
-                label="Push'ta otomatik deploy"
+                label={t('settings.source.autoDeploy')}
                 hint={`github.com/${a.githubRepo} · ${f.branch}`}
               />
             )}
             {a.repoUrl && (
               <Field
-                label="İzlenen yollar"
-                hint={`Push yalnızca bu klasör ya da dosyalarda değişiklik varsa deploy eder (her satıra bir yol, repo köküne göre; ör. backend, packages/shared). Boşsa: ${f.rootDir.trim() ? `kök klasör (${f.rootDir.trim().replace(/^\/+|\/+$/g, '')})` : 'reponun tamamı, her push deploy eder'}. Elle deploy her zaman build eder.`}
+                label={t('settings.source.watchPaths')}
+                hint={t('settings.source.watchPathsHint', {
+                  fallback: f.rootDir.trim()
+                    ? t('settings.source.watchPathsRoot', { dir: f.rootDir.trim().replace(/^\/+|\/+$/g, '') })
+                    : t('settings.source.watchPathsAll'),
+                })}
               >
                 <textarea
                   rows={2}
@@ -797,104 +808,104 @@ function Settings({
               <Toggle
                 checked={f.deployAfterChecks}
                 onChange={(v) => set('deployAfterChecks', v)}
-                label="GitHub kontrolleri geçince deploy et"
-                hint="Push hemen deploy edilmez; commit'in kontrolleri (GitHub Actions testleri vb.) geçince deploy edilir, biri geçmezse atlanır. En fazla 60 dakika beklenir; commit'te hiç kontrol yoksa 2 dakika sonra deploy edilir. Elle deploy beklemez."
+                label={t('settings.source.deployAfterChecks')}
+                hint={t('settings.source.deployAfterChecksHint')}
               />
             )}
             {a.githubRepo && f.autoDeploy && f.deployAfterChecks && (
               <>
-                <Field
-                  label="Gerekli kontroller"
-                  hint="Her satıra bir iş (job) ya da kontrol adı, ör. test, lint; “test”, “test (20)” gibi matris işlerini de kapsar. Boşsa commit'teki bütün kontroller."
-                >
+                <Field label={t('settings.source.requiredChecks')} hint={t('settings.source.requiredChecksHint')}>
                   <textarea
                     rows={2}
                     value={f.requiredChecks}
                     onChange={(e) => set('requiredChecks', e.target.value)}
-                    placeholder="Bütün kontroller"
+                    placeholder={t('settings.source.requiredChecksPlaceholder')}
                   />
                 </Field>
                 {gh.data?.checks &&
                   (!gh.data.checks.app || !gh.data.checks.events || gh.data.checks.installations.length > 0) && (
                     <Notice tone="warn">
-                      GitHub App kontrolleri henüz okuyamıyor.{' '}
-                      {(!gh.data.checks.app || !gh.data.checks.events) &&
-                        "GitHub'da uygulamanın izinlerine “Checks: Read” ve “Commit statuses: Read” ekle, “Check run”, “Check suite” ve “Status” olaylarını seç. "}
+                      {t('settings.checksAccess.cannotRead')}{' '}
+                      {(!gh.data.checks.app || !gh.data.checks.events) && `${t('settings.checksAccess.permissions')} `}
                       {gh.data.checks.installations.length > 0 &&
-                        `Kurulumun yeni izinleri onaylaması gerekiyor (${gh.data.checks.installations.join(', ')}). `}
+                        `${t('settings.checksAccess.approve', { accounts: gh.data.checks.installations.join(', ') })} `}
                       <a href={gh.data.checks.settingsUrl} target="_blank" rel="noreferrer" className="underline">
-                        İzinleri aç ↗
+                        {t('settings.checksAccess.open')}
                       </a>
                     </Notice>
                   )}
               </>
             )}
           </Section>
-          <Section title="Build ve çalıştırma" desc="Build ayarları bir sonraki deploy'da geçerli olur.">
+          <Section title={t('settings.build.title')} desc={t('settings.build.desc')}>
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Build türü">
+              <Field label={t('build.buildType')}>
                 <select value={f.buildType} onChange={(e) => set('buildType', e.target.value)}>
-                  <option value="auto">Otomatik</option>
-                  <option value="dockerfile">Dockerfile</option>
-                  <option value="node">Node sunucusu</option>
-                  <option value="static">Statik site</option>
+                  <BuildTypeOptions />
                 </select>
               </Field>
-              <Field label="Statik çıktı klasörü" hint="Boşsa dist, build, out, public aranır.">
+              <Field label={t('settings.build.outputDir')} hint={t('settings.build.outputDirHint')}>
                 <input value={f.outputDir} onChange={(e) => set('outputDir', e.target.value)} />
               </Field>
               {!a.static && (
                 <>
-                  <Field label="Uygulama portu" hint="Boşsa EXPOSE ya da 3000.">
+                  <Field label={t('build.port')} hint={t('build.portHint')}>
                     <input
                       value={f.containerPort}
                       onChange={(e) => set('containerPort', e.target.value.replace(/\D/g, ''))}
                     />
                   </Field>
-                  <Field label="Bellek sınırı" hint="ör. 256m, 512m, 1g">
+                  <Field label={t('settings.build.memory')} hint={t('settings.build.memoryHint')}>
                     <input value={f.memory} onChange={(e) => set('memory', e.target.value)} />
                   </Field>
                 </>
               )}
             </div>
-            {a.static && (
-              <p className="text-sm text-muted">Statik site container olmadan çalışır; port ve bellek kullanılmaz.</p>
-            )}
+            {a.static && <p className="text-sm text-muted">{t('settings.build.staticNote')}</p>}
           </Section>
           {(a.static || f.buildType === 'static') && (
             <Section
-              title="Statik site"
+              title={t('settings.static.title')}
               desc={
                 a.site
-                  ? `Siteden okunan kurallar: ${a.site.redirects} yönlendirme, ${a.site.headers} başlık kuralı${a.site.has404 ? ', 404.html' : ''}.`
-                  : 'Kurallar build çıktısındaki _redirects ve _headers dosyalarından okunur.'
+                  ? t('settings.static.rules', {
+                      list: formatList([
+                        t('settings.static.redirects', { count: a.site.redirects }),
+                        t('settings.static.headers', { count: a.site.headers }),
+                        ...(a.site.has404 ? ['404.html'] : []),
+                      ]),
+                    })
+                  : t('settings.static.rulesHint')
               }
             >
               <Toggle
                 checked={f.cleanUrls}
                 onChange={(v) => set('cleanUrls', v)}
-                label="Temiz adresler"
-                hint="/hakkinda adresi hakkinda.html dosyasını açar; .html ile gelen istek uzantısız adrese yönlenir."
+                label={t('settings.static.cleanUrls')}
+                hint={t('settings.static.cleanUrlsHint')}
               />
-              <Field
-                label="SPA modu"
-                hint="Açıkken bilinmeyen adresler index.html'i açar (React, Vite gibi tek sayfalı uygulamalar)."
-              >
+              <Field label={t('settings.static.spa')} hint={t('settings.static.spaHint')}>
                 <select value={f.spa} onChange={(e) => set('spa', e.target.value)}>
-                  <option value="auto">Otomatik{a.site ? ` (şu an ${a.site.spa ? 'açık' : 'kapalı'})` : ''}</option>
-                  <option value="on">Açık</option>
-                  <option value="off">Kapalı</option>
+                  <option value="auto">
+                    {!a.site
+                      ? t('build.types.auto')
+                      : a.site.spa
+                        ? t('settings.static.spaAutoOn')
+                        : t('settings.static.spaAutoOff')}
+                  </option>
+                  <option value="on">{t('common:values.on')}</option>
+                  <option value="off">{t('common:values.off')}</option>
                 </select>
               </Field>
             </Section>
           )}
           <Section
             id="set-domains"
-            title="Alan adları"
-            desc="Adresler Deploy'lar sayfasında listelenir. Adres eklemek, yönlendirmek ya da başka bir alan adının altında (ör. example.com/api) yayınlamak Alan adları sayfasından yapılır."
+            title={t('settings.domains.title')}
+            desc={t('settings.domains.desc')}
             right={
               <Link to={`/domains?resource=app:${a.slug}`} className={buttonClass('secondary')}>
-                Alan adlarında yönet →
+                {t('settings.domains.manage')}
               </Link>
             }
           >
@@ -903,7 +914,9 @@ function Settings({
                 .filter(([, st]) => st && st.state !== 'ok')
                 .map(([d, st]) => (
                   <Notice key={d} tone="warn">
-                    {d}: {st!.state === 'pending' ? 'sertifika bekleniyor' : 'sorun var'} ({st!.message})
+                    {st!.state === 'pending'
+                      ? t('settings.domains.pending', { domain: d, message: st!.message })
+                      : t('settings.domains.problem', { domain: d, message: st!.message })}
                   </Notice>
                 ))}
           </Section>
@@ -918,43 +931,31 @@ function Settings({
             }}
             reload={reload}
           />
-          <Section id="set-advanced" title="Gelişmiş" desc="Çoğu uygulamada değiştirmek gerekmez.">
+          <Section id="set-advanced" title={t('common:fields.advanced')} desc={t('settings.advanced.desc')}>
             {!a.static && (
               <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="Sağlık kontrolü yolu" hint="Bu yol yanıt verince yeni sürüm yayına alınır.">
+                <Field label={t('settings.advanced.healthPath')} hint={t('settings.advanced.healthPathHint')}>
                   <input value={f.healthPath} onChange={(e) => set('healthPath', e.target.value)} />
                 </Field>
-                <Field
-                  label="Dağıtım"
-                  hint="Tek kopya: önce eski sürüm durur, birkaç saniye kesinti olur. Uygulama içinde zamanlanmış işler çalışıyorsa seç."
-                >
+                <Field label={t('settings.advanced.strategy')} hint={t('settings.advanced.strategyHint')}>
                   <select value={f.deployStrategy} onChange={(e) => set('deployStrategy', e.target.value)}>
-                    <option value="overlap">Kesintisiz</option>
-                    <option value="single">Tek kopya</option>
+                    <option value="overlap">{t('settings.advanced.overlap')}</option>
+                    <option value="single">{t('settings.advanced.single')}</option>
                   </select>
                 </Field>
-                <Field
-                  label="Bağlantı zaman aşımı (sn)"
-                  hint="Hiç veri geçmeyen bir bağlantı (ör. WebSocket) bu süre sonunda kapanır. Boşsa varsayılan (nginx'te 1 saat)."
-                >
+                <Field label={t('settings.advanced.proxyTimeout')} hint={t('settings.advanced.proxyTimeoutHint')}>
                   <input
                     value={f.proxyTimeout}
                     onChange={(e) => set('proxyTimeout', e.target.value.replace(/\D/g, ''))}
-                    placeholder="varsayılan"
+                    placeholder={t('settings.advanced.proxyTimeoutPlaceholder')}
                   />
                 </Field>
-                <Field
-                  label="CPU sınırı (çekirdek)"
-                  hint={cpuHint(
-                    myQuota,
-                    "ör. 0,5, 1, 2. Uygulama, işçiler ve zamanlanmış işler için; bir sonraki deploy'da geçerli olur.",
-                  )}
-                >
+                <Field label={t('settings.advanced.cpus')} hint={cpuHint(myQuota, t('settings.advanced.cpusHint'))}>
                   <input
                     inputMode="decimal"
                     value={f.cpus}
                     onChange={(e) => set('cpus', e.target.value.replace(/[^\d.,]/g, ''))}
-                    placeholder="sınır yok"
+                    placeholder={t('settings.advanced.cpusPlaceholder')}
                   />
                 </Field>
               </div>
@@ -962,39 +963,50 @@ function Settings({
             <Toggle
               checked={f.catchAll}
               onChange={(v) => set('catchAll', v)}
-              label="Tanımsız alan adlarını bu uygulamaya yönlendir"
-              hint="Bu sunucuda hiçbir siteye ait olmayan adlar bu uygulamaya gelir (Cloudflare for SaaS, wildcard DNS); ana alan adının sertifikası kullanılır. Sunucu başına bir uygulama."
+              label={t('settings.advanced.catchAll')}
+              hint={t('settings.advanced.catchAllHint')}
             />
             {a.catchAll && catchAllStatus && catchAllStatus.state !== 'ok' && (
               <Notice tone="warn">
-                Tanımsız alan adları: {catchAllStatus.state === 'pending' ? 'bekleniyor' : 'sorun var'} (
-                {catchAllStatus.message})
+                {catchAllStatus.state === 'pending'
+                  ? t('settings.advanced.catchAllPending', { message: catchAllStatus.message })
+                  : t('settings.advanced.catchAllProblem', { message: catchAllStatus.message })}
               </Notice>
             )}
           </Section>
         </SettingsStack>
       </div>
-      <SaveBar dirty={dirty} busy={busy} error={err} saved={saved} changed={changed} formId={FORM_ID} onReset={reset} />
+      <SaveBar
+        dirty={dirty}
+        busy={busy}
+        error={err}
+        saved={saved}
+        changed={changed.map((g) => t(`settings.groups.${g}`))}
+        formId={FORM_ID}
+        onReset={reset}
+      />
     </div>
   );
 }
 
 function RuntimeLogs({ slug }: { slug: string }) {
+  const { t } = useTranslation(['apps', 'common']);
   const { data, error, reload } = usePoll(() => api<{ text: string }>(`/apps/${slug}/logs?lines=300`), 5000, [slug]);
   return (
     <Section
       wide
-      title="Uygulama logları"
-      desc="Son 300 satır, 5 saniyede bir yenilenir."
-      right={<Button onClick={reload}>Yenile</Button>}
+      title={t('logs.title')}
+      desc={t('logs.desc')}
+      right={<Button onClick={reload}>{t('common:actions.refresh')}</Button>}
     >
       <ErrorBox error={error} />
-      <LogBox>{data?.text || 'Log yok.'}</LogBox>
+      <LogBox>{data?.text || t('logs.empty')}</LogBox>
     </Section>
   );
 }
 
 function Manage({ a }: { a: AppItem; reload: () => void }) {
+  const { t } = useTranslation(['apps', 'common']);
   const navigate = useNavigate();
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -1004,12 +1016,12 @@ function Manage({ a }: { a: AppItem; reload: () => void }) {
   return (
     <SettingsStack>
       <MoveCard kind="app" slug={a.slug} current={a.serverName ?? null} />
-      <Section title="Uygulamayı sil" desc="Uygulama, değişkenleri ve deploy geçmişi silinir. Git reposu etkilenmez.">
+      <Section title={t('manage.delete.title')} desc={t('manage.delete.desc')}>
         <Button variant="danger" onClick={() => setDel(true)} disabled={a.building}>
-          Uygulamayı sil
+          {t('manage.delete.title')}
         </Button>
       </Section>
-      <Modal open={del} onClose={() => setDel(false)} title={`“${a.name}” silinsin mi?`}>
+      <Modal open={del} onClose={() => setDel(false)} title={t('common:confirm.delete', { name: a.name })}>
         <form
           className="space-y-4"
           onSubmit={async (e) => {
@@ -1019,22 +1031,22 @@ function Manage({ a }: { a: AppItem; reload: () => void }) {
               await api(`/apps/${a.slug}`, { method: 'DELETE', body: { confirm: confirmText } });
               navigate('/apps');
             } catch (e2) {
-              setErr((e2 as Error).message);
+              setErr(errorText(e2));
             } finally {
               setBusy(null);
             }
           }}
         >
-          <Field label={`Onaylamak için kısa adı yaz: ${a.slug}`}>
+          <Field label={t('manage.delete.confirmLabel', { slug: a.slug })}>
             <input value={confirmText} onChange={(e) => setConfirmText(e.target.value)} autoFocus />
           </Field>
           <ErrorBox error={err} />
           <div className="flex justify-end gap-2">
             <Button type="button" onClick={() => setDel(false)}>
-              Vazgeç
+              {t('common:actions.cancel')}
             </Button>
             <Button variant="danger" type="submit" disabled={confirmText !== a.slug} loading={busy === 'delete'}>
-              Kalıcı olarak sil
+              {t('manage.delete.submit')}
             </Button>
           </div>
         </form>

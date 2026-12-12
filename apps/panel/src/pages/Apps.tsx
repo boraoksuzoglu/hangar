@@ -1,7 +1,8 @@
-// i18n-pending: apps — strings here are not translated yet; translate them, then delete this line.
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { api, type Project } from '../api.ts';
+import { Trans, useTranslation } from 'react-i18next';
+import { api, errorText, type Project } from '../api.ts';
+import { formatDate, formatPercent } from '../i18n/format.ts';
 import { useAppState } from '../App.tsx';
 import { DomainCheck, fullDomain } from '../DomainCheck.tsx';
 import { type Picked, SourcePicker, sendPicked } from './AppSource.tsx';
@@ -79,18 +80,22 @@ export type AppItem = {
   cpus?: number | null;
 };
 
-const STATUS: Record<string, { label: string; color: string; pulse?: boolean }> = {
-  new: { label: 'Yeni', color: 'var(--idle)' },
-  building: { label: 'Deploy ediliyor', color: 'var(--warn)', pulse: true },
-  live: { label: 'Yayında', color: 'var(--ok)' },
-  failed: { label: 'Hata', color: 'var(--bad)' },
-  stopped: { label: 'Durdu', color: 'var(--idle)' },
+type KnownStatus = 'new' | 'building' | 'live' | 'failed' | 'stopped';
+const STATUS: Record<KnownStatus, { color: string; pulse?: boolean }> = {
+  new: { color: 'var(--idle)' },
+  building: { color: 'var(--warn)', pulse: true },
+  live: { color: 'var(--ok)' },
+  failed: { color: 'var(--bad)' },
+  stopped: { color: 'var(--idle)' },
 };
+const isKnownStatus = (s: string): s is KnownStatus => Object.hasOwn(STATUS, s);
 export function AppStatus({ status }: { status: string }) {
-  const s = STATUS[status] ?? { label: status, color: 'var(--idle)' };
+  const { t } = useTranslation('apps');
+  if (!isKnownStatus(status)) return <StatusPill color="var(--idle)">{status}</StatusPill>;
+  const s = STATUS[status];
   return (
     <StatusPill color={s.color} pulse={s.pulse}>
-      {s.label}
+      {t(`status.${status}`)}
     </StatusPill>
   );
 }
@@ -107,6 +112,7 @@ type GithubStatus =
 type Repo = { fullName: string; private: boolean; defaultBranch: string; installationId: number };
 
 function GithubCard() {
+  const { t } = useTranslation('apps');
   const { state } = useAppState();
   const [params, setParams] = useSearchParams();
   const { data, reload } = usePoll(() => api<GithubStatus>('/github/status'), 0);
@@ -143,24 +149,28 @@ function GithubCard() {
         document.body.appendChild(form);
         form.submit();
       } catch (e) {
-        setErr((e as Error).message);
+        setErr(errorText(e));
         setBusy(false);
       }
     };
     return (
       <Card className="space-y-3 p-5">
         <div>
-          <div className="font-medium">GitHub'ı bağla</div>
-          <div className="text-sm text-muted">Private repolar ve her push'ta otomatik deploy için.</div>
+          <div className="font-medium">{t('github.connect')}</div>
+          <div className="text-sm text-muted">{t('github.connectDesc')}</div>
         </div>
         <div className="flex flex-wrap items-end gap-2">
           <div className="w-64">
-            <Field label="Organizasyon">
-              <input value={org} onChange={(e) => setOrg(e.target.value.trim())} placeholder="Boşsa kişisel hesap" />
+            <Field label={t('github.org')}>
+              <input
+                value={org}
+                onChange={(e) => setOrg(e.target.value.trim())}
+                placeholder={t('github.orgPlaceholder')}
+              />
             </Field>
           </div>
           <Button variant="primary" onClick={connect} loading={busy}>
-            GitHub'ı bağla
+            {t('github.connect')}
           </Button>
         </div>
         <ErrorBox error={err} />
@@ -170,17 +180,17 @@ function GithubCard() {
   return (
     <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
       <div className="text-sm">
-        <span className="font-medium">GitHub bağlı</span>{' '}
+        <span className="font-medium">{t('github.connected')}</span>{' '}
         <span className="text-muted">
           · {data.app.name}
           {data.installations.length
             ? ` · ${data.installations.map((i) => i.account).join(', ')}`
-            : ' · henüz hiçbir hesaba kurulmadı'}
+            : ` · ${t('github.notInstalled')}`}
         </span>
         {data.error && <div className="text-xs text-[var(--bad)]">{data.error}</div>}
       </div>
       <a href={data.installUrl} className="text-sm text-[var(--accent-text)] hover:underline">
-        {data.installations.length ? 'Repo erişimini düzenle ↗' : 'Hesabına kur ve repoları seç ↗'}
+        {data.installations.length ? t('github.editAccess') : t('github.install')}
       </a>
     </Card>
   );
@@ -189,6 +199,7 @@ function GithubCard() {
 export const repoLabel = (url: string) => url.replace(/^https:\/\/(www\.)?github\.com\//, '').replace(/\.git$/, '');
 
 export function AppsPage() {
+  const { t } = useTranslation(['apps', 'common']);
   // Re-renders the page when the app state changes (the value itself is not used here).
   useAppState();
   const [newParams, setNewParams] = useSearchParams();
@@ -214,13 +225,11 @@ export function AppsPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-4xl font-light tracking-tight">Uygulamalar</h1>
-          <p className="text-sm text-muted">
-            Kendi kodunu Git'ten ya da yükleyerek yayınla, ya da hazır bir uygulama kur.
-          </p>
+          <h1 className="text-4xl font-light tracking-tight">{t('list.title')}</h1>
+          <p className="text-sm text-muted">{t('list.desc')}</p>
         </div>
         <Button variant="primary" onClick={() => setOpen('1')}>
-          + Yeni uygulama
+          {t('list.new')}
         </Button>
       </div>
       <GithubCard />
@@ -235,17 +244,17 @@ export function AppsPage() {
       {data && svc.data && all.length === 0 && (
         <EmptyState
           icon={<KindIcon kind="app" size={20} />}
-          title="Henüz uygulama yok"
-          description="Kendi kodunu Git'ten ya da yükleyerek yayınla, ya da Umami, Plausible, Uptime Kuma gibi hazır bir uygulamayı tek tıkla kur."
-          action={{ label: '+ Yeni uygulama', onClick: () => setOpen('1') }}
+          title={t('list.empty')}
+          description={t('list.emptyHint')}
+          action={{ label: t('list.new'), onClick: () => setOpen('1') }}
         />
       )}
       {all.length > 0 && apps.length + readyShown.length === 0 && (
         <EmptyState
           size="compact"
           icon="search"
-          title="Bu grupta uygulama yok"
-          action={{ label: 'Tümünü göster', onClick: () => setGroup('') }}
+          title={t('list.emptyGroup')}
+          action={{ label: t('common:actions.showAll'), onClick: () => setGroup('') }}
         />
       )}
       {/* Own apps first, then ready-made ones. */}
@@ -260,19 +269,21 @@ export function AppsPage() {
               status={<AppStatus status={a.building ? 'building' : a.status} />}
               badge={<GroupTag group={a.group} />}
               value={a.static ? '0' : splitMem(a.memBytes)[0]}
-              unit={a.static ? 'MB' : splitMem(a.memBytes)[1]}
-              label={a.static ? 'Bellek · statik' : 'Bellek'}
+              unit={a.static ? t('common:units.mb') : splitMem(a.memBytes)[1]}
+              label={a.static ? t('card.memoryStatic') : t('common:fields.memory')}
               meta={
                 <>
-                  <div className="truncate">{a.repoUrl ? repoLabel(a.repoUrl) : 'yüklenen kod'}</div>
+                  <div className="truncate">{a.repoUrl ? repoLabel(a.repoUrl) : t('uploadedCode')}</div>
                   {a.repoUrl && (
                     <div>
                       {a.branch}
-                      {a.githubRepo && a.autoDeploy ? ' · push ile' : ''}
+                      {a.githubRepo && a.autoDeploy ? ` · ${t('card.onPush')}` : ''}
                     </div>
                   )}
-                  {a.serverName && <div>sunucu: {a.serverName}</div>}
-                  {upd.data?.apps[a.slug] && <div className="text-[var(--warn-text)]">temel imaj güncellendi</div>}
+                  {a.serverName && <div>{t('card.server', { name: a.serverName })}</div>}
+                  {upd.data?.apps[a.slug] && (
+                    <div className="text-[var(--warn-text)]">{t('card.baseImageUpdated')}</div>
+                  )}
                 </>
               }
             />
@@ -294,17 +305,16 @@ export function AppsPage() {
               }
               value={splitMem(s.memBytes)[0]}
               unit={splitMem(s.memBytes)[1]}
-              label="Bellek"
+              label={t('common:fields.memory')}
               meta={
                 <>
                   <div className="truncate">{s.templateName}</div>
-                  {s.serverName && <div>sunucu: {s.serverName}</div>}
+                  {s.serverName && <div>{t('card.server', { name: s.serverName })}</div>}
                   {s.lastBackupAt !== undefined && (
                     <div>
-                      yedek{' '}
                       {s.lastBackupAt
-                        ? new Date(s.lastBackupAt.replace(' ', 'T') + 'Z').toLocaleDateString('tr-TR')
-                        : 'yok'}
+                        ? t('card.backup', { date: formatDate(s.lastBackupAt, 'date') })
+                        : t('card.noBackup')}
                     </div>
                   )}
                 </>
@@ -318,26 +328,27 @@ export function AppsPage() {
   );
 }
 
+// Accents are dropped (NFD, then the combining marks removed); the dotted
+// capital I lower-cases to i plus a combining dot, and the dotless i (U+0131)
+// is read as i.
 const slugify = (s: string) =>
   s
     .toLowerCase()
-    .replace(/[ıİ]/g, 'i')
-    .replace(/ğ/g, 'g')
-    .replace(/ü/g, 'u')
-    .replace(/ş/g, 's')
-    .replace(/ö/g, 'o')
-    .replace(/ç/g, 'c')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\u0131/g, 'i')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^[^a-z]+/, '')
     .replace(/-+$/, '')
     .slice(0, 32);
 
 /**
- * "Yeni uygulama": first own code (Git repo or upload) or a ready-made app
+ * "New app": first own code (Git repo or upload) or a ready-made app
  * (a web-app template: Umami, Plausible, Uptime Kuma…), then that form.
  * open: '1' the chooser, 'own' own code, a template id that template.
  */
 function NewAppModal({ open, onClose }: { open: string | null; onClose: () => void }) {
+  const { t } = useTranslation('apps');
   const tpls = useServiceTemplates();
   const readyTemplates = (tpls.data?.templates ?? []).filter(isReadyApp);
   const [step, setStep] = useState<'choose' | 'own' | Template>('choose');
@@ -345,7 +356,7 @@ function NewAppModal({ open, onClose }: { open: string | null; onClose: () => vo
     if (!open) return;
     if (open === 'own' || open === 'git' || open === 'upload') setStep('own');
     else if (open === '1') setStep('choose');
-    else if (tpls.data) setStep(readyTemplates.find((t) => t.id === open) ?? 'choose');
+    else if (tpls.data) setStep(readyTemplates.find((tpl) => tpl.id === open) ?? 'choose');
   }, [open, tpls.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const close = () => {
     setStep('choose');
@@ -353,7 +364,11 @@ function NewAppModal({ open, onClose }: { open: string | null; onClose: () => vo
   };
   const back = () => setStep('choose');
   const title =
-    step === 'choose' ? 'Yeni uygulama' : step === 'own' ? 'Yeni uygulama · kendi kodun' : `Yeni ${step.name}`;
+    step === 'choose'
+      ? t('newApp.title')
+      : step === 'own'
+        ? t('newApp.ownTitle')
+        : t('newApp.templateTitle', { name: step.name });
   return (
     <Modal open={!!open} onClose={close} title={title}>
       {step === 'own' ? (
@@ -374,21 +389,19 @@ function NewAppModal({ open, onClose }: { open: string | null; onClose: () => vo
               <KindIcon kind="app" size={20} />
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block font-medium">Kendi kodun</span>
-              <span className="block text-xs text-muted">
-                Git reposundan ya da dosyaları yükleyerek. Next.js, Node, statik site, Dockerfile.
-              </span>
+              <span className="block font-medium">{t('newApp.own')}</span>
+              <span className="block text-xs text-muted">{t('newApp.ownDesc')}</span>
             </span>
             <span className="text-muted transition group-hover:translate-x-0.5 group-hover:text-strong">→</span>
           </button>
           <div className="space-y-2">
-            <div className="text-xs font-medium text-muted">Hazır uygulama · tek tıkla kurulur, Hangar yedekler</div>
+            <div className="text-xs font-medium text-muted">{t('newApp.readyHeading')}</div>
             {!tpls.data ? (
               <LoadGate error={tpls.error} onRetry={tpls.reload} variant="section" />
             ) : (
               <div className="grid gap-2 sm:grid-cols-2">
-                {readyTemplates.map((t) => (
-                  <TemplateCard key={t.id} t={t} onPick={setStep} />
+                {readyTemplates.map((tpl) => (
+                  <TemplateCard key={tpl.id} t={tpl} onPick={setStep} />
                 ))}
               </div>
             )}
@@ -425,6 +438,7 @@ function OwnCodeForm({
   onClose: () => void;
   onBack: () => void;
 }) {
+  const { t } = useTranslation(['apps', 'common']);
   const { state } = useAppState();
   const navigate = useNavigate();
   const projects = usePoll(() => api<{ projects: Project[] }>('/projects'), 0);
@@ -489,7 +503,7 @@ function OwnCodeForm({
       onClose();
       navigate(`/apps/${r.app.slug}`);
     } catch (err) {
-      setError((err as Error).message);
+      setError(errorText(err));
     } finally {
       setBusy(false);
     }
@@ -505,22 +519,22 @@ function OwnCodeForm({
             onClick={() => setMode(m)}
             className={`flex-1 rounded-control-sm px-3 py-1.5 ${mode === m ? 'bg-tab text-tab-ink' : 'text-muted hover:text-strong'}`}
           >
-            {m === 'git' ? 'Git reposundan' : 'Dosyaları yükle'}
+            {m === 'git' ? t('form.fromGit') : t('form.upload')}
           </button>
         ))}
       </div>
       {mode === 'upload' ? (
         <div className="space-y-3">
-          <Field label="Kaynak kod" hint="Klasör ya da arşiv (.zip, .tar.gz). Boş bırakılırsa uygulama kodu bekler.">
+          <Field label={t('form.source')} hint={t('form.sourceHint')}>
             <SourcePicker value={picked} onChange={setPicked} />
           </Field>
         </div>
       ) : gh.data && gh.data.repos.length > 0 && !manual ? (
         <Field
-          label="GitHub reposu"
+          label={t('form.githubRepo')}
           hint={
             <button type="button" className="underline" onClick={() => setManual(true)}>
-              Listede yok mu? Adresi elle yaz
+              {t('form.notListed')}
             </button>
           }
         >
@@ -540,34 +554,31 @@ function OwnCodeForm({
               }
             }}
           >
-            <option value="">Seç…</option>
+            <option value="">{t('common:actions.select')}</option>
             {gh.data.repos.map((r) => (
               <option key={r.fullName} value={r.fullName}>
                 {r.fullName}
-                {r.private ? ' · private' : ''}
+                {r.private ? ` · ${t('form.private')}` : ''}
               </option>
             ))}
           </select>
         </Field>
       ) : (
-        <Field
-          label="Git reposu"
-          hint="Kısaca kullanici/repo da yazabilirsin. Private repolar için önce GitHub'ı bağla."
-        >
+        <Field label={t('build.gitRepo')} hint={t('form.gitRepoHint')}>
           <input
             value={repoUrl}
             onChange={(e) => setRepoUrl(e.target.value.trim())}
-            placeholder="https://github.com/kullanici/repo"
+            placeholder={t('form.gitRepoPlaceholder')}
             required
             autoFocus
           />
         </Field>
       )}
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Ad">
+        <Field label={t('common:fields.name')}>
           <input value={effectiveName} onChange={(e) => setName(e.target.value)} required />
         </Field>
-        <Field label="Kısa ad">
+        <Field label={t('common:fields.shortName')}>
           <input
             value={effectiveSlug}
             onChange={(e) => {
@@ -579,10 +590,7 @@ function OwnCodeForm({
           />
         </Field>
         {mode === 'git' && (
-          <Field
-            label="Branch"
-            hint={repoUrl.includes('github.com') ? 'Bu branch’e her push otomatik deploy edilir.' : undefined}
-          >
+          <Field label={t('build.branch')} hint={repoUrl.includes('github.com') ? t('form.branchHint') : undefined}>
             {branches.length ? (
               <select value={branch} onChange={(e) => setBranch(e.target.value)}>
                 {branches.map((b) => (
@@ -594,11 +602,11 @@ function OwnCodeForm({
             )}
           </Field>
         )}
-        <Field label="Kök klasör" hint="Monorepo için. Boşsa repo kökü.">
+        <Field label={t('build.rootDir')} hint={t('form.rootDirHint')}>
           <input value={rootDir} onChange={(e) => setRootDir(e.target.value.trim())} placeholder="apps/web" />
         </Field>
       </div>
-      <Field label="Adres" hint="example.com, app.example.com, kısa ad ya da bir yol: example.com/api">
+      <Field label={t('common:fields.address')} hint={t('form.addressHint')}>
         <input
           value={domain}
           onChange={(e) => setDomain(e.target.value.trim())}
@@ -608,20 +616,19 @@ function OwnCodeForm({
       {/* With a path the app gets no main domain: it serves that path of the host (a path route). */}
       {pathOf(domain) && (
         <Notice>
-          Uygulama ana adressiz oluşturulur ve{' '}
-          <code>
-            {fullDomain(hostOf(domain), state.domainSuffix)}
-            {pathOf(domain)}
-          </code>{' '}
-          yolunu karşılar. Adresin kökü başka bir uygulamadaysa o uygulamayla aynı sunucuda olmalı; boşsa yalnızca
-          yollardan oluşan yeni bir adres açılır.
+          <Trans
+            t={t}
+            i18nKey="form.pathNotice"
+            values={{ path: `${fullDomain(hostOf(domain), state.domainSuffix)}${pathOf(domain)}` }}
+            components={{ code: <code /> }}
+          />
         </Notice>
       )}
       <DomainCheck domain={fullDomain(hostOf(domain), state.domainSuffix, suggested)} server={server} />
-      <ServerPicker value={server} onChange={setServer} hint="Bağlanacak servisler aynı sunucuda olmalı." />
-      <Field label="Supabase projesine bağla" hint="Supabase ortam değişkenleri otomatik eklenir.">
+      <ServerPicker value={server} onChange={setServer} hint={t('form.serverHint')} />
+      <Field label={t('form.supabase')} hint={t('form.supabaseHint')}>
         <select value={supabaseProject} onChange={(e) => setSupabaseProject(e.target.value)}>
-          <option value="">Bağlama</option>
+          <option value="">{t('form.supabaseNone')}</option>
           {projects.data?.projects.map((p) => (
             <option key={p.slug} value={p.slug}>
               {p.name} ({p.slug})
@@ -629,18 +636,15 @@ function OwnCodeForm({
           ))}
         </select>
       </Field>
-      <Toggle checked={advanced} onChange={setAdvanced} label="Gelişmiş ayarlar" />
+      <Toggle checked={advanced} onChange={setAdvanced} label={t('form.advanced')} />
       {advanced && (
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Build türü">
+          <Field label={t('build.buildType')}>
             <select value={buildType} onChange={(e) => setBuildType(e.target.value)}>
-              <option value="auto">Otomatik</option>
-              <option value="dockerfile">Dockerfile</option>
-              <option value="node">Node sunucusu</option>
-              <option value="static">Statik site</option>
+              <BuildTypeOptions />
             </select>
           </Field>
-          <Field label="Uygulama portu" hint="Boşsa EXPOSE ya da 3000.">
+          <Field label={t('build.port')} hint={t('build.portHint')}>
             <input
               value={containerPort}
               onChange={(e) => setContainerPort(e.target.value.replace(/\D/g, ''))}
@@ -650,21 +654,38 @@ function OwnCodeForm({
         </div>
       )}
       <Notice>
-        Build türü otomatik algılanır. Uygulama <code>$PORT</code> üzerinden dinlemeli.
+        <Trans t={t} i18nKey="form.buildNotice" components={{ code: <code /> }} />
       </Notice>
       <ErrorBox error={error} />
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" className="mr-auto" onClick={onBack}>
-          ← Geri
+          {t('form.back')}
         </Button>
         <Button type="button" onClick={onClose}>
-          Vazgeç
+          {t('common:actions.cancel')}
         </Button>
-        {progress !== null && <span className="self-center text-xs text-muted">yükleniyor… %{progress}</span>}
+        {progress !== null && (
+          <span className="self-center text-xs text-muted">
+            {t('uploading', { percent: formatPercent(progress / 100) })}
+          </span>
+        )}
         <Button variant="primary" type="submit" loading={busy}>
-          Oluştur ve deploy et
+          {t('form.submit')}
         </Button>
       </div>
     </form>
+  );
+}
+
+/** The build types, as <option>s (the new-app form and the app's settings). */
+export function BuildTypeOptions() {
+  const { t } = useTranslation('apps');
+  return (
+    <>
+      <option value="auto">{t('build.types.auto')}</option>
+      <option value="dockerfile">{t('build.types.dockerfile')}</option>
+      <option value="node">{t('build.types.node')}</option>
+      <option value="static">{t('build.types.static')}</option>
+    </>
   );
 }

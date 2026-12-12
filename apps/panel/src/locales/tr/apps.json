@@ -1,1 +1,335 @@
-{}
+{
+  "uploadedCode": "yüklenen kod",
+  "uploading": "yükleniyor… {{percent}}",
+  "redeploy": "Yeniden deploy et",
+  "deployNow": "Şimdi deploy et",
+  "status": {
+    "new": "Yeni",
+    "building": "Deploy ediliyor",
+    "live": "Yayında",
+    "failed": "Hata",
+    "stopped": "Durdu"
+  },
+  "instant": {
+    "applies": "hemen uygulanır",
+    "saves": "hemen kaydedilir",
+    "title": "Bu bölümdeki işlemler ayrı kaydedilir; Kaydet düğmesini beklemez."
+  },
+  "github": {
+    "connect": "GitHub'ı bağla",
+    "connectDesc": "Private repolar ve her push'ta otomatik deploy için.",
+    "org": "Organizasyon",
+    "orgPlaceholder": "Boşsa kişisel hesap",
+    "connected": "GitHub bağlı",
+    "notInstalled": "henüz hiçbir hesaba kurulmadı",
+    "editAccess": "Repo erişimini düzenle ↗",
+    "install": "Hesabına kur ve repoları seç ↗"
+  },
+  "list": {
+    "title": "Uygulamalar",
+    "desc": "Kendi kodunu Git'ten ya da yükleyerek yayınla, ya da hazır bir uygulama kur.",
+    "new": "+ Yeni uygulama",
+    "empty": "Henüz uygulama yok",
+    "emptyHint": "Kendi kodunu Git'ten ya da yükleyerek yayınla, ya da Umami, Plausible, Uptime Kuma gibi hazır bir uygulamayı tek tıkla kur.",
+    "emptyGroup": "Bu grupta uygulama yok"
+  },
+  "card": {
+    "memoryStatic": "Bellek · statik",
+    "onPush": "push ile",
+    "server": "sunucu: {{name}}",
+    "baseImageUpdated": "temel imaj güncellendi",
+    "backup": "yedek {{date}}",
+    "noBackup": "yedek yok"
+  },
+  "newApp": {
+    "title": "Yeni uygulama",
+    "ownTitle": "Yeni uygulama · kendi kodun",
+    "templateTitle": "Yeni {{name}}",
+    "own": "Kendi kodun",
+    "ownDesc": "Git reposundan ya da dosyaları yükleyerek. Next.js, Node, statik site, Dockerfile.",
+    "readyHeading": "Hazır uygulama · tek tıkla kurulur, Hangar yedekler"
+  },
+  "build": {
+    "gitRepo": "Git reposu",
+    "branch": "Branch",
+    "rootDir": "Kök klasör",
+    "buildType": "Build türü",
+    "types": {
+      "auto": "Otomatik",
+      "dockerfile": "Dockerfile",
+      "node": "Node sunucusu",
+      "static": "Statik site"
+    },
+    "port": "Uygulama portu",
+    "portHint": "Boşsa EXPOSE ya da 3000."
+  },
+  "form": {
+    "fromGit": "Git reposundan",
+    "upload": "Dosyaları yükle",
+    "source": "Kaynak kod",
+    "sourceHint": "Klasör ya da arşiv (.zip, .tar.gz). Boş bırakılırsa uygulama kodu bekler.",
+    "githubRepo": "GitHub reposu",
+    "notListed": "Listede yok mu? Adresi elle yaz",
+    "private": "private",
+    "gitRepoHint": "Kısaca kullanici/repo da yazabilirsin. Private repolar için önce GitHub'ı bağla.",
+    "gitRepoPlaceholder": "https://github.com/kullanici/repo",
+    "branchHint": "Bu branch’e her push otomatik deploy edilir.",
+    "rootDirHint": "Monorepo için. Boşsa repo kökü.",
+    "addressHint": "example.com, app.example.com, kısa ad ya da bir yol: example.com/api",
+    "pathNotice": "Uygulama ana adressiz oluşturulur ve <code>{{path}}</code> yolunu karşılar. Adresin kökü başka bir uygulamadaysa o uygulamayla aynı sunucuda olmalı; boşsa yalnızca yollardan oluşan yeni bir adres açılır.",
+    "serverHint": "Bağlanacak servisler aynı sunucuda olmalı.",
+    "supabase": "Supabase projesine bağla",
+    "supabaseHint": "Supabase ortam değişkenleri otomatik eklenir.",
+    "supabaseNone": "Bağlama",
+    "advanced": "Gelişmiş ayarlar",
+    "buildNotice": "Build türü otomatik algılanır. Uygulama <code>$PORT</code> üzerinden dinlemeli.",
+    "back": "← Geri",
+    "submit": "Oluştur ve deploy et"
+  },
+  "detail": {
+    "back": "← Uygulamalar",
+    "static": "Statik · sunucusuz",
+    "staticTitle": "Container çalışmaz; dosyaları doğrudan proxy sunar.",
+    "stopNoteStatic": "Durunca site 503 döner. İstediğin zaman yeniden başlatabilirsin.",
+    "navLabel": "{{name}} bölümleri"
+  },
+  "nav": {
+    "app": "Uygulama",
+    "deploys": "Deploy'lar",
+    "source": "Kaynak",
+    "env": "Değişkenler",
+    "jobs": "İşler",
+    "monitoring": "İzleme",
+    "stats": "İstatistik",
+    "configuration": "Yapılandırma",
+    "settings": "Ayarlar",
+    "manage": "Yönetim"
+  },
+  "deploys": {
+    "domainPending": "Alan adı için sertifika bekleniyor: {{message}}",
+    "domainProblem": "Alan adı sorunu: {{message}}",
+    "secretFilesChanged": "Gizli dosyalar değişti; yayındaki sürümde henüz yoklar. Uygulamak için yeniden deploy et.",
+    "baseImageUpdated": "Temel imajın yeni sürümü çıktı, genellikle güvenlik yaması içerir. Almak için yeniden deploy et.",
+    "title": "Deploy'lar",
+    "desc": "Yeni sürüm sağlıklıysa yayına alınır; başarısız deploy yayındakini etkilemez.",
+    "empty": "Henüz deploy yok",
+    "emptyHint": "İlk sürümü yayına almak için şimdi deploy et.",
+    "log": "Log",
+    "rollback": "Geri dön",
+    "rollbackTitle": "#{{id}} sürümüne geri dönülsün mü?",
+    "rollbackBody": "Yayındaki sürüm bu sürümle değiştirilir.",
+    "status": {
+      "waiting": "kontroller bekleniyor",
+      "skipped": "atlandı",
+      "queued": "sırada",
+      "building": "build ediliyor",
+      "live": "yayında",
+      "failed": "başarısız",
+      "superseded": "önceki",
+      "cancelled": "iptal edildi"
+    },
+    "trigger": {
+      "create": "ilk deploy",
+      "manual": "elle",
+      "push": "push",
+      "rollback": "geri dönüş",
+      "env": "değişken"
+    }
+  },
+  "checks": {
+    "state": {
+      "pending": "sürüyor",
+      "success": "geçti",
+      "failure": "geçmedi"
+    },
+    "running": "Çalışan kontroller: {{names}}",
+    "noneYet": "Commit'te henüz kontrol yok; CI geç başlayabilir diye kısa süre beklenir.",
+    "notStarted": "henüz başlamadı",
+    "unreachable": "GitHub'a ulaşılamadı, tekrar denenecek: {{error}}"
+  },
+  "buildLog": {
+    "title": "Build logu #{{id}}",
+    "live": "Canlı",
+    "waiting": "Log bekleniyor…"
+  },
+  "env": {
+    "title": "Ortam değişkenleri",
+    "desc": "Build ve çalışma sırasında verilir. Değişiklikler bir sonraki deploy'da geçerli olur.",
+    "emptyHint": "Tek tek ekle ya da bir .env dosyasının içeriğini yapıştır.",
+    "savedDeploy": "Kaydedildi, deploy sıraya alındı.",
+    "saved": "Kaydedildi. Bir sonraki deploy'da geçerli olur.",
+    "invalid": "Kaydetmeden önce işaretli satırları düzelt.",
+    "saveDeploy": "Kaydet ve deploy et",
+    "saveOnly": "Yalnızca kaydet"
+  },
+  "settings": {
+    "saved": "Kaydedildi. Build ayarları bir sonraki deploy'da geçerli olur.",
+    "groups": {
+      "source": "Kaynak",
+      "build": "Build ve çalıştırma",
+      "static": "Statik site",
+      "advanced": "Gelişmiş"
+    },
+    "nav": {
+      "sourceAndBuild": "Kaynak ve build",
+      "domains": "Alan adları",
+      "links": "Bağlantılar",
+      "advanced": "Gelişmiş"
+    },
+    "source": {
+      "title": "Kaynak",
+      "desc": "Kodun nereden geldiği ve ne zaman deploy edildiği.",
+      "gitRepoHint": "Boş bırakırsan kodu Kaynak sekmesinden yüklersin.",
+      "rootDirPlaceholder": "Repo kökü",
+      "autoDeploy": "Push'ta otomatik deploy",
+      "watchPaths": "İzlenen yollar",
+      "watchPathsHint": "Push yalnızca bu klasör ya da dosyalarda değişiklik varsa deploy eder (her satıra bir yol, repo köküne göre; ör. backend, packages/shared). Boşsa: {{fallback}}. Elle deploy her zaman build eder.",
+      "watchPathsRoot": "kök klasör ({{dir}})",
+      "watchPathsAll": "reponun tamamı, her push deploy eder",
+      "deployAfterChecks": "GitHub kontrolleri geçince deploy et",
+      "deployAfterChecksHint": "Push hemen deploy edilmez; commit'in kontrolleri (GitHub Actions testleri vb.) geçince deploy edilir, biri geçmezse atlanır. En fazla 60 dakika beklenir; commit'te hiç kontrol yoksa 2 dakika sonra deploy edilir. Elle deploy beklemez.",
+      "requiredChecks": "Gerekli kontroller",
+      "requiredChecksHint": "Her satıra bir iş (job) ya da kontrol adı, ör. test, lint; “test”, “test (20)” gibi matris işlerini de kapsar. Boşsa commit'teki bütün kontroller.",
+      "requiredChecksPlaceholder": "Bütün kontroller"
+    },
+    "checksAccess": {
+      "cannotRead": "GitHub App kontrolleri henüz okuyamıyor.",
+      "permissions": "GitHub'da uygulamanın izinlerine “Checks: Read” ve “Commit statuses: Read” ekle, “Check run”, “Check suite” ve “Status” olaylarını seç.",
+      "approve": "Kurulumun yeni izinleri onaylaması gerekiyor ({{accounts}}).",
+      "open": "İzinleri aç ↗"
+    },
+    "build": {
+      "title": "Build ve çalıştırma",
+      "desc": "Build ayarları bir sonraki deploy'da geçerli olur.",
+      "outputDir": "Statik çıktı klasörü",
+      "outputDirHint": "Boşsa dist, build, out, public aranır.",
+      "memory": "Bellek sınırı",
+      "memoryHint": "ör. 256m, 512m, 1g",
+      "staticNote": "Statik site container olmadan çalışır; port ve bellek kullanılmaz."
+    },
+    "static": {
+      "title": "Statik site",
+      "rules": "Siteden okunan kurallar: {{list}}.",
+      "redirects_one": "{{count}} yönlendirme",
+      "redirects_other": "{{count}} yönlendirme",
+      "headers_one": "{{count}} başlık kuralı",
+      "headers_other": "{{count}} başlık kuralı",
+      "rulesHint": "Kurallar build çıktısındaki _redirects ve _headers dosyalarından okunur.",
+      "cleanUrls": "Temiz adresler",
+      "cleanUrlsHint": "/hakkinda adresi hakkinda.html dosyasını açar; .html ile gelen istek uzantısız adrese yönlenir.",
+      "spa": "SPA modu",
+      "spaHint": "Açıkken bilinmeyen adresler index.html'i açar (React, Vite gibi tek sayfalı uygulamalar).",
+      "spaAutoOn": "Otomatik (şu an açık)",
+      "spaAutoOff": "Otomatik (şu an kapalı)"
+    },
+    "domains": {
+      "title": "Alan adları",
+      "desc": "Adresler Deploy'lar sayfasında listelenir. Adres eklemek, yönlendirmek ya da başka bir alan adının altında (ör. example.com/api) yayınlamak Alan adları sayfasından yapılır.",
+      "manage": "Alan adlarında yönet →",
+      "pending": "{{domain}}: sertifika bekleniyor ({{message}})",
+      "problem": "{{domain}}: sorun var ({{message}})"
+    },
+    "advanced": {
+      "desc": "Çoğu uygulamada değiştirmek gerekmez.",
+      "healthPath": "Sağlık kontrolü yolu",
+      "healthPathHint": "Bu yol yanıt verince yeni sürüm yayına alınır.",
+      "strategy": "Dağıtım",
+      "strategyHint": "Tek kopya: önce eski sürüm durur, birkaç saniye kesinti olur. Uygulama içinde zamanlanmış işler çalışıyorsa seç.",
+      "overlap": "Kesintisiz",
+      "single": "Tek kopya",
+      "proxyTimeout": "Bağlantı zaman aşımı (sn)",
+      "proxyTimeoutHint": "Hiç veri geçmeyen bir bağlantı (ör. WebSocket) bu süre sonunda kapanır. Boşsa varsayılan (nginx'te 1 saat).",
+      "proxyTimeoutPlaceholder": "varsayılan",
+      "cpus": "CPU sınırı (çekirdek)",
+      "cpusHint": "ör. 0,5, 1, 2. Uygulama, işçiler ve zamanlanmış işler için; bir sonraki deploy'da geçerli olur.",
+      "cpusPlaceholder": "sınır yok",
+      "catchAll": "Tanımsız alan adlarını bu uygulamaya yönlendir",
+      "catchAllHint": "Bu sunucuda hiçbir siteye ait olmayan adlar bu uygulamaya gelir (Cloudflare for SaaS, wildcard DNS); ana alan adının sertifikası kullanılır. Sunucu başına bir uygulama.",
+      "catchAllPending": "Tanımsız alan adları: bekleniyor ({{message}})",
+      "catchAllProblem": "Tanımsız alan adları: sorun var ({{message}})"
+    }
+  },
+  "logs": {
+    "title": "Uygulama logları",
+    "desc": "Son 300 satır, 5 saniyede bir yenilenir.",
+    "empty": "Log yok."
+  },
+  "manage": {
+    "delete": {
+      "title": "Uygulamayı sil",
+      "desc": "Uygulama, değişkenleri ve deploy geçmişi silinir. Git reposu etkilenmez.",
+      "confirmLabel": "Onaylamak için kısa adı yaz: {{slug}}",
+      "submit": "Kalıcı olarak sil"
+    }
+  },
+  "source": {
+    "picked_one": "{{name}}: {{count}} dosya",
+    "picked_other": "{{name}}: {{count}} dosya",
+    "pickedSkipped_one": "{{name}}: {{count}} dosya, {{skipped}} dosya hariç",
+    "pickedSkipped_other": "{{name}}: {{count}} dosya, {{skipped}} dosya hariç",
+    "pickFolder": "Klasör seç",
+    "pickArchive": ".zip / .tar.gz seç",
+    "ignored": "node_modules, .git, .env ve .gitignore'daki dosyalar gönderilmez.",
+    "title": "Kaynak kod",
+    "desc": "Yeni kod eskisinin yerine geçer ve uygulama yeniden deploy edilir. Sürüm geçmişi tutulmaz.",
+    "empty": "Henüz kod yüklenmedi",
+    "emptyHint": "Aşağıdan bir klasör ya da arşiv seç, ya da komut satırından gönder.",
+    "fileCount_one": "<b>{{count}}</b> dosya",
+    "fileCount_other": "<b>{{count}}</b> dosya",
+    "download": ".tar.gz indir",
+    "rootOnly": "yalnızca kök",
+    "allFiles": "tüm dosyalar",
+    "subfolders": "… alt klasörler için “tüm dosyalar”",
+    "uploadNew": "Yeni kodu yükle",
+    "submit": "Yükle ve deploy et",
+    "cli": {
+      "title": "Komut satırından",
+      "desc": "Projenin klasöründe çalıştır. Tüm projelere yazma yetkisi olan bir token'ı <link>Ayarlar → AI</link> sayfasından al."
+    }
+  },
+  "secretFiles": {
+    "title": "Gizli dosyalar",
+    "desc": "Anahtar dosyaları (Apple .p8, Google servis hesabı JSON…) uygulamanın container'ına, işçilerine ve zamanlanmış işlerine seçtiğin yolda salt okunur bağlanır. Şifreli saklanır; içerik bir daha gösterilmez.",
+    "add": "+ Dosya",
+    "pending": "Gizli dosyalar değişti. Uygulanması için yeniden deploy et (yalnızca içerik değiştiyse yeniden başlatmak da yeter).",
+    "empty": "Henüz gizli dosya yok",
+    "emptyHint": "Apple .p8, servis hesabı JSON gibi dosyalar için.",
+    "replace": "Değiştir",
+    "path": "Container içindeki yol",
+    "pathHint": "Mutlak yol, ör. /run/secrets/apple.p8 ya da /app/keys/service-account.json. /etc/hosts, /proc gibi sistem yolları olmaz.",
+    "pathPlaceholder": "/run/secrets/anahtar.p8",
+    "choose": "Dosya seç",
+    "pasteHint": "ya da içeriği aşağıya yapıştır (en fazla 256 KB)",
+    "tooBig": "Dosya en fazla 256 KB olabilir.",
+    "deployQueued": "Deploy sıraya alındı."
+  },
+  "links": {
+    "title": "Bağlantılar",
+    "desc": "Uygulamanın kullandığı servisler (veritabanı, önbellek…) ve Supabase projesi. Adresleri ve anahtarları ortam değişkeni olarak eklenir; servislere yalnızca bağlı uygulamalar erişir.",
+    "add": "+ Bağla",
+    "empty": "Henüz bağlantı yok",
+    "emptyHint": "Bir servis ya da Supabase projesi bağla.",
+    "mainServer": "Ana sunucu",
+    "otherServer": "başka sunucu",
+    "supabaseProject": "Supabase projesi",
+    "noDomain": "Alan adı yok; yalnızca kendi sunucusundaki uygulamalara bağlanabilir.",
+    "elsewhere": "Başka sunucuda ({{server}}); uygulamayla aynı sunucuda olmalı.",
+    "unlinkTitle": "“{{name}}” bağlantısı kaldırılsın mı?",
+    "secretKey": "Secret anahtarı da ekle",
+    "secretKeyHint": "SUPABASE_SECRET_KEY ve SUPABASE_SERVICE_ROLE_KEY; RLS'i atlar. Yalnızca sunucu tarafı kod için.",
+    "saved": "Bağlantılar kaydedildi; bir sonraki deploy'da geçerli olur.",
+    "pickTitle": "Bağla",
+    "search": "Servis ya da Supabase projesi ara",
+    "replaceNote": "Bir Supabase projesi seçersen “{{name}}” bağlantısının yerini alır.",
+    "noMatch": "Eşleşen yok.",
+    "nothing": "Bağlanacak başka bir şey yok.",
+    "link": "Bağla",
+    "newService": "+ Yeni servis",
+    "newProject": "+ Yeni Supabase projesi"
+  },
+  "linkedEnv": {
+    "title": "Bağlantılardan gelen değişkenler",
+    "edit": "Bağlantıları düzenle",
+    "readOnly": "Salt okunur; aynı adla burada tanımladığın değer önceliklidir."
+  }
+}

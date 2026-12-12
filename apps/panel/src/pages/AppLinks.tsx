@@ -1,15 +1,16 @@
-// i18n-pending: apps — strings here are not translated yet; translate them, then delete this line.
-// App links ("Bağlantılar", Ayarlar tab): the Supabase project and the
+// App links ("Links", Settings tab): the Supabase project and the
 // services (databases, caches, queues…: any template with a connection) an
 // app uses. Linking adds their addresses and keys as env vars (build and run
 // time); a linked service also takes the app into its private network
 // (services are not reachable otherwise). Links also
-// drive group suggestions and the group canvas arrows. The Değişkenler tab
+// drive group suggestions and the group canvas arrows. The Variables tab
 // lists the names each link adds (LinkedEnv).
 
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { api, type Project } from '../api.ts';
+import { useTranslation } from 'react-i18next';
+import { api, errorText, type Project } from '../api.ts';
+import { foldSearch } from '../i18n/format.ts';
 import { BrandLogo, hasBrand } from '../brands.tsx';
 import {
   ask,
@@ -97,7 +98,7 @@ type Candidate = {
 };
 
 /**
- * Bağlantılar: only what is linked, as cards; "+ Bağla" opens a picker. Each
+ * Links: only what is linked, as cards; "+ Link" opens a picker. Each
  * change is saved at once (PATCH) and applies on the next deploy.
  */
 export function LinksSection({
@@ -113,6 +114,7 @@ export function LinksSection({
   reload: () => void;
   id?: string;
 }) {
+  const { t } = useTranslation(['apps', 'common']);
   const projects = usePoll(() => api<{ projects: Project[] }>('/projects'), 0);
   const services = usePoll(() => api<{ services: LinkService[] }>('/services'), 0);
   const choices = usePoll(
@@ -127,7 +129,7 @@ export function LinksSection({
   const [deploying, setDeploying] = useState(false);
   const multi = !!choices.data?.servers.length;
   const serverLabel = (id: number | null | undefined, name: string | null | undefined) =>
-    id ? (name ?? 'başka sunucu') : (choices.data?.main ?? 'Ana sunucu');
+    id ? (name ?? t('links.otherServer')) : (choices.data?.main ?? t('links.mainServer'));
   // Linkable: services with connection variables (not ready-made web apps).
   const dbs = (services.data?.services ?? []).filter((s) => s.env.length > 0 && !isReadyApp(s));
   const linkedDbs = (services.data?.services ?? []).filter((s) => value.services.includes(s.slug));
@@ -143,7 +145,7 @@ export function LinksSection({
       reload();
       return true;
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
       return false;
     } finally {
       setBusy(null);
@@ -161,12 +163,9 @@ export function LinksSection({
             kind: 'supabase' as const,
             slug: p.slug,
             name: p.name,
-            type: 'Supabase projesi',
+            type: t('links.supabaseProject'),
             where: serverLabel(p.server, p.serverName),
-            blocked:
-              !p.domain && (p.server ?? null) !== server
-                ? 'Alan adı yok; yalnızca kendi sunucusundaki uygulamalara bağlanabilir.'
-                : null,
+            blocked: !p.domain && (p.server ?? null) !== server ? t('links.noDomain') : null,
           })),
         ...dbs
           .filter((s) => !value.services.includes(s.slug))
@@ -180,14 +179,12 @@ export function LinksSection({
             where: serverLabel(s.server, s.serverName),
             blocked:
               (s.server ?? null) !== server
-                ? `Başka sunucuda (${serverLabel(s.server, s.serverName)}); uygulamayla aynı sunucuda olmalı.`
+                ? t('links.elsewhere', { server: serverLabel(s.server, s.serverName) })
                 : null,
           })),
       ];
-  const needle = q.trim().toLocaleLowerCase('tr');
-  const shown = candidates.filter(
-    (c) => !needle || `${c.name} ${c.slug} ${c.type}`.toLocaleLowerCase('tr').includes(needle),
-  );
+  const needle = foldSearch(q.trim());
+  const shown = candidates.filter((c) => !needle || foldSearch(`${c.name} ${c.slug} ${c.type}`).includes(needle));
 
   const link = async (c: Candidate) => {
     const ok = await save(
@@ -230,11 +227,11 @@ export function LinksSection({
           className="!px-2.5 !py-1 text-xs"
           loading={busy === `unlink:${o.key}`}
           onClick={async () =>
-            (await ask({ title: `${o.name} bağlantısı kaldırılsın mı?`, confirm: 'Kaldır' })) &&
+            (await ask({ title: t('links.unlinkTitle', { name: o.name }), confirm: t('common:actions.remove') })) &&
             save(`unlink:${o.key}`, o.unlink)
           }
         >
-          Kaldır
+          {t('common:actions.remove')}
         </Button>
       </div>
       <div className="mt-2.5 space-y-2.5 pl-12">
@@ -250,13 +247,12 @@ export function LinksSection({
     <Section
       id={id}
       data-own-save
-      title="Bağlantılar"
-      badge={<InstantTag>hemen kaydedilir</InstantTag>}
-
-      desc="Uygulamanın kullandığı servisler (veritabanı, önbellek…) ve Supabase projesi. Adresleri ve anahtarları ortam değişkeni olarak eklenir; servislere yalnızca bağlı uygulamalar erişir."
+      title={t('links.title')}
+      badge={<InstantTag>{t('instant.saves')}</InstantTag>}
+      desc={t('links.desc')}
       right={
         <Button type="button" onClick={() => setPicking(true)} disabled={loading}>
-          + Bağla
+          {t('links.add')}
         </Button>
       }
     >
@@ -268,8 +264,8 @@ export function LinksSection({
           onClick={() => setPicking(true)}
           className="w-full rounded-inner border border-dashed border-line p-5 text-center text-sm transition hover:border-[var(--line-strong)] hover:bg-surface-0"
         >
-          <div className="font-medium">Henüz bağlantı yok</div>
-          <div className="mt-0.5 text-xs text-muted">Bir servis ya da Supabase projesi bağla.</div>
+          <div className="font-medium">{t('links.empty')}</div>
+          <div className="mt-0.5 text-xs text-muted">{t('links.emptyHint')}</div>
         </button>
       ) : (
         <div className="space-y-2">
@@ -279,7 +275,7 @@ export function LinksSection({
               brand: 'supabase',
               kind: 'supabase',
               name: project.name,
-              type: 'Supabase projesi',
+              type: t('links.supabaseProject'),
               where: serverLabel(project.server, project.serverName),
               to: `/projects/${project.slug}`,
               names: [...SUPABASE_NAMES, ...(value.supabaseSecret ? SUPABASE_SECRET_NAMES : [])],
@@ -288,8 +284,8 @@ export function LinksSection({
                 <Toggle
                   checked={value.supabaseSecret}
                   onChange={(v) => save('secret', { supabaseSecret: v })}
-                  label="Secret anahtarı da ekle"
-                  hint="SUPABASE_SECRET_KEY ve SUPABASE_SERVICE_ROLE_KEY; RLS'i atlar. Yalnızca sunucu tarafı kod için."
+                  label={t('links.secretKey')}
+                  hint={t('links.secretKeyHint')}
                 />
               ),
             })}
@@ -312,7 +308,7 @@ export function LinksSection({
       {changed && (
         <Notice tone="info">
           <span className="flex flex-wrap items-center justify-between gap-2">
-            <span>Bağlantılar kaydedildi; bir sonraki deploy'da geçerli olur.</span>
+            <span>{t('links.saved')}</span>
             <Button
               type="button"
               className="!px-2.5 !py-1 text-xs"
@@ -324,36 +320,30 @@ export function LinksSection({
                   setChanged(false);
                   reload();
                 } catch (e) {
-                  setErr((e as Error).message);
+                  setErr(errorText(e));
                 } finally {
                   setDeploying(false);
                 }
               }}
             >
-              Şimdi deploy et
+              {t('deployNow')}
             </Button>
           </span>
         </Notice>
       )}
 
-      <Modal open={picking} onClose={() => setPicking(false)} title="Bağla">
+      <Modal open={picking} onClose={() => setPicking(false)} title={t('links.pickTitle')}>
         <div className="space-y-3">
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()}
-            placeholder="Servis ya da Supabase projesi ara"
+            placeholder={t('links.search')}
             autoFocus
           />
-          {project && (
-            <div className="text-xs text-muted">
-              Bir Supabase projesi seçersen “{project.name}” bağlantısının yerini alır.
-            </div>
-          )}
+          {project && <div className="text-xs text-muted">{t('links.replaceNote', { name: project.name })}</div>}
           {!shown.length ? (
-            <p className="py-2 text-sm text-muted">
-              {candidates.length ? 'Eşleşen yok.' : 'Bağlanacak başka bir şey yok.'}
-            </p>
+            <p className="py-2 text-sm text-muted">{candidates.length ? t('links.noMatch') : t('links.nothing')}</p>
           ) : (
             <div className="max-h-[50vh] space-y-1.5 overflow-auto">
               {shown.map((c) => (
@@ -373,7 +363,7 @@ export function LinksSection({
                     loading={busy === c.key}
                     onClick={() => link(c)}
                   >
-                    Bağla
+                    {t('links.link')}
                   </Button>
                 </div>
               ))}
@@ -381,10 +371,10 @@ export function LinksSection({
           )}
           <div className="flex flex-wrap gap-x-4 gap-y-1 border-t border-line pt-3 text-xs text-muted">
             <Link className="hover:text-[var(--text)] hover:underline" to="/services?new=1">
-              + Yeni servis
+              {t('links.newService')}
             </Link>
             <Link className="hover:text-[var(--text)] hover:underline" to="/supabase?new=1">
-              + Yeni Supabase projesi
+              {t('links.newProject')}
             </Link>
           </div>
         </div>
@@ -393,15 +383,16 @@ export function LinksSection({
   );
 }
 
-/** Değişkenler tab: names (never values) the links add, per link. */
+/** Variables tab: names (never values) the links add, per link. */
 export function LinkedEnv({ slug, sources }: { slug: string; sources: EnvSource[] }) {
+  const { t } = useTranslation('apps');
   if (!sources.length) return null;
   return (
     <div className="space-y-2 rounded-inner border border-line p-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <div className="text-[13px] font-medium">Bağlantılardan gelen değişkenler</div>
+        <div className="text-[13px] font-medium">{t('linkedEnv.title')}</div>
         <Link to={`/apps/${slug}/settings`} className="text-xs text-muted hover:text-[var(--text)] hover:underline">
-          Bağlantıları düzenle
+          {t('linkedEnv.edit')}
         </Link>
       </div>
       {sources.map((s) => (
@@ -418,7 +409,7 @@ export function LinkedEnv({ slug, sources }: { slug: string; sources: EnvSource[
           <EnvChips names={s.names} dim />
         </div>
       ))}
-      <div className="text-xs text-muted">Salt okunur; aynı adla burada tanımladığın değer önceliklidir.</div>
+      <div className="text-xs text-muted">{t('linkedEnv.readOnly')}</div>
     </div>
   );
 }

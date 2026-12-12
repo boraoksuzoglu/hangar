@@ -1,16 +1,16 @@
-// i18n-pending: apps — strings here are not translated yet; translate them, then delete this line.
-// App page extras: secret files (Değişkenler tab) and path routes (Ayarlar tab).
+// App page extras: secret files (Variables tab).
 import { useRef, useState } from 'react';
-import { api, fmtBytes } from '../api.ts';
+import { useTranslation } from 'react-i18next';
+import { api, errorText, fmtBytes } from '../api.ts';
+import { formatDate } from '../i18n/format.ts';
 import { ask, Button, EmptyState, ErrorBox, Field, Loading, Notice, usePoll } from '../ui.tsx';
 import { InstantTag, Section } from './AppDetail.tsx';
 import type { AppItem } from './Apps.tsx';
+import { fileSize } from './AppSource.tsx';
 
 // ---------------- secret files ----------------
 
 type SecretFile = { path: string; size: number; sha256: string; updatedAt: string };
-
-const fmtDate = (s: string) => new Date(s.replace(' ', 'T') + 'Z').toLocaleString('tr-TR');
 
 function toBase64(buf: ArrayBuffer) {
   const bytes = new Uint8Array(buf);
@@ -20,6 +20,7 @@ function toBase64(buf: ArrayBuffer) {
 }
 
 export function SecretFilesSection({ a, reload }: { a: AppItem; reload: () => void }) {
+  const { t } = useTranslation(['apps', 'common']);
   const {
     data,
     error,
@@ -47,18 +48,19 @@ export function SecretFilesSection({ a, reload }: { a: AppItem; reload: () => vo
       const body = form.file
         ? { path: form.path.trim(), content: toBase64(await form.file.arrayBuffer()), encoding: 'base64' }
         : { path: form.path.trim(), content: form.text, encoding: 'text' };
-      if (form.file && form.file.size > (data?.maxBytes ?? 262144)) throw new Error('Dosya en fazla 256 KB olabilir.');
+      if (form.file && form.file.size > (data?.maxBytes ?? 262144)) throw new Error(t('secretFiles.tooBig'));
       const r = await api<{ message: string }>(`/apps/${a.slug}/files`, { method: 'PUT', body });
       setForm(null);
       done(r.message);
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setBusy(null);
     }
   };
   const remove = async (path: string) => {
-    if (!(await ask({ title: `${path} silinsin mi?`, confirm: 'Sil' }))) return;
+    if (!(await ask({ title: t('common:confirm.delete', { name: path }), confirm: t('common:actions.delete') })))
+      return;
     setBusy(path);
     setErr(null);
     try {
@@ -67,7 +69,7 @@ export function SecretFilesSection({ a, reload }: { a: AppItem; reload: () => vo
       });
       done(r.message);
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setBusy(null);
     }
@@ -76,10 +78,10 @@ export function SecretFilesSection({ a, reload }: { a: AppItem; reload: () => vo
     setBusy('deploy');
     try {
       await api(`/apps/${a.slug}/deploy`, { method: 'POST' });
-      setNote('Deploy sıraya alındı.');
+      setNote(t('secretFiles.deployQueued'));
       reload();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setBusy(null);
     }
@@ -87,16 +89,16 @@ export function SecretFilesSection({ a, reload }: { a: AppItem; reload: () => vo
   const files = data?.files ?? [];
   return (
     <Section
-      title="Gizli dosyalar"
-      badge={<InstantTag>hemen kaydedilir</InstantTag>}
-      desc="Anahtar dosyaları (Apple .p8, Google servis hesabı JSON…) uygulamanın container'ına, işçilerine ve zamanlanmış işlerine seçtiğin yolda salt okunur bağlanır. Şifreli saklanır; içerik bir daha gösterilmez."
+      title={t('secretFiles.title')}
+      badge={<InstantTag>{t('instant.saves')}</InstantTag>}
+      desc={t('secretFiles.desc')}
       right={
         !form && (
           <Button
             onClick={() => setForm({ path: '', text: '', file: null, replacing: false })}
             disabled={files.length >= (data?.max ?? 20)}
           >
-            + Dosya
+            {t('secretFiles.add')}
           </Button>
         )
       }
@@ -104,12 +106,9 @@ export function SecretFilesSection({ a, reload }: { a: AppItem; reload: () => vo
       {data?.pending && (
         <Notice tone="warn">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <span>
-              Gizli dosyalar değişti. Uygulanması için yeniden deploy et (yalnızca içerik değiştiyse yeniden başlatmak
-              da yeter).
-            </span>
+            <span>{t('secretFiles.pending')}</span>
             <Button loading={busy === 'deploy'} onClick={deploy}>
-              Yeniden deploy et
+              {t('redeploy')}
             </Button>
           </div>
         </Notice>
@@ -119,12 +118,7 @@ export function SecretFilesSection({ a, reload }: { a: AppItem; reload: () => vo
       {!data ? (
         <Loading variant="rows" count={2} />
       ) : files.length === 0 && !form ? (
-        <EmptyState
-          size="compact"
-          icon="key"
-          title="Henüz gizli dosya yok"
-          description="Apple .p8, servis hesabı JSON gibi dosyalar için."
-        />
+        <EmptyState size="compact" icon="key" title={t('secretFiles.empty')} description={t('secretFiles.emptyHint')} />
       ) : (
         <table className="w-full text-sm">
           <tbody>
@@ -133,7 +127,7 @@ export function SecretFilesSection({ a, reload }: { a: AppItem; reload: () => vo
                 <td className="py-2 pr-3 align-top">
                   <code className="text-xs">{f.path}</code>
                   <div className="text-xs text-muted">
-                    {f.size < 1024 ? `${f.size} B` : fmtBytes(f.size)} · sha256 {f.sha256}… · {fmtDate(f.updatedAt)}
+                    {[fileSize(f.size), `sha256 ${f.sha256}…`, formatDate(f.updatedAt)].join(' · ')}
                   </div>
                 </td>
                 <td className="py-2 text-right align-top whitespace-nowrap">
@@ -141,10 +135,10 @@ export function SecretFilesSection({ a, reload }: { a: AppItem; reload: () => vo
                     variant="ghost"
                     onClick={() => setForm({ path: f.path, text: '', file: null, replacing: true })}
                   >
-                    Değiştir
+                    {t('secretFiles.replace')}
                   </Button>
                   <Button variant="ghost" loading={busy === f.path} onClick={() => remove(f.path)}>
-                    Sil
+                    {t('common:actions.delete')}
                   </Button>
                 </td>
               </tr>
@@ -154,27 +148,22 @@ export function SecretFilesSection({ a, reload }: { a: AppItem; reload: () => vo
       )}
       {form && (
         <div className="space-y-3 rounded-inner border border-line p-4">
-          <Field
-            label="Container içindeki yol"
-            hint="Mutlak yol, ör. /run/secrets/apple.p8 ya da /app/keys/service-account.json. /etc/hosts, /proc gibi sistem yolları olmaz."
-          >
+          <Field label={t('secretFiles.path')} hint={t('secretFiles.pathHint')}>
             <input
               className="font-mono text-xs"
               value={form.path}
               onChange={(e) => setForm({ ...form, path: e.target.value })}
-              placeholder="/run/secrets/anahtar.p8"
+              placeholder={t('secretFiles.pathPlaceholder')}
               disabled={form.replacing}
               autoFocus={!form.replacing}
             />
           </Field>
           <div className="flex flex-wrap items-center gap-2">
             <Button type="button" onClick={() => picker.current?.click()}>
-              Dosya seç
+              {t('secretFiles.choose')}
             </Button>
             <span className="text-xs text-muted">
-              {form.file
-                ? `${form.file.name} · ${fmtBytes(form.file.size)}`
-                : 'ya da içeriği aşağıya yapıştır (en fazla 256 KB)'}
+              {form.file ? `${form.file.name} · ${fmtBytes(form.file.size)}` : t('secretFiles.pasteHint')}
             </span>
             <input
               ref={picker}
@@ -199,14 +188,14 @@ export function SecretFilesSection({ a, reload }: { a: AppItem; reload: () => vo
               className="font-mono text-xs"
               value={form.text}
               onChange={(e) => setForm({ ...form, text: e.target.value })}
-              placeholder="-----BEGIN PRIVATE KEY-----"
+              placeholder="-----BEGIN PRIVATE KEY-----" // i18n-ignore
               autoComplete="off"
               spellCheck={false}
             />
           )}
           <div className="flex justify-end gap-2">
             <Button type="button" onClick={() => setForm(null)}>
-              Vazgeç
+              {t('common:actions.cancel')}
             </Button>
             <Button
               variant="primary"
@@ -214,7 +203,7 @@ export function SecretFilesSection({ a, reload }: { a: AppItem; reload: () => vo
               disabled={!form.path.trim() || (!form.file && !form.text)}
               onClick={save}
             >
-              {form.replacing ? 'Değiştir' : 'Ekle'}
+              {form.replacing ? t('secretFiles.replace') : t('common:actions.add')}
             </Button>
           </div>
         </div>

@@ -1,1 +1,335 @@
-{}
+{
+  "uploadedCode": "uploaded code",
+  "uploading": "uploading… {{percent}}",
+  "redeploy": "Redeploy",
+  "deployNow": "Deploy now",
+  "status": {
+    "new": "New",
+    "building": "Deploying",
+    "live": "Live",
+    "failed": "Failed",
+    "stopped": "Stopped"
+  },
+  "instant": {
+    "applies": "applies at once",
+    "saves": "saves at once",
+    "title": "Changes here are saved on their own; they don't wait for the Save button."
+  },
+  "github": {
+    "connect": "Connect GitHub",
+    "connectDesc": "For private repos and automatic deploys on every push.",
+    "org": "Organization",
+    "orgPlaceholder": "Personal account if empty",
+    "connected": "GitHub connected",
+    "notInstalled": "not installed on any account yet",
+    "editAccess": "Edit repo access ↗",
+    "install": "Install on your account and pick repos ↗"
+  },
+  "list": {
+    "title": "Apps",
+    "desc": "Ship your own code from Git or an upload, or install a ready-made app.",
+    "new": "+ New app",
+    "empty": "No apps yet",
+    "emptyHint": "Ship your own code from Git or an upload, or install a ready-made app such as Umami, Plausible or Uptime Kuma in one click.",
+    "emptyGroup": "No apps in this group"
+  },
+  "card": {
+    "memoryStatic": "Memory · static",
+    "onPush": "on push",
+    "server": "server: {{name}}",
+    "baseImageUpdated": "base image updated",
+    "backup": "backup {{date}}",
+    "noBackup": "no backup"
+  },
+  "newApp": {
+    "title": "New app",
+    "ownTitle": "New app · your own code",
+    "templateTitle": "New {{name}}",
+    "own": "Your own code",
+    "ownDesc": "From a Git repo or by uploading files. Next.js, Node, static site, Dockerfile.",
+    "readyHeading": "Ready-made app · installs in one click, Hangar backs it up"
+  },
+  "build": {
+    "gitRepo": "Git repo",
+    "branch": "Branch",
+    "rootDir": "Root folder",
+    "buildType": "Build type",
+    "types": {
+      "auto": "Automatic",
+      "dockerfile": "Dockerfile",
+      "node": "Node server",
+      "static": "Static site"
+    },
+    "port": "App port",
+    "portHint": "EXPOSE or 3000 if empty."
+  },
+  "form": {
+    "fromGit": "From a Git repo",
+    "upload": "Upload files",
+    "source": "Source code",
+    "sourceHint": "A folder or an archive (.zip, .tar.gz). If you leave it empty, the app waits for code.",
+    "githubRepo": "GitHub repo",
+    "notListed": "Not in the list? Type the address",
+    "private": "private",
+    "gitRepoHint": "You can also type just user/repo. For private repos, connect GitHub first.",
+    "gitRepoPlaceholder": "https://github.com/user/repo",
+    "branchHint": "Every push to this branch deploys automatically.",
+    "rootDirHint": "For monorepos. The repo root if empty.",
+    "addressHint": "example.com, app.example.com, a short name or a path: example.com/api",
+    "pathNotice": "The app is created without a main address and serves <code>{{path}}</code>. If the root of the address is on another app, this app must be on the same server; otherwise a new address made only of paths is created.",
+    "serverHint": "Services you link must be on the same server.",
+    "supabase": "Link to a Supabase project",
+    "supabaseHint": "Supabase environment variables are added automatically.",
+    "supabaseNone": "Don't link",
+    "advanced": "Advanced settings",
+    "buildNotice": "The build type is detected automatically. The app must listen on <code>$PORT</code>.",
+    "back": "← Back",
+    "submit": "Create and deploy"
+  },
+  "detail": {
+    "back": "← Apps",
+    "static": "Static · serverless",
+    "staticTitle": "No container runs; the proxy serves the files directly.",
+    "stopNoteStatic": "While stopped, the site returns 503. You can start it again at any time.",
+    "navLabel": "{{name}} sections"
+  },
+  "nav": {
+    "app": "App",
+    "deploys": "Deploys",
+    "source": "Source",
+    "env": "Variables",
+    "jobs": "Jobs",
+    "monitoring": "Monitoring",
+    "stats": "Stats",
+    "configuration": "Configuration",
+    "settings": "Settings",
+    "manage": "Manage"
+  },
+  "deploys": {
+    "domainPending": "Waiting for the domain's certificate: {{message}}",
+    "domainProblem": "Domain problem: {{message}}",
+    "secretFilesChanged": "Secret files changed; the live version doesn't have them yet. Redeploy to apply them.",
+    "baseImageUpdated": "A new version of the base image is out; it usually includes security fixes. Redeploy to get it.",
+    "title": "Deploys",
+    "desc": "A new version goes live once it's healthy; a failed deploy doesn't affect the live one.",
+    "empty": "No deploys yet",
+    "emptyHint": "Deploy now to put the first version live.",
+    "log": "Log",
+    "rollback": "Roll back",
+    "rollbackTitle": "Roll back to #{{id}}?",
+    "rollbackBody": "The live version is replaced with this one.",
+    "status": {
+      "waiting": "waiting for checks",
+      "skipped": "skipped",
+      "queued": "queued",
+      "building": "building",
+      "live": "live",
+      "failed": "failed",
+      "superseded": "previous",
+      "cancelled": "cancelled"
+    },
+    "trigger": {
+      "create": "first deploy",
+      "manual": "manual",
+      "push": "push",
+      "rollback": "rollback",
+      "env": "variables"
+    }
+  },
+  "checks": {
+    "state": {
+      "pending": "running",
+      "success": "passed",
+      "failure": "failed"
+    },
+    "running": "Running checks: {{names}}",
+    "noneYet": "No checks on the commit yet; Hangar waits a little in case CI starts late.",
+    "notStarted": "not started yet",
+    "unreachable": "Couldn't reach GitHub; Hangar will try again: {{error}}"
+  },
+  "buildLog": {
+    "title": "Build log #{{id}}",
+    "live": "Live",
+    "waiting": "Waiting for the log…"
+  },
+  "env": {
+    "title": "Environment variables",
+    "desc": "Given at build and run time. Changes apply on the next deploy.",
+    "emptyHint": "Add them one by one or paste the contents of a .env file.",
+    "savedDeploy": "Saved; a deploy is queued.",
+    "saved": "Saved. Applies on the next deploy.",
+    "invalid": "Fix the marked rows before saving.",
+    "saveDeploy": "Save and deploy",
+    "saveOnly": "Save only"
+  },
+  "settings": {
+    "saved": "Saved. Build settings apply on the next deploy.",
+    "groups": {
+      "source": "Source",
+      "build": "Build and run",
+      "static": "Static site",
+      "advanced": "Advanced"
+    },
+    "nav": {
+      "sourceAndBuild": "Source and build",
+      "domains": "Domains",
+      "links": "Links",
+      "advanced": "Advanced"
+    },
+    "source": {
+      "title": "Source",
+      "desc": "Where the code comes from and when it's deployed.",
+      "gitRepoHint": "Leave it empty to upload the code from the Source tab.",
+      "rootDirPlaceholder": "Repo root",
+      "autoDeploy": "Deploy on push",
+      "watchPaths": "Watched paths",
+      "watchPathsHint": "A push deploys only when these folders or files change (one path per line, relative to the repo root; e.g. backend, packages/shared). If empty: {{fallback}}. A manual deploy always builds.",
+      "watchPathsRoot": "the root folder ({{dir}})",
+      "watchPathsAll": "the whole repo, every push deploys",
+      "deployAfterChecks": "Deploy when GitHub checks pass",
+      "deployAfterChecksHint": "A push isn't deployed at once: it deploys when the commit's checks (GitHub Actions tests and the like) pass, and is skipped if one fails. Hangar waits up to 60 minutes; if the commit has no checks, it deploys after 2 minutes. A manual deploy doesn't wait.",
+      "requiredChecks": "Required checks",
+      "requiredChecksHint": "One job or check name per line, e.g. test, lint; “test” also covers matrix jobs such as “test (20)”. If empty: every check on the commit.",
+      "requiredChecksPlaceholder": "All checks"
+    },
+    "checksAccess": {
+      "cannotRead": "The GitHub App can't read checks yet.",
+      "permissions": "In GitHub, add “Checks: Read” and “Commit statuses: Read” to the app's permissions, and select the “Check run”, “Check suite” and “Status” events.",
+      "approve": "The installation must approve the new permissions ({{accounts}}).",
+      "open": "Open permissions ↗"
+    },
+    "build": {
+      "title": "Build and run",
+      "desc": "Build settings apply on the next deploy.",
+      "outputDir": "Static output folder",
+      "outputDirHint": "If empty, Hangar looks for dist, build, out and public.",
+      "memory": "Memory limit",
+      "memoryHint": "e.g. 256m, 512m, 1g",
+      "staticNote": "A static site runs without a container; port and memory aren't used."
+    },
+    "static": {
+      "title": "Static site",
+      "rules": "Rules read from the site: {{list}}.",
+      "redirects_one": "{{count}} redirect",
+      "redirects_other": "{{count}} redirects",
+      "headers_one": "{{count}} header rule",
+      "headers_other": "{{count}} header rules",
+      "rulesHint": "Rules are read from the _redirects and _headers files in the build output.",
+      "cleanUrls": "Clean URLs",
+      "cleanUrlsHint": "/about opens about.html; a request with .html is redirected to the address without it.",
+      "spa": "SPA mode",
+      "spaHint": "When on, unknown addresses open index.html (single-page apps such as React or Vite).",
+      "spaAutoOn": "Automatic (on now)",
+      "spaAutoOff": "Automatic (off now)"
+    },
+    "domains": {
+      "title": "Domains",
+      "desc": "Addresses are listed on the Deploys page. To add an address, redirect one, or serve the app under another domain (e.g. example.com/api), use the Domains page.",
+      "manage": "Manage in Domains →",
+      "pending": "{{domain}}: waiting for a certificate ({{message}})",
+      "problem": "{{domain}}: there's a problem ({{message}})"
+    },
+    "advanced": {
+      "desc": "Most apps don't need changes here.",
+      "healthPath": "Health check path",
+      "healthPathHint": "The new version goes live once this path responds.",
+      "strategy": "Rollout",
+      "strategyHint": "Single copy: the old version stops first, with a few seconds of downtime. Choose it if the app runs scheduled jobs inside itself.",
+      "overlap": "Zero downtime",
+      "single": "Single copy",
+      "proxyTimeout": "Connection timeout (s)",
+      "proxyTimeoutHint": "A connection with no data passing (e.g. a WebSocket) is closed after this time. If empty, the default (1 hour in nginx).",
+      "proxyTimeoutPlaceholder": "default",
+      "cpus": "CPU limit (cores)",
+      "cpusHint": "e.g. 0.5, 1, 2. For the app, its workers and scheduled jobs; applies on the next deploy.",
+      "cpusPlaceholder": "no limit",
+      "catchAll": "Send unknown domains to this app",
+      "catchAllHint": "Names that belong to no site on this server come to this app (Cloudflare for SaaS, wildcard DNS); the main domain's certificate is used. One app per server.",
+      "catchAllPending": "Unknown domains: waiting ({{message}})",
+      "catchAllProblem": "Unknown domains: there's a problem ({{message}})"
+    }
+  },
+  "logs": {
+    "title": "App logs",
+    "desc": "Last 300 lines, refreshed every 5 seconds.",
+    "empty": "No logs."
+  },
+  "manage": {
+    "delete": {
+      "title": "Delete app",
+      "desc": "Deletes the app, its variables and its deploy history. The Git repo isn't affected.",
+      "confirmLabel": "Type the short name to confirm: {{slug}}",
+      "submit": "Delete permanently"
+    }
+  },
+  "source": {
+    "picked_one": "{{name}}: {{count}} file",
+    "picked_other": "{{name}}: {{count}} files",
+    "pickedSkipped_one": "{{name}}: {{count}} file, {{skipped}} left out",
+    "pickedSkipped_other": "{{name}}: {{count}} files, {{skipped}} left out",
+    "pickFolder": "Choose folder",
+    "pickArchive": "Choose .zip / .tar.gz",
+    "ignored": "node_modules, .git, .env and files in .gitignore aren't sent.",
+    "title": "Source code",
+    "desc": "New code replaces the old and the app is redeployed. No version history is kept.",
+    "empty": "No code uploaded yet",
+    "emptyHint": "Choose a folder or an archive below, or send it from the command line.",
+    "fileCount_one": "<b>{{count}}</b> file",
+    "fileCount_other": "<b>{{count}}</b> files",
+    "download": "Download .tar.gz",
+    "rootOnly": "root only",
+    "allFiles": "all files",
+    "subfolders": "… “all files” shows the subfolders",
+    "uploadNew": "Upload new code",
+    "submit": "Upload and deploy",
+    "cli": {
+      "title": "From the command line",
+      "desc": "Run it in the project's folder. Get a token with write access to all projects from <link>Settings → AI</link>."
+    }
+  },
+  "secretFiles": {
+    "title": "Secret files",
+    "desc": "Key files (Apple .p8, Google service account JSON…) are mounted read-only, at the path you choose, into the app's container, its workers and scheduled jobs. They're stored encrypted; the content is never shown again.",
+    "add": "+ File",
+    "pending": "Secret files changed. Redeploy to apply them (if only the content changed, a restart is enough).",
+    "empty": "No secret files yet",
+    "emptyHint": "For files such as an Apple .p8 key or a service account JSON.",
+    "replace": "Replace",
+    "path": "Path in the container",
+    "pathHint": "An absolute path, e.g. /run/secrets/apple.p8 or /app/keys/service-account.json. System paths such as /etc/hosts or /proc aren't allowed.",
+    "pathPlaceholder": "/run/secrets/key.p8",
+    "choose": "Choose file",
+    "pasteHint": "or paste the content below (up to 256 KB)",
+    "tooBig": "A file can be at most 256 KB.",
+    "deployQueued": "Deploy queued."
+  },
+  "links": {
+    "title": "Links",
+    "desc": "The services the app uses (database, cache…) and its Supabase project. Their addresses and keys are added as environment variables; only linked apps can reach a service.",
+    "add": "+ Link",
+    "empty": "No links yet",
+    "emptyHint": "Link a service or a Supabase project.",
+    "mainServer": "Main server",
+    "otherServer": "another server",
+    "supabaseProject": "Supabase project",
+    "noDomain": "No domain; it can only be linked to apps on its own server.",
+    "elsewhere": "On another server ({{server}}); it must be on the app's server.",
+    "unlinkTitle": "Remove the link to “{{name}}”?",
+    "secretKey": "Add the secret key too",
+    "secretKeyHint": "SUPABASE_SECRET_KEY and SUPABASE_SERVICE_ROLE_KEY; they bypass RLS. Only for server-side code.",
+    "saved": "Links saved; they apply on the next deploy.",
+    "pickTitle": "Link",
+    "search": "Search services or Supabase projects",
+    "replaceNote": "If you pick a Supabase project, it replaces the link to “{{name}}”.",
+    "noMatch": "No matches.",
+    "nothing": "Nothing else to link.",
+    "link": "Link",
+    "newService": "+ New service",
+    "newProject": "+ New Supabase project"
+  },
+  "linkedEnv": {
+    "title": "Variables from links",
+    "edit": "Edit links",
+    "readOnly": "Read-only; a value you set here with the same name takes precedence."
+  }
+}

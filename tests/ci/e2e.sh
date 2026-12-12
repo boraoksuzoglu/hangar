@@ -245,6 +245,14 @@ for _ in $(seq 1 60); do
 done
 check "demo2 back after the freeze: same user and data" rc demo2 "https://demo2.$D" verify
 
+step "clone: Vault's secrets decrypt on the copy"
+# A clone is a new database with a new Vault key: it must carry the source's.
+api POST /projects/demo2/clone '{"name":"Demo2 copy","slug":"democlone"}' >/dev/null
+check "clone running" wait_running democlone
+check "clone: the report says the key was copied" grep -q "Vault's key copied" <<<"$(api GET /projects/democlone)"
+check "clone: the Vault secret reads back" test "$(pgq democlone "select decrypted_secret from vault.decrypted_secrets where name = 'e2e_secret'")" = 'e2e vault value'
+cli project delete admin democlone --no-backup >/dev/null
+
 step "one-click services: Postgres + Redis, backup, wipe, restore"
 check "create postgres" bash -c "docker exec hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts service create admin postgres cidb | tee /dev/stderr | grep -q ': running'"
 check "create redis" bash -c "docker exec hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts service create admin redis cicache | tee /dev/stderr | grep -q ': running'"
@@ -289,6 +297,7 @@ done
 sleep 70
 check "pitr restore to $T_MID" bash -c "docker exec -i hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts pitr restore admin demo2 '$T_MID' 'Demo2 once' demo2-once < '$KEY' | tee /dev/stderr | grep -q ': running'"
 check "pitr: only the first row" bash -c "[ \"\$(docker exec hangar-demo2-once-db-1 psql -U supabase_admin -d postgres -tAc 'select count(*) from public.pitr_t where v = 1')\" = 1 ] && [ \"\$(docker exec hangar-demo2-once-db-1 psql -U supabase_admin -d postgres -tAc 'select count(*) from public.pitr_t')\" = 1 ]"
+check "pitr: the Vault secret reads back" test "$(pgq demo2-once "select decrypted_secret from vault.decrypted_secrets where name = 'e2e_secret'")" = 'e2e vault value'
 check "pitr: live project untouched" bash -c "[ \"\$(docker exec hangar-demo2-db-1 psql -U supabase_admin -d postgres -tAc 'select count(*) from public.pitr_t')\" = 2 ]"
 cli project delete admin demo2-once --no-backup >/dev/null
 cli pitr disable admin demo2 >/dev/null

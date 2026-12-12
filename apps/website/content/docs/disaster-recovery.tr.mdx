@@ -1,0 +1,147 @@
+---
+title: Felaket kurtarma
+description: Bütün bir sunucu kaybolduğunda her şeyi yedeklerden geri getirmek ve bunun provasını yapmak.
+---
+
+Bir sunucu tamamen gittiğinde (disk bozuldu, hesap kapandı, makine silindi) ne yapacağın. İki durum var:
+
+- **A. Ana sunucu kayboldu** (panel, Hangar kaydı ve oradaki projeler, servisler ve uygulamalar): yeni bir sunucu ve `./hangar restore-all`.
+- **B. Katılmış bir sunucu kayboldu** (panel hâlâ çalışıyor): yeni bir katılma komutu ve paneldeki **Yedekten geri kur**.
+
+İkisi birden kaybolduysa önce A'yı, sonra her katılmış sunucu için B'yi yap. Yedeklerin ne içerdiği [Yedekler](/docs/backups) sayfasında.
+
+## Şimdi, sunucu varken hazırlan
+
+Sunucu gidince panel de gider. Bunları **panelin dışında**, parola yöneticinde tut:
+
+| Ne                                                                                                                        | Neden                                                                       |
+| ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Yedek deposu: uç nokta, bucket, bölge, erişim anahtarı kimliği, gizli erişim anahtarı (Ayarlar → Yedekler'dekilerle aynı) | Yeni sunucu yedekleri oradan okur                                           |
+| Özel anahtar `hangar-backup.agekey` (`AGE-SECRET-KEY-1…`)                                                                 | Yedekler yalnızca onunla açılır; o olmadan **hiçbir yedek geri yüklenemez** |
+| DNS'ine erişim (örneğin Cloudflare hesabın)                                                                               | Adresleri yeni sunucuya çevirmek için                                       |
+| Panel adresi (`HANGAR_PANEL_URL`) ve proxy modu                                                                           | Yeni sunucu aynılarıyla kurulmalı                                           |
+| Son tatbikat raporu                                                                                                       | Geri dönüşün ne kadar sürdüğü ve neyin eksik olduğu                         |
+
+[Geri dönüş tatbikatını](/docs/backups#geri-dönüş-tatbikatı) düzenli çalıştır (ayda bir iyi bir tempo; doğrulama anahtarı saklıysa kendiliğinden çalışabilir) ve uyarılarını, ihtiyaç duymadan önce kapat:
+
+- **başarılı yedeği yok** ya da **yedekleme kapalı**: o proje ya da servis geri gelmez.
+- **Hangar kaydı** yedeği 36 saatten eski: "Hangar ayarlarını da yedekle" açık mı, zamanlanmış yedekler çalışıyor mu?
+- **yedekte olmayanlar**: son kayıt yedeğinden sonra eklenenler; bir sonraki zamanlanmış yedek düzeltir (ya da **Tümünü şimdi yedekle**).
+- Bir uygulamanın **yüklenen kodu yedekte yok**: reposu olmayan bir uygulamanın kodu son kayıt yedeğinde yok. Katılmış bir sunucudaysa yedek sırasında çevrimdışıydı ya da kodu gönderemedi (yedek satırı sebebini yazar): bağlıyken **Tümünü şimdi yedekle**. Kodu 300 MB'tan büyük uygulamalar yedeklenmez; küçült ya da Git'e taşı.
+- Bir uygulamanın **gizli dosya anahtarı** ya da **GitHub App bilgisi yedekte yok**: kayıt yedeği eksik; Hangar'ı güncelle ve yeniden yedekle.
+
+## A. Ana sunucu kayboldu
+
+Ne kadar sürer: tatbikat raporundaki "ana sunucu kaybolursa ~…" satırı (kurulum, DNS, verilerin indirilip açılması, Supabase yığınlarının başlaması, uygulamaların derlenmesi). Veri kaybı: son yedekten sonra yazılanlar (varsayılan günde bir; sıklığı Ayarlar → Yedekler'den ayarla, daha azına ihtiyacı olan projeler için [belirli bir ana geri dönüşü](/docs/supabase#yedekler-ve-belirli-bir-ana-geri-dönüş) kullan).
+
+### 1. Yeni bir sunucu
+
+- Docker ve Compose 2.24+ olan Linux (amd64 ya da arm64).
+- Disk: projelerin ve servislerin açılmış boyutu, Supabase imajları (~6 GB) ve pay. Tatbikat raporu her yedeğin boyutunu listeler; açılmış hali kabaca dört katı.
+- Bellek: en az eski sunucu kadar (Supabase projesi başına yaklaşık 1 GB).
+- 80 ve 443 portları açık (Cloudflare arkasındaysan yalnızca Cloudflare'in adreslerine).
+- **DNS'i henüz değiştirme.**
+
+### 2. Hangar'ı aynı panel adresi ve proxy moduyla kur
+
+```bash
+git clone https://github.com/boraoksuzoglu/hangar.git && cd hangar
+sudo HANGAR_PANEL_URL=https://hangar.example.com HANGAR_PROXY_MODE=caddy ./install.sh
+```
+
+Panel adresi eskisiyle aynı olmalı: katılmış sunucular, GitHub App webhook'ları ve oturumlar ona bağlı. Kurulumun verdiği kurulum bağlantısını **kullanma**; kullanıcılar yedekten gelir.
+
+### 3. Her şeyi geri getir
+
+```bash
+sudo ./hangar restore-all     # aynı klasörde
+```
+
+Depo bilgilerini (secret ekranda görünmez) ve özel anahtar dosyasının yolunu sorar. Önce en yeni Hangar yedeğini indirir, bir özet gösterir (kaç kullanıcı, proje, servis ve uygulama; yedeği olmayan projeler; katılmış sunucularda olanlar) ve onay ister. Sonra sırayla:
+
+1. Kayıt (kullanıcılar, iki adımlı giriş, ayarlar, GitHub App, bildirim kanalları, veri anahtarı), uygulamaların env dosyaları ve yüklenen kodları yerine konur.
+2. Her Supabase projesi son yedeğinden **eski anahtarlarıyla** geri yüklenir (aynı adres, aynı anon ve service anahtarları, kullanıcı şifreleri, dosyalar, Edge Functions).
+3. Her servis eski şifreleriyle kurulur ve son yedeği yüklenir.
+4. Her uygulama yeniden derlenir (Git'ten ya da geri konan koddan) ve gizli dosyaları yazılır.
+
+Her satır `[restore-all] project demo: ok from demo/2026-12-11/003015Z in 95s` gibi görünür ve iş `done: projects 5/5, services 3/3, apps 6/6 in 42 min` ile biter.
+
+Sorusuz:
+
+```bash
+sudo HANGAR_RESTORE_TARGET=/root/backup.env HANGAR_RESTORE_KEY=/root/hangar-backup.agekey HANGAR_YES=1 ./hangar restore-all
+```
+
+`backup.env`; `BACKUP_S3_ENDPOINT=`, `BACKUP_S3_BUCKET=`, `BACKUP_S3_REGION=`, `BACKUP_S3_ACCESS_KEY_ID=` ve `BACKUP_S3_SECRET_ACCESS_KEY=` satırlarını içerir (eski sunucunun `config/backup.env` dosyası olduğu gibi çalışır). Belirli bir yedekten: `--at 2026-12-10/003012Z`. Yeni sunucuda zaten projeler varsa `--force` gerekir. İş bitince anahtar ve depo bilgileri sunucudaki geçici `restore/` klasöründen silinir.
+
+### 4. DNS
+
+- Panelin adresini ve wildcard kaydını (`*.example.com`, kullanıyorsan) yeni IP'ye çevir. Cloudflare'de proxy'li kalabilirler.
+- [DNS otomasyonu](/docs/domains#dns-otomasyonu) varsa **Hangar'ın eklediği** kayıtlar birkaç dakika içinde yeni IP'yi izler. Elle eklediğin kayıtları sen değiştirirsin.
+- Alan adları sayfasının hâlâ "DNS bu sunucuyu göstermiyor" dediği her adres için gösterilen kaydı ekle.
+
+### 5. Sertifikalar
+
+DNS yeni sunucuyu gösterince Caddy (caddy modu) ya da `hangar-nginx-sync` (nginx modu) Let's Encrypt sertifikalarını alır; Alan adları sayfası yeşile döner. Cloudflare'in **Always Use HTTPS** ayarı açıksa ve nginx modundaysan Cloudflare Origin sertifikasını yeniden kur ([Cloudflare arkasında](/docs/installation#cloudflare-arkasında)). Çok sayıda adres varsa Let's Encrypt'in haftalık sınırlarına dikkat et.
+
+### 6. Katılmış sunucular
+
+Kendiliğinden yeniden bağlanırlar: panelin adresine bağlanırlar ve anahtarları kayıttadır. DNS yeni sunucuyu gösterince **Ayarlar → Sunucular** onları bağlı gösterir. Projeleri, servisleri ve uygulamaları hiç durmadı; eksik env dosyaları bağlanınca geri konur (o zamana kadar ana sunucuda `$HANGAR_HOME/restore/servers/` altında tutulur). Katılmış bir sunucu da kaybolduysa B ile devam et.
+
+### 7. Kontrol
+
+- Eski hesabınla giriş yap (iki adımlı giriş eskisi gibi çalışır).
+- `/opt/hangar/hangar.env.from-backup` dosyasını yeni `hangar.env` ile karşılaştır (örneğin `HANGAR_DOMAIN_BLOCKLIST`, `HANGAR_TRUSTED_PROXIES`); farklı olanı kopyala ve `sudo ./hangar up` çalıştır.
+- Bütün projeler, servisler ve uygulamalar çalışıyor mu? Başarısız olanın durum mesajı sebebini yazar.
+- Bir uygulamanın ve bir Supabase projesinin adresini aç (agent'lar: `hangar_check_url`).
+- **Ayarlar → Yedekler → Tümünü şimdi yedekle**, sonra **Tatbikatı başlat**: yeni sunucunun yedekleri de açılıyor mu?
+- GitHub App webhook'ları panelin adresine gider; adres değişmediyse yapacak bir şey yok.
+
+## B. Katılmış bir sunucu kayboldu
+
+Ana sunucu (ve panel) hâlâ çalışıyor. Ne kadar sürer: tatbikat raporundaki "`<sunucu>` kaybolursa ~…" satırı.
+
+1. **Yeni bir makine**: Docker'lı Linux; eskisi kadar disk ve bellek.
+2. Panelde: **Ayarlar → Yedekler → Kaybolan sunucuyu geri kur**, sonra sunucunun satırında **Yeni katılma komutu**. Aynı sunucu için yeni bir token üretilir ve eskisi hemen geçersiz olur (eski makine bir gün geri gelse bile bağlanamaz). Komut bir kez gösterilir.
+3. Komutu yeni makinede çalıştır (`curl -fsSL https://<panel>/api/nodes/install.sh | sudo sh -s -- hgn_…`). Birkaç dakika sonra satır **bağlı** olur; yedek ayarları ana sunucudan kendiliğinden gelir.
+4. **Yedekten geri kur**: özel anahtarı yapıştır ve başlat. Sunucu boş olmalı (o projeler ya da servisler orada çalışıyorsa başlamaz). Sırayla:
+   - en yeni Hangar yedeğinden bu sunucunun uygulama ve servis env dosyaları;
+   - reposu olmayan her uygulamanın en yeni yüklenen kodu (kayıt yedeklerinin yanında durur, bu sunucuda çözülür);
+   - her Supabase projesi son yedeğinden, eski anahtarlarıyla;
+   - her servis eski şifreleri ve son yedeğiyle;
+   - her uygulama yeniden derlenir (Git'ten ya da geri konan koddan).
+
+   Pencere ilerlemeyi satır satır gösterir ve `done: projects 1/1, services 2/2, apps 3/3` ile biter. Anahtar yalnızca bu çalıştırma için kullanılır, saklanmaz.
+
+5. **DNS**: o sunucudaki adresleri yeni makineye çevir (DNS otomasyonu sayfası her sunucunun IP'sini listeler; Hangar'ın eklediği kayıtlar kendiliğinden izler).
+6. **Sertifikalar**: A.5'teki gibi.
+7. **Kontrol**: A.7'deki gibi. Logda `no uploaded code in the backups` görünen bir uygulamanın kodu hiçbir kayıt yedeğinde yoktu: kodu yeniden yükle (`app_write_files` ya da bir arşiv) ve deploy et.
+
+## Ne kadar sürer?
+
+Tatbikat her öğeyi gerçekten indirir, çözer ve geçici bir container'a geri yükler, süreyi ölçer. Raporun her sunucu için verdiği **tahmini toplam geri dönüş süresi** şunların toplamıdır:
+
+- kurulum ve DNS: ana sunucu için ~30 dakika, katılmış sunucu için ~20;
+- veri: ölçülen indirme, çözme ve geri yükleme süreleri, artı Supabase projesi başına ~4 dakika (yığın iki kez başlar) ve servis başına ~1 dakika;
+- uygulamalar: her birinin son başarılı build süresi (bilinmiyorsa 3 dakika).
+
+Toplam, bütün sunucular birden kaybolursa geçen süredir; tek bir sunucu için kendi satırına bak. Gerçek süre indirme hızına ve yeni sunucunun gücüne bağlıdır; ilk kurulum Docker imajlarını da indirir.
+
+## Prova
+
+- **Ana sunucu**: sunucu kiralamadan, geçici bir Docker-in-Docker makinesinde Hangar'ı sıfırdan kur (`HANGAR_PROXY_MODE=none`), `restore-all` çalıştır ve kaydı canlıyla karşılaştır. Geri yüklenen core başlamadan önce kopyada bildirim kanallarını, zamanlanmış yedekleri ve Cloudflare bağlantısını kapat; yoksa canlı depoya yedek yazar, uyarı gönderir ve DNS'i değiştirir.
+- **Katılmış sunucu**: ana sunucuda geçici bir Docker-in-Docker container'ını katılmış sunucu olarak çalıştır (`docker run -d --privileged … docker:dind`, içinde `HANGAR_PROXY_MODE=none` ile katılma komutu), üstüne birkaç servis, bir Supabase projesi ve bir uygulama koy ve yedekle. Container'ı diskleriyle sil, yeni bir katılma komutuyla boş bir container bağla, **Yedekten geri kur**'u çalıştır ve anahtarları, satırları ve dosyaları karşılaştır. Sonra prova kaynaklarını, sunucuyu ve container'ı kaldır.
+
+Kayıt yedeğini ana süreç alır. Elle yedek almak için core container'ında ayrı bir `node` süreci başlatma: o süreç katılmış sunuculara bağlı değildir ve eksik bir kayıt yedeği bırakır. Panelde **Tümünü şimdi yedekle**'yi kullan.
+
+## Sorun giderme
+
+| Belirti                                                  | Sebep ve çözüm                                                                                                                                                                                   |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `decryption failed (wrong private key?)`                 | Yanlış anahtar. Açık anahtarı (`age-keygen -y <dosya>`) Ayarlar → Yedekler'deki `age1…` ile aynı olmalı.                                                                                         |
+| `this Hangar already has … project(s)`                   | Sunucu boş değil. Doğru sunucuda olduğundan eminsen `--force` ekle.                                                                                                                              |
+| `no Hangar backup (_hangar/…) in this bucket`            | Kayıt hiç yedeklenmemiş ("Hangar ayarlarını da yedekle" kapalıydı). Projeler yine tek tek geri yüklenebilir (Supabase → Yedekten geri yükle), ama kullanıcılar ve ayarlar yeniden oluşturulmalı. |
+| Bir proje geri yüklenemedi                               | Durum mesajı sebebini yazar. Disk ya da bellek yetmediyse yer aç ve onu Yedekler sekmesinden yeni bir kısa adla geri yükle.                                                                      |
+| Bir servis yedeği olmadığını ve boş kurulduğunu söylüyor | O servisin yedeği yoktu: veri yok, şifreler eski.                                                                                                                                                |
+| Bir uygulama derlenmiyor                                 | Deploy logunu oku; private bir repo için GitHub App kurulumunun hâlâ geçerli olduğunu kontrol et.                                                                                                |
+| Tatbikat diskte yer olmadığını söylüyor                  | Bir tatbikat, en büyük yedek kadar boş yer artı diskin %5'ini (en az 2 GB) ister.                                                                                                                |

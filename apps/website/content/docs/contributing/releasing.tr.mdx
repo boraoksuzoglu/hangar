@@ -1,0 +1,42 @@
+---
+title: Sürüm çıkarmak
+description: Bakımcılar bir Hangar sürümünü nasıl çıkarır.
+---
+
+Hangar [anlamsal sürüm](https://semver.org/) numaraları kullanır: `MAJOR.MINOR.PATCH`; genç olduğu sürece `0.x` (küçük bir sürüm davranış değiştirebilir, bir yama yalnızca düzeltir). `0.3.0-rc.1` gibi ön sürümler mümkündür; kararlı kanaldaki kurulumlar onları hiç almaz.
+
+## Sürüm nerede durur
+
+| Ne                 | Nerede                                                                                                            |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| Sürüm (tek kaynak) | Repo kökündeki `VERSION`, tek satır, örneğin `0.1.0`                                                              |
+| Sürüm notları      | `CHANGELOG.md` ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/)); yeni girdiler `## [Unreleased]` altına |
+| Bir sürüm          | `main` üzerindeki açıklamalı Git etiketi `vX.Y.Z`; isteğe bağlı olarak aynı notları taşıyan bir GitHub sürümü     |
+
+`./hangar up` ve `./hangar update`, `VERSION`'ı ve commit'i imaj build'ine iletir (`HANGAR_VERSION`, `HANGAR_COMMIT` → `HANGAR_BUILD_VERSION`, `HANGAR_BUILD_COMMIT`); `VERSION` ve `CHANGELOG.md` imaja kopyalanır. Panel (Ayarlar → Sistem), `hangar_status` ve katılmış sunucular çalışan imajdaki sürümü bildirir; `./hangar version` checkout'un ve çalışan imajın sürümünü basar.
+
+## Değişiklik günlüğü girdileri
+
+Hangar'ı çalıştıranların fark edeceği her değişiklik için `## [Unreleased]` altına, kendi grubuna (`### Added`, `### Changed`, `### Fixed`, `### Removed`, `### Security`) bir satır ekle: sade İngilizceyle tek kısa bir cümle. Panel `**kalın**`, `` `kod` `` ve bağlantıları gösterir. İç yeniden düzenlemeler girdi gerektirmez.
+
+## Sürüm çıkarmak
+
+1. `main`'in yeşil ve güncel olduğundan ve `## [Unreleased]`'in sürümdekileri listelediğinden emin ol.
+2. Sürüm betiğini yeni sürümle çalıştır:
+   ```bash
+   scripts/release.sh 0.3.0
+   ```
+   Çalışma ağacının temiz olduğunu, etiketin olmadığını ve sürümün `VERSION`'dan yeni olduğunu kontrol eder; sürümü `VERSION`'a yazar; yayınlanmamış girdileri `## [0.3.0] - <bugün>` yapar (en üstte boş bir Unreleased bölümü kalır); `Release v0.3.0` commit'ini atar ve açıklamalı `v0.3.0` etiketini oluşturur. Hiçbir şey push edilmez. `--allow-empty`, yayınlanmamış girdi olmadan sürüm çıkarır.
+3. Commit'i kontrol et (`git show`), sonra dalı ve etiketi push et; betik komutu basar:
+   ```bash
+   git push origin main && git push origin v0.3.0
+   ```
+4. İsteğe bağlı olarak aynı notlarla bir GitHub sürümü:
+   ```bash
+   gh release create v0.3.0 --title "Hangar 0.3.0" \
+     --notes "$(awk '/^## \[0.3.0\]/{on=1; next} on && /^## /{exit} on' CHANGELOG.md)"
+   ```
+
+Kararlı kanaldaki kurulumlar sürümü bir sonraki günlük kontrolde (ya da **Kontrol et** ile hemen) görür ve yöneticilerine haber verir.
+
+Henüz push edilmemiş bir etiketi geri almak için: `git tag -d v0.3.0 && git reset --hard HEAD~1`. Push edilmiş bir sürüm asla taşınmaz ya da silinmez; `0.3.1` ile ileriye doğru düzelt.

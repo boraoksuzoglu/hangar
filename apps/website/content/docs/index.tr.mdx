@@ -1,0 +1,47 @@
+---
+title: Giriş
+description: Hangar, Supabase projelerini, uygulamaları ve veritabanlarını kendi sunucularında tek panelden çalıştırır.
+---
+
+Hangar, kendi Linux sunucuların için açık kaynaklı bir yönetim paneli. Şunları çalıştırır:
+
+- **Supabase projeleri**: her biri Supabase'in resmi self-host imajlarından kurulan izole bir yığın; kendi adresi, Studio'su, Edge Functions'ı ve Auth ayarlarıyla.
+- **Uygulamalar**: bir Git reposundan ya da yüklenen koddan derlenen web siteleri ve sunucular (statik siteler, Vite, Next.js, Node ya da herhangi bir Dockerfile).
+- **Servisler**: uygulamalarının bağlandığı Postgres, MongoDB ve Redis.
+- **Hazır uygulamalar**: Umami, Plausible ve Uptime Kuma.
+
+Bunların etrafında her kurulumun ihtiyaç duyduğu şeyleri üstlenir: alan adları ve sertifikalar, belirli bir ana geri dönüşü olan şifreli yedekler, izleme ve bildirimler, birden çok sunucu, birden çok kullanıcı ve AI agent'ların bunların hepsini senin yerine yapmasını sağlayan tek bir [MCP](/docs/mcp) bağlantısı.
+
+## Neden Hangar
+
+- **Senin sunucuların, senin verin.** Her şey senin kontrol ettiğin makinelerde, Docker'da çalışır. Yedekler, sunucudan çıkmadan şifrelenir ve seçtiğin S3 uyumlu depoya gider.
+- **Değiştirilmemiş Supabase.** Hangar, Supabase'in kendi self-host dosyalarını ve imajlarını olduğu gibi kullanır ve yalnızca bir override dosyası ekler. Bir proje Supabase gibi davranır, çünkü Supabase'in kendisidir. supabase.com'dan farkları [Supabase Cloud](/docs/supabase-cloud) sayfasında.
+- **Sakin işletim.** Kesintisiz deploy, geri alma, doğrulanan ve tatbikatı yapılan yedekler, birbirini izleyen sunucular ve bütün bir sunucunun kaybı için bir geri dönüş yolu.
+- **AI agent'lar için.** Tek bir MCP uç noktası projeleri, uygulamaları, servisleri ve Hangar'ın kendisini kapsar; token'ları salt okumaya, tek projeye ya da silme yapamayacak şekilde sınırlayabilirsin.
+
+## Buradan nereye
+
+<Cards>
+  <Card
+    title="Hızlı başlangıç"
+    href="/docs/quick-start"
+    description="Hangar'ı kur, ilk projeni ve uygulamanı oluştur."
+  />
+  <Card
+    title="Kurulum"
+    href="/docs/installation"
+    description="Gereksinimler, proxy modları, Cloudflare, güncelleme ve kaldırma."
+  />
+  <Card
+    title="Kavramlar"
+    href="/docs/concepts"
+    description="Panel, agent, sunucular ve kaynaklar nasıl bir araya gelir."
+  />
+  <Card title="MCP" href="/docs/mcp" description="Claude, Codex, Gemini, VS Code ve diğer istemcileri bağla." />
+</Cards>
+
+## Durum
+
+Hangar 0.x sürümünde: küçük bir sürüm hâlâ davranış değiştirebilir. Sürüm notları [değişiklik günlüğünde](https://github.com/boraoksuzoglu/hangar/blob/main/CHANGELOG.md).
+
+Hangar, [GNU AGPL-3.0](https://github.com/boraoksuzoglu/hangar/blob/main/LICENSE) lisanslı özgür bir yazılımdır. Supabase, Inc. ile bağlantılı değildir ve onun tarafından desteklenmez.

@@ -1,0 +1,76 @@
+---
+title: Alan adları ve yönlendirme
+description: Adresler, yönlendirmeler, yollar, tanımsız alan adları, sertifikalar ve Cloudflare DNS otomasyonu.
+---
+
+Üst menüdeki **Alan adları**, Hangar'ın sunduğu her adresi alan adı başına bir kartta listeler: uygulamaların, servislerin ve Supabase projelerinin ana adresleri, yönlendirmeler, projelerin ek adresleri ve yollar. Yöneticiler hepsini görür; üyeler kendi kaynaklarının adreslerini ve kendi yönlendirmelerini görür.
+
+## Listeyi okumak
+
+Her kart bir cümle gibi okunur: `/` → Shop web sitesi, `/api/` → Shop API · `/users` olarak iletilir, `www.example.com` → example.com'a yönlendirir, `/eski` → `https://example.org` (kalıcı). Kartın başlığı tek bir durum gösterir: her şey yolundaysa sessizdir (HTTPS hazır olunca küçük yeşil bir nokta), değilse neyin yanlış olduğunu (sertifika bekleniyor ya da alınamadı, DNS bu sunucuyu göstermiyor) ve **Nasıl düzeltirim?** altında eklenecek DNS kaydını gösterir. Birden çok sunucu varsa sunucunun adını da yazar. DNS arka planda kontrol edilir ve birkaç dakika saklanır.
+
+Filtreler: **Tümü**, **Hangar'a gidenler**, **Yönlendirmeler**, **Sorunlu**. Her satırın bir menüsü var: düzenle, ana adres yap, kaldır, bu adrese yol ekle.
+
+## Adres eklemek
+
+**Adres ekle** iki adımdır:
+
+1. Adresi yaz: `example.com`, `www.example.com` ya da `example.com/eski-sayfa`. Form adresi nasıl okuduğunu söyler ("example.com alan adının /eski-sayfa yolu").
+2. **Hangar'daki bir şeyi göster** (uygulamalar, web servisleri ve Supabase projelerinden oluşan aranabilir bir liste) ya da **Başka bir adrese yönlendir**'i seç.
+
+Sonra Hangar ne olacağına karar verir:
+
+- **Yolsuz** bir adres, ana adresi olmayan bir hedef için: ana adresi olur.
+- Yolsuz bir adres, ana adresi olan bir hedef için: ona 301 yönlendirme (uygulamalar ve servisler) ya da ek adres (Supabase projeleri). **Ana adres yap** ikisinin yerini değiştirir; eskisi yönlendirme (ya da ek adres) olarak kalır.
+- **Yollu** bir adres: bir uygulamaya giden bir yol (aşağıda).
+- **Başka bir adrese yönlendir**: herhangi bir `http(s)://` adresine, kalıcı (301) ya da geçici (302). **Yolun geri kalanını koru** açıksa yolun devamı ve sorgu eklenir (`example.com/eski/a?x=1` → `https://example.org/a?x=1`); bütün bir alan adında varsayılan açık, bir yolda kapalıdır.
+
+Kaydedince panel eklenecek DNS kaydını (ya da "Cloudflare'de otomatik") ve sertifika durumunu canlı gösterir.
+
+## Yollar
+
+Bir uygulama, aynı sunucudaki başka bir uygulamanın ana alan adının bir yolunu karşılayabilir. Örneğin `example.com`'da statik bir site, önek çıkarılarak `example.com/api/`'de bir API uygulaması (`/api/users`, uygulamaya `/users` olarak ulaşır) ve önek çıkarılmadan `example.com/socket.io/`'da bir realtime uygulaması.
+
+- Bir yol `/` ile başlar ve biter, tek başına `/` olamaz. Bir alan adının her yolu tek bir uygulamanındır; bir uygulamanın en fazla 20 yolu olur.
+- Yollar sitenin kendi kurallarından önce gelir (statik sitenin aynı yoldaki `_redirects` kuralı atlanır). WebSocket çalışır; zaman aşımı yol başına 10-86.400 saniye (varsayılan 60).
+- Yolu karşılayan uygulama durmuşsa yol 503 döner. Alan adının sahibi başka sunucuya taşınır, adresini değiştirir ya da silinirse yol devre dışı kalır ve sebebi uygulamanın sayfasında yazar.
+- Alan adını hiçbir uygulama kullanmıyorsa Hangar **yalnızca yollardan oluşan bir adres** açar: kökü 404 döner, yalnızca yollar sunulur, sertifika ve DNS her adres gibidir. Aynı sunucudaki bir uygulama sonradan onu ana adresi olarak alabilir.
+
+İstekler, yolu karşılayan uygulamanın istatistiğine sayılır.
+
+## Yönlendirilen alan adları
+
+Her uygulamanın (statik olsun olmasın) **Ayarlar → Yönlendirilen alan adları** altında en fazla 10 **yönlendirilen alan adı** olabilir; örneğin `www.example.com` → `https://example.com`, yol ve sorgu korunarak. Her birine kendi sertifikası ve Cloudflare varsa kendi DNS kaydı eklenir.
+
+Bir yönlendirme hedefi, boşluk, tırnak, süslü parantez, kontrol karakteri ya da `< > \ ; $ # ^ |` içermeyen, en fazla 2.000 karakterlik bir `http(s)://` adresi olmalı ve adresin kendisi olamaz. Agent, proxy ayarına yazmadan önce onu yeniden kontrol eder.
+
+## Tanımsız alan adları
+
+**Tanımsız alan adlarını bu uygulamaya yönlendir** (uygulamanın **Ayarlar → Gelişmiş**'i; varsayılan kapalı), sunucudaki hiçbir sitenin sunmadığı her adı o uygulamaya gönderir; uygulama da müşterileri `Host` başlığından ayırt eder. Cloudflare for SaaS ya da wildcard DNS kaydı arkasındaki SaaS uygulamaları içindir.
+
+- Sunucu başına bir uygulama; uygulamanın bir ana alan adı olmalı.
+- Bilinmeyen bir ad için sertifika alınamaz: uygulamanın ana sertifikası kullanılır, bu yüzden önde TLS'i sonlandıran bir proxy (Cloudflare SSL modu **Full**) beklenir.
+- nginx: uygulama 80'de (HTTPS'e yönlendirerek) ve 443'te `default_server` olur; nginx'inde o portta zaten bir `default_server` varsa Hangar ona dokunmaz ve uygulamanın sayfasında hata gösterir. Caddy: `fallback_sni` ile bir `https://` sitesi; yalnızca HTTPS.
+- Böyle bir uygulama yoksa nginx modunda bilinmeyen adlar reddedilir (80'de 444, 443'te TLS el sıkışması); böylece bilinmeyen bir ad rastgele bir Hangar sitesini açmaz.
+
+## Sertifikalar
+
+Sertifikalar Let's Encrypt'ten gelir: Caddy onları kendisi alır; nginx modunda `hangar-nginx-sync` certbot'u webroot doğrulamasıyla çalıştırır. Aynı anda çok sayıda adres eklerken Let's Encrypt'in sınırlarına (kayıtlı alan adı başına haftada 50 sertifika) dikkat et. Cloudflare arkasında: [Kurulum → Cloudflare arkasında](/docs/installation#cloudflare-arkasında).
+
+## DNS otomasyonu
+
+**Alan adları → DNS otomasyonu**, alanların üzerinde **Zone: DNS edit** ve **Zone: Zone read** izinleri olan bir Cloudflare API token'ı bağlar (panelde bu izinleri hazır dolduran bir bağlantı var). Token şifreli saklanır. Sonra Hangar'ın sunduğu her adres için (panelin kendisi hariç):
+
+- Hangar, doğru sunucuyu gösteren bir `A` kaydı (IPv6 varsa `AAAA`) ekler; seçimine göre proxy'li ya da değil (varsayılan proxy'li), "Hangar" yorumuyla.
+- Hangar'ın eklemediği bir kaydı zaten olan adları ve bir wildcard'ın zaten kapsadığı adları atlar.
+- Bir adres kaldırılınca yalnızca Hangar'ın eklediği kayıtlar silinir. Kayıtlar her 10 dakikada bir yeniden kontrol edilir; bir sunucunun adresi değişince onu izler.
+
+Sunucunun adresleri `HANGAR_PUBLIC_IP` ve `HANGAR_PUBLIC_IPV6`'dan gelir ya da kendiliğinden bulunur. Hangar'ın otomatikleştirdiği tek DNS sağlayıcısı Cloudflare'dir; başka bir sağlayıcıda panelin gösterdiği kayıtları ekle.
+
+## Üyeler için kurallar
+
+Üyeler yalnızca kotalarındaki alan adı kalıplarına uyan adresleri ekleyebilir (`*.friends.example.com` alt adları kapsar, kendisini değil; `site.example.com` tam addır) ve izin verildiyse varsayılan `<kısa ad>.<sonek>` adresini. Yönlendirme hedefleri sınırlanmaz.
+
+## API ve MCP
+
+`GET/POST/PATCH/DELETE /api/domains` ve MCP aracı `hangar_domains` (listele, ekle, değiştir, kaldır; yönlendirmeler için `{address, redirect: "https://…", permanent, keep_path}`) panelin yaptığının aynısını yapar.

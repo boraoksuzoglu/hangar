@@ -1,0 +1,60 @@
+---
+title: Sunucular
+description: Tek komutla sunucu eklemek, kaynakları herhangi bir sunucuda çalıştırmak, taşımak ve birbirini izleyen sunucular.
+---
+
+Hangar tek sunucuda eksiksizdir. Daha fazla yer istediğinde ya da şeyleri ayrı tutmak için aynı panele başka sunucular kat.
+
+## Sunucu eklemek
+
+Yöneticiler **Ayarlar → Sunucular → Sunucu ekle**'yi açar ve sunucuya bir ad verir (küçük harf, rakam ve `-`; `main` ve `local` ayrılmıştır). Panel tek satırlık bir komutu **bir kez** gösterir:
+
+```bash
+curl -fsSL https://hangar.example.com/api/nodes/install.sh | sudo sh -s -- hgn_…
+```
+
+Komutu yeni makinede (Docker ve Compose 2.24+ olan Linux) çalıştır. Hangar'ı panelinden indirir (GitHub gerekmez), o makinede derler ve yalnızca agent'ı başlatır. Agent sonra panele `wss://<panel>/api/nodes/connect` üzerinden **kendisi bağlanır**:
+
+- katılan sunucuda açık port, VPN ya da güvenlik duvarı değişikliği gerekmez, yalnızca giden HTTPS;
+- token panelde yalnızca özet (hash) olarak saklanır; bir sunucuyu kaldırmak token'ı hemen geçersiz kılar;
+- ARM ve x86 sunucular karışık kullanılabilir (her biri kendi imajını derler);
+- panel bağlantıyı canlı tutar (25 saniyede bir; bu Cloudflare'in onu kapatmasını da önler) ve 75 saniye ses gelmeyen sunucuyu çevrimdışı sayar.
+
+Panel güncellenince katılmış sunucular kendilerini aynı sürüme günceller.
+
+<Callout type="warn">
+  Katılmış bir sunucu panele tamamen güvenir: ana sunucuyu kim kontrol ederse katılmış sunucuları da o kontrol eder. Ana
+  sunucuyu buna göre koru.
+</Callout>
+
+## Birden çok sunucu kullanmak
+
+Bir proje, uygulama ya da servis oluştururken sunucusunu seç (panelde ya da MCP araçlarında `server`). Adresi o sunucuya yönlenir ([DNS otomasyonu](/docs/domains#dns-otomasyonu) ile Cloudflare kaydı da izler). Supabase projeleri her sunucuda çalışır; Studio, yedekler, PITR ve MCP araçları orada çalışır.
+
+- Bir uygulama, bağlandığı servislerle aynı sunucuda olmalı.
+- Bir uygulama başka sunucudaki bir Supabase projesine yalnızca o projenin alan adı varsa bağlanabilir.
+- Uptime kontrolleri her sunucudan yapılır.
+- Genel bakış haritası her sunucuyu ayrı bir merkez olarak gösterir; birine tıklayınca ona yakınlaşır.
+
+## Kaynakları taşımak
+
+Yöneticiler projeleri, uygulamaları ve servisleri kaynağın sayfasından taşır. Kaynak sunucu çevrimiçi olmalı, kaynak başına aynı anda tek taşıma çalışır ve sahibin kotası hedef sunucuya izin vermeli.
+
+- **Uygulamalar** kesintisiz taşınır: ortam (ve yüklenen kod) kopyalanır, uygulama hedefte derlenip başlatılır, sonra alan adı ve DNS'i taşınır ve eski kopya kaldırılır. Build başarısız olursa uygulama olduğu yerde kalır. **Tanımsız alan adlarını bu uygulamaya yönlendir** açık uygulamalar hedefte boş bir yer ister.
+- **Servisler ve Supabase projeleri** bir yedek üzerinden taşınır: yedekleme kurulu olmalı ve yedek özel anahtarını yapıştırırsın. Hangar yeni bir yedek alır, eski kopyayı durdurur, hedefte aynı anahtarlar ve şifrelerle geri yükler, adresi taşır ve eski kopyayı kaldırır. O yedekten sonra yazılanlar kaybolur, yani geri yükleme sürerken kesinti olur. Bir şey başarısız olursa eski kopya yeniden başlatılır. Taşınan bir servisi kullanan uygulamalar onunla birlikte taşınır.
+
+## Bir sunucuyu kaldırmak
+
+**Panelden çıkar**, sunucuda hiçbir proje, uygulama ya da servis kalmadığında çalışır; token'ı hemen geçersiz olur.
+
+## Sunucular birbirini izler
+
+- Katılmış bir sunucu 3 dakikadan uzun koparsa (`HANGAR_SERVER_GRACE_MS`) panel bir **Sunucuya ulaşılamıyor** bildirimi gönderir; 6 saatte bir hatırlatır, yeniden bağlanınca bir bildirim daha gelir.
+- **Ana** sunucu giderse panel hiçbir şey gönderemez. Bu yüzden panel, sunucu ve kesinti olaylarına abone kanalları (Telegram, Discord, Slack, ntfy ve webhook'lar; katılmış sunucularda SMTP olmadığı için e-posta hariç) her katılmış sunucuya verir. Hem WebSocket'i hem panelin adresini 3 dakika kaybeden katılmış bir sunucu kesintiyi kendisi bildirir; ana sunucu geri gelince süresiyle birlikte yeniden bildirir.
+
+## Bir sunucuyu mu kaybettin?
+
+- **Katılmış** bir sunucu: **Ayarlar → Yedekler → Kaybolan sunucuyu geri kur**, aynı sunucu için yeni bir katılma komutu üretir (eski token geçersiz olur) ve yeni makine bağlanınca projelerini, servislerini ve uygulamalarını yedeklerden yeniden kurar.
+- **Ana** sunucu: yeni bir makinede `./hangar restore-all`.
+
+İkisi de adım adım [Felaket kurtarma](/docs/disaster-recovery) sayfasında.

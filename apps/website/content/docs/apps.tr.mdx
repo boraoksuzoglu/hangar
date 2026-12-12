@@ -1,0 +1,111 @@
+---
+title: Uygulamalar
+description: Git'ten ya da yüklenen koddan deploy, build türleri, ortam, gizli dosyalar, işler ve işçiler, deploy'lar, geri alma ve GitHub kontrolleri.
+---
+
+Uygulama senin kodundur: bir web sitesi, bir API ya da bir işçi. Hangar onu bir imaja derler ve bir container'da çalıştırır; statik bir site içinse dosyalarını doğrudan proxy'den sunar.
+
+## Kaynaklar
+
+### Bir Git reposu
+
+Bir `https://` adresi ya da kısa biçim `kullanici/repo` (yani `https://github.com/kullanici/repo`), bir **dal** (varsayılan `main`) ve monorepo için isteğe bağlı bir **kök klasör** ver. Her sunucudaki herkese açık repolar çalışır. GitHub repoları ayrıca push'ta deploy alır; private repolara da GitHub App üzerinden erişilir.
+
+**Push'ta deploy** varsayılan olarak açık. **İzlenen yollar** ile bir push yalnızca o yollardan birinin altında bir şeyi değiştiriyorsa deploy edilir; örneğin tek repoda `website/` ve `backend/` diye iki uygulama. Varsayılan izlenen yol uygulamanın kök klasörüdür, kök klasör yoksa bütün repo. Değişen dosyaların listesi bilinmiyorsa (çok büyük bir push, commit'siz bir force-push) uygulama yine deploy edilir; elle deploy her zaman build eder.
+
+### Private repolar ve GitHub App
+
+**Uygulamalar → GitHub'ı bağla**, GitHub'ın manifest akışıyla kendi hesabında ya da bir organizasyonda Hangar'ın için private bir GitHub App oluşturur. App **Contents: read**, **Metadata: read**, **Checks: read** ve **Commit statuses: read** izinlerini ister ve `push`, `check_run`, `check_suite` ve `status` olaylarına abone olur. Hangar app'in anahtarını veri klasöründe (izin 600) tutar, her webhook imzasını doğrular ve kısa ömürlü kurulum token'larıyla klonlar. App'i Hangar'ın okuyabileceği repolara kur.
+
+### Yüklenen kod
+
+Reposu olmayan bir uygulamanın kodu Hangar'da durur (tek kopya). Panelden bir klasör ya da zip yükle, bir AI agent dosyaları göndersin (`app_write_files`) ya da kendi bilgisayarından bir arşiv gönder:
+
+```bash
+tar czf - --exclude=node_modules --exclude=.next --exclude=.git . \
+  | curl -T - -H "Authorization: Bearer hgr_…" \
+    "https://hangar.example.com/api/apps/<uygulama>/source/archive?deploy=1"
+```
+
+Token, salt okunur olmayan ve tek projeyle sınırlı olmayan bir [MCP token'ıdır](/docs/mcp#tokenlar). `node_modules`, build klasörleri, `.git`, `.env` dosyaları ve `.gitignore` ya da `.hangarignore`'un dışladığı her şey sunucuda da elenir. Sınırlar: dosya başına 20 MB, toplam 150 MB ve 20.000 dosya. `GET …/source/archive` saklanan kodu indirir.
+
+## Bir uygulama nasıl derlenir
+
+Hangar koda şu sırayla bakar:
+
+1. Kök klasörde **Dockerfile** (ya da build türü Dockerfile): olduğu gibi derlenir.
+2. **Node sunucusu**: dev sunucusu olmayan bir `start` betiği olan `package.json`, ya da bağımlılıklarda `next`. Hangar Dockerfile'ı yazar: `engines.node`'dan `node:<sürüm>-alpine` (18, 20, 22 ya da 24; varsayılan 22), kilit dosyandaki paket yöneticisiyle (pnpm, yarn ya da npm) kurar, varsa `build`'i çalıştırır ve `start` ile başlatır (Next.js için `next start`). Uygulama 3000 portunu dinler (`PORT=3000`, `HOSTNAME=0.0.0.0`).
+3. **Build'i olan statik site**: bir `build` betiği var ama gerçek bir `start` yok (Vite, Create React App, Angular, Vue CLI, Parcel…). Çıktı `dist`, `build`, `out`, `public` ya da senin belirlediğin klasörde aranır.
+4. **Düz statik site**: bir `index.html`.
+
+Özel build ya da start komutu alanı yoktur: komutlar `package.json` betiklerinden ya da Dockerfile'ından gelir. Build'ler sunucu başına birer birer, 2 GB bellekle (`HANGAR_BUILD_MEMORY`) ve 30 dakika sınırıyla çalışır.
+
+## Ayarlar
+
+- Uygulamanın dinlediği **port**: senin belirlediğin, yoksa imajın `EXPOSE`'u, yoksa 3000.
+- **Sağlık kontrolü yolu** (varsayılan `/`): başladıktan sonra Hangar, container'da bu yolu 500'ün altında bir durumla cevap verene kadar (yönlendirmeler izlenmez) en fazla 90 saniye ister.
+- **Bellek sınırı**: varsayılan 512 MB (64 MB - 8 GB). Çekirdek cinsinden **CPU sınırı** (isteğe bağlı); işçilere ve zamanlanmış işlere de uygulanır.
+- Uygulamanın alan adında **bağlantı zaman aşımı**: 10-86.400 saniye; varsayılan nginx'te 1 saat, Caddy'de sınırsız. WebSocket iki modda da çalışır.
+
+Uygulama, işçi ve iş container'ları `no-new-privileges` ile, süreç ve bellek sınırlarıyla, Docker'ın varsayılan seccomp profiliyle ve web uygulamalarının ihtiyaç duymadığı Linux yetkileri olmadan çalışır (`NET_RAW`, `MKNOD`, `AUDIT_WRITE`, `SETFCAP`, `SETPCAP`, `SYS_CHROOT`; `HANGAR_APP_CAP_DROP` ile değiştirilir).
+
+## Ortam
+
+**Değişkenler**: `API_URL` gibi adlar (harf, rakam, `_`), tek satır değerler.
+
+- **Build** sırasında her değişken `RUN` adımlarına bir BuildKit secret'ı olarak ulaşır, yani imaj katmanlarında saklanmaz. `NEXT_PUBLIC_`, `VITE_`, `PUBLIC_`, `REACT_APP_` ya da `NUXT_PUBLIC_` ile başlayanlar ayrıca build argümanı olarak verilir, çünkü framework'ler onları koda gömer.
+- **Çalışırken** uygulama onları bir env dosyasından alır. Kendi değişkenlerin bağlantıların eklediklerinden önceliklidir.
+
+### Bağlantılar
+
+**Ayarlar → Bağlantılar**, uygulamayı bir Supabase projesine ve istediğin kadar servise bağlar:
+
+- Bir **Supabase projesi** `SUPABASE_URL`, `SUPABASE_ANON_KEY` ve `SUPABASE_PUBLISHABLE_KEY` değişkenlerini, ayrıca aynılarını `NEXT_PUBLIC_` ve `VITE_` önekleriyle ekler. "Secret anahtarı da ekle" `SUPABASE_SECRET_KEY` ve `SUPABASE_SERVICE_ROLE_KEY`'i ekler.
+- Bir **servis** `<KISAAD>_URL`'i ve türünün tek bağlı servisiyse alışılmış adı (`DATABASE_URL` ve `POSTGRES_URL`, `MONGODB_URI` ve `MONGO_URL` ya da `REDIS_URL`) ekler. Uygulama servisin özel ağına katılır: bir veritabanına yalnızca bağlı uygulamalar ulaşabilir. Uygulama ve servis aynı sunucuda olmalı.
+
+Değişkenler sekmesi hangi adın hangi bağlantıdan geldiğini gösterir.
+
+### Gizli dosyalar
+
+Apple `.p8` anahtarı ya da Google servis hesabı JSON'u gibi dosyalar için. Container içinde mutlak bir yol seç (örneğin `/run/secrets/apple.p8`; `/proc` ya da `/etc/hosts` gibi sistem yolları reddedilir). Uygulama başına en fazla 20 dosya, her biri 256 KB. Kayıtta şifreli durur ve **yalnızca yazılır**: panel, API ve MCP yalnızca yolu, boyutu, SHA-256'nın başını ve değişiklik zamanını gösterir. Her deploy, geri alma ve başlatmadan önce uygulamanın sunucusuna yazılır ve uygulamaya, işçilerine ve zamanlanmış işlerine salt okunur bağlanır (build'e değil). Bir değişiklik bir sonraki deploy'da uygulanır.
+
+## İşler ve işçiler
+
+**İşler**, uygulamanın canlı imajından, aynı ortamla komut çalıştırır (statik sitelerde yoktur):
+
+- **Zamanlanmış işler (cron)**: standart beş alanlı bir zamanlama (aralıklar, adımlar, listeler; `@hourly`, `@daily`, `@weekly`, `@monthly`), seçtiğin bir saat diliminde (varsayılan UTC). Bir saat sınırı; çıktının son 8.000 karakteri saklanır, başarısızlık bir bildirim gönderir (olay **İş başarısız**). **Şimdi çalıştır** hemen başlatır.
+- **İşçiler**: kuyruk tüketicisi gibi sürekli çalışan süreçler. Her deploy, durdurma ve başlatmada yeniden başlar; bellekleri sahibin kotasına sayılır.
+
+Adlar: küçük harf, rakam ve `-`, en fazla 30 karakter. Bellek: varsayılan 256 MB.
+
+## Deploy'lar
+
+Bir deploy önce **sırada**, sonra **build ediliyor**, sonra **yayında** olur; önceki yayındaki **önceki** olur. Bir deploy **başarısız**, **iptal edildi**, **atlandı** ya da **kontroller bekleniyor** da olabilir. Her biri build logunu tutar. Deploy'lar panelden, bir push'tan, bir AI agent'tan, değişken değişikliğinden ya da geri almadan başlar.
+
+**Dağıtım stratejisi** (Ayarlar → Gelişmiş):
+
+- **Kesintisiz** (varsayılan): yeni sürüm eskisinin yanında başlar, sağlık kontrolünden geçince proxy ona geçer, sonra eski container kaldırılır.
+- **Tek kopya**: önce eski sürüm durur (birkaç saniye kesinti), sonra yenisi başlar; yenisi sağlık kontrolünden geçemezse eskisi yeniden başlatılır. Uygulama kendi zamanlanmış işlerini çalıştırıyorsa (örneğin her dakika ödeme tahsilatı) bunu seç; iki sürüm aynı anda çalışmaz.
+
+**Geri alma**, önceki bir deploy'un imajını yeniden kullanır; son beşi saklanır. Statik bir sitede eski dosyalar yeniden kullanılır (gerekirse saklanan imajdan yeniden çıkarılır).
+
+### GitHub kontrolleri geçince deploy
+
+Varsayılan kapalı. Açıkken bir push hemen deploy edilmez: deploy bekler ve commit'in kontrollerini (GitHub Actions işleri, diğer check run'lar ve commit status'ları) adları ve durumlarıyla gösterir. Hepsi geçince tam o commit build edilir, dal o arada ilerlemiş olsa bile. Biri başarısız olur, iptal edilir ya da zaman aşımına uğrarsa deploy sebebiyle birlikte **atlandı** olur ve sunucuda hiçbir şey değişmez.
+
+- **Gerekli kontroller** boşsa commit'teki bütün kontroller (Hangar'ınkiler hariç) beklenir; doluysa yalnızca o adlar (`test`, `test (20)` gibi matris işlerini de kapsar). En fazla 20 ad.
+- Hiç kontrolü olmayan bir commit 2 dakika bekler (CI geç başlayabilir), sonra deploy edilir. Hangar en fazla 60 dakika bekler.
+- Daha yeni bir push bekleyen deploy'un yerini alır; elle deploy onu iptal eder.
+- Bu özellikten önce oluşturulan GitHub App'lere GitHub'da **Checks: read** ve **Commit statuses: read** izinleri ve üç kontrol olayı eklenmeli; panel eksik olanı gösterir.
+
+## Alan adları
+
+Bir uygulamanın bir **ana alan adı**, **yönlendirilen alan adları** (en fazla 10; örneğin `www.example.com` → `https://example.com`, yol ve sorgu korunur) ve başka uygulamaların alan adlarında **yolları** (örneğin `example.com/api/`'yi bir API uygulamasının karşılaması) olur. **Tanımsız alan adlarını bu uygulamaya yönlendir** (sunucu başına bir uygulama), Cloudflare for SaaS ya da wildcard DNS kaydı arkasındaki SaaS uygulamaları içindir. Hepsi [Alan adları ve yönlendirme](/docs/domains) sayfasında.
+
+## Loglar, istatistikler ve güncellemeler
+
+**Loglar** canlı container'ın çıktısını gösterir. **İstatistik**, 24 saat, 7 gün ya da 30 gün için dakika başına istekleri, 4xx, 5xx ve trafiği gösterir (nginx modu). Haftada bir Hangar uygulamanın temel imajlarının (örneğin `node:22-alpine`) daha yeni derlemeleri olup olmadığını kontrol eder ve haber verir; yeniden deploy edebilirsin.
+
+## Bir uygulamayı taşımak
+
+Yöneticiler bir uygulamayı başka bir sunucuya taşıyabilir: ortamı (ve yüklenen kodu) kopyalanır, uygulama orada derlenip başlatılır, sonra alan adı ve DNS'i taşınır ve eski kopya kaldırılır. Yenisi yayına girene kadar trafiği eski kopya karşılar; build başarısız olursa uygulama olduğu yerde kalır. Bkz. [Sunucular](/docs/servers#kaynakları-taşımak).

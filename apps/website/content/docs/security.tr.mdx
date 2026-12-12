@@ -1,0 +1,37 @@
+---
+title: Güvenlik
+description: Bir güvenlik açığını nasıl bildirirsin ve kısaca tehdit modeli.
+---
+
+## Güvenlik açığı bildirmek
+
+**Lütfen güvenlik sorunları için herkese açık bir issue açma.** Onları GitHub üzerinden gizlice bildir: [Report a vulnerability](https://github.com/boraoksuzoglu/hangar/security/advisories/new). Bir saldırganın ne yapabileceğini ve önce hangi erişime ihtiyaç duyduğunu, adımları ya da bir kavram kanıtını, Hangar sürümünü ya da commit'ini ve önemliyse proxy modunu ekle. Asla gerçek kimlik bilgileri, yedekler ya da üretim verisi ekleme.
+
+Yanıt süreleri ve desteklenen sürümlerle birlikte politikanın tamamı [SECURITY.md](https://github.com/boraoksuzoglu/hangar/blob/main/SECURITY.md) dosyasında.
+
+## Kısaca tehdit modeli
+
+Hangar'ı kurmadan ya da birine erişim vermeden önce bunu oku.
+
+- **Agent root'a eşdeğerdir**: Docker soketini tutar. Token ile doğrulanan yerel bir sokette sabit bir işlem listesi sunar ve komutları kabuk (shell) olmadan çalıştırır.
+- **Core'un Docker erişimi yoktur**, ama core'u kim kontrol ederse agent'ın ne yaptığını da o kontrol eder.
+- **Katılmış sunucular panele tamamen güvenir** ve yedek deposunun kimlik bilgilerini alır.
+- **Yöneticiler**, panel ve sınırsız MCP token'ları üzerinden her sunucuda **root'a eşdeğerdir**.
+- **Üyeler çekirdekle değil, Hangar'ın kontrolleriyle yalıtılır**: kendi projelerinde Postgres süper kullanıcısıdırlar ve kendi kodlarını çalıştırırlar. Üye hesaplarını yalnızca sunucunda bir container'la güvenebileceğin kişilere ver.
+- **Salt okunur bir MCP token'ı**, ulaşabildiği projelerin **her tablosunu okuyabilir**; Row Level Security onu daraltmaz.
+- **Yedekler şifrelidir, imzalı değildir**: depoya yazma erişimini koru, nesne kilidi ve sürümleme kullan.
+- **Herkese açık bir veritabanı güvenlik duvarını atlar** (Docker ufw'yi atlar) ve TLS'i yoktur.
+- **Kendini güncelleme repoya güvenir**; güncellemelerin imzası henüz denetlenmez.
+
+## Sıkılaştırma listesi
+
+- Hangar'a ayrılmış, işletim sistemi ve Docker'ı güncel tutulan bir sunucu.
+- Panel için HTTPS, zorunlu iki adımlı giriş ("herkes" seçeneğini düşün) ve bir passkey.
+- Yönetici hesapları yalnızca root verebileceğin kişilere; geri kalan herkes için kotalı üyeler.
+- İşe yarayan en dar kapsamlı ve süresi dolan MCP token'ları.
+- Yalnızca 22, 80 ve 443 portları açık; herkese açık veritabanı yok.
+- Bir CDN'in ya da kendi proxy'nin arkasında gerçek istemci adresleri ([güvenilir proxy'ler](/docs/installation#proxy-modları)).
+- Yedek özel anahtarı çevrimdışı; nesne kilidi, sürümleme ve yaşam döngüsü kuralı olan bir depo ve yalnızca ona yetkili bir anahtar.
+- Düzenli [geri dönüş tatbikatları](/docs/backups#geri-dönüş-tatbikatı); işlem kaydına ve giriş uyarılarına göz kulak ol.
+
+Ayrıca bkz. [Kullanıcılar ve güvenlik](/docs/users-security).

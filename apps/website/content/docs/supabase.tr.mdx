@@ -1,0 +1,153 @@
+---
+title: Supabase projeleri
+description: Bileşenler, Studio, anahtarlar, Edge Functions, Auth ayarları, belirli bir ana geri dönüş, sürüm güncellemeleri, kopyalar ve şema farkları.
+---
+
+Hangar'daki her Supabase projesi, Supabase'in resmi self-host kurulumunun (`supabase/docker`) olduğu gibi tutulan ayrı bir kopyasıdır; üstüne tek bir Hangar override dosyası eklenir. Kendi Postgres'i, kendi servisleri ve kendi adresi vardır. Projeler veritabanı ya da anahtar paylaşmaz.
+
+## Proje oluşturmak
+
+**Supabase**'i aç ve bir proje oluştur:
+
+- **Proje adı**: 1-60 karakter.
+- **Kısa ad** (slug): 3-32 karakter; küçük harf, rakam ve `-`, harfle başlar. Sonradan değiştirilemez ve projeler, uygulamalar ve servisler arasında tektir.
+- **Alan adı**: projenin adresi, örneğin `shop-db.example.com`. Bir [adres soneki](/docs/installation#kur) varsa yalnızca kısa ad yeterli. Proxy modu `none` değilse alan adı zorunlu.
+- **Bileşenler** ve birden çok sunucu varsa **sunucu**. Form tahmini belleği gösterir.
+
+Hangar resmi dosyaları `/opt/hangar/projects/<slug>` altına kopyalar, proje için yeni secret'lar üretir (veritabanı şifresi, JWT secret'ı, `anon` ve `service_role` anahtarları, yeni `sb_publishable_…` ve `sb_secret_…` anahtarları ve diğerleri) ve projeyi Docker Compose ile başlatır. Yalnızca API gateway'i bir port açar, o da yalnızca `127.0.0.1`'de; proxy onu projenin alan adında sunar.
+
+Bir proje **çalışıyor**, **durdu** ya da meşgul (**oluşturuluyor**, **başlıyor**, **duruyor**, **güncelleniyor**, **geri yükleniyor**, **siliniyor**) durumundadır; bir şey başarısız olursa **hata** olur ve durum mesajı sebebini yazar. Başlat, durdur ve yeniden başlat projenin başlığındadır. Durmuş bir proje bellek kullanmaz ve verisini korur.
+
+## Bileşenler
+
+Postgres ve API gateway'i her zaman çalışır. Bunlar isteğe bağlıdır:
+
+| Bileşen           | Boşta bellek | Ne işe yarar                                                |
+| ----------------- | ------------ | ----------------------------------------------------------- |
+| Auth              | ~15 MB       | kayıt ve giriş                                              |
+| Data API          | ~130 MB      | `supabase.from()` (PostgREST)                               |
+| Storage           | ~85 MB       | dosya yükleme ve indirme                                    |
+| Görsel dönüştürme | ~60 MB       | görselleri anında boyutlandırma (imgproxy; Storage gerekir) |
+| Realtime          | ~245 MB      | canlı güncellemeler                                         |
+
+Temel kısım (Postgres ve gateway) yaklaşık 140 MB. Hazır seçimler: **Yalnızca veritabanı**, **Hafif** (Auth), **Standart** (Auth, Data API, Storage: varsayılan) ve **Tam** (hepsi).
+
+Bunları **Yönetim → Bileşenler** altından değiştir. Bir bileşeni kapatmak container'larını kaldırır ama verisini korur; yeniden açınca kaldığı yerden devam eder. Studio, postgres-meta ve Edge Functions bu listede yoktur: kullanıldıklarında başlarlar.
+
+Çalışan bir proje bir bileşeni en az 14 gündür kullanmıyorsa (istek istatistiklerinden sayılır, yalnızca nginx modunda), Hangar onu kapatmayı önerir. Hiçbir şey kendiliğinden kapatılmaz.
+
+## Anahtarlar ve bağlantı bilgileri
+
+Projenin **Genel** sayfası proje adresini ve anahtarları gösterir:
+
+- **Publishable key** ve **Anon key** (eski supabase-js sürümleri için eski biçim): tarayıcıda kullanılabilir.
+- **Secret key** ve **service_role key**: yalnızca sunucuda; Row Level Security'yi atlar. Bunları göstermek, girişin 10 dakikadan eskiyse kimliğini doğrulamanı ister ve işlem kaydına yazılır.
+
+```ts
+import { createClient } from '@supabase/supabase-js';
+
+const supabase = createClient('https://shop-db.example.com', 'sb_publishable_…');
+```
+
+Doğrudan Postgres bağlantıları (5432 portu) ve bağlantı havuzu internete açık değildir. Data API'yi, Edge Functions'ı ya da aynı sunucudaki bir uygulamayı kullan.
+
+## Studio
+
+**Studio'yu aç**, Studio'yu (ve postgres-meta'yı) başlatır ve projenin kendi alan adında açar. Studio'nun kendi girişi yok:
+
+1. Panel 60 saniye geçerli, tek kullanımlık bir bilet verir.
+2. Bilet kullanılınca o alan adı için 12 saat geçerli bir Studio çerezi yazılır.
+3. Her Studio isteğinde proxy, çerezin geçerli olup olmadığını ve kullanıcının projeye hâlâ erişebildiğini core'a sorar (`/__hangar/studio-auth`) ve gateway kimlik bilgilerini kendisi ekler; böylece Studio şifresi tarayıcıya hiç ulaşmaz.
+
+Studio'yu yalnızca bir yönetici ya da projenin sahibi açabilir. Studio 20 dakika kullanılmayınca (`HANGAR_STUDIO_IDLE_MINUTES`), postgres-meta 15 dakika sonra durur.
+
+## Edge Functions
+
+**Edge Functions** sekmesi fonksiyonları listeler; bir şablondan (Merhaba dünya, Supabase istemcisiyle, Webhook) fonksiyon oluşturmanı, tarayıcıda düzenlemeni ve **Deploy** etmeni (⌘S) sağlar. **Çalıştır**, fonksiyonu bir tarayıcının yapacağı gibi anon anahtarıyla çağırır ve bir `curl` örneği gösterir.
+
+- Dosyalar projenin `volumes/functions/<ad>/` klasörüne yazılır ve resmi edge runtime yeniden başlatılır. İlk deploy runtime'ı başlatır, son fonksiyonun silinmesi durdurur.
+- Adlar: harf, rakam, `_` ve `-`, en fazla 63 karakter, `_` ile başlamaz; `main` ayrılmıştır. Fonksiyon başına en fazla 200 dosya ve 10 MB. Giriş noktası `index.ts`.
+- `npm:` ve `jsr:` import'ları çalışır. Fonksiyonlar `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_DB_URL`, `SUPABASE_PUBLISHABLE_KEYS` ve `SUPABASE_SECRET_KEYS` değişkenlerini alır.
+- **Secret'lar**: adlar `BUYUK_HARF_ALT_CIZGI` biçiminde (`SUPABASE_` öneki ayrılmıştır), değerler tek satır. Projenin `functions.env` dosyasında (izin 600) durur; değiştirmek runtime'ı yeniden başlatır.
+- **JWT doğrulaması** bütün proje için tek bir ayardır (self-host runtime'ta yalnızca bir tane var). Varsayılan açık; webhook'lar için kapat.
+- **Loglar**: runtime'ın son çıktısı.
+
+Aynısı AI agent'lar için de var: `supabase_deploy_function`, `supabase_set_function_secrets`, `supabase_invoke_function` ve diğer [fonksiyon araçları](/docs/mcp/tools).
+
+## Auth ayarları
+
+**Auth ayarları**, projenin GoTrue ayarlarını Studio'suz düzenler:
+
+- **Genel**: site adresi, izinli yönlendirme adresleri, oturum (JWT) süresi, yeni kayıtlara izin ver, e-posta ve şifreyle giriş, e-posta onayı iste, anonim girişler.
+- **SMTP**: sunucu, port, kullanıcı, şifre, gönderen adresi ve adı.
+- **Sosyal giriş**: Google, Apple, GitHub, Microsoft (Azure), Discord ve GitLab; her biri bir client ID ve secret ile. Sağlayıcıya kaydedilecek geri dönüş adresi (`https://<alan adı>/auth/v1/callback`) gösterilir. Mobilde Google ile yerel giriş için "ID token nonce kontrolünü atla"yı aç.
+
+Kaydetmek yalnızca ayarı değişen servisleri (ve açıksa Studio'yu) yeniden oluşturur. Geçersiz bir değer değişikliği geri alır. Şifreler ve secret'lar yalnızca yazılır: form yalnızca ayarlı olup olmadıklarını gösterir, boş bırakılan alan kayıtlı değeri korur. SMTP sunucusunu, portunu ya da kullanıcısını değiştirmek kayıtlı şifreyi siler.
+
+Yeni projeler e-posta onayı **kapalı** başlar, çünkü e-posta için SMTP gerekir. SMTP'yi kurduktan sonra **E-posta onayı iste**'yi aç.
+
+### Ortak SMTP
+
+Yöneticiler **Ayarlar → E-posta**'da tek bir SMTP hesabı tutabilir (Resend, Brevo, Amazon SES ve Gmail için hazır ayarlar var) ve onu seçilen projelere ya da her yeni projeye kendiliğinden uygulayabilir. Projeler Auth e-postalarını onunla gönderir.
+
+## Yedekler ve belirli bir ana geri dönüş
+
+Projeler [zamanlanmış yedeklere](/docs/backups) dahildir. Projenin **Yedekler** sekmesi yedeklerini listeler, hemen yedek alır ve bir yedeği yeni bir projeye geri yükler.
+
+**Belirli bir ana geri dönüş (PITR)**, yedekleme kurulunca aynı sekmede:
+
+- Postgres write-ahead log'unu en geç beş dakikada bir arşivler; agent her dakika yeni parçaları şifreleyip yedek deposuna yükler. PITR açılınca bir temel yedek alınır, sonra her 24 saatte bir.
+- PITR'ı açmak veritabanını birkaç saniyeliğine yeniden başlatır ve kimliğini doğrulamanı ister. Kapatmak arşivi depoda bırakır.
+- Sekme dönülebilecek en eski anı ve en yeni arşivi gösterir.
+- **Belirli bir andan kopya oluştur**, canlı projenin yanında **yeni bir projeye** geri yükler: zamanı ve bir kısa ad seç, yedek özel anahtarını yapıştır (saklanmaz). Yeni proje kaynağın anahtarlarını korur. Storage dosyaları ve Edge Functions seçilen andan değil, kaynağın şimdiki halinden gelir.
+
+Saklama süresini deponun yaşam döngüsü kuralları belirler; Hangar arşivleri asla silmez.
+
+## Sürüm güncellemeleri
+
+Her Hangar sürümü test edilmiş tek bir Supabase imaj setiyle gelir. Bir proje geride kalınca sayfasında **Güncelleme var** yazar. **Yönetim → Sürüm** mevcut ve son sürümü, servis başına imaj değişikliklerini, Supabase'in sürüm notlarını (geriye uyumsuz olanlar işaretli) ve varsayılan değerleriyle eklenecek ayarları gösterir.
+
+Güncelleme kimliğini doğrulamanı ister ve yedekleme kuruluysa önce yedek alır; o yedek alınamazsa hiçbir şey değişmez. Sonra Hangar projenin Supabase dosyalarını yenileriyle değiştirir, yeni ayarları ekler, imajları indirir ve container'ları yeniden oluşturur. Verine (veritabanı, Storage, fonksiyonların) dokunulmaz.
+
+- Güncelleme yeni container'lar başlamadan **önce** başarısız olursa (bir imaj indirilemez, bir ayar geçersizdir) Hangar eski dosyaları geri koyar ve proje eski sürümle çalışmaya devam eder.
+- Yeni container'lar başladıktan **sonra** otomatik geri dönüş yoktur, çünkü bazı servisler veritabanını tek yönlü taşır. Proje başarısız olarak işaretlenir: yeniden dene ya da güncelleme öncesi yedeği yeni bir projeye geri yükle.
+- Postgres ana sürüm değişikliği yerinde yapılmaz: onun yerine bir yedeği yeni bir projeye geri yükle.
+
+Güncellemeler hiçbir zaman kendiliğinden yapılmaz. Her biri bir bildirim gönderir (olay **Supabase güncellemesi**).
+
+## Kopyalar ve şema farkları
+
+**Yönetim → Kopyala**, projenin aynı sunucuda bir kopyasını oluşturur: veritabanı (Auth kullanıcılarıyla), Storage dosyaları, Edge Functions ve secret'ları, Auth ayarları ve bileşenler; **yeni anahtarlarla**. Kaynak çalışmaya devam eder. Hazırlık (staging) ortamı için kullan.
+
+**Yönetim → Şema**, aynı sunucudaki iki projeyi karşılaştırır: hedefin (örneğin canlı projenin) şemasını kaynakla (örneğin hazırlık kopyasıyla) aynı hale getirecek SQL'i Supabase'in kendi fark motoruyla (`pg-delta`, `supabase db diff`'in arkasındaki motor) üretir. Yalnızca şema değişir, veri asla. Planı uygulamak:
+
+- kimliğini doğrulamanı ve hedefin kısa adını yazmanı ister;
+- yedekleme kuruluysa önce yedek alır;
+- tablo ya da sütun silen komutlar için "veri kaybına izin ver" gerektirir;
+- yalnızca planın yapıldığı veritabanında çalışır (planların parmak izi vardır).
+
+## Kaynak sınırları ve istatistikler
+
+**Yönetim → Kaynak sınırı** her container'ın bellek sınırını ve CPU tavanını gösterir. Erişimi olan herkes görür; yalnızca yöneticiler, proje çalışırken değiştirir. Hazır seçimler: **Küçük** (toplam ~1,5 GB), **Standart** (~3,5 GB) ve **Büyük** (~7 GB). Yalnızca değişen container'lar yeniden başlar.
+
+**İstatistik**, API başına istekleri, 4xx ve 5xx yanıtları, veritabanı ve Storage boyutunu 24 saat, 7 gün ya da 30 gün için gösterir (30 gün saklanır). İstek sayıları nginx'in erişim loglarından gelir, bu yüzden yalnızca nginx modunda toplanır. **Loglar** her servisin container'ının son satırlarını gösterir.
+
+## Alan adları
+
+Bir projenin bir **ana alan adı** ve istediği kadar **ek alan adı** vardır. Her proje alan adında proxy `/auth/v1`, `/rest/v1`, `/realtime/v1`, `/storage/v1`, `/functions/v1` ve `/graphql/v1` yollarını gateway'e gönderir, `/pg`, `/mcp` ve `/api/mcp` için 404 döner ve geri kalan her şey için (kapının arkasında) Studio'yu sunar.
+
+Başka bir alan adını ana yaptığında eskisi, kaldırmadıkça ek alan adı olarak kalır. OAuth sağlayıcılarındaki geri dönüş adreslerini `https://<yeni alan adı>/auth/v1/callback` olarak güncelle. Bkz. [Alan adları ve yönlendirme](/docs/domains).
+
+## AI agent'lar için
+
+`supabase_*` [MCP araçları](/docs/mcp/tools) panelin yaptıklarını ve yalnızca agent'ların kullandığı birkaç şeyi kapsar: tabloları ve eklentileri listelemek, SQL çalıştırmak, migration uygulamak (Supabase CLI'ın yaptığı gibi kaydedilir), TypeScript tipleri üretmek, güvenlik ve performans önerileri, Storage bucket'ları, loglar ve Supabase dokümanlarında arama.
+
+`supabase_execute_sql`, `postgres` rolüyle çalışır. `read_only` ile (salt okunur token'larda her zaman açık) tek bir komutu salt okunur bir işlem içinde `supabase_read_only_user` olarak çalıştırır: yazamaz, ama **her tabloyu okuyabilir** ve Row Level Security ona uygulanmaz.
+
+## Taşımak, silmek
+
+- **Başka sunucuya taşı** (yönetici): **Yönetim → Sunucu**. Yedekleme ve yedek özel anahtarı gerekir. Hangar yeni bir yedek alır, eski kopyayı durdurur, hedefte aynı anahtarlarla geri yükler, alan adlarını taşır ve eski kopyayı kaldırır. O yedekten sonra yazılanlar kaybolur, kısa bir kesinti bekle. Bir şey başarısız olursa eski kopya yeniden başlatılır. Bkz. [Sunucular](/docs/servers#kaynakları-taşımak).
+- **Sil**: onaylamak için kısa adı yaz. Yedekleme kuruluysa önce son bir yedek alınır; alınamazsa proje silinmez. Depodaki yedekler, depon onları tuttuğu sürece kalır; **Supabase → Yedekten geri yükle** silinmiş projeleri de geri getirebilir.
+- **Sahibini değiştir** (yönetici): yeni sahibin kotasıyla kontrol edilir.
+
+supabase.com ile Hangar arasında taşıma kendi sayfasında: [Supabase Cloud](/docs/supabase-cloud).

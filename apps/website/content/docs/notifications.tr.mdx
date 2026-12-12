@@ -1,0 +1,92 @@
+---
+title: Bildirimler
+description: Telegram, e-posta, Discord, Slack, ntfy ve webhook kanalları, aldıkları olaylar, uyarılar ve haftalık rapor.
+---
+
+**Ayarlar → Bildirimler → Kanal ekle**: bir tür seç, ayarlarını gir (**Test gönder** kaydetmeden önce dener) ve alacağı olayları işaretle. Her kanalın kendi olayları vardır. Liste her kanalın hedefini, olaylarını, son gönderimini (başarısızsa hatasıyla), aç/kapa düğmesini ve **Test gönder**'i gösterir. En fazla 50 kanal.
+
+## Kanal türleri
+
+| Tür      | Ne gerekir                                                                                                                                 | Nasıl görünür                                                               |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| Telegram | @BotFather'dan bir bot token'ı, sonra **Sohbeti bağla** (bota en son yazan sohbet ya da grup). Bir bot birden çok sohbete hizmet edebilir. | HTML mesaj                                                                  |
+| E-posta  | En fazla 20 alıcı ve/veya **Tüm yöneticiler**; **Ayarlar → E-posta**'daki ortak SMTP ile gönderilir                                        | HTML ve düz metin                                                           |
+| Discord  | Bir kanal webhook adresi (`…/api/webhooks/<id>/<token>`)                                                                                   | Önem derecesine göre renkli bir kart, alanlar ve panel bağlantısı           |
+| Slack    | Bir incoming webhook adresi (`https://hooks.slack.com/…`)                                                                                  | Renkli bir blok mesaj                                                       |
+| ntfy     | Bir sunucu (varsayılan `https://ntfy.sh`), bir konu ve isteğe bağlı erişim token'ı                                                         | Önem derecesine göre öncelik (kritik = 5), etiketler; dokununca paneli açar |
+| Webhook  | Bir adres ve isteğe bağlı bir imza anahtarı                                                                                                | JSON, aşağıda                                                               |
+
+## Olaylar
+
+Yeni kanallar ✓ işaretli olayları alır; kanal başına değiştirebilirsin.
+
+| Grup       | Olay                                                                           | Varsayılan |
+| ---------- | ------------------------------------------------------------------------------ | ---------- |
+| Sunucu     | Bir sunucuya ulaşılamıyor ya da yeniden bağlandı                               | ✓          |
+|            | Bir proje ya da uygulama çöktü ya da düzeldi (uptime)                          | ✓          |
+|            | Disk %85'in, bellek %90'ın üstünde                                             | ✓          |
+|            | Bir sertifika ya da adres sorunu                                               | ✓          |
+| Deploy     | Bir deploy başarısız oldu                                                      | ✓          |
+|            | Bir deploy başarılı oldu                                                       |            |
+|            | Bir zamanlanmış iş başarısız oldu ya da bir işçi durdu                         | ✓          |
+|            | Bir uygulamada ya da Supabase API'sinde 5xx yanıtları ya da hata logları arttı | ✓          |
+| Yedek      | Bir yedek, doğrulama ya da tatbikat başarısız oldu                             | ✓          |
+|            | Yedek özeti                                                                    |            |
+| Güvenlik   | Panelde çok sayıda başarısız giriş                                             | ✓          |
+|            | Yeni bir cihazdan ya da ağdan giriş                                            | ✓          |
+|            | Bir üye kotasına ulaştı                                                        | ✓          |
+| Güncelleme | Bir Supabase sürüm güncellemesi bitti ya da başarısız oldu                     | ✓          |
+|            | Yeni bir Hangar sürümü                                                         | ✓          |
+|            | Uygulamalar için daha yeni temel imajlar (haftalık)                            | ✓          |
+| Rapor      | Haftalık rapor                                                                 | ✓          |
+
+Haftalık rapor varsayılan olarak e-posta kanallarına gider; diğer kanallar onu yalnızca açık bir e-posta kanalı yoksa alır. Aynı şey hakkındaki aynı uyarı 30 dakika içinde tekrarlanmaz; yani bir kesinti dakikada bir mesaj göndermez.
+
+## Uyarılar
+
+- **5xx artışı**: son beş dakikada en az 10 hata, isteklerin en az %10'u ve önceki saatin oranının üç katı. 5 hatanın ya da %5'in altında biter. Her dakika, nginx'in erişim loglarından kontrol edilir (nginx modu).
+- **Log seli**: bir container'ın son 500 log satırında beş dakika içinde 20 ya da daha fazla hata benzeri satır, üç örnek satırla. 5 ya da daha azında biter. Üç dakikada bir kontrol edilir.
+
+İkisi de bir olay başladığında bir, bittiğinde bir mesaj gönderir.
+
+## Haftalık rapor
+
+Her pazartesi saat 09:00'da (`HANGAR_REPORT_HOUR`), `HANGAR_REPORT_TZ` saat diliminde (varsayılan UTC): sunucular ve neyin nerede çalıştığı, yedekler, bekleyen güncellemeler, sorunlar, geçen haftanın deploy'ları ve 5xx hataları ve tasarruf önerileri.
+
+## Webhook biçimi
+
+```json
+{
+  "source": "hangar",
+  "panel": "https://hangar.example.com",
+  "event": "deploy_failed",
+  "severity": "critical",
+  "title": "…",
+  "body": "…",
+  "link": "https://hangar.example.com/apps/shop",
+  "fields": [{ "name": "…", "value": "…" }],
+  "text": "mesajın tamamı düz metin olarak",
+  "at": "2026-12-12T09:00:00.000Z"
+}
+```
+
+`severity`; `info`, `ok`, `warn` ya da `critical` olur; olay katılmış bir sunucuya aitse `server` eklenir. Bir imza anahtarı varsa her istek `X-Hangar-Timestamp` (unix saniye) ve `X-Hangar-Signature: sha256=<hex>` başlıklarını taşır; imza `HMAC-SHA256(anahtar, "<timestamp>.<gövde>")`'dir:
+
+```js
+import crypto from 'node:crypto';
+
+function verify(secret, timestamp, body, signature) {
+  const expected = 'sha256=' + crypto.createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex');
+  return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signature));
+}
+```
+
+## Kanalların güvenliği
+
+- Bot token'ları, webhook adresleri, erişim token'ları ve imza anahtarları şifreli saklanır ve tarayıcıya hiç gönderilmez.
+- Discord, Slack, ntfy ve webhook adresleri `https://` olmalı ve bu makineye ya da özel bir ağa (localhost, 10.x, 172.16-31.x, 192.168.x, 169.254.x, 100.64/10, yerel IPv6 aralıkları, `.local` ve `.internal` adları) çıkamaz; ad çözümlendikten sonra da yeniden denetlenir. Adres her gönderimde yeniden çözülür, Hangar denetlenen IP'ye bağlanır ve yönlendirmeleri izlemez. Kendi ağındaki bir servise (örneğin LAN'daki n8n) ulaşmak için `hangar.env`'e `HANGAR_NOTIFY_ALLOW_PRIVATE=n8n.lan,10.0.0.5` (ya da hepsi için `true`) yaz.
+- Her gönderimin 15 saniyelik zaman aşımı vardır ve bağımsızdır: yavaş ya da hata veren bir kanal diğerlerini bekletmez, hatası kendi satırında görünür.
+
+## Ana sunucu kapalıyken
+
+Panel kendi kesintisini bildiremez; bu yüzden sunucu ve kesinti olaylarına abone kanalları (e-posta hariç) her katılmış sunucuya verir. Katılmış sunucular da ana sunucunun kesintisini ve geri dönüşünü kendileri bildirir. Bkz. [Sunucular](/docs/servers#sunucular-birbirini-izler).

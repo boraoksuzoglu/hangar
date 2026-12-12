@@ -1,0 +1,33 @@
+---
+title: Katkıda bulunmak
+description: Hangar'ı değiştirmek istediğinde nereden başlamalı.
+---
+
+Hangar [github.com/boraoksuzoglu/hangar](https://github.com/boraoksuzoglu/hangar) adresinde açıkta geliştiriliyor. Hata bildirimleri, düzeltmeler, çeviriler ve dokümantasyon memnuniyetle karşılanır.
+
+Reponun **[CONTRIBUTING.md](https://github.com/boraoksuzoglu/hangar/blob/main/CONTRIBUTING.md)** dosyası şunların kaynağıdır:
+
+- repo düzeni ve geliştirme ortamı; paneli Docker olmadan yerelde çalıştırmak dahil;
+- betikler (`pnpm typecheck`, `pnpm test`, `pnpm lint`, `pnpm format`, `pnpm i18n:check`) ve test katmanları;
+- commit kuralları ve bir pull request'in neye ihtiyaç duyduğu.
+
+Çoğu değişiklik için iki dosya daha önemli: panelin tasarım başvurusu (token'lar, bileşenler, kalıplar) **[DESIGN.md](https://github.com/boraoksuzoglu/hangar/blob/main/DESIGN.md)** ve kod üzerinde çalışan AI kodlama agent'larının kuralları **[AGENTS.md](https://github.com/boraoksuzoglu/hangar/blob/main/AGENTS.md)**.
+
+## Bu web sitesi
+
+Web sitesi ve bu dokümanlar `apps/website` altında: [Fumadocs](https://fumadocs.dev) kullanan, statik dosya olarak dışa aktarılan bir Next.js uygulaması.
+
+```bash
+pnpm install
+pnpm --filter website dev       # http://localhost:3000/tr/
+pnpm --filter website gen       # üretilen sayfaları yeniden üret
+pnpm --filter website build     # apps/website/out/ altına statik çıktı
+pnpm --filter website preview   # out/ klasörünü http://127.0.0.1:4321 adresinde sun
+```
+
+- Sayfalar `apps/website/content/docs/` altındaki MDX dosyalarıdır; İngilizcesi `sayfa.mdx`, Türkçesi `sayfa.tr.mdx`. Kenar çubuğunun sırası `meta.json` dosyalarındadır.
+- Bazı sayfalar **üretilir** ve bunu en üstteki bir yorumla söyler: [MCP araç başvurusu](/docs/mcp/tools) (sunucunun araç tanımlarından), [uç nokta başvurusu](/docs/api/endpoints) (route kayıtlarından), [hata kodları](/docs/api/errors) (hata kataloğundan) ve [yapılandırma başvurusu](/docs/configuration) (`hangar.env.example`'dan). Kaynağı değiştir, sonra `pnpm --filter website gen` çalıştır; onları asla elle düzenleme.
+- Tasarım token'ları panelin stil dosyasından (`apps/panel/src/index.css`) aynı komutla kopyalanır; böylece web sitesi her zaman panel gibi görünür.
+- Ana sayfa metinleri `apps/website/src/messages/` altındadır.
+
+Fazlası: [Çeviriler](/docs/contributing/translations) ve [Sürüm çıkarmak](/docs/contributing/releasing).

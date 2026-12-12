@@ -1,0 +1,69 @@
+---
+title: Hızlı başlangıç
+description: Boş bir Linux sunucusundan çalışan bir Supabase projesine ve uygulamaya.
+---
+
+Bu sayfa en kısa yolu izler. Bütün seçenekler [Kurulum](/docs/installation) sayfasında.
+
+## Başlamadan önce
+
+- Root erişimi olan bir Linux sunucusu (Ubuntu 22.04+ ve Debian 12+ test edilir), **amd64 ya da arm64**.
+- Compose **2.24 ya da üstü** ile [Docker Engine](https://docs.docker.com/engine/install/), ayrıca `git`, `curl` ve `openssl`.
+- Panel için bir alan adı, örneğin `hangar.example.com`, ve sunucuyu gösteren bir DNS kaydı.
+- İnternetten erişilebilen 80 ve 443 portları (sertifikalar ve siteler için).
+
+Bellek için Hangar'ın kendisine yaklaşık 0,2 GB, varsayılan bileşenlerle her Supabase projesine kabaca 0,7-1 GB ayır.
+
+<Steps>
+<Step>
+
+### Kur
+
+```bash
+git clone https://github.com/boraoksuzoglu/hangar.git && cd hangar
+sudo ./install.sh
+```
+
+Kurulum panel adresini ve proxy modunu sorar. Temiz bir sunucuda **caddy** seç: Hangar 80 ve 443'ü kendisi açar ve sertifikaları alır. Sunucuda zaten nginx varsa **nginx** seç; Hangar kendi sitelerini seninkilerin yanına ekler.
+
+</Step>
+<Step>
+
+### İlk yöneticiyi oluştur
+
+Kurulum sonunda **tek kullanımlık bir kurulum bağlantısı** verir. Bağlantıyı aç ve yönetici hesabını oluştur. Bağlantıyı sonra yeniden görmek için:
+
+```bash
+sudo ./hangar setup-link
+```
+
+</Step>
+<Step>
+
+### Bir Supabase projesi oluştur
+
+Panelde **Supabase**'i aç ve bir proje oluştur: bir ad, bir kısa ad (slug) ve `shop-db.example.com` gibi bir adres. Bu adı DNS'te sunucuya yönlendir (panel tam kaydı gösterir; [Cloudflare DNS otomasyonu](/docs/domains#dns-otomasyonu) varsa Hangar kaydı kendisi ekler). Proje çalışınca sayfasında `supabase-js` için adres ve anahtarlar ile **Studio'yu aç** görünür.
+
+</Step>
+<Step>
+
+### Bir uygulama deploy et
+
+**Uygulamalar**'ı aç, bir Git reposundan (örneğin `kullanici/repo`) ya da bir klasör yükleyerek uygulama oluştur, ona bir adres ver ve Supabase projesine bağla. Hangar uygulamayı derler, ortamına `SUPABASE_URL`'i ve anahtarları ekler ve sağlık kontrolü geçince trafiği yeni sürüme geçirir.
+
+</Step>
+<Step>
+
+### Yedeklemeyi kur
+
+**Ayarlar → Yedekler**'i aç, S3 uyumlu bir depo gir ve bir şifreleme anahtar çifti üret. Özel anahtarı parola yöneticinde sakla: yedekleri açmanın tek yolu odur. Bkz. [Yedekler](/docs/backups).
+
+</Step>
+</Steps>
+
+## Sonraki adımlar
+
+- AI agent'ını bağla: [MCP](/docs/mcp).
+- İkinci bir sunucu ekle: [Sunucular](/docs/servers).
+- Bir şey bozulunca haber al: [Bildirimler](/docs/notifications).
+- Herkes için iki adımlı girişi aç: [Kullanıcılar ve güvenlik](/docs/users-security).

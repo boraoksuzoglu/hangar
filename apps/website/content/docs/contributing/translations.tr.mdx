@@ -1,0 +1,46 @@
+---
+title: Çeviriler
+description: Panele, sunucunun mesajlarına, web sitesine ve dokümanlara bir dil eklemek.
+---
+
+Hangar'ın varsayılan dili İngilizcedir ve her metnin asıl kaynağıdır; Türkçe onunla birlikte gelir. Bir dil eklemek uygulama mantığında hiçbir değişiklik gerektirmez ve kısmi çeviriler memnuniyetle karşılanır: eksik olan her şey İngilizceye düşer.
+
+Çevrilenler: panel, sunucunun gönderdiği bildirimler ve e-postalar, web sitesi ve dokümantasyon. Çevrilmeyenler: loglar, MCP araç adları, açıklamaları ve şemaları, ortam değişkeni adları, API alan adları, veritabanı tanımlayıcıları ve kullanıcıların yazdığı içerik.
+
+## Panel ve sunucu
+
+Tam rehber, [CONTRIBUTING.md](https://github.com/boraoksuzoglu/hangar/blob/main/CONTRIBUTING.md#translations) dosyasının **Translations** bölümüdür. Kısaca:
+
+1. İngilizce dosyaları dil koduyla adlandırılan bir klasöre kopyala: `apps/panel/src/locales/en/` → `apps/panel/src/locales/<kod>/` (bildirimler ve e-postalar için `apps/server/src/locales/en/`).
+2. Değerleri çevir; anahtarları asla değiştirme.
+3. Dili `apps/panel/src/i18n/locales.ts` dosyasına kaydet: kodu, kendi dilindeki adı, yazı yönü ve tamamlanıp tamamlanmadığı.
+4. `pnpm i18n:check` çalıştır ve bildirdiklerini düzelt.
+5. Bir pull request aç.
+
+Kurallar:
+
+- **Anahtarlar** İngilizce, özellik bazlı ve kararlıdır: bir cümle değil, `apps.deploy.failed`.
+- **Yer tutucular** i18next sözdizimini kullanır: `"Delete {{name}}?"`. Her yer tutucuyu İngilizcedeki gibi koru; cümle içinde yerini değiştirebilirsin.
+- **Çoğullar**, `Intl.PluralRules`'a dayanan i18next eklerini kullanır: `_one` ve `_other`, dilin gerektiriyorsa `_zero`, `_two`, `_few` ve `_many`. Çoğulları asla metinleri birleştirerek kurma.
+- **Tarihler, sayılar ve boyutlar** kod tarafından `Intl` ile biçimlenir; çevirilere biçimlenmiş değer yazma.
+- Ürün adlarını (Hangar, Supabase, GitHub), komutları, kodu ve değişken adlarını olduğu gibi bırak.
+- Bir İngilizce metnin anlamı değişince çevirilerini aynı pull request'te güncelle ya da kaldır.
+
+## Web sitesi ve dokümanlar
+
+Web sitesi dillerini tek bir dosyadan okur: `apps/website/src/lib/i18n.ts`. Bir dil eklemek için:
+
+1. Dili oradaki `LOCALES`'e ekle (kendi dilindeki adı, `lang` özniteliği ve Open Graph yerel ayarı).
+2. `apps/website/src/messages/en.ts` dosyasını `<kod>.ts` olarak kopyala, değerleri çevir ve `apps/website/src/messages/index.ts`'e kaydet. Tip denetleyicisi eksik metinleri bildirir.
+3. Dil için Fumadocs arayüz metinlerini `apps/website/src/lib/layout.shared.tsx`'e ekle (arama, içindekiler, tema…).
+4. Doküman sayfalarını çevir: `sayfa.mdx`'in yanına aynı front matter anahtarlarıyla `sayfa.<kod>.mdx`, kenar çubuğunun bölüm başlıkları için `meta.json`'un yanına `meta.<kod>.json` oluştur.
+5. `pnpm --filter website build` çalıştır. Bütün sayfalar, arama dizini, `hreflang` alternatifli site haritası ve Open Graph görselleri yeni dil için de üretilir.
+
+Henüz çevirisi olmayan bir doküman sayfası, bunu söyleyen bir notla İngilizce gösterilir; arama ve kenar çubuğu okurun dilinde kalır. Üretilen sayfalar (MCP, uç nokta, hata ve yapılandırma başvuruları) `apps/website/scripts/gen/` altındaki üreteçleriyle her dilde üretilir; yeni dilin başlıklarını oraya ekle.
+
+Doküman çevirisi kuralları:
+
+- Kelimeleri değil anlamı çevir: okur çeviri olduğunu fark etmemeli.
+- Kod bloklarını, komutları, dosya yollarını, ortam değişkenlerini ve API alanlarını olduğu gibi bırak; koddaki yorumları yalnızca okura bir şey açıklıyorlarsa çevir.
+- Dokümanlardaki panel etiketleri, panelin o dilde gösterdikleriyle aynı olmalı.
+- Başlık yapısını İngilizce sayfayla aynı tut (çapalar her dilde başlıklardan üretilir).

@@ -1,0 +1,60 @@
+---
+title: Supabase Cloud
+description: Projeleri supabase.com ile Hangar arasında taşımak ve Supabase Cloud'dan farklar.
+---
+
+## supabase.com'dan taşımak
+
+Yöneticiler **Supabase → Taşı** sayfasından (ya da MCP hazır komutları `move_from_supabase` ve `move_to_supabase` ile) bir supabase.com projesini Hangar'a alabilir ve bir Hangar projesini supabase.com'a gönderebilir.
+
+Gerekenler:
+
+- bir supabase.com **kişisel erişim token'ı** (`sbp_…`, Account → Access Tokens'tan). Hangar onu şifreli saklar; bir AI agent ile sohbete asla yapıştırma, yeri paneldir;
+- projenin **veritabanı şifresi**, bir kez kullanılır.
+
+### Hangar'a almak
+
+Alma işlemi her zaman **yeni** bir Hangar projesi oluşturur; supabase.com projesi yalnızca okunur. Taşınanlar:
+
+- veritabanı: roller, şema ve veri, Auth kullanıcıları ve Storage meta verisi dahil; Supabase CLI'ın yaptığı gibi dökülür (supabase.com'un oturum havuzu üzerinden, IPv4 ile);
+- Storage dosyaları;
+- Edge Functions (kod ve JWT ayarı);
+- Auth ayarları.
+
+Bazı şeyleri supabase.com dışarı vermez, bu yüzden alma işlemi bir yapılacaklar listesiyle biter:
+
+- Edge Function secret değerleri ve OAuth client secret'ları (alınan giriş sağlayıcıları sen girene kadar kapalı başlar);
+- özel bir SMTP sunucusu;
+- uygulamaların yeni adrese ve anahtarlara geçmeli. Şifreler çalışmaya devam eder, ama JWT anahtarı yeni olduğu için açık oturumlar bir kez kapanır.
+
+### supabase.com'a göndermek
+
+Hedef, aynı ya da daha yeni Postgres sürümüyle **var olan, boş** bir supabase.com projesi olmalı. Gönderme işlemi veritabanını, Storage dosyalarını, secret'larıyla **birlikte** Edge Functions'ı ve sağlayıcı secret'ları ve SMTP dahil Auth ayarlarını taşır. Hangar projesi değişmez.
+
+İlerleme ve loglar panelde görünür; agent'lar bunları `supabase_cloud_move_status` ile izler. Logdaki bazı SQL hataları zararsızdır (platform nesneleri için "already exists"); kendi tablolarınla, fonksiyonlarınla ya da politikalarınla ilgili hatalar önemlidir.
+
+## Aynı olanlar
+
+Hangar Supabase'in resmi self-host imajlarını çalıştırır, yani bir proje Supabase'in kendisidir:
+
+- eklentileriyle (pgvector, pg_cron, pgmq, Vault, PostGIS…) ve Row Level Security ile Postgres 17;
+- Studio: tablo düzenleyici, SQL düzenleyici, Auth ve Storage ekranları;
+- Auth: e-posta ve şifre, sihirli bağlantılar, tek kullanımlık kodlar, OAuth sağlayıcıları, çok faktörlü doğrulama;
+- Data API (PostgREST), GraphQL, Realtime ve Storage;
+- yeni `sb_publishable_…` / `sb_secret_…` anahtarları ve eski `anon` / `service_role` anahtarlarıyla `supabase-js` ve diğer istemci kütüphaneleri.
+
+## Farklı olanlar
+
+- **SMTP'yi sen bağlarsın.** Kurana kadar e-posta onayı kapalıdır. Bkz. [Auth ayarları](/docs/supabase#auth-ayarları).
+- **Auth ayarları** Hangar'ın panelinden düzenlenir; kaydetmek Auth'u yeniden başlatır.
+- **Studio** panelden, projenin kendi adresinde açılır ve kullanılmayınca durur.
+- **Supabase CLI'ın bulut komutları** (`supabase link`, `db push`, `functions deploy`, `secrets set`) Hangar'a karşı çalışmaz. Paneli ya da [MCP araçlarını](/docs/mcp/tools) (`supabase_apply_migration`, `supabase_deploy_function`, `supabase_execute_sql`…) kullan.
+- **Logs Explorer** (analitik yığını) çalıştırılmaz. Panel her servisin container loglarını gösterir; `supabase_get_logs` aynılarını okur.
+- **Edge Functions'ın JWT doğrulaması** fonksiyon başına değil, proje başına tek bir ayardır.
+- **Yedekler** şifrelenir ve senin zamanlamanla kendi S3 uyumlu deposuna gider; isteğe bağlı [belirli bir ana geri dönüşle](/docs/supabase#yedekler-ve-belirli-bir-ana-geri-dönüş).
+- **Sürümler**: her Hangar sürümü test edilmiş tek bir Supabase imaj setiyle gelir ve her projeyi istediğin zaman güncellersin.
+- **Doğrudan Postgres bağlantıları** (5432) ve bağlantı havuzu internete açık değildir.
+
+## Olmayanlar
+
+Branching, okuma kopyaları (read replica), bölge seçimi ve organizasyon faturalandırması.

@@ -1,0 +1,37 @@
+---
+title: Uptime ve durum sayfası
+description: Her sunucudan HTTP kontrolleri, kısmi kesintiler, otomatik izlemeler ve herkese açık durum sayfası.
+---
+
+**Ayarlar → Uptime** izlemeleri listeler: Hangar'ın sunduklarınınki dahil, herkese açık herhangi bir adresin HTTP(S) kontrolleri.
+
+## İzlemeler
+
+- **Adres** ve yanıt gövdesinde geçmesi gereken isteğe bağlı bir **beklenen kelime**.
+- **Aralık**: 30 saniye, 1, 2, 5 ya da 10 dakika (varsayılan 1 dakika).
+- Bir kontrol 400'ün altındaki bir durumla geçer (Supabase'in anahtar isteyen `/auth/v1/` ve `/rest/v1/` yollarında 401 ile de). 15 saniyede zaman aşımına uğrar ve en fazla beş yönlendirmeyi izler.
+- İzlemeler yalnızca 80, 443 ya da 1024 ve üstü portlardaki herkese açık adreslere gidebilir. Özel ağdaki bir şeyi izlemek için `hangar.env`'e `HANGAR_UPTIME_ALLOW_PRIVATE` (`true` ya da virgülle ayrılmış bir sunucu listesi) yaz.
+
+## Her sunucu kontrol eder
+
+Çevrimiçi her sunucu her kontrolü çalıştırır; böylece Hangar gerçek bir kesintiyi bir ağ sorunundan ayırt edebilir:
+
+- **Çöktü**: bütün sunuculardan üst üste iki hata.
+- **Kısmen erişilebilir**: üç kontrol boyunca bazı sunuculardan erişilebilir, bazılarından erişilemez.
+
+Çöktü, düzeldi (süresiyle), kısmen erişilebilir ve yeniden tamamen erişilebilir mesajları **çökme** olayına abone kanallara gider ([Bildirimler](/docs/notifications)). Geçmiş 90 gün saklanır.
+
+## Otomatik izlemeler
+
+**Otomatik izleme** (varsayılan kapalı), her yeni Supabase projesi (Auth sağlık uç noktası ya da Data API), ilk yayına girişinde her uygulama (alan adı ve sağlık kontrolü yolu) ve her web servisi için 60 saniyelik, herkese kapalı bir izleme ekler. Bir kaynağa bağlı izlemeler, kaynağın adresi değişince onu izler.
+
+## Herkese açık durum sayfası
+
+İzlemeleri **Durum sayfasında göster** olarak işaretle; giriş gerektirmeyen, herkese açık `https://<panel>/status` sayfasında görünürler:
+
+- organizasyonunun adı (`HANGAR_ORG_NAME`) ve genel bir durum ("Tüm sistemler çalışıyor", "Bazı sistemlerde sorun var"…);
+- herkese açık her izleme için: adı, durumu, ne zamandan beri, 90 günlük uptime ve günlük çubuklar.
+
+Adresler ve hata mesajları hiçbir zaman gösterilmez. Yalnızca kısmen erişilebilen bir izleme çalışıyor görünür. Herkese açık izleme yokken sayfa 404 döner. Durum sayfası her zaman ziyaretçinin açık ya da koyu tema ayarını izler.
+
+Agent'lar izlemeleri `hangar_uptime` ile yönetir (yönetici): listele, ekle (durum sayfası için `public: true`), kaldır.

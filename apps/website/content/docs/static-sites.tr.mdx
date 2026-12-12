@@ -1,0 +1,45 @@
+---
+title: Statik siteler
+description: Proxy'nin container'sız sunduğu siteler; _redirects, _headers, temiz adresler ve SPA modu.
+---
+
+Bir uygulamanın build'i yalnızca dosya üretiyorsa (düz HTML, bir Vite ya da React build'i…), bir alan adı varsa ve proxy modu `nginx` ya da `caddy` ise **hiç container çalışmaz**. Hangar bir kez derler, çıktıyı `$HANGAR_HOME/sites/<uygulama>/<deploy>/` altına kopyalar ve proxy (sunucunun nginx'i ya da Hangar'ın Caddy'si) onu doğrudan sunar. Bellek kullanmaz; panel onu **Statik · sunucusuz** olarak gösterir. Geri alma anında olur: proxy yeniden eski deploy'un klasörünü gösterir.
+
+## Varsayılanlar
+
+- HTTP, HTTPS'e yönlendirilir; yanıtlar gzip ile sıkıştırılır ve `X-Frame-Options: SAMEORIGIN` ile `X-Content-Type-Options: nosniff` taşır.
+- **Temiz adresler** (varsayılan açık): `/hakkinda`, `hakkinda.html`'i sunar; `/hakkinda.html`, `/hakkinda`'ya, `/index.html` ise `/`'a yönlendirilir.
+- **Önbellek**: CSS, JS, görseller, fontlar ve source map'ler (`css js png jpg jpeg gif ico svg webp avif woff woff2 ttf eot map`) `public, max-age=3600`; HTML ve diğer her şey `no-cache, must-revalidate` alır. ETag açık.
+- Olmayan bir yol gerçek bir 404 döner; sitede `404.html` varsa o gösterilir.
+- **SPA modu** (otomatik, açık ya da kapalı): açıkken bilinmeyen yollar `index.html`'i sunar. Otomatik, `404.html`'i olmayan bir Vite ya da React build'inde ya da `_redirects`'te `/* /index.html 200` varsa açılır.
+- Nokta ile başlayan dosyalar (`.well-known` hariç), sembolik bağlantılar, `_redirects` ve `_headers` hiçbir zaman sunulmaz.
+
+## `_redirects` ve `_headers`
+
+Sitenin kendi kuralları build çıktısının kökündeki iki dosyadan, Netlify ve Cloudflare Pages'in kullandığı biçimde okunur:
+
+```text title="_redirects"
+# kaynak        hedef                     [durum]   (varsayılan 301; 302, 303, 307, 308; 200 = yeniden yazma)
+/privacy        /privacy-policy
+/blog/*         /yazilar/:splat           301
+/eski           https://example.org/yeni  308
+/app/*          /app/index.html           200
+```
+
+```text title="_headers"
+# bir yol satırı (sondaki * altındaki her şeyi kapsar), altında girintili "Ad: değer" satırları
+/assets/hero-frames/*
+  Cache-Control: public, max-age=31536000, immutable
+/*
+  Content-Security-Policy: default-src 'self'
+```
+
+- Yönlendirmeler, o yolda bir dosya olsa bile her zaman uygulanır; `200` yeniden yazma yalnızca dosya yoksa uygulanır. Sorgu dizesi korunur.
+- Yollar tam eşleşir ya da `/*` ile biter ve hedefte `:splat` kullanılır. Her şeyi yakalayan `/*` yalnızca `/* /index.html 200` olarak kabul edilir (SPA modu).
+- Aynı başlığı birden çok kural koyarsa sonraki kazanır. Sunucunun kendisinin koyduğu başlıklar (`Content-Type`, `Content-Length` ya da `Content-Encoding` gibi) değiştirilemez.
+- Desteklenmeyen ya da güvensiz satırlar (boşluk, tırnak, süslü parantez, `;`, `$` ya da `\` içeren yollar, `:ad` yer tutucuları…) deploy logunda bir uyarıyla atlanır; sunucu ayarını asla bozamazlar.
+- Sınırlar: 500 yönlendirme, her biri en fazla 20 başlıklı 100 başlık yolu (toplam 300), dosya başına 256 KB, yol başına 512, değer başına 2.048 karakter.
+
+## Yollar
+
+Statik bir site alan adını bir API ile paylaşabilir: API uygulamasına `example.com/api/` gibi bir yol ver; proxy bu istekleri sitenin kendi kurallarından önce ona gönderir. Bkz. [Alan adları ve yönlendirme](/docs/domains#yollar).

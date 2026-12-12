@@ -54,12 +54,13 @@ Plausible Community Edition setup (MIT License)
   See templates/services/plausible/LICENSE.
 
 Manrope font (SIL Open Font License 1.1)
-  Bundled into the panel's build from the @fontsource-variable/manrope npm
-  package. Copyright 2019 The Manrope Project Authors
-  (https://github.com/googlefonts/manrope). The panel build copies the
-  license text from the package next to the font files, as
-  apps/panel/dist/assets/LICENSE-manrope.txt; a running panel serves it at
-  /assets/LICENSE-manrope.txt.
+  Bundled into the panel's and the documentation website's builds from the
+  @fontsource-variable/manrope npm package. Copyright 2019 The Manrope
+  Project Authors (https://github.com/googlefonts/manrope). Both builds
+  copy the license text from the package next to the font files and fail
+  without it: the panel as apps/panel/dist/assets/LICENSE-manrope.txt
+  (served at /assets/LICENSE-manrope.txt), the website as
+  apps/website/out/LICENSE-manrope.txt (served at /LICENSE-manrope.txt).
 
 Simple Icons (CC0-1.0)
   Brand logos in the panel come from Simple Icons (https://simpleicons.org),

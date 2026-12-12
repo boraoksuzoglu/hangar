@@ -250,6 +250,19 @@ test('which archive periods a restore may use: never an older one for the newest
   assert.deepEqual(ids(chooseGenerations([g('legacy'), older], { latest: true, explicit: 'legacy' })), ['legacy']);
   assert.deepEqual(ids(chooseGenerations([newer, older], { latest: true, explicit: newer.id })), [newer.id]);
   assert.match(ids(chooseGenerations([older], { latest: false, explicit: newer.id })) as string, /no archive period/);
+  // The marker cannot be read: which period is current is unknown, so the
+  // newest state is not guessed from what the bucket shows.
+  assert.match(
+    ids(chooseGenerations([newer, older], { latest: true, currentUnknown: true })) as string,
+    /marker .* cannot be read.* only restored when its period is chosen explicitly/,
+  );
+  assert.deepEqual(ids(chooseGenerations([newer, older], { latest: false, currentUnknown: true })), [
+    newer.id,
+    older.id,
+  ]);
+  assert.deepEqual(ids(chooseGenerations([newer, older], { latest: true, currentUnknown: true, explicit: older.id })), [
+    older.id,
+  ]);
 });
 
 test('the moment keeps its fraction of a second in the recovery target', () => {
@@ -593,6 +606,35 @@ test('deleting a project uploads its waiting WAL first, or is refused', async ()
   assert.ok(!fs.existsSync(path.join(wal, SEG2)));
 });
 
+test('without storage settings, a delete with PITR on (or a damaged marker) is refused, not let through', async () => {
+  reset();
+  const cfg = path.join(home, 'config', 'backup.env');
+  const saved = fs.readFileSync(cfg, 'utf8');
+  try {
+    setMarker({});
+    fs.writeFileSync(path.join(wal, SEG2), segment());
+    // Incomplete settings (only the recipient left) count as none.
+    fs.writeFileSync(cfg, `BACKUP_AGE_RECIPIENT=age1${'q'.repeat(58)}\n`);
+    await assert.rejects(
+      P.pitrBeforeDelete('demo'),
+      /point-in-time recovery is on .* backup storage is not set up .* 1 waiting WAL file\(s\) cannot be uploaded; the project was not deleted/,
+    );
+    fs.rmSync(cfg);
+    await assert.rejects(P.pitrBeforeDelete('demo'), /backup storage is not set up/);
+    // A damaged marker says so, with or without storage.
+    fs.writeFileSync(markerFile, '{"enabledAt": "2026-12-01T00:00:00Z", "generati');
+    await assert.rejects(P.pitrBeforeDelete('demo'), /marker .* is damaged/);
+    assert.ok(fs.existsSync(path.join(wal, SEG2)), 'the WAL stays');
+    // Given up explicitly, it may go on; PITR off (no marker) has nothing to keep.
+    await P.pitrBeforeDelete('demo', true);
+    fs.rmSync(markerFile);
+    await P.pitrBeforeDelete('demo');
+  } finally {
+    fs.writeFileSync(cfg, saved);
+    setMarker({});
+  }
+});
+
 test('a restore to a moment the archive does not reach is refused before anything is made', async () => {
   reset();
   setMarker({});
@@ -649,6 +691,17 @@ test('a damaged marker stops shipping, switching off and deleting; it is never t
   await assert.rejects(P.disablePitr('demo'), /marker .* is damaged/);
   await assert.rejects(P.enablePitr('demo'), /marker .* is damaged/);
   assert.ok(fs.existsSync(path.join(wal, SEG1)));
+  // The newest state is not guessed while the current period is unknown.
+  await assert.rejects(
+    P.pitrRestore('demo', 'demo-copy', {
+      identity: 'AGE-SECRET-KEY-1X',
+      gwPort: 54321,
+      publicUrl: 'https://copy.example.com',
+      latest: true,
+    }),
+    /marker .* cannot be read.* only restored when its period is chosen explicitly/,
+  );
+  assert.ok(!fs.existsSync(path.join(home, 'projects', 'demo-copy')));
   // Readable JSON that is not a marker (a generation without its database) is damaged too.
   fs.writeFileSync(markerFile, JSON.stringify({ enabledAt: '2026-12-01T00:00:00Z', generation: GEN }));
   assert.ok((await P.pitrStatus('demo')).issues.includes('marker'));

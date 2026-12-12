@@ -556,11 +556,24 @@ export const pitrBaseBackup = (slug: string) => withLock(slug, () => baseBackupL
 
 // Before a project's files are deleted (or a move removes the old copy),
 // the WAL still waiting locally goes to the bucket: the archive keeps its
-// tail. If that fails the project is not deleted, unless `discard`.
+// tail. If that fails the project is not deleted, unless `discard`. The
+// marker is checked whether or not storage is set up: a damaged one refuses
+// (readMarker), and PITR on without (complete) storage settings refuses too,
+// since the waiting WAL could go nowhere; only `discard` gives it up.
 export async function pitrBeforeDelete(slug: string, discard = false) {
-  if (discard || !backupConfig().s3) return;
+  if (discard) return;
   await withLock(slug, async () => {
     if (!(await readMarker(slug))) return;
+    if (!backupConfig().s3) {
+      const left = await pendingWal(slug).then(
+        (l) => String(l.length),
+        () => 'an unknown number of',
+      );
+      throw new AgentError(
+        409,
+        `point-in-time recovery is on for this project, but the backup storage is not set up (or its settings are incomplete), so its ${left} waiting WAL file(s) cannot be uploaded; the project was not deleted. Set the backup storage up again first (deleting a project without a last backup gives that WAL up)`,
+      );
+    }
     try {
       await shipOne(slug, true);
     } catch (e) {
@@ -835,10 +848,17 @@ export async function pitrRestore(
   if (input.generation !== undefined && !(input.generation === LEGACY || GENERATION_RE.test(input.generation)))
     throw new AgentError(400, 'invalid archive period');
   const keyId = await keyIdOf(source);
-  // The period the project archives into now (none when PITR is off; a
-  // damaged marker only loses this check's help, the restore reads the bucket).
-  const current = (await readMarker(source).catch(() => null))?.generation;
-  const chosen = chooseGenerations(l.generations, { explicit: input.generation, latest, current });
+  // The period the project archives into now (none when PITR is off). A
+  // damaged marker leaves it unknown: the newest state then needs an
+  // explicit period (chooseGenerations); a moment reads the bucket.
+  let current: string | undefined;
+  let currentUnknown = false;
+  try {
+    current = (await readMarker(source))?.generation;
+  } catch {
+    currentUnknown = true;
+  }
+  const chosen = chooseGenerations(l.generations, { explicit: input.generation, latest, current, currentUnknown });
   if ('error' in chosen) throw new AgentError(400, chosen.error);
   const explicit = !!input.generation;
   // The newest base (of the generations in question) that had FINISHED by

@@ -69,11 +69,13 @@ export function generationStart(id: string): string {
  * newest state (`latest`) only the newest generation, which must be the one
  * the project archives into now (`current`, when PITR is on): the newest
  * state of an earlier period is never taken for the newest state without
- * being asked for.
+ * being asked for. When the current period is unknown (`currentUnknown`:
+ * the marker cannot be read), the newest state is refused rather than
+ * guessed: an older visible period could pass for it.
  */
 export function chooseGenerations(
   generations: Generation[],
-  opts: { explicit?: string; latest: boolean; current?: string },
+  opts: { explicit?: string; latest: boolean; current?: string; currentUnknown?: boolean },
 ): { use: Generation[] } | { error: string } {
   if (opts.explicit) {
     const g = generations.find((x) => x.id === opts.explicit);
@@ -84,6 +86,11 @@ export function chooseGenerations(
   const pick = legacy ? ` An archive in the old format (period "${LEGACY}") is only used when chosen explicitly.` : '';
   if (!auto.length) return { error: `no archive period with complete identity information.${pick}` };
   if (!opts.latest) return { use: auto };
+  if (opts.currentUnknown)
+    return {
+      error:
+        'the point-in-time recovery marker (.hangar/pitr.json) cannot be read, so the archive period the project archives into now is unknown; the newest state is only restored when its period is chosen explicitly',
+    };
   const newest = [...auto].sort(
     (a, b) => generationStart(a.id).localeCompare(generationStart(b.id)) || a.id.localeCompare(b.id),
   )[auto.length - 1];

@@ -1,1 +1,35 @@
-{}
+{
+  "presets": {
+    "resend": "User: resend, password: your API key",
+    "brevo": "Your account email and an SMTP key",
+    "ses": "Your SES SMTP username and password",
+    "gmail": "Your Gmail address and an app password"
+  },
+  "form": {
+    "title": "Shared SMTP",
+    "desc": "Projects send their sign-up confirmation, password reset and sign-in link emails through this server.",
+    "host": "Server",
+    "port": "Port",
+    "user": "Username",
+    "password": "Password",
+    "passwordSaved": "Saved. Leave it empty to keep it; enter it again if the server, port or username changes.",
+    "from": "Sender address",
+    "fromHint": "The domain must be verified with your SMTP provider.",
+    "senderName": "Sender name",
+    "autoApply": "Apply to new projects automatically",
+    "notifyHint": "To get Hangar notifications by email, add an email channel in <link>Notifications</link>.",
+    "testTo": "test recipient",
+    "testSent": "Test email sent to {{to}}.",
+    "saved": "Saved."
+  },
+  "apply": {
+    "title": "Apply to existing projects",
+    "desc": "This replaces the SMTP settings of the projects you select. Auth restarts for a few seconds.",
+    "empty": "No running projects",
+    "done_one": "Applied to {{count}} project.",
+    "done_other": "Applied to {{count}} projects.",
+    "selectAll": "Select all",
+    "selectNone": "Clear selection",
+    "note": "Email confirmation is off in projects created without SMTP. After applying, you can turn it on in the project's Auth settings."
+  }
+}

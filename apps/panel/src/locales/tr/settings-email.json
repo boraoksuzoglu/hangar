@@ -1,1 +1,35 @@
-{}
+{
+  "presets": {
+    "resend": "Kullanıcı: resend, şifre: API anahtarı",
+    "brevo": "Hesap e-postan ve SMTP anahtarı",
+    "ses": "SES SMTP kullanıcı adı ve şifresi",
+    "gmail": "Gmail adresin ve uygulama şifresi"
+  },
+  "form": {
+    "title": "Ortak SMTP",
+    "desc": "Projelerin kayıt onayı, şifre sıfırlama ve giriş bağlantısı e-postaları bu sunucudan gönderilir.",
+    "host": "Sunucu",
+    "port": "Port",
+    "user": "Kullanıcı adı",
+    "password": "Şifre",
+    "passwordSaved": "Kayıtlı. Boş bırakırsan değişmez; sunucu, port ya da kullanıcı değişirse yeniden girilmeli.",
+    "from": "Gönderen adresi",
+    "fromHint": "Alan adı SMTP sağlayıcında doğrulanmış olmalı.",
+    "senderName": "Gönderen adı",
+    "autoApply": "Yeni projelere otomatik uygula",
+    "notifyHint": "Hangar bildirimlerini e-postayla almak için <link>Bildirimler</link> sayfasında bir e-posta kanalı ekle.",
+    "testTo": "test alıcısı",
+    "testSent": "Test e-postası {{to}} adresine gönderildi.",
+    "saved": "Kaydedildi."
+  },
+  "apply": {
+    "title": "Mevcut projelere uygula",
+    "desc": "Seçilen projelerin SMTP ayarı bununla değiştirilir. Auth birkaç saniyeliğine yeniden başlar.",
+    "empty": "Çalışan proje yok",
+    "done_one": "{{count}} projeye uygulandı.",
+    "done_other": "{{count}} projeye uygulandı.",
+    "selectAll": "Tümünü seç",
+    "selectNone": "Seçimi kaldır",
+    "note": "SMTP olmadan oluşturulan projelerde e-posta onayı kapalıdır. Uyguladıktan sonra projenin Auth ayarlarından açabilirsin."
+  }
+}

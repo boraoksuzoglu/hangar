@@ -1,6 +1,6 @@
-// i18n-pending: settings-email — strings here are not translated yet; translate them, then delete this line.
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { api, type Project } from '../api.ts';
+import { Trans, useTranslation } from 'react-i18next';
+import { api, errorText, type Project } from '../api.ts';
 import { Link } from 'react-router';
 import { useAppState } from '../App.tsx';
 import { BrandLogo } from '../brands.tsx';
@@ -39,16 +39,13 @@ function Section({ title, desc, children }: { title: string; desc?: ReactNode; c
   );
 }
 
-const PRESETS: { label: string; host: string; port: number; hint: string }[] = [
-  { label: 'Resend', host: 'smtp.resend.com', port: 587, hint: 'Kullanıcı: resend, şifre: API anahtarı' },
-  { label: 'Brevo', host: 'smtp-relay.brevo.com', port: 587, hint: 'Hesap e-postan ve SMTP anahtarı' },
-  {
-    label: 'Amazon SES',
-    host: 'email-smtp.eu-central-1.amazonaws.com',
-    port: 587,
-    hint: 'SES SMTP kullanıcı adı ve şifresi',
-  },
-  { label: 'Gmail', host: 'smtp.gmail.com', port: 587, hint: 'Gmail adresin ve uygulama şifresi' },
+type PresetId = 'resend' | 'brevo' | 'ses' | 'gmail';
+// The name is a product name; the hint (what to fill in) is translated at render.
+const PRESETS: { id: PresetId; name: string; host: string; port: number }[] = [
+  { id: 'resend', name: 'Resend', host: 'smtp.resend.com', port: 587 },
+  { id: 'brevo', name: 'Brevo', host: 'smtp-relay.brevo.com', port: 587 },
+  { id: 'ses', name: 'Amazon SES', host: 'email-smtp.eu-central-1.amazonaws.com', port: 587 },
+  { id: 'gmail', name: 'Gmail', host: 'smtp.gmail.com', port: 587 },
 ];
 
 export function SmtpPage() {
@@ -64,6 +61,7 @@ export function SmtpPage() {
 }
 
 function SmtpForm({ s, me, onSaved }: { s: Smtp; me: string; onSaved: () => void }) {
+  const { t } = useTranslation(['settings-email', 'common']);
   const [f, setF] = useState({
     host: s.host,
     port: String(s.port || 587),
@@ -90,79 +88,74 @@ function SmtpForm({ s, me, onSaved }: { s: Smtp; me: string; onSaved: () => void
       const body = { ...f, port: Number(f.port) };
       if (what === 'test') {
         await api('/smtp/test', { method: 'POST', body: { ...body, to } });
-        setOk(`Test e-postası ${to} adresine gönderildi.`);
+        setOk(t('form.testSent', { to }));
       } else {
         await api('/smtp', { method: 'PUT', body });
-        setOk('Kaydedildi.');
+        setOk(t('form.saved'));
         onSaved();
       }
     } catch (e2) {
-      setErr((e2 as Error).message);
+      setErr(errorText(e2));
     } finally {
       setBusy(null);
     }
   };
+  const preset = PRESETS.find((p) => p.host === f.host);
   return (
-    <Section
-      title="Ortak SMTP"
-      desc="Projelerin kayıt onayı, şifre sıfırlama ve giriş bağlantısı e-postaları bu sunucudan gönderilir."
-    >
+    <Section title={t('form.title')} desc={t('form.desc')}>
       <div className="flex flex-wrap gap-2">
         {PRESETS.map((p) => (
           <button
-            key={p.label}
+            key={p.id}
             type="button"
-            title={p.hint}
+            title={t(`presets.${p.id}`)}
             onClick={() => setF({ ...f, host: p.host, port: String(p.port) })}
             className={chipClass(f.host === p.host)}
           >
-            {p.label}
+            {p.name}
           </button>
         ))}
       </div>
       <form className="space-y-4" onSubmit={(e) => run('save', e)}>
         <div className="grid gap-3 sm:grid-cols-[1fr_110px]">
-          <Field label="Sunucu" hint={PRESETS.find((p) => p.host === f.host)?.hint}>
+          <Field label={t('form.host')} hint={preset ? t(`presets.${preset.id}`) : undefined}>
             <input value={f.host} onChange={(e) => set('host', e.target.value.trim())} placeholder="smtp.example.com" />
           </Field>
-          <Field label="Port">
+          <Field label={t('form.port')}>
             <input value={f.port} onChange={(e) => set('port', e.target.value.replace(/\D/g, ''))} />
           </Field>
-          <Field label="Kullanıcı adı">
+          <Field label={t('form.user')}>
             <input value={f.user} onChange={(e) => set('user', e.target.value)} autoComplete="off" />
           </Field>
-          <Field
-            label="Şifre"
-            hint={
-              s.hasPass
-                ? 'Kayıtlı. Boş bırakırsan değişmez; sunucu, port ya da kullanıcı değişirse yeniden girilmeli.'
-                : undefined
-            }
-          >
+          <Field label={t('form.password')} hint={s.hasPass ? t('form.passwordSaved') : undefined}>
             <SecretInput value={f.pass} onChange={(v) => set('pass', v)} placeholder={s.hasPass ? '••••••••' : ''} />
           </Field>
-          <Field label="Gönderen adresi" hint="Alan adı SMTP sağlayıcında doğrulanmış olmalı.">
+          <Field label={t('form.from')} hint={t('form.fromHint')}>
             <input
               value={f.from}
               onChange={(e) => set('from', e.target.value.trim())}
               placeholder="no-reply@example.com"
             />
           </Field>
-          <Field label="Gönderen adı">
+          <Field label={t('form.senderName')}>
             <input value={f.senderName} onChange={(e) => set('senderName', e.target.value)} />
           </Field>
         </div>
         <div className="space-y-3 border-t border-line pt-4">
-          <Toggle checked={f.autoApply} onChange={(v) => set('autoApply', v)} label="Yeni projelere otomatik uygula" />
+          <Toggle checked={f.autoApply} onChange={(v) => set('autoApply', v)} label={t('form.autoApply')} />
           <p className="text-xs text-muted">
-            Hangar bildirimlerini e-postayla almak için{' '}
-            <Link
-              to="/settings/notifications"
-              className="text-[var(--text)] underline decoration-[var(--text)]/30 underline-offset-2 hover:decoration-[var(--text)]"
-            >
-              Bildirimler
-            </Link>
-            'de bir e-posta kanalı ekle.
+            <Trans
+              t={t}
+              i18nKey="form.notifyHint"
+              components={{
+                link: (
+                  <Link
+                    to="/settings/notifications"
+                    className="text-[var(--text)] underline decoration-[var(--text)]/30 underline-offset-2 hover:decoration-[var(--text)]"
+                  />
+                ),
+              }}
+            />
           </p>
         </div>
         <ErrorBox error={err} />
@@ -172,13 +165,13 @@ function SmtpForm({ s, me, onSaved }: { s: Smtp; me: string; onSaved: () => void
             value={to}
             onChange={(e) => setTo(e.target.value.trim())}
             className="!w-56 !text-xs"
-            placeholder="test alıcısı"
+            placeholder={t('form.testTo')}
           />
           <Button type="button" onClick={() => run('test')} loading={busy === 'test'}>
-            Test gönder
+            {t('common:actions.sendTest')}
           </Button>
           <Button variant="primary" type="submit" loading={busy === 'save'}>
-            Kaydet
+            {t('common:actions.save')}
           </Button>
         </div>
       </form>
@@ -187,6 +180,7 @@ function SmtpForm({ s, me, onSaved }: { s: Smtp; me: string; onSaved: () => void
 }
 
 function Apply() {
+  const { t } = useTranslation(['settings-email', 'common']);
   const { data, error, reload } = usePoll(() => api<{ projects: Project[] }>('/projects'), 0);
   const [sel, setSel] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -195,12 +189,9 @@ function Apply() {
   if (!data) return <LoadGate error={error} onRetry={reload} variant="section" card />;
   const running = data.projects.filter((p) => p.status === 'running');
   return (
-    <Section
-      title="Mevcut projelere uygula"
-      desc="Seçilen projelerin SMTP ayarı bununla değiştirilir. Auth birkaç saniyeliğine yeniden başlar."
-    >
+    <Section title={t('apply.title')} desc={t('apply.desc')}>
       {running.length === 0 ? (
-        <EmptyState size="compact" icon={<BrandLogo id="supabase" size={16} />} title="Çalışan proje yok" />
+        <EmptyState size="compact" icon={<BrandLogo id="supabase" size={16} />} title={t('apply.empty')} />
       ) : (
         <div className="space-y-2">
           {running.map((p) => (
@@ -220,7 +211,7 @@ function Apply() {
       <ErrorBox error={err} />
       {res && (
         <Notice tone={res.failed.length ? 'warn' : 'ok'}>
-          {res.done.length} projeye uygulandı.
+          {t('apply.done', { count: res.done.length })}
           {res.failed.map((f) => (
             <div key={f.slug}>
               {f.slug}: {f.error}
@@ -234,7 +225,7 @@ function Apply() {
           variant="ghost"
           onClick={() => setSel(sel.length === running.length ? [] : running.map((p) => p.slug))}
         >
-          {sel.length === running.length ? 'Seçimi kaldır' : 'Tümünü seç'}
+          {sel.length === running.length ? t('apply.selectNone') : t('apply.selectAll')}
         </Button>
         <Button
           variant="primary"
@@ -246,19 +237,16 @@ function Apply() {
             try {
               setRes(await api('/smtp/apply', { method: 'POST', body: { slugs: sel } }));
             } catch (e) {
-              setErr((e as Error).message);
+              setErr(errorText(e));
             } finally {
               setBusy(false);
             }
           }}
         >
-          Uygula
+          {t('common:actions.apply')}
         </Button>
       </div>
-      <p className="text-xs text-muted">
-        SMTP olmadan oluşturulan projelerde e-posta onayı kapalıdır. Uyguladıktan sonra projenin Auth ayarlarından
-        açabilirsin.
-      </p>
+      <p className="text-xs text-muted">{t('apply.note')}</p>
     </Section>
   );
 }

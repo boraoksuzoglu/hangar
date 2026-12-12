@@ -94,6 +94,15 @@ Admins can keep one SMTP account in **Settings → Email** (presets for Resend, 
 
 Projects are included in the [scheduled backups](/docs/backups). A project's **Backups** tab lists its backups, takes one now, and restores one into a new project.
 
+<Callout type="warn">
+  **Vault's key.** Supabase Vault encrypts its secrets with a root key that is kept outside the database. Backups and
+  point-in-time base backups include that key, encrypted with the backup public key: **whoever holds the backup private
+  key can read Vault's secrets.** A restore, a copy from a moment and **Management → Copy** give the new project the
+  source's key before its data is used. Backups and base backups made by an earlier Hangar do not include it: a restore
+  from such a backup brings Vault's secrets back unreadable; a copy from a moment then takes the key from the running
+  source. Whenever Vault's secrets cannot be read on the new project, its status says so.
+</Callout>
+
 **Point-in-time recovery (PITR)**, in the same tab once backups are set up:
 
 - Postgres archives its write-ahead log (WAL) at least every five minutes; every minute the agent encrypts the new segments and uploads them to the backup bucket. A base backup is taken when PITR is turned on and then every 24 hours (after a failed one, again 30 minutes later). A base backup counts only once the WAL it needs is in the bucket.
@@ -125,7 +134,7 @@ Upgrades are never automatic. Each one sends a notification (event **Supabase up
 
 ## Copies and schema diffs
 
-**Management → Copy** creates a copy of a project on the same server: the database (with Auth users), Storage files, Edge Functions and their secrets, Auth settings and components, with **new keys**. The source keeps running. Use it for staging.
+**Management → Copy** creates a copy of a project on the same server: the database (with Auth users), Storage files, Edge Functions and their secrets, Auth settings and components, with **new keys** (Vault's root key excepted: the copy gets the source's, so that Vault's secrets stay readable). The source keeps running. Use it for staging.
 
 **Management → Schema** compares two projects on the same server: it generates the SQL that brings the target's schema (for example the live project) in line with the source (for example the staging copy), using Supabase's own diff engine (`pg-delta`, the one behind `supabase db diff`). Only the schema changes, never the data. Applying the plan:
 

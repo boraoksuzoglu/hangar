@@ -11,12 +11,13 @@ Yedekler herhangi bir S3 uyumlu depoya (Cloudflare R2, AWS S3, Backblaze B2, Min
 <proje>/<YYYY-AA-GG>/<SSddss>Z/
   db.dump.age       veritabanı (pg_dump -Fc)
   roles.sql.age     senin oluşturduğun Postgres rolleri (şifresiz)
+  vault-key.age     Vault'un kök anahtarı (Vault sırlarını çözer)
   storage.tar.age   Storage dosyaları
   config.tar.age    .env, Hangar'ın override'ı ve Edge Functions (anahtarlar ve ayarlar)
   counts.json.age   tablo başına satır sayıları, geri yüklemeleri karşılaştırmak için
   manifest.json     nesne adları ve boyutları, sürümler (şifresiz, aşağıya bak)
 <proje>/pitr/<veritabanı kimliği>-<zaman>/   zamanda geri dönüş açıksa: arşiv dönemi başına bir
-  base/<YYYY-AA-GG>/<SSddss>Z/{base.tar.gz.age, label.age, manifest.json}
+  base/<YYYY-AA-GG>/<SSddss>Z/{base.tar.gz.age, label.age, vault-key.age, manifest.json}
   wal/<segment>.gz.age
 _services/<servis>/<YYYY-AA-GG>/<SSddss>Z/
   …                 servisin dökümü ya da veri diski
@@ -75,6 +76,14 @@ Geri yükleme her zaman **yeni bir proje** oluşturur; asıl proje değişmez.
 - Kapalı: yeni anahtarlar, verinin bir kopyası (test ya da klon için).
 
 Panelden: projenin **Yedekler → Geri yükle…**'si ya da **Supabase → Yedekten geri yükle** (silinmiş projeler dahil; yöneticiler için yedekleri yalnızca depoda olan projeler de, _Depoda_ işaretiyle; örneğin kayıt yedeği olmayan yeni bir kurulumda). Özel anahtarı yapıştır; yalnızca bu geri yükleme için kullanılır, saklanmaz.
+
+<Callout type="warn">
+  **Vault'un anahtarı.** Supabase Vault sırlarını veritabanının dışında tutulan bir kök anahtarla şifreler. Proje
+  yedekleri ve zamanda geri dönüşün temel yedekleri bu anahtarı (`vault-key.age`) içerir; projenin `.env` dosyası gibi
+  yedek açık anahtarıyla şifrelenir: **yedek özel anahtarına sahip olan herkes Vault'un sırlarını okuyabilir.**
+  Hangar'ın daha eski bir sürümüyle alınmış yedeklerde bu anahtar yoktur: onlardan geri yüklenen Vault sırları okunamaz
+  ve geri yüklemenin durum mesajı bunu söyler (taşıma böyle bir yedeği reddeder).
+</Callout>
 
 Geri yükleme ancak veri eksiksizse kabul edilir: tablolarından herhangi birinin ya da Supabase'in Auth, Storage veya Vault şemalarındaki herhangi bir tablonun (kullanıcılar, kimlikler, MFA faktörleri, oturumlar, bucket'lar, dosyalar, sırlar) satırları yüklenirken çıkan bir hata onu başarısız sayar; yedeğin alındığı anda kaydettiği satır sayılarına göre eksik satır olması da öyle (yedek sırasında yazılan birkaç satır hoş görülür). Başarısız bir geri yükleme yarım kalan projeyi siler; daha eski bir yedeği dene. Sunucular arası taşıma da aslını ancak böyle bir geri yüklemeden sonra kaldırır.
 

@@ -94,6 +94,15 @@ Yöneticiler **Ayarlar → E-posta**'da tek bir SMTP hesabı tutabilir (Resend, 
 
 Projeler [zamanlanmış yedeklere](/docs/backups) dahildir. Projenin **Yedekler** sekmesi yedeklerini listeler, hemen yedek alır ve bir yedeği yeni bir projeye geri yükler.
 
+<Callout type="warn">
+  **Vault'un anahtarı.** Supabase Vault sırlarını veritabanının dışında tutulan bir kök anahtarla şifreler. Yedekler ve
+  PITR temel yedekleri bu anahtarı içerir; yedek açık anahtarıyla şifrelenir: **yedek özel anahtarına sahip olan herkes
+  Vault'un sırlarını okuyabilir.** Geri yükleme, belirli bir andan kopya ve **Yönetim → Kopyala**, yeni projeye verisi
+  kullanılmadan önce kaynağın anahtarını verir. Hangar'ın daha eski bir sürümüyle alınmış yedeklerde ve temel yedeklerde
+  bu anahtar yoktur: böyle bir yedekten geri yüklenen Vault sırları okunamaz; belirli bir andan kopya ise o zaman
+  anahtarı çalışan kaynaktan alır. Yeni projede Vault'un sırları okunamıyorsa durum mesajı bunu söyler.
+</Callout>
+
 **Belirli bir ana geri dönüş (PITR)**, yedekleme kurulunca aynı sekmede:
 
 - Postgres write-ahead log'unu (WAL) en geç beş dakikada bir arşivler; agent her dakika yeni parçaları şifreleyip yedek deposuna yükler. PITR açılınca bir temel yedek alınır, sonra her 24 saatte bir (başarısız olursa 30 dakika sonra yeniden denenir). Bir temel yedek, ihtiyaç duyduğu WAL depoya ulaşınca geçerli sayılır.
@@ -125,7 +134,7 @@ Güncellemeler hiçbir zaman kendiliğinden yapılmaz. Her biri bir bildirim gö
 
 ## Kopyalar ve şema farkları
 
-**Yönetim → Kopyala**, projenin aynı sunucuda bir kopyasını oluşturur: veritabanı (Auth kullanıcılarıyla), Storage dosyaları, Edge Functions ve secret'ları, Auth ayarları ve bileşenler; **yeni anahtarlarla**. Kaynak çalışmaya devam eder. Hazırlık (staging) ortamı için kullan.
+**Yönetim → Kopyala**, projenin aynı sunucuda bir kopyasını oluşturur: veritabanı (Auth kullanıcılarıyla), Storage dosyaları, Edge Functions ve secret'ları, Auth ayarları ve bileşenler; **yeni anahtarlarla** (Vault'un kök anahtarı hariç: Vault sırları okunabilir kalsın diye kopya kaynağınkini alır). Kaynak çalışmaya devam eder. Hazırlık (staging) ortamı için kullan.
 
 **Yönetim → Şema**, aynı sunucudaki iki projeyi karşılaştırır: hedefin (örneğin canlı projenin) şemasını kaynakla (örneğin hazırlık kopyasıyla) aynı hale getirecek SQL'i Supabase'in kendi fark motoruyla (`pg-delta`, `supabase db diff`'in arkasındaki motor) üretir. Yalnızca şema değişir, veri asla. Planı uygulamak:
 

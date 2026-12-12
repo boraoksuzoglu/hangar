@@ -11,12 +11,13 @@ Backups go to any S3-compatible bucket (Cloudflare R2, AWS S3, Backblaze B2, Min
 <project>/<YYYY-MM-DD>/<HHMMSS>Z/
   db.dump.age       the database (pg_dump -Fc)
   roles.sql.age     Postgres roles you created (without passwords)
+  vault-key.age     Vault's root key (decrypts Vault's secrets)
   storage.tar.age   Storage files
   config.tar.age    .env, Hangar's override and Edge Functions (keys and settings)
   counts.json.age   row counts per table, to check restores against
   manifest.json     object names and sizes, versions (not encrypted, see below)
 <project>/pitr/<database id>-<time>/   with point-in-time recovery on: one per archive period
-  base/<YYYY-MM-DD>/<HHMMSS>Z/{base.tar.gz.age, label.age, manifest.json}
+  base/<YYYY-MM-DD>/<HHMMSS>Z/{base.tar.gz.age, label.age, vault-key.age, manifest.json}
   wal/<segment>.gz.age
 _services/<service>/<YYYY-MM-DD>/<HHMMSS>Z/
   …                 the service's dump or data volume
@@ -75,6 +76,14 @@ A restore always creates a **new project**; the original is not changed.
 - Off: new keys, a copy of the data (for tests or a clone).
 
 From the panel: the project's **Backups → Restore…**, or **Supabase → Restore from backup** (deleted projects too; for admins also projects whose backups are only in the bucket, marked _In the bucket_, for example on a new installation without the registry backup). Paste the private key; it is used for this restore only and not stored.
+
+<Callout type="warn">
+  **Vault's key.** Supabase Vault encrypts its secrets with a root key that is kept outside the database. Project
+  backups and point-in-time base backups include that key (`vault-key.age`), encrypted with the backup public key like
+  the project's `.env`: **whoever holds the backup private key can read Vault's secrets.** Backups made by an earlier
+  Hangar do not include it: they restore with Vault's secrets unreadable, and the restore's status says so (a move
+  refuses such a backup).
+</Callout>
 
 A restore is accepted only when the data is complete: an error while loading the rows of any of your tables, or of any table of Supabase's Auth, Storage or Vault schemas (users, identities, MFA factors, sessions, buckets, files, secrets), fails it, and so do rows missing compared with the row counts the backup recorded when it was taken (a few rows written during the backup are allowed for). A failed restore removes the half-restored project; try an older backup. A move between servers retires its original only after such a restore.
 

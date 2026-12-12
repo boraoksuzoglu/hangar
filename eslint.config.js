@@ -9,7 +9,16 @@ import globals from 'globals';
 
 export default defineConfig(
   // Vendored and runtime template files (templates/) are not Hangar's code.
-  globalIgnores(['**/node_modules/', '**/dist/', 'coverage/', 'templates/']),
+  globalIgnores([
+    '**/node_modules/',
+    '**/dist/',
+    'coverage/',
+    'templates/',
+    // The website's build output and Next.js' generated types.
+    'apps/website/.next/',
+    'apps/website/out/',
+    'apps/website/next-env.d.ts',
+  ]),
   js.configs.recommended,
   tseslint.configs.recommended,
   {
@@ -57,6 +66,17 @@ export default defineConfig(
     // Only the classic hook rules for now. The React Compiler rules of the
     // plugin's recommended config (set-state-in-effect, refs, purity, …)
     // report about 40 places that need refactoring; turn them on after that.
+    rules: {
+      'react-hooks/rules-of-hooks': 'error',
+      'react-hooks/exhaustive-deps': 'warn',
+    },
+  },
+  {
+    // The website (Next.js): React components rendered at build time and in
+    // the browser, plus Node scripts (generators, preview server).
+    files: ['apps/website/**/*.{ts,tsx,mjs}'],
+    languageOptions: { globals: { ...globals.browser, ...globals.node } },
+    plugins: { 'react-hooks': reactHooks },
     rules: {
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'warn',

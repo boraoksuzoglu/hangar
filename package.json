@@ -10,6 +10,7 @@
   "scripts": {
     "typecheck": "pnpm -r typecheck",
     "build": "pnpm --filter panel build",
+    "build:website": "pnpm --filter website build",
     "test": "pnpm -r test",
     "lint": "eslint .",
     "format": "prettier --write .",

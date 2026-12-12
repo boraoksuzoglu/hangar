@@ -16,3 +16,15 @@ templates/
 LICENSE
 NOTICE
 CODE_OF_CONDUCT.md
+
+# The website's build output and the pages its generators write
+# (pnpm --filter website gen); the generators own their format
+apps/website/.next/
+apps/website/out/
+apps/website/next-env.d.ts
+apps/website/src/generated/
+apps/website/src/styles/panel-tokens.generated.css
+apps/website/content/docs/configuration*.mdx
+apps/website/content/docs/mcp/tools*.mdx
+apps/website/content/docs/api/endpoints*.mdx
+apps/website/content/docs/api/errors*.mdx

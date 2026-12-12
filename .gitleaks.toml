@@ -1,13 +1,27 @@
 # Secret scanning (https://github.com/gitleaks/gitleaks): the default rules,
 # plus allowlists for values that only look like secrets. Keep each allowlist
 # narrow: a real secret in the same file must still be reported.
+#
+# CI scans with `gitleaks git`, where condition = "AND" means path and value
+# must both match. (gitleaks 8.30 `dir` skips any file whose path matches an
+# allowlist, whatever the condition: check changes with `gitleaks git`.)
 
 [extend]
 useDefault = true
 
 [[allowlists]]
-description = "Supabase's published demo keys in the vendored upstream .env.example (Hangar generates new keys for every project)"
+# Exactly these published values, nothing else in the file: a Supabase
+# update that changes them fails the scan until someone has looked at the
+# new values and updated this list.
+description = "Supabase's published demo values in the vendored upstream .env.example (Hangar generates new keys for every project)"
+condition = "AND"
 paths = ['''(^|/)templates/supabase/upstream/\.env\.example$''']
+regexes = [
+  '''^eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.eyAgCiAgICAicm9sZSI6ICJhbm9uIiwKICAgICJpc3MiOiAic3VwYWJhc2UtZGVtbyIsCiAgICAiaWF0IjogMTY0MTc2OTIwMCwKICAgICJleHAiOiAxNzk5NTM1NjAwCn0\.dc_X5iR_VP_qT0zsiyj_I_OZ2T9FtRU2BBNWN8Bu4GE$''', # ANON_KEY
+  '''^eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.eyAgCiAgICAicm9sZSI6ICJzZXJ2aWNlX3JvbGUiLAogICAgImlzcyI6ICJzdXBhYmFzZS1kZW1vIiwKICAgICJpYXQiOiAxNjQxNzY5MjAwLAogICAgImV4cCI6IDE3OTk1MzU2MDAKfQ\.DaYlNEoUrrEn2Ig7tqibS-PHK5vgusbcbo7X36XVt4Q$''', # SERVICE_ROLE_KEY
+  '''^UpNVntn3cDxHJpq99YMc1T1AQgQpc8kfYTuRgBiYa15BLrx8etQoXz3gZv1/u2oq$''', # SECRET_KEY_BASE
+  '''^850181e4652dd023b7a98c58ae0d2d34bd487ee0cc3254aed6eda37307425907$''', # S3_PROTOCOL_ACCESS_KEY_SECRET
+]
 
 [[allowlists]]
 description = "Made-up passwords of the dev-only fake agent"

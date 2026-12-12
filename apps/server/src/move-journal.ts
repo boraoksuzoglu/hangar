@@ -304,7 +304,12 @@ export function reconcileMoves(db: DatabaseSync): MoveRecord[] {
         r.message = `Moved to ${r.toName}; a restart of Hangar interrupted the end of the move. The original is kept on ${r.fromName}${r.sourceStopped ? ', stopped,' : ' (it may still be running there)'} until you remove it.`;
     } else {
       r.message = interruptedText(r);
-      db.prepare(`UPDATE ${TABLE[r.kind]} SET status_message = ? WHERE slug = ?`).run(r.message, r.slug);
+      // "Start the original again" cut off: whichever copy the registry has,
+      // nothing confirmed that it runs (the moved copy may have been stopped,
+      // the original not started yet). Never left reading as running: the
+      // other copy could then be removed as if this one ran (removeBlockers).
+      const status = r.phase.startsWith('revert') ? `status = 'error', ` : '';
+      db.prepare(`UPDATE ${TABLE[r.kind]} SET ${status}status_message = ? WHERE slug = ?`).run(r.message, r.slug);
     }
     writeMove(db, r);
     out.push(r);

@@ -1387,6 +1387,8 @@ function appBack(c: MoveRecord, a: A.App) {
 async function switchBack(user: User, r: MoveRecord, kids: MoveRecord[]): Promise<{ started: boolean; text: string }> {
   const from = r.fromName;
   const kidApps = kids.map((c) => ({ c, a: A.getApp(c.slug)! }));
+  const id = r.kind === 'service' ? S.getService(r.slug)!.id : r.kind === 'project' ? getProject(r.slug)!.id : 0;
+  const setStatus = r.kind === 'service' ? S.setStatus : setProjectStatus;
   atomically(
     () => {
       if (r.kind === 'app') appBack(r, A.getApp(r.slug)!);
@@ -1405,6 +1407,12 @@ async function switchBack(user: User, r: MoveRecord, kids: MoveRecord[]): Promis
         Object.assign(r, { switched: false, reverted: true, targetPorts: { a: cur, b: null } });
         writeMove(db, r);
         for (const { c, a } of kidApps) appBack(c, a);
+        // Not "running" (the moved copy's status) from the moment Hangar
+        // points at the original: it is stopped until it starts. A restart
+        // in between leaves "starting" (an error at boot, recover.ts), never
+        // a stopped original that reads as running and lets the moved copy,
+        // the only one that runs, be removed (removeBlockers).
+        setStatus(id, 'starting', `Starting the original again on ${from}…`);
       }
       r.phase = 'revert-start';
       writeMove(db, r);
@@ -1425,9 +1433,6 @@ async function switchBack(user: User, r: MoveRecord, kids: MoveRecord[]): Promis
       ? { started: false, text: `Hangar points at the original on ${from} again, but ${failed}. ${copy}` }
       : { started: true, text: `Started again on ${from}. ${copy}` };
   }
-  const id = r.kind === 'service' ? S.getService(r.slug)!.id : getProject(r.slug)!.id;
-  const setStatus = r.kind === 'service' ? S.setStatus : setProjectStatus;
-  setStatus(id, 'starting', `Starting the original again on ${from}…`);
   const started = await startAgain(r, `/${r.kind}s/${r.slug}/actions/start`);
   // A service's apps start again: those that came back with it, and those
   // that had stayed behind, stopped.

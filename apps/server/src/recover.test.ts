@@ -484,3 +484,63 @@ test('an app move cut off after its switch keeps the proxy wait recorded with it
   assert.equal(keptCopy(r)?.role, 'original');
   assert.equal(r.waitingProxy, true, 'settleMoves stops the original once the address follows');
 });
+
+test('"start the original again" cut off by a restart: the resource never reads as running, so the other copy stays', async () => {
+  const { writeMove, readMoves, keptCopy } = await import('./move-journal.ts');
+  const db = new DatabaseSync(':memory:');
+  db.exec(`
+    CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE projects (id INTEGER PRIMARY KEY, slug TEXT, status TEXT, status_message TEXT NOT NULL DEFAULT '', server_id INTEGER);
+    CREATE TABLE services (id INTEGER PRIMARY KEY, slug TEXT, status TEXT, status_message TEXT NOT NULL DEFAULT '', server_id INTEGER);
+    CREATE TABLE backups (id INTEGER PRIMARY KEY, status TEXT, message TEXT NOT NULL DEFAULT '', finished_at TEXT);
+  `);
+  // switched-back: placement on the original (main), but the status is the
+  // moved copy's "running" (a core from before the switch back wrote
+  // "starting" in the same transaction). now: the same, written by this core.
+  // stopping: cut off while the moved copy stopped (placement still there).
+  // A project cut off the same way after its switch back.
+  db.prepare(
+    `INSERT INTO services (slug, status, server_id) VALUES ('switched-back', 'running', NULL), ('now', 'starting', NULL), ('stopping', 'running', 7)`,
+  ).run();
+  db.prepare(`INSERT INTO projects (slug, status, server_id) VALUES ('proj', 'running', NULL)`).run();
+  const base = {
+    kind: 'service' as const,
+    fromName: 'main',
+    toName: 'eu-2',
+    from: null,
+    to: 7,
+    status: 'running' as const,
+    created: true,
+    sourceStopped: true,
+    sourceDeleted: false,
+    stoppedApps: [] as string[],
+    marked: true,
+    startedAt: '2026-12-01T00:00:00Z',
+  };
+  const back = { phase: 'revert-start', switched: false, reverted: true };
+  writeMove(db, { ...base, ...back, id: 's1', slug: 'switched-back' });
+  writeMove(db, { ...base, ...back, id: 's2', slug: 'now' });
+  writeMove(db, { ...base, id: 's3', slug: 'stopping', phase: 'revert', switched: true });
+  writeMove(db, { ...base, ...back, id: 'p1', kind: 'project', slug: 'proj' });
+  reconcileOnBoot(db);
+  const status = (table: string, slug: string) =>
+    db.prepare(`SELECT status, status_message AS message FROM ${table} WHERE slug = ?`).get(slug) as {
+      status: string;
+      message: string;
+    };
+  for (const [table, slug] of [
+    ['services', 'switched-back'],
+    ['services', 'now'],
+    ['services', 'stopping'],
+    ['projects', 'proj'],
+  ]) {
+    assert.equal(status(table, slug).status, 'error', `${slug}: not running until someone starts it`);
+    assert.match(status(table, slug).message, /^Starting the original on main again was interrupted/);
+  }
+  const moves = Object.fromEntries(readMoves(db).map((m) => [m.id, m]));
+  // The copy each keeps is the other one: it is removable only once this one runs (move.ts removeBlockers).
+  assert.equal(keptCopy(moves.s1)?.role, 'copy');
+  assert.equal(keptCopy(moves.s2)?.role, 'copy');
+  assert.equal(keptCopy(moves.s3)?.role, 'original');
+  assert.equal(keptCopy(moves.p1)?.role, 'copy');
+});

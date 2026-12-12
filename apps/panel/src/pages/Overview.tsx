@@ -8,7 +8,7 @@
 // Glass panels float over the map: server vitals on the left, the selected
 // thing on the right, layers at the bottom.
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
 import { api, errorText, fmtMem, type Project } from '../api.ts';
@@ -729,6 +729,26 @@ export function OverviewPage() {
   }, [ov.data, t]);
   const multi = hubs.length > 1;
   const current = view === 'all' || !hubs.some((x) => x.id === view) ? (multi ? 'all' : 0) : view;
+  // A click on the background (or Escape) steps back: first the open card,
+  // then from one server to all of them.
+  const back = () => {
+    if (selected) setSelected(null);
+    else if (multi && current !== 'all') setView('all');
+  };
+  const backRef = useRef(back);
+  backRef.current = back;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      const el = e.target as HTMLElement | null;
+      if (el?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      // An open dialog or menu takes Escape for itself.
+      if (document.querySelector('[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"]')) return;
+      backRef.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const nodes = useMemo(() => {
     if (!ov.data || !lists.data) return [] as Node[];
     const [{ projects }, { apps }, { services }] = lists.data;
@@ -1043,7 +1063,7 @@ export function OverviewPage() {
   return (
     <div ref={ref} className="relative flex flex-col lg:block lg:h-[calc(100vh-104px)] lg:min-h-[700px]">
       {/* ---------- map ---------- */}
-      <div className="relative order-2 h-[560px] lg:absolute lg:inset-0 lg:h-auto" onClick={() => setSelected(null)}>
+      <div className="relative order-2 h-[560px] lg:absolute lg:inset-0 lg:h-auto" onClick={back}>
         <svg className="absolute inset-0 h-full w-full overflow-visible" role="img" aria-label={t('mapLabel')}>
           <defs>
             <radialGradient id="core-fill" cx="50%" cy="38%" r="65%">

@@ -247,7 +247,7 @@ async function startAppMove(user: User, a: A.App, to: number | null) {
           step(rec, 'cleanup');
           // The deploy confirmed the address on the target; the old server's
           // proxy must have let go of it too before the old copy goes.
-          const proxy = await addressFollowed(null, from, to);
+          const proxy = a.domain ? await addressFollowed(null, from, to) : null;
           if (proxy) {
             step(rec, 'cleanup', { waitingProxy: true });
             end(rec, 'done', `The old copy on ${label(from)} is kept until the proxy there takes the change: ${proxy}`);
@@ -475,7 +475,16 @@ export async function moveService(user: User, s: S.Service, input: { server?: un
       db.prepare('UPDATE services SET server_id = ?, port = ? WHERE id = ?').run(to, port, s.id);
       step(r, 'switch', { switched: true });
       S.setStatus(s.id, 'running', `Moved ${label(from)} → ${label(to)}.`);
-      const proxy = await addressFollowed(s.domain, from, to);
+      // Only a service with an address (a web front) depends on the proxy.
+      const proxy = s.domain
+        ? await addressFollowed(s.domain, from, to)
+        : await syncProxy().then(
+            () => null,
+            (e) => {
+              log.error('move', `move ${s.slug}: proxy: ${(e as Error).message}`);
+              return null;
+            },
+          );
       // Its apps follow (they reach it over a Docker network on the same server).
       step(r, 'apps');
       const failed: string[] = [];

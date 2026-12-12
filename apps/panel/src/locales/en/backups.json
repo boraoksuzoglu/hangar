@@ -71,12 +71,18 @@
       "local": "The local archive on the server couldn't be read: {{error}}",
       "error": "Last error: {{error}}",
       "backlog": "Archived changes have been waiting on the server since {{at}} and aren't in storage yet.",
-      "base": "No base backup in the last 24 hours (last: {{at}}). Point-in-time recovery depends on it."
+      "base": "No base backup in the last 24 hours (last: {{at}}). Point-in-time recovery depends on it.",
+      "marker": "The PITR marker on the server is damaged, so it is unknown which archive the waiting changes belong to. Nothing is uploaded or removed until it is repaired (see the documentation): {{error}}"
     },
     "windows": "PITR was off or the database was replaced in between. Only these periods can be recovered:",
     "window": "{{from}} – {{to}}",
     "latestToggle": "The newest archived state",
     "latestHint": "Recover everything the archive holds, up to {{to}}. Changes of the last few minutes may not be archived yet.",
-    "latestName": "newest"
+    "latestName": "newest",
+    "legacy": "old format, only when chosen",
+    "windowsLegacy": "This archive was made before Hangar recorded which database it belongs to. A copy uses it only when you choose it:",
+    "period": "Archive period",
+    "periodAuto": "Chosen by Hangar",
+    "periodHint": "Hangar uses only complete archive periods, and for the newest state only the current one. Choose a period to restore from an earlier or old-format archive on purpose."
   }
 }

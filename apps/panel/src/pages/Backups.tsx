@@ -324,7 +324,7 @@ export function RestoreFromBackupButton() {
   );
 }
 
-type PitrIssue = 'storage' | 'list' | 'local' | 'error' | 'backlog' | 'base';
+type PitrIssue = 'storage' | 'list' | 'local' | 'error' | 'backlog' | 'base' | 'marker';
 type Pitr = {
   // Older agents send only `enabled`.
   state?: 'enabled' | 'degraded' | 'disabling' | 'disabled';
@@ -337,11 +337,21 @@ type Pitr = {
   lastError?: string;
   listError?: string | null;
   localError?: string | null;
+  markerError?: string | null;
   pending: number | null;
   oldestPendingAt?: string | null;
   // `to`: the newest moment the archive in storage is known to reach.
   range: { from: string | null; to: string | null; bases: number };
-  windows?: { generation: string; from: string | null; to: string | null; bases: number }[];
+  // One per archive period. `legacy`: made before Hangar recorded which
+  // database and project it belongs to; a restore uses it only when chosen.
+  windows?: {
+    generation: string;
+    from: string | null;
+    to: string | null;
+    bases: number;
+    legacy?: boolean;
+    current?: boolean;
+  }[];
 };
 
 const toLocalInput = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
@@ -356,15 +366,27 @@ function PitrSection({ p }: { p: Project }) {
   const [open, setOpen] = useState(false);
   const [when, setWhen] = useState(toLocalInput(new Date(Date.now() - 3600_000)));
   const [latest, setLatest] = useState(false);
+  // '' = chosen by Hangar (never a legacy period, and for the newest state only the current one).
+  const [period, setPeriod] = useState('');
   const [identity, setIdentity] = useState('');
   const [slug, setSlug] = useState(`${p.slug}-once`.slice(0, 32));
   if (!data) return error ? <ErrorBox error={error} /> : null;
   const issueText = (i: PitrIssue) =>
     t(`pitr.issue.${i}`, {
-      error: (i === 'list' ? data.listError : i === 'local' ? data.localError : data.lastError) ?? '',
+      error:
+        (i === 'list'
+          ? data.listError
+          : i === 'local'
+            ? data.localError
+            : i === 'marker'
+              ? data.markerError
+              : data.lastError) ?? '',
       at: formatDate(i === 'backlog' ? data.oldestPendingAt : data.lastBase),
     });
   const windows = data.windows ?? [];
+  const choosePeriod = windows.length > 1 || windows.some((w) => w.legacy);
+  const windowText = (w: (typeof windows)[number]) =>
+    `${t('pitr.window', { from: formatDate(w.from), to: formatDate(w.to) })}${w.legacy ? ` · ${t('pitr.legacy')}` : ''}`;
   const toggle = async (on: boolean) => {
     if (
       !(await ask(
@@ -430,12 +452,12 @@ function PitrSection({ p }: { p: Project }) {
                 {issueText(i)}
               </Notice>
             ))}
-            {windows.length > 1 && (
+            {choosePeriod && (
               <Notice>
-                {t('pitr.windows')}
+                {windows.length > 1 ? t('pitr.windows') : t('pitr.windowsLegacy')}
                 <ul className="mt-1 list-disc pl-5">
                   {windows.map((w) => (
-                    <li key={w.generation}>{t('pitr.window', { from: formatDate(w.from), to: formatDate(w.to) })}</li>
+                    <li key={w.generation}>{windowText(w)}</li>
                   ))}
                 </ul>
               </Notice>
@@ -461,6 +483,7 @@ function PitrSection({ p }: { p: Project }) {
                 method: 'POST',
                 body: {
                   ...(latest ? { latest: true } : { time: new Date(when).toISOString() }),
+                  ...(period ? { generation: period } : {}),
                   identity,
                   name: `${p.name} (${latest ? t('pitr.latestName') : formatDate(new Date(when))})`,
                   slug,
@@ -481,6 +504,18 @@ function PitrSection({ p }: { p: Project }) {
             label={t('pitr.latestToggle')}
             hint={t('pitr.latestHint', { to: formatDate(data.range.to) })}
           />
+          {choosePeriod && (
+            <Field label={t('pitr.period')} hint={t('pitr.periodHint')}>
+              <select value={period} onChange={(e) => setPeriod(e.target.value)}>
+                <option value="">{t('pitr.periodAuto')}</option>
+                {windows.map((w) => (
+                  <option key={w.generation} value={w.generation}>
+                    {windowText(w)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
           {!latest && (
             <Field
               label={t('pitr.time')}

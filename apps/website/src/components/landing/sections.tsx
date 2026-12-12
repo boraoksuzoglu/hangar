@@ -319,17 +319,19 @@ export function Showcase({ t }: { t: Messages }) {
           </div>
           <Shot k={first.key} title={first.title} soon={t.showcase.soon} />
         </article>
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {rest.map((s) => (
-            <article key={s.key} className="glass flex flex-col gap-4 rounded-[var(--radius-card)] p-4">
-              <Shot k={s.key} title={s.title} soon={t.showcase.soon} />
-              <div className="px-2 pb-2">
-                <h3 className="font-semibold text-[var(--text-strong)]">{s.title}</h3>
-                <p className="mt-1.5 text-sm leading-relaxed text-[var(--muted)]">{s.body}</p>
-              </div>
-            </article>
-          ))}
-        </div>
+        {[rest.slice(0, 2), rest.slice(2)].map((row, i) => (
+          <div key={i} className={`grid gap-4 md:grid-cols-2 ${i ? 'lg:grid-cols-3' : ''}`}>
+            {row.map((s) => (
+              <article key={s.key} className="glass flex flex-col gap-4 rounded-[var(--radius-card)] p-4">
+                <Shot k={s.key} title={s.title} soon={t.showcase.soon} />
+                <div className="px-2 pb-2">
+                  <h3 className="font-semibold text-[var(--text-strong)]">{s.title}</h3>
+                  <p className="mt-1.5 text-sm leading-relaxed text-[var(--muted)]">{s.body}</p>
+                </div>
+              </article>
+            ))}
+          </div>
+        ))}
       </div>
     </Section>
   );

@@ -112,7 +112,7 @@ export function HangarArt({ label, running, bay }: { label: string; running: str
       viewBox={`0 0 ${W} ${H}`}
       role="img"
       aria-label={label}
-      className="block h-auto w-full"
+      className="-ml-[30%] block h-auto w-[160%] max-w-none sm:ml-0 sm:w-full"
       style={{ fontFamily: 'var(--font-sans)' }}
     >
       <defs>

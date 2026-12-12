@@ -1,8 +1,139 @@
 import { useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
-import { api, errorText } from './api.ts';
-import { formatList } from './i18n/format.ts';
-import { Button, chipClass, ErrorBox, Field, Notice, SettingsSection, usePoll } from './ui.tsx';
+import { api, ApiError, errorText } from './api.ts';
+import { formatDate, formatList } from './i18n/format.ts';
+import { ask, Button, chipClass, ErrorBox, Field, Notice, SettingsSection, usePoll } from './ui.tsx';
+
+type Blocker = { code: string; params?: Record<string, unknown> };
+type Kept = {
+  id: string;
+  kind: 'app' | 'service' | 'project';
+  slug: string;
+  role: 'original' | 'copy';
+  server: string;
+  serverGone: boolean;
+  stopped: boolean;
+  from: string;
+  to: string;
+  movedAt: string;
+  withService: string | null;
+  removeBlockers: Blocker[];
+  startBlockers: Blocker[] | null;
+};
+
+// A blocker is a server error code with its params: the errors catalog says it.
+const blockerText = (b: Blocker) => errorText(new ApiError(409, b.code, b.code, b.params));
+
+/**
+ * What moves of this resource keep: a move never deletes the original, it
+ * stays on the old server, stopped, until an admin removes it ("Remove
+ * original", once nothing depends on it) or starts it again (the move turned
+ * out wrong). After that, the moved copy is kept the same way. Renders
+ * nothing when there is none (or for members: the list is admin-only).
+ */
+function KeptCopies({ kind, slug, onChange }: { kind: Kept['kind']; slug: string; onChange?: () => void }) {
+  const { t } = useTranslation(['components', 'common']);
+  const { data, reload } = usePoll(
+    () => api<{ kept: Kept[] }>(`/moves/kept?kind=${kind}&slug=${encodeURIComponent(slug)}`),
+    15_000,
+    [kind, slug],
+  );
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  if (!data?.kept.length) return null;
+  const act = async (k: Kept, what: 'remove' | 'start') => {
+    const ok = await ask(
+      what === 'remove'
+        ? {
+            title: t(k.role === 'original' ? 'move.kept.removeTitle' : 'move.kept.removeCopyTitle', {
+              server: k.server,
+            }),
+            body: t(k.serverGone ? 'move.kept.removeGoneBody' : 'move.kept.removeBody', { server: k.server }),
+            confirm: t(k.role === 'original' ? 'move.kept.remove' : 'move.kept.removeCopy'),
+          }
+        : {
+            title: t('move.kept.startTitle', { server: k.server }),
+            body: t(kind === 'service' ? 'move.kept.startBodyService' : 'move.kept.startBody', {
+              server: k.server,
+              to: k.to,
+            }),
+            confirm: t('move.kept.start'),
+          },
+    );
+    if (!ok) return;
+    setBusy(`${k.id}:${what}`);
+    setErr(null);
+    try {
+      if (what === 'remove')
+        await api(`/moves/${encodeURIComponent(k.id)}/kept`, { method: 'DELETE', body: { confirm: k.slug } });
+      else
+        await api(`/moves/${encodeURIComponent(k.id)}/start-original`, { method: 'POST', body: { confirm: k.slug } });
+      reload();
+      onChange?.();
+    } catch (e) {
+      setErr(errorText(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div className="space-y-3">
+      {data.kept.map((k) => (
+        <Notice key={k.id} tone="warn">
+          <div className="space-y-2">
+            <p>
+              <b>
+                {t(
+                  k.role === 'original'
+                    ? k.stopped
+                      ? 'move.kept.original'
+                      : 'move.kept.originalRunning'
+                    : 'move.kept.copy',
+                  { server: k.server },
+                )}
+              </b>{' '}
+              {t('move.kept.since', { from: k.from, to: k.to, date: formatDate(k.movedAt) })}
+              {k.withService && <> {t('move.kept.withService', { service: k.withService })}</>}
+            </p>
+            {k.removeBlockers.length > 0 && (
+              <ul className="list-disc space-y-0.5 pl-5 text-xs">
+                {k.removeBlockers.map((b) => (
+                  <li key={b.code}>{blockerText(b)}</li>
+                ))}
+              </ul>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="danger"
+                loading={busy === `${k.id}:remove`}
+                disabled={!!busy || k.removeBlockers.length > 0}
+                onClick={() => act(k, 'remove')}
+              >
+                {t(k.role === 'original' ? 'move.kept.remove' : 'move.kept.removeCopy')}
+              </Button>
+              {k.startBlockers && (
+                <Button
+                  loading={busy === `${k.id}:start`}
+                  disabled={!!busy || k.startBlockers.length > 0}
+                  title={k.startBlockers.map(blockerText).join(' ') || undefined}
+                  onClick={() => act(k, 'start')}
+                >
+                  {t('move.kept.start')}
+                </Button>
+              )}
+            </div>
+            {k.startBlockers && k.startBlockers.length > 0 && (
+              <p className="text-xs text-muted">
+                {t('move.kept.cannotStart', { reason: k.startBlockers.map(blockerText).join(' ') })}
+              </p>
+            )}
+          </div>
+        </Notice>
+      ))}
+      <ErrorBox error={err} />
+    </div>
+  );
+}
 
 /**
  * "Move to another server" for an app, a service or a Supabase project.
@@ -35,7 +166,8 @@ export function MoveCard({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
-  if (!data?.servers.length) return null;
+  // Kept copies show even when no other server is left to move to.
+  if (!data?.servers.length) return <KeptCopies kind={kind} slug={slug} onChange={onMoved} />;
   // `current` is the server's name as the API gives it (for the main server: data.main).
   const mainLabel = data.mainNamed === false ? t('common:serverPicker.main') : data.main;
   const atMain = current == null || current === data.main;
@@ -109,6 +241,7 @@ export function MoveCard({
           />
         </Field>
       )}
+      <KeptCopies kind={kind} slug={slug} onChange={onMoved} />
       <ErrorBox error={err} />
       {done && <Notice tone="ok">{done}</Notice>}
       <Button

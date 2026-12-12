@@ -15,8 +15,8 @@
   "move": {
     "title": "Move to another server",
     "current": "Current server: <b>{{server}}</b>.",
-    "appDesc": "It’s built and started on the new server, then the address switches over. If the build fails, the app stays where it is.",
-    "backupDesc": "It stops first (apps that use a service stop with it), so nothing written during the move is lost. A fresh backup moves it to the target server, then the old copy is deleted. It is down until the restore on the target finishes.",
+    "appDesc": "It’s built and started on the new server, then the address switches over and the original stops. If the build fails, the app stays where it is.",
+    "backupDesc": "It stops first (apps that use a service stop with it), so nothing written during the move is lost. A fresh backup moves it to the target server. It is down until the restore on the target finishes. The original stays on the old server, stopped, until you remove it.",
     "serviceApps": "Apps that use this service move too.",
     "target": "Target server",
     "key": "Backup key",
@@ -27,6 +27,24 @@
       "app": "Move app",
       "project": "Move project",
       "service": "Move service"
+    },
+    "kept": {
+      "original": "Original kept on {{server}} (stopped)",
+      "originalRunning": "Original kept on {{server}} (it may still be running there)",
+      "copy": "Moved copy kept on {{server}} (stopped)",
+      "since": "From the move {{from}} → {{to}} on {{date}}. Nothing removes it by itself.",
+      "withService": "It moved together with the service “{{service}}”; its original goes back or goes with the service’s.",
+      "remove": "Remove original",
+      "removeCopy": "Remove copy",
+      "removeTitle": "Remove the original on {{server}}?",
+      "removeCopyTitle": "Remove the moved copy on {{server}}?",
+      "removeBody": "It is deleted on {{server}} with its data. This cannot be undone. Keep it until you are sure the move is right.",
+      "removeGoneBody": "{{server}} is no longer part of Hangar, so nothing can be deleted there; Hangar only forgets this copy. Delete it on that machine yourself if it is still running.",
+      "start": "Start original again",
+      "startTitle": "Start the original on {{server}} again?",
+      "startBody": "The moved copy on {{to}} stops and is kept, and Hangar points at the original on {{server}} again. Anything written to the moved copy since the move stays only in that copy.",
+      "startBodyService": "The moved copy on {{to}} and the apps that moved with it stop and are kept, and Hangar points at the original and those apps on {{server}} again. Anything written to the moved copy since the move stays only in that copy.",
+      "cannotStart": "It cannot be started again now: {{reason}}"
     }
   },
   "kv": {

@@ -15,8 +15,8 @@
   "move": {
     "title": "Başka sunucuya taşı",
     "current": "Şu an: <b>{{server}}</b>.",
-    "appDesc": "Yeni sunucuda derlenip başlatılır, ardından adres oraya geçer. Derleme başarısız olursa uygulama yerinde kalır.",
-    "backupDesc": "Önce durdurulur (bir servisi kullanan uygulamalar da onunla durur), böylece taşıma sırasında yazılan hiçbir şey kaybolmaz. Yeni bir yedekle hedef sunucuya taşınır ve eski kopya silinir. Hedefteki geri yükleme bitene kadar kesinti olur.",
+    "appDesc": "Yeni sunucuda derlenip başlatılır, ardından adres oraya geçer ve asıl kopya durur. Derleme başarısız olursa uygulama yerinde kalır.",
+    "backupDesc": "Önce durdurulur (bir servisi kullanan uygulamalar da onunla durur), böylece taşıma sırasında yazılan hiçbir şey kaybolmaz. Yeni bir yedekle hedef sunucuya taşınır. Hedefteki geri yükleme bitene kadar kesinti olur. Asıl kopya, sen kaldırana kadar eski sunucuda durdurulmuş olarak kalır.",
     "serviceApps": "Bu servisi kullanan uygulamalar da taşınır.",
     "target": "Hedef sunucu",
     "key": "Yedek anahtarı",
@@ -27,6 +27,24 @@
       "app": "Uygulamayı taşı",
       "project": "Projeyi taşı",
       "service": "Servisi taşı"
+    },
+    "kept": {
+      "original": "Asıl kopya {{server}} sunucusunda saklanıyor (durduruldu)",
+      "originalRunning": "Asıl kopya {{server}} sunucusunda saklanıyor (orada hâlâ çalışıyor olabilir)",
+      "copy": "Taşınmış kopya {{server}} sunucusunda saklanıyor (durduruldu)",
+      "since": "{{date}} tarihindeki {{from}} → {{to}} taşımasından. Kendiliğinden hiçbir şey onu kaldırmaz.",
+      "withService": "“{{service}}” servisiyle birlikte taşındı; asıl kopyası servisinkiyle birlikte geri döner ya da kaldırılır.",
+      "remove": "Asıl kopyayı kaldır",
+      "removeCopy": "Kopyayı kaldır",
+      "removeTitle": "{{server}} sunucusundaki asıl kopya kaldırılsın mı?",
+      "removeCopyTitle": "{{server}} sunucusundaki taşınmış kopya kaldırılsın mı?",
+      "removeBody": "{{server}} sunucusunda verisiyle birlikte silinir. Bu geri alınamaz. Taşımanın doğru olduğundan emin olana kadar sakla.",
+      "removeGoneBody": "{{server}} artık Hangar'ın parçası değil; orada hiçbir şey silinemez, Hangar bu kopyayı yalnızca unutur. Hâlâ çalışıyorsa o makinede kendin sil.",
+      "start": "Asıl kopyayı yeniden başlat",
+      "startTitle": "{{server}} sunucusundaki asıl kopya yeniden başlatılsın mı?",
+      "startBody": "{{to}} sunucusundaki taşınmış kopya durur ve saklanır; Hangar yeniden {{server}} sunucusundaki asıl kopyayı kullanır. Taşımadan sonra taşınmış kopyaya yazılanlar yalnızca o kopyada kalır.",
+      "startBodyService": "{{to}} sunucusundaki taşınmış kopya ve onunla taşınan uygulamalar durur ve saklanır; Hangar yeniden {{server}} sunucusundaki asıl kopyayı ve o uygulamaları kullanır. Taşımadan sonra taşınmış kopyaya yazılanlar yalnızca o kopyada kalır.",
+      "cannotStart": "Şu anda yeniden başlatılamaz: {{reason}}"
     }
   },
   "kv": {

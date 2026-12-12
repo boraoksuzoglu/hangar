@@ -42,6 +42,27 @@ check_panel_url() {
     *) die "panel address must start with https://" ;;
   esac
 }
+# A localhost port Hangar may bind (above 1024, like HANGAR_PORT_RANGE).
+valid_port() {
+  case "$1" in '' | *[!0-9]*) return 1 ;; esac
+  [ "${#1}" -le 5 ] && [ "$1" -gt 1024 ] && [ "$1" -le 65535 ]
+}
+# The answers are checked before anything is written: hangar.env is kept on
+# the next run, so a bad value saved once would stay.
+check_settings() {
+  lo="${HANGAR_PORT_RANGE%%-*}"; hi="${HANGAR_PORT_RANGE#*-}"
+  case "$HANGAR_PORT_RANGE" in *-*) ;; *) lo="" ;; esac
+  { valid_port "$lo" && valid_port "$hi" && [ "$hi" -gt "$lo" ]; } ||
+    die "port range must look like 54100-54999 (above 1024, FROM below TO), got '$HANGAR_PORT_RANGE'"
+  valid_port "$HANGAR_CORE_PORT" || die "panel port must be a number from 1025 to 65535, got '$HANGAR_CORE_PORT'"
+  if [ "$HANGAR_CORE_PORT" -ge "$lo" ] && [ "$HANGAR_CORE_PORT" -le "$hi" ]; then
+    die "panel port $HANGAR_CORE_PORT is inside the port range $HANGAR_PORT_RANGE"
+  fi
+  if [ -n "$HANGAR_DOMAIN_SUFFIX" ] &&
+    ! printf '%s\n' "$HANGAR_DOMAIN_SUFFIX" | grep -Eqx '([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}'; then
+    die "domain suffix must be a domain (e.g. apps.example.com), got '$HANGAR_DOMAIN_SUFFIX'"
+  fi
+}
 ask() { # var prompt default
   eval "cur=\${$1:-}"
   if [ -n "$cur" ]; then return; fi
@@ -55,9 +76,24 @@ ask() { # var prompt default
 # ---------- 1. checks ----------
 [ "$(id -u)" = 0 ] || die "run as root (sudo ./install.sh)"
 [ "$(uname -s)" = Linux ] || die "Hangar runs on Linux"
+# The installation path goes into systemd units and the nginx include
+# (render_host_file): absolute, and no characters those files would misread.
+case "$HANGAR_HOME" in
+  /*) ;;
+  *) die "HANGAR_HOME must be an absolute path, got '$HANGAR_HOME'" ;;
+esac
+case "$HANGAR_HOME" in
+  *[!A-Za-z0-9._/-]* | */../* | */.. | */./* | */.) die "HANGAR_HOME may only contain letters, digits, '.', '_', '-' and '/', got '$HANGAR_HOME'" ;;
+esac
 command -v docker >/dev/null || die "Docker is not installed: https://docs.docker.com/engine/install/"
 docker info >/dev/null 2>&1 || die "Docker daemon is not running"
-cv="$(docker compose version --short 2>/dev/null | sed 's/^v//')" || die "Docker Compose v2 plugin is missing"
+# The command's own status (not a pipeline's): a missing plugin must not pass as an empty version.
+cv="$(docker compose version --short 2>/dev/null)" || die "Docker Compose v2 plugin is missing"
+cv="${cv#v}"
+case "$cv" in
+  [0-9]*.[0-9]*) ;;
+  *) die "Docker Compose v2 plugin is missing (no version from 'docker compose version')" ;;
+esac
 case "$cv" in
   1.*|2.[0-9].*|2.1[0-9].*|2.2[0-3].*) die "Docker Compose $cv is too old (need 2.24+)" ;;
 esac
@@ -104,6 +140,7 @@ else
     ask HANGAR_CADDY_EMAIL "E-mail for Let's Encrypt (empty = none)" ""
     ask HANGAR_CADDY_TRUSTED_PROXIES "CDN in front (e.g. Cloudflare IP ranges, space separated; empty = none)" ""
   fi
+  check_settings
 fi
 
 # ---------- 3. hangar.env ----------
@@ -194,7 +231,7 @@ if [ "$mode" = caddy ]; then
 fi
 
 # ---------- 5. start ----------
-"$SRC/hangar" up
+"$SRC/hangar" up || die "Hangar did not start; see: sudo $SRC/hangar logs agent (and core)"
 say ""
 if [ "$ROLE" = node ]; then
   say "This server is joined to $(grep '^HANGAR_PANEL_URL=' "$ENV_FILE" | cut -d= -f2-) (panel: Settings -> Servers)."

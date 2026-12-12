@@ -4,9 +4,10 @@ name: Supabase update
 # self-hosted/vX.Y.Z tag of supabase/supabase, its docker/ directory) into
 # templates/supabase/upstream with scripts/sync-upstream.sh, rewrite
 # supabase-versions.yaml with scripts/update-versions.mjs, check that every
-# image is multi-arch, and open (or update) a pull request. After it is
-# merged, `./hangar update` on a server makes the new version available and
-# each project is upgraded from its page in the panel.
+# image is multi-arch (stop without a pull request otherwise), and open (or
+# update) a pull request. After it is merged, `./hangar update` on a server
+# makes the new version available and each project is upgraded from its page
+# in the panel.
 #
 # Repository setting needed: Settings → Actions → General → "Allow GitHub
 # Actions to create and approve pull requests".
@@ -95,8 +96,12 @@ jobs:
               *) echo "MISSING $img: [$archs]"; fail=1 ;;
             esac
           done < <(sed -n '/^images:/,$p' supabase-versions.yaml | awk '/^  [a-z0-9-]+: /{print $2}')
+          # Hangar supports amd64 and arm64: an update that drops either is
+          # not proposed (no pull request); run the workflow again once
+          # upstream publishes the missing images.
           if [ "$fail" = 1 ]; then
-            printf '\n> [!WARNING]\n> Some images are not multi-arch (amd64 + arm64); see the workflow log.\n' >> "$RUNNER_TEMP/summary.md"
+            echo "::error::Some images are not multi-arch (amd64 + arm64); no pull request is opened."
+            exit 1
           fi
 
       - name: Write the pull request body

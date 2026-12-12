@@ -82,8 +82,6 @@ export const t = {
         'Every project on every server, in one panel',
       ],
     },
-    shotAlt:
-      'Hangar’s page for a Supabase project: its address, Studio, the project URL and its publishable and anon keys.',
     table: {
       caption: 'How Hangar compares with Supabase’s own self-hosting setup and with Supabase Cloud',
       feature: 'Feature',

@@ -76,32 +76,6 @@ function Contrast({ s }: { s: S }) {
   );
 }
 
-function ProjectShot({ alt }: { alt: string }) {
-  const img = 'block h-auto w-full';
-  return (
-    <div className="mx-auto mt-10 overflow-hidden rounded-[var(--radius-card)] sm:mt-16 border border-[var(--line)] bg-[var(--panel-solid)] shadow-[var(--shadow-pop)]">
-      <img
-        src="/screenshots/project.png"
-        alt={alt}
-        width={1440}
-        height={900}
-        loading="lazy"
-        decoding="async"
-        className={`${img} light:hidden`}
-      />
-      <img
-        src="/screenshots/project-light.png"
-        alt={alt}
-        width={1440}
-        height={900}
-        loading="lazy"
-        decoding="async"
-        className={`${img} hidden light:block`}
-      />
-    </div>
-  );
-}
-
 // ---------------------------------------------------------------- comparison
 
 function MarkIcon({ mark, strong, label }: { mark: Mark; strong?: boolean; label: string }) {
@@ -248,7 +222,6 @@ export function SupabaseSection() {
   return (
     <Section id="supabase" eyebrow={s.eyebrow} title={s.title} lead={s.lead}>
       <Contrast s={s} />
-      <ProjectShot alt={s.shotAlt} />
       <Compare t={s.table} />
       <p className="mt-5 hidden max-w-3xl text-xs leading-relaxed text-[var(--muted)] md:block">{s.note}</p>
       <div className="mt-10 flex flex-wrap gap-x-8 gap-y-3">

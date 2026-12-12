@@ -18,7 +18,7 @@ import { notifyT } from './locale.ts';
 import { serviceEnvFor, validateLinks } from './services.ts';
 import { HttpError } from './errors.ts';
 import { inRehearsal, noAppsInRehearsal } from './rehearsal.ts';
-import { appInRunningMove } from './move-journal.ts';
+import { appInRunningMove, runningMove } from './move-journal.ts';
 import {
   allocatePort,
   canAccess,
@@ -869,36 +869,60 @@ export async function confirmProxy(
   throw new Error(`The proxy did not confirm the new version in time (${last}).`);
 }
 
-/** The app's Supabase project and linked services: their status and recovery hold. */
+/**
+ * The app's Supabase project and linked services: their status, recovery
+ * hold, and whether a move of that project or service is running (it is
+ * "restoring" then because of the move, not because of a recovery).
+ */
 export function recoveryDeps(a: App) {
-  const deps: { what: string; status: string | undefined; held: boolean }[] = [];
-  const row = (table: 'projects' | 'services', slug: string) =>
-    db.prepare(`SELECT status, recovery_hold FROM ${table} WHERE slug = ?`).get(slug) as
+  const deps: { what: string; status: string | undefined; held: boolean; moving: boolean }[] = [];
+  const add = (kind: 'project' | 'service', slug: string) => {
+    const r = db.prepare(`SELECT status, recovery_hold FROM ${kind}s WHERE slug = ?`).get(slug) as
       { status: string; recovery_hold: number } | undefined;
-  const add = (what: string, r: ReturnType<typeof row>) =>
-    deps.push({ what, status: r?.status, held: !!r?.recovery_hold });
-  if (a.supabase_project) add(`project ${a.supabase_project}`, row('projects', a.supabase_project));
-  for (const slug of linkedServices(a)) add(`service ${slug}`, row('services', slug));
+    deps.push({
+      what: `${kind} ${slug}`,
+      status: r?.status,
+      held: !!r?.recovery_hold,
+      moving: !!runningMove(db, kind, slug),
+    });
+  };
+  if (a.supabase_project) add('project', a.supabase_project);
+  for (const slug of linkedServices(a)) add('service', slug);
   return deps;
+}
+
+/**
+ * What keeps the app from starting (a deploy, a start, its workers): its
+ * project or a linked service that disaster recovery did not bring back and
+ * nobody accepted yet (recovery_hold), or one being restored. `move`: the
+ * app's own move starts it, and a project or service in a running move is
+ * "restoring" because of that move: only that one passes.
+ */
+export function recoveryBlockers(a: App, opts: { move?: boolean } = {}): string[] {
+  return recoveryDeps(a)
+    .filter((x) => x.held || (x.status === 'restoring' && !(opts.move && x.moving)))
+    .map((x) => x.what);
 }
 
 /**
  * Why a deploy must not start now because of a recovery, or null. Every
  * deploy passes here (manual, push, a push released after its GitHub
- * checks, rollback, env change), so no path starts an app against a
- * database that is not back:
+ * checks, rollback, env change, a move's own deploy), so no path starts an
+ * app against a database that is not back:
  *  - its Supabase project or a linked service is being restored (or
  *    created), or disaster recovery did not bring it back and nobody
  *    accepted it yet (recovery_hold: restored or started by hand): never;
+ *    a move's own deploy (`move`) passes only the project or service that
+ *    move is moving ("restoring" because of it), never a held one;
  *  - an automatic deploy (a push) of an app disaster recovery has not
  *    brought back yet ("restoring"), or whose project or service is in
  *    error (a failed or empty restore): not; a person deploys it once they
  *    are fixed.
  * The states are the registry's, so the hold outlasts a restart of the core.
  */
-export function recoveryHold(a: App, trigger: Deployment['trigger']): string | null {
+export function recoveryHold(a: App, trigger: Deployment['trigger'], opts: { move?: boolean } = {}): string | null {
   const deps = recoveryDeps(a);
-  const busy = deps.filter((x) => x.status === 'restoring' || x.status === 'creating');
+  const busy = deps.filter((x) => (x.status === 'restoring' || x.status === 'creating') && !(opts.move && x.moving));
   if (busy.length)
     return `Not deployed: ${busy.map((x) => `${x.what} (${x.status})`).join(', ')} is not back yet. Deploy it once it is.`;
   const held = deps.filter((x) => x.held);
@@ -925,8 +949,9 @@ async function runDeployment(d: Deployment) {
   // deploy is cancelled and says why; ending rehearsal mode deploys them.
   if (inRehearsal())
     return finish(d.id, 'cancelled', { error: 'Rehearsal mode: apps are built once rehearsal mode is ended.' });
-  // A move's own deploy is sequenced by the move (move.ts).
-  const recovering = hold ? null : recoveryHold(a, d.trigger);
+  // A move's own deploy is sequenced by the move (move.ts); the recovery
+  // checks hold for it too, except for what that move itself is moving.
+  const recovering = recoveryHold(a, d.trigger, { move: !!hold });
   if (recovering) return finish(d.id, 'cancelled', { error: recovering });
   db.prepare(`UPDATE deployments SET status = 'building', started_at = datetime('now') WHERE id = ?`).run(d.id);
   db.prepare(`UPDATE apps SET status = 'building' WHERE id = ?`).run(a.id);
@@ -1090,7 +1115,7 @@ async function runDeployment(d: Deployment) {
     import('./uptime.ts').then((u) => u.autoWatch(`app:${a.slug}`)).catch(() => {});
     // Background workers move to the new image too.
     import('./jobs.ts')
-      .then((j) => j.syncWorkers(a))
+      .then((j) => j.syncWorkers(a, { move: !!hold }))
       .catch((e) => log.error('apps', `workers ${a.slug}: ${(e as Error).message}`));
     const keepImages = (
       db
@@ -1231,10 +1256,11 @@ export async function appAction(user: User, a: App, act: 'stop' | 'start' | 'res
     : undefined;
   if (!live?.container) throw new HttpError(409, 'APP_NO_RUNNING_VERSION');
   // Not (re)started against a database being restored, or one disaster
-  // recovery did not bring back that nobody accepted yet (recoveryHold).
-  if (act !== 'stop' && !opts.move) {
-    const held = recoveryDeps(a).filter((x) => x.held || x.status === 'restoring');
-    if (held.length) throw new HttpError(409, 'APP_RECOVERY_INCOMPLETE', { what: held.map((x) => x.what).join(', ') });
+  // recovery did not bring back that nobody accepted yet (recoveryHold); a
+  // move's own start passes only what that move is moving.
+  if (act !== 'stop') {
+    const held = recoveryBlockers(a, { move: opts.move });
+    if (held.length) throw new HttpError(409, 'APP_RECOVERY_INCOMPLETE', { what: held.join(', ') });
   }
   // Starting a stopped app takes memory again (the owner's quota).
   if (act === 'start' && a.status === 'stopped')
@@ -1253,7 +1279,9 @@ export async function appAction(user: User, a: App, act: 'stop' | 'start' | 'res
     await syncProxy().catch((e) => log.error('apps', `proxy sync failed: ${e.message}`));
   audit(user.id, `app.${act}`, a.slug);
   const { syncWorkers } = await import('./jobs.ts');
-  await syncWorkers(a).catch((e) => log.error('apps', `workers ${a.slug}: ${(e as Error).message}`));
+  await syncWorkers(a, { move: opts.move }).catch((e) =>
+    log.error('apps', `workers ${a.slug}: ${(e as Error).message}`),
+  );
 }
 
 // For the panel's logo: nextjs, node, vite, react, html, docker (older

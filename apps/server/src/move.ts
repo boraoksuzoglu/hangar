@@ -231,6 +231,10 @@ async function startAgain(r: MoveRecord, path: string, server: number | null = r
 
 /** Refuses a move of the app to `to`. `withService`: a service it uses that moves along. */
 async function checkAppMove(user: User, a: A.App, to: number | null, withService?: string) {
+  // Not started against a project or service disaster recovery did not bring
+  // back (or one being restored): the move's deploy would start it there.
+  const held = A.recoveryBlockers(a);
+  if (held.length) throw new HttpError(409, 'APP_RECOVERY_INCOMPLETE', { what: held.join(', ') });
   // Only to servers the owner may use (their quota).
   await quota.enforce(user, a.owner_id, { kind: 'app', slug: a.slug, server: to });
   // An original an earlier move keeps there, or an unfinished copy Hangar cannot prove is its own.

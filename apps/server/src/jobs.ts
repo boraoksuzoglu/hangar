@@ -7,7 +7,7 @@ import { audit, db, type User } from './db.ts';
 import { HttpError } from './errors.ts';
 import { notify } from './notify.ts';
 import { notifyT } from './locale.ts';
-import { heldForMove, linkedServices, liveSite, recoveryDeps, supabaseEnv, type App } from './apps.ts';
+import { heldForMove, linkedServices, liveSite, recoveryBlockers, supabaseEnv, type App } from './apps.ts';
 import { serviceEnvFor } from './services.ts';
 import { log } from '../../agent/src/log.ts';
 import { heldBack, inRehearsal } from './rehearsal.ts';
@@ -256,8 +256,8 @@ export async function runJobNow(user: User | null, a: App, id: number) {
   if (inRehearsal()) throw new HttpError(409, 'REHEARSAL_APPS_HELD');
   // Not against a database disaster recovery did not bring back (it may be
   // empty) until someone restored or accepted it (apps.ts recoveryHold).
-  const held = recoveryDeps(a).filter((x) => x.held || x.status === 'restoring');
-  if (held.length) throw new HttpError(409, 'APP_RECOVERY_INCOMPLETE', { what: held.map((x) => x.what).join(', ') });
+  const held = recoveryBlockers(a);
+  if (held.length) throw new HttpError(409, 'APP_RECOVERY_INCOMPLETE', { what: held.join(', ') });
   const ctx = await liveContext(a);
   if (!ctx) throw new HttpError(409, 'APP_NOT_LIVE');
   // Asked again after the await, right before the job counts as running: a
@@ -300,16 +300,43 @@ export async function runJobNow(user: User | null, a: App, id: number) {
   }
 }
 
-// Workers of an app, after a deploy, a change or stop/start.
-export async function syncWorkers(a: App) {
-  const fresh = db.prepare('SELECT * FROM apps WHERE id = ?').get(a.id) as App | undefined;
-  if (!fresh) return;
-  const workers = db
-    .prepare(`SELECT name, command, memory FROM app_jobs WHERE app_id = ? AND kind = 'worker' AND enabled = 1`)
-    .all(a.id) as { name: string; command: string; memory: string }[];
-  // A rehearsal copy runs no workers (they would act on the world).
-  const ctx = fresh.status === 'stopped' || inRehearsal() ? null : await liveContext(fresh);
-  return agent('PUT', `/apps/${a.slug}/workers`, ctx ? { ...ctx, workers } : { workers: [] }, 10 * 60_000);
+// Worker changes of one app go out one at a time, each deciding from the
+// registry as it is when its turn comes: a sync that read the app before a
+// move's freeze (or before a recovery hold) cannot start workers after it.
+const workerTurns = new Map<number, Promise<unknown>>();
+function inTurn<T>(appId: number, fn: () => Promise<T>): Promise<T> {
+  const run = (workerTurns.get(appId) ?? Promise.resolve()).then(fn, fn);
+  const tail = run.catch(() => {});
+  workerTurns.set(appId, tail);
+  void tail.then(() => {
+    if (workerTurns.get(appId) === tail) workerTurns.delete(appId);
+  });
+  return run;
+}
+
+/**
+ * Workers of an app, after a deploy, a change or stop/start. None run while
+ * the app is stopped, in a rehearsal copy, or while its project or a linked
+ * service is being restored or was not brought back by disaster recovery
+ * (recoveryBlockers). A move owns the workers of the apps it holds: only
+ * its own calls (`move`) change them then.
+ */
+export function syncWorkers(a: Pick<App, 'id' | 'slug'>, opts: { move?: boolean } = {}) {
+  return inTurn(a.id, async () => {
+    const read = () => db.prepare('SELECT * FROM apps WHERE id = ?').get(a.id) as App | undefined;
+    let fresh = read();
+    if (!fresh || (!opts.move && heldForMove(fresh))) return;
+    const runs = (x: App) => x.status !== 'stopped' && !inRehearsal() && !recoveryBlockers(x, opts).length;
+    let ctx = runs(fresh) ? await liveContext(fresh) : null;
+    // Read again after the await: what changed meanwhile decides.
+    fresh = read();
+    if (!fresh || (!opts.move && heldForMove(fresh))) return;
+    if (!runs(fresh)) ctx = null;
+    const workers = db
+      .prepare(`SELECT name, command, memory FROM app_jobs WHERE app_id = ? AND kind = 'worker' AND enabled = 1`)
+      .all(a.id) as { name: string; command: string; memory: string }[];
+    return agent('PUT', `/apps/${fresh.slug}/workers`, ctx ? { ...ctx, workers } : { workers: [] }, 10 * 60_000);
+  });
 }
 
 /** The app's cron jobs running now (names). */
@@ -330,11 +357,14 @@ export function runningJobsOf(a: Pick<App, 'id'>): string[] {
  * started before a restart of the core).
  */
 export async function stopWorkers(a: App) {
-  const r = await agent<{ workers?: { name: string }[]; jobs?: string[] }>(
-    'PUT',
-    `/apps/${a.slug}/workers`,
-    { workers: [] },
-    10 * 60_000,
+  // In turn with syncWorkers: one already under way finishes first.
+  const r = await inTurn(a.id, () =>
+    agent<{ workers?: { name: string }[]; jobs?: string[] }>(
+      'PUT',
+      `/apps/${a.slug}/workers`,
+      { workers: [] },
+      10 * 60_000,
+    ),
   );
   const left = (r?.workers ?? []).map((w) => w.name);
   if (left.length) throw new Error(`the workers of ${a.slug} did not stop: ${left.join(', ')}`);

@@ -206,6 +206,9 @@ const drillResult = (level: 'ok' | 'error', extra: Record<string, unknown> = {})
   ...extra,
 });
 const workerSyncs: { slug: string; body: any }[] = [];
+// One request of the fake agent ("METHOD /path") answered only once `until`
+// resolves (what the core does meanwhile is tested).
+let agentHold: { call: string; until: Promise<void> } | null = null;
 const jobRuns: any[] = [];
 let fakeLimits: Record<string, string> = {};
 let pitrOn = false;
@@ -251,6 +254,7 @@ before(async () => {
     const body = raw ? JSON.parse(raw) : {};
     const url = req.url ?? '';
     agentCalls.push(`${req.method} ${url}`);
+    if (agentHold && agentHold.call === `${req.method} ${url}`) await agentHold.until;
     const send = (o: unknown, code = 200) => {
       res.writeHead(code, { 'content-type': 'application/json' });
       res.end(JSON.stringify(o));
@@ -3243,6 +3247,14 @@ test('restore-all: what did not come back is held: no proxy route, not opened, n
       !proxySyncs.at(-1)!.some((x: { domain: string }) => x.domain === 'drholdweb.example.com'),
       'an empty service is not served',
     );
+    // Its workers do not run against it either: a worker added now is synced as none.
+    const wk = await call('/api/apps/drholdapp/jobs', {
+      method: 'POST',
+      cookie: member,
+      body: { kind: 'worker', name: 'queue', command: 'node worker.js' },
+    });
+    assert.equal(wk.status, 201, wk.text);
+    assert.deepEqual(workerSyncs.filter((x) => x.slug === 'drholdapp').at(-1)?.body, { workers: [] });
     // Whatever its status says, nothing reaches it yet.
     const open = await call('/api/services/drholddb/public', { method: 'PUT', cookie: member, body: { public: true } });
     assert.equal(open.status, 409, open.text);
@@ -3283,6 +3295,14 @@ test('restore-all: what did not come back is held: no proxy route, not opened, n
     const ok = await call(`/api/apps/drholdapp/jobs/${jobId}/run`, { method: 'POST', cookie: member });
     assert.equal(ok.json.status, 'ok', ok.text);
     assert.equal((await call('/api/apps/drholdapp/actions/start', { method: 'POST', cookie: member })).status, 200);
+    assert.deepEqual(
+      workerSyncs
+        .filter((x) => x.slug === 'drholdapp')
+        .at(-1)
+        ?.body.workers.map((w: { name: string }) => w.name),
+      ['queue'],
+      'accepted: its workers run',
+    );
   } finally {
     noServiceBackups.clear();
     await call('/api/apps/drholdapp', { method: 'DELETE', cookie: member, body: { confirm: 'drholdapp' } });
@@ -9869,13 +9889,45 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   assert.equal(r.json.code, 'MOVE_KEPT_APPS_BEHIND');
   assert.ok(!agentCalls.includes('DELETE /services/mvdb'), 'nothing removed');
 
+  // Not while disaster recovery has not brought its service back (held): the
+  // move is refused, and a hold that comes while the move runs cancels its
+  // own deploy on the target (the app stays where it was).
+  const appMove = () => moves().find((x: { kind: string; slug: string }) => x.kind === 'app' && x.slug === 'mvapp');
+  const holdMvdb = (on: boolean) =>
+    reg.prepare('UPDATE services SET recovery_hold = ? WHERE slug = ?').run(on ? 1 : 0, 'mvdb');
+  holdMvdb(true);
+  r = await call('/api/apps/mvapp/move', { method: 'POST', cookie: admin, body: { server: 'mvnode' } });
+  assert.equal(r.status, 409, r.text);
+  assert.equal(r.json.code, 'APP_RECOVERY_INCOMPLETE');
+  holdMvdb(false);
+  {
+    let letEnv = () => {};
+    agentHold = { call: 'GET /apps/mvapp/env', until: new Promise<void>((go) => (letEnv = go)) };
+    const envAt = agentCalls.length;
+    const pending = call('/api/apps/mvapp/move', { method: 'POST', cookie: admin, body: { server: 'mvnode' } });
+    await waitFor(() => agentCalls.slice(envAt).includes('GET /apps/mvapp/env'));
+    holdMvdb(true);
+    agentHold = null;
+    letEnv();
+    r = await pending;
+    assert.equal(r.status, 202, r.text);
+    await waitFor(() => appMove()?.status === 'failed', 20_000);
+    const dep = reg.prepare('SELECT status, error FROM deployments WHERE id = ?').get(r.json.deploymentId) as {
+      status: string;
+      error: string;
+    };
+    assert.equal(dep.status, 'cancelled');
+    assert.match(dep.error, /disaster recovery did not bring back service mvdb/);
+    assert.equal(appRow('mvapp').server_id, null, 'back where it was');
+    holdMvdb(false);
+  }
+
   // The app follows on its own: the original service is still kept (only an
   // admin removes it), and the app's own original stops on the main server.
   const follow = agentCalls.length;
   const actionsBefore = containerActions.length;
   r = await call('/api/apps/mvapp/move', { method: 'POST', cookie: admin, body: { server: 'mvnode' } });
   assert.equal(r.status, 202, r.text);
-  const appMove = () => moves().find((x: { kind: string; slug: string }) => x.kind === 'app' && x.slug === 'mvapp');
   await waitFor(() => appMove()?.status === 'done' && appMove()?.sourceStopped === true, 20_000);
   assert.equal(svcRow('mvdb').server_id, nodeId);
   assert.equal(svcRow('mvdb').status, 'running');
@@ -10383,9 +10435,36 @@ test('moves: a move recorded as running fences its resource for every other oper
     stoppedApps: [],
     startedAt: new Date().toISOString(),
   });
+  // A worker sync already under way when the move's fence comes (it read
+  // the app before) does not start the workers behind the fence.
+  r = await call('/api/apps/fenceapp/jobs', {
+    method: 'POST',
+    cookie: admin,
+    body: { kind: 'worker', name: 'queue', command: 'node worker.js' },
+  });
+  assert.equal(r.status, 201, r.text);
+  const worker = r.json.job.id;
+  let letConn = () => {};
+  agentHold = { call: 'GET /services/fencedb/connection', until: new Promise<void>((go) => (letConn = go)) };
+  const connAt = agentCalls.length;
+  const pendingSync = call(`/api/apps/fenceapp/jobs/${worker}`, {
+    method: 'PATCH',
+    cookie: admin,
+    body: { command: 'node worker.js --fast' },
+  });
+  await waitFor(() => agentCalls.slice(connAt).includes('GET /services/fencedb/connection'));
   reg
     .prepare(`INSERT INTO kv (key, value) VALUES ('moves', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
     .run(JSON.stringify([running('project', 'fenced'), running('service', 'fencedb')]));
+  const fencedAt = workerSyncs.length;
+  agentHold = null;
+  letConn();
+  assert.equal((await pendingSync).status, 200);
+  assert.deepEqual(
+    workerSyncs.slice(fencedAt).filter((x) => x.slug === 'fenceapp' && x.body.workers?.length),
+    [],
+    'no worker started behind the fence',
+  );
   const refused = async (path: string, method: string, code: string, body?: unknown) => {
     const x = await call(path, { method, cookie: admin, body });
     assert.equal(x.status, 409, `${method} ${path}: ${x.text}`);

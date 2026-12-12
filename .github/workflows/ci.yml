@@ -99,24 +99,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The job passes (as a no-op) until apps/website exists in the tree.
-      - name: Skip when there is no website yet
-        if: hashFiles('apps/website/package.json') == ''
-        run: echo "apps/website/package.json not found; nothing to build."
-      - if: hashFiles('apps/website/package.json') != ''
-        uses: ./.github/actions/setup
+      - uses: ./.github/actions/setup
       # The API reference (endpoints, error codes) is generated from the
       # server code and committed: it must match the code it describes.
       - name: Generated API reference matches the code
-        if: hashFiles('apps/website/package.json') != ''
         run: |
           pnpm --filter website gen api errors
           git diff --exit-code -- apps/website/content/docs/api ||
             { echo "::error::The API reference is out of date: run 'pnpm --filter website gen api errors' and commit the result."; exit 1; }
-      - if: hashFiles('apps/website/package.json') != ''
-        run: pnpm --filter website build
+      - run: pnpm --filter website build
       - name: Internal links of both languages
-        if: hashFiles('apps/website/package.json') != ''
         run: pnpm --filter website check-links
 
   shell:

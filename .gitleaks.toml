@@ -42,3 +42,11 @@ regexes = [
   '''^ghs_testtoken$''',
   '''^sk_live_x$''',
 ]
+
+[[allowlists]]
+# The redaction tests feed made-up values through the scrubber; every one is
+# spelled SYNTH-… (or SYNTH …) so a real secret in these files is still found.
+description = "Synthetic values in the log-redaction tests"
+condition = "AND"
+paths = ['''(^|/)apps/agent/src/log\.test\.ts$''', '''(^|/)apps/server/src/api\.test\.ts$''']
+regexes = ['''^SYNTH[- A-Z0-9]*$''']

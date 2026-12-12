@@ -53,6 +53,9 @@ export function publicUrl(p: Pick<Project, 'domain' | 'gw_port'>) {
   return p.domain ? `https://${p.domain}` : `http://127.0.0.1:${p.gw_port}`;
 }
 
+/** Where the project's API gateway listens on its server: what a proxy of your own forwards to. */
+export const localAddress = (p: Pick<Project, 'gw_port'>) => `127.0.0.1:${p.gw_port}`;
+
 export function setStatus(id: number, status: string, message = '') {
   db.prepare('UPDATE projects SET status = ?, status_message = ? WHERE id = ?').run(status, message.slice(0, 2000), id);
 }

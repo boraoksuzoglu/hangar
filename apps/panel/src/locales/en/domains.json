@@ -159,7 +159,13 @@
     "emptyDesc": "You can add one on the Domains page.",
     "certOk": "certificate valid",
     "certFailed": "certificate failed",
-    "certPending": "waiting for certificate"
+    "certPending": "waiting for certificate",
+    "local": "Local address",
+    "localHint": "Proxy mode none: point your own reverse proxy at this address for the addresses below.",
+    "localHintOn": "Proxy mode none: point your own reverse proxy on {{server}} at this address for the addresses below.",
+    "localBoth": "Proxy mode none: your own reverse proxy serves the addresses below. Deploys switch between {{a}} and {{b}}, so give it both (the installation guide has an example).",
+    "localBothOn": "Proxy mode none: your own reverse proxy on {{server}} serves the addresses below. Deploys switch between {{a}} and {{b}}, so give it both (the installation guide has an example).",
+    "localNotLive": "Not deployed yet."
   },
   "dns": {
     "serverIps": "Server IPs",

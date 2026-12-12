@@ -14,6 +14,7 @@ import { formatDuration } from '../i18n/format.ts';
 import {
   ask,
   Button,
+  CopyField,
   EmptyState,
   ErrorBox,
   Field,
@@ -1195,13 +1196,26 @@ export function AddressesSection({
   slug,
   id,
   hideEmpty = false,
+  localAddress = null,
+  localAddresses = null,
+  serverName = null,
 }: {
   kind: Kind;
   slug: string;
   id?: string;
   hideEmpty?: boolean;
+  /** Proxy mode none: where the resource listens (127.0.0.1:<port>), shown for the user's own proxy. */
+  localAddress?: string | null;
+  /** An app: the two addresses its deploys alternate between. */
+  localAddresses?: string[] | null;
+  /** The joined server it runs on (null: the main one). */
+  serverName?: string | null;
 }) {
   const { t } = useTranslation('domains');
+  const { state } = useAppState();
+  // Proxy mode none: Hangar writes no proxy config and gets no certificates; the user's proxy does both.
+  const own = state.proxyMode === 'none';
+  const local = own && (localAddress || localAddresses) ? { live: localAddress, both: localAddresses } : null;
   const { data } = usePoll(
     () => api<{ hosts: HostGroup[] }>(`/domains?resource=${kind}:${encodeURIComponent(slug)}`),
     15000,
@@ -1209,7 +1223,7 @@ export function AddressesSection({
   );
   if (!data) return null;
   const rows = data.hosts.flatMap((g) => g.rows.map((r) => ({ ...r, tls: g.tls })));
-  if (!rows.length && hideEmpty) return null;
+  if (!rows.length && hideEmpty && !local) return null;
   return (
     <SettingsSection
       id={id}
@@ -1224,6 +1238,25 @@ export function AddressesSection({
         </Link>
       }
     >
+      {local && (
+        <div className={`space-y-1.5 ${rows.length ? 'mb-3 border-b border-line pb-4' : 'mb-4'}`}>
+          <div className="eyebrow">{t('section.local')}</div>
+          {local.live ? (
+            <CopyField value={local.live} />
+          ) : (
+            <p className="text-sm text-muted">{t('section.localNotLive')}</p>
+          )}
+          <p className="text-xs text-muted">
+            {local.both
+              ? t(serverName ? 'section.localBothOn' : 'section.localBoth', {
+                  a: local.both[0],
+                  b: local.both[1],
+                  server: serverName,
+                })
+              : t(serverName ? 'section.localHintOn' : 'section.localHint', { server: serverName })}
+          </p>
+        </div>
+      )}
       {rows.length === 0 ? (
         <EmptyState size="compact" icon="globe" title={t('section.emptyTitle')} description={t('section.emptyDesc')} />
       ) : (

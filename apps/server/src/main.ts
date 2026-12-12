@@ -78,6 +78,7 @@ import {
   projectKeys,
   proxyStatus,
   publicUrl,
+  localAddress,
   readSettings,
   syncProxy,
   writeSettings,
@@ -113,6 +114,7 @@ import {
   appForUser,
   memberRepos,
   appUrl,
+  appLocalAddresses,
   createApp,
   deleteApp,
   deployments,
@@ -843,6 +845,8 @@ function projectView(
     name: p.name,
     domain: p.domain,
     url: publicUrl(p),
+    // Where its gateway listens on its server (proxy mode none: your proxy forwards here).
+    localAddress: localAddress(p),
     status: p.status,
     statusMessage: p.status_message,
     busy: isBusy(p.slug),
@@ -1243,6 +1247,7 @@ api.patch('/projects/:slug/owner', adminOnly, async (c) => {
 function appView(a: App & { owner_email?: string | null }, live?: { memBytes: number }) {
   const q = queueState();
   const site = liveSite(a);
+  const local = appLocalAddresses(a);
   return {
     server: a.server_id ?? null,
     serverName: nodes.serverName(a.server_id),
@@ -1259,6 +1264,10 @@ function appView(a: App & { owner_email?: string | null }, live?: { memBytes: nu
     healthPath: a.health_path,
     domain: a.domain,
     url: appUrl(a),
+    // Where it listens on its server (proxy mode none: your proxy forwards here). Deploys
+    // alternate between the two localAddresses; localAddress is the live one.
+    localAddress: local.live,
+    localAddresses: local.both,
     status: a.status,
     liveDeploymentId: a.live_deployment_id,
     supabaseProject: a.supabase_project,

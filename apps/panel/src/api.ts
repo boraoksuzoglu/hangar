@@ -120,6 +120,8 @@ export type Project = {
   name: string;
   domain: string | null;
   url: string;
+  /** Where its gateway listens on its server (127.0.0.1:<port>). */
+  localAddress?: string;
   status: string;
   statusMessage: string;
   busy: boolean;

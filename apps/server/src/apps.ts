@@ -387,6 +387,22 @@ function setRedirectDomains(appId: number, list: string[]) {
 export type SiteInfo = { spa: boolean; has404: boolean; redirects: number; headers: number; warnings: number };
 
 /** How the live version is served: files from the proxy (static) or a container. */
+/**
+ * Where the app listens on its server, for a proxy of your own (proxy mode
+ * none): `live` is the live version's address (null before the first deploy
+ * and for a static site the proxy serves from files); deploys alternate
+ * between the two addresses of `both` (the new version starts on the other
+ * one), so such a proxy lists both.
+ */
+export function appLocalAddresses(a: Pick<App, 'active_port' | 'port_a' | 'port_b' | 'live_deployment_id'>): {
+  live: string | null;
+  both: [string, string] | null;
+} {
+  if (liveSite(a).static) return { live: null, both: null };
+  const at = (port: number) => `127.0.0.1:${port}`;
+  return { live: a.active_port ? at(a.active_port) : null, both: [at(a.port_a), at(a.port_b)] };
+}
+
 export function liveSite(a: Pick<App, 'live_deployment_id'>): { static: boolean; site: SiteInfo | null } {
   if (!a.live_deployment_id) return { static: false, site: null };
   const d = db.prepare('SELECT static, site FROM deployments WHERE id = ?').get(a.live_deployment_id) as

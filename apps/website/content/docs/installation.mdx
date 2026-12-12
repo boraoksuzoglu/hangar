@@ -84,7 +84,80 @@ Request statistics, 5xx alerts and the savings suggestions read nginx's access l
 </Tab>
 <Tab value="none">
 
-For running Hangar **behind your own proxy** (Traefik, your own nginx…). Hangar writes no proxy configuration: you forward the panel's domain to `127.0.0.1:54000` (the core port) yourself, and addresses for projects and apps are optional. Static sites are not served without a container in this mode.
+For running Hangar **behind your own proxy** (Traefik, your own nginx…). Hangar writes no proxy configuration and requests no certificates: your proxy serves every address and handles TLS. Addresses for projects and apps are optional. Static sites are not served without a container in this mode.
+
+Your proxy forwards:
+
+- the panel's domain to `127.0.0.1:54000` (the core port, `HANGAR_CORE_PORT`);
+- a Supabase project's addresses to its gateway, `127.0.0.1:<port>`;
+- an app's addresses to the app. An app has **two** ports: each deploy starts the new version on the other one and stops the old version once the new one is healthy. List both, so your proxy uses whichever answers.
+
+Each project and app page shows its ports under **Addresses → Local address**. The API has them as `localAddress` (and `localAddresses` for an app) in `GET /api/projects/:slug` and `GET /api/apps/:slug`; the MCP tools `supabase_get_project` and `app_get` as `local_address` (and `local_addresses`).
+
+An nginx example:
+
+```nginx
+# The panel, a project (gateway on 54100) and an app (54105 and 54106).
+# Certificates are left out: add your own ssl_certificate lines.
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+upstream shop_app {
+    server 127.0.0.1:54105;
+    server 127.0.0.1:54106;
+}
+server {
+    listen 443 ssl;
+    server_name hangar.example.com;
+    location / {
+        proxy_pass http://127.0.0.1:54000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+    }
+}
+server {
+    listen 443 ssl;
+    server_name shop-db.example.com;
+    location ~ ^/(pg|mcp|api/mcp)(/|$) { return 404; }
+    location / {
+        proxy_pass http://127.0.0.1:54100;
+        # the same proxy_* lines as the panel
+    }
+}
+server {
+    listen 443 ssl;
+    server_name shop.example.com;
+    location / {
+        proxy_pass http://shop_app;
+        # the same proxy_* lines as the panel
+    }
+}
+```
+
+The same with Caddy:
+
+```txt
+hangar.example.com {
+	reverse_proxy 127.0.0.1:54000
+}
+shop-db.example.com {
+	@internal path_regexp ^/(pg|mcp|api/mcp)(/|$)
+	respond @internal 404
+	reverse_proxy 127.0.0.1:54100
+}
+shop.example.com {
+	reverse_proxy 127.0.0.1:54105 127.0.0.1:54106 {
+		lb_policy first
+		lb_try_duration 5s
+		fail_duration 10s
+	}
+}
+```
 
 Tell Hangar the address of your proxy so it can find the real client address in `X-Forwarded-For`:
 

@@ -84,7 +84,80 @@ Hangar'ın, panelin ve sunduğu her şeyin önünde bir ters proxy'ye ihtiyacı 
 </Tab>
 <Tab value="none">
 
-Hangar'ı **kendi proxy'nin arkasında** (Traefik, kendi nginx'in…) çalıştırmak için. Hangar hiç proxy ayarı yazmaz: panelin alan adını `127.0.0.1:54000`'e (core portu) sen yönlendirirsin; projeler ve uygulamalar için adres isteğe bağlıdır. Bu modda statik siteler container'sız sunulmaz.
+Hangar'ı **kendi proxy'nin arkasında** (Traefik, kendi nginx'in…) çalıştırmak için. Hangar hiç proxy ayarı yazmaz ve sertifika almaz: her adresi senin proxy'n sunar, TLS'i de o yönetir. Projeler ve uygulamalar için adres isteğe bağlıdır. Bu modda statik siteler container'sız sunulmaz.
+
+Proxy'n şunları yönlendirir:
+
+- panelin alan adını `127.0.0.1:54000`'e (core portu, `HANGAR_CORE_PORT`);
+- bir Supabase projesinin adreslerini onun gateway'ine, `127.0.0.1:<port>`;
+- bir uygulamanın adreslerini uygulamaya. Bir uygulamanın **iki** portu vardır: her dağıtım yeni sürümü diğerinde başlatır ve yeni sürüm sağlıklı olunca eskisini durdurur. İkisini de yaz; proxy'n hangisi cevap veriyorsa onu kullanır.
+
+Her proje ve uygulama sayfası portlarını **Adresler → Yerel adres** altında gösterir. API'de `GET /api/projects/:slug` ve `GET /api/apps/:slug` içinde `localAddress` (uygulamada ayrıca `localAddresses`), MCP araçları `supabase_get_project` ve `app_get` içinde `local_address` (ve `local_addresses`) olarak bulunur.
+
+Bir nginx örneği:
+
+```nginx
+# Panel, bir proje (gateway 54100'de) ve bir uygulama (54105 ve 54106).
+# Sertifikalar yok: kendi ssl_certificate satırlarını ekle.
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+upstream shop_app {
+    server 127.0.0.1:54105;
+    server 127.0.0.1:54106;
+}
+server {
+    listen 443 ssl;
+    server_name hangar.example.com;
+    location / {
+        proxy_pass http://127.0.0.1:54000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+    }
+}
+server {
+    listen 443 ssl;
+    server_name shop-db.example.com;
+    location ~ ^/(pg|mcp|api/mcp)(/|$) { return 404; }
+    location / {
+        proxy_pass http://127.0.0.1:54100;
+        # paneldeki proxy_* satırlarının aynısı
+    }
+}
+server {
+    listen 443 ssl;
+    server_name shop.example.com;
+    location / {
+        proxy_pass http://shop_app;
+        # paneldeki proxy_* satırlarının aynısı
+    }
+}
+```
+
+Aynısı Caddy ile:
+
+```txt
+hangar.example.com {
+	reverse_proxy 127.0.0.1:54000
+}
+shop-db.example.com {
+	@internal path_regexp ^/(pg|mcp|api/mcp)(/|$)
+	respond @internal 404
+	reverse_proxy 127.0.0.1:54100
+}
+shop.example.com {
+	reverse_proxy 127.0.0.1:54105 127.0.0.1:54106 {
+		lb_policy first
+		lb_try_duration 5s
+		fail_duration 10s
+	}
+}
+```
 
 Gerçek istemci adresini `X-Forwarded-For`'dan bulabilmesi için Hangar'a proxy'nin adresini söyle:
 

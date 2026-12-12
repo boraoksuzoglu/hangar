@@ -216,7 +216,7 @@ function Overview({ d, reload }: { d: Detail; reload: () => void }) {
 
   return (
     <SettingsStack>
-      <AddressesSection kind="project" slug={p.slug} />
+      <AddressesSection kind="project" slug={p.slug} localAddress={p.localAddress} serverName={p.serverName} />
       <Section title={t('studio.title')} desc={t('studio.desc')}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="text-sm text-muted">

@@ -1317,7 +1317,10 @@ test('projects: create, isolation between users, keys, settings', async () => {
   });
   assert.equal(dup.status, 409);
   await new Promise((r) => setTimeout(r, 300));
-  assert.equal((await call('/api/projects/demo', { cookie: member })).json.project.status, 'running');
+  const demo = (await call('/api/projects/demo', { cookie: member })).json.project;
+  assert.equal(demo.status, 'running');
+  // Where its gateway listens on its server (for a proxy of your own, proxy mode none).
+  assert.match(demo.localAddress, /^127\.0\.0\.1:\d+$/);
   assert.ok(agentCalls.includes('PUT /proxy/sites'));
 
   const c2 = await call('/api/projects', {
@@ -1475,6 +1478,11 @@ test('mcp: tokens, scope and tools', async () => {
   const text = lp.json.result.content[0].text;
   assert.match(text, /demo/);
   assert.doesNotMatch(text, /adminproj/, 'member token must not see admin projects');
+  const gp = JSON.parse(
+    (await mcp(all, 'tools/call', { name: 'supabase_get_project', arguments: { project: 'demo' } })).json.result
+      .content[0].text,
+  );
+  assert.equal(gp.local_address, (await call('/api/projects/demo', { cookie: member })).json.project.localAddress);
 
   const sqlRes = await mcp(all, 'tools/call', {
     name: 'supabase_execute_sql',
@@ -1952,6 +1960,14 @@ test('static sites: no container, proxy rules, settings, redirect domains, stop,
   const info = JSON.parse(r.json.result.content[0].text);
   assert.deepEqual(info.redirect_domains, ['www.box.example.com']);
   assert.equal(info.served_as, 'container');
+  // Where the live container listens, in MCP and the API alike.
+  assert.match(info.local_address, /^127\.0\.0\.1:\d+$/);
+  // Deploys alternate between two ports: the live one is one of them.
+  assert.equal(info.local_addresses.length, 2);
+  assert.ok(info.local_addresses.includes(info.local_address));
+  const boxView = (await call('/api/apps/boxapp', { cookie: admin })).json.app;
+  assert.equal(boxView.localAddress, info.local_address);
+  assert.deepEqual(boxView.localAddresses, info.local_addresses);
   assert.equal(sitesOf('box.example.com')[0].kind, 'app');
   assert.deepEqual(sitesOf('www.box.example.com'), [
     { domain: 'www.box.example.com', kind: 'redirect', target: 'box.example.com' },
@@ -1960,6 +1976,8 @@ test('static sites: no container, proxy rules, settings, redirect domains, stop,
     (await mcp(tok, 'tools/call', { name: 'app_get', arguments: { app: 'site' } })).json.result.content[0].text,
   );
   assert.equal(siteInfo.served_as, 'static files (no container)');
+  assert.equal(siteInfo.local_address, null, 'the proxy serves its files: nothing listens');
+  assert.equal(siteInfo.local_addresses, null);
   assert.deepEqual(siteInfo.static_site, {
     clean_urls: false,
     spa: 'on',

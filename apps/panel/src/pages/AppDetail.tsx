@@ -332,7 +332,13 @@ function Deploys({ d, reload }: { d: Detail; reload: () => void }) {
         </Notice>
       )}
       <SettingsStack>
-        <AddressesSection kind="app" slug={a.slug} />
+        <AddressesSection
+          kind="app"
+          slug={a.slug}
+          localAddress={a.localAddress}
+          localAddresses={a.localAddresses}
+          serverName={a.serverName}
+        />
       </SettingsStack>
       <Section
         wide

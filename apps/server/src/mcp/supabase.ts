@@ -53,6 +53,8 @@ function projectInfo(p: Project) {
     status: p.status,
     status_message: p.status_message || undefined,
     url: P.publicUrl(p),
+    // Where the API gateway listens on its server; with proxy mode none, the user's proxy forwards here.
+    local_address: P.localAddress(p),
     domains: [p.domain, ...P.extraDomains(p)].filter(Boolean),
     linked_apps: apps.map((a) => a.slug),
     created_at: p.created_at,

@@ -151,11 +151,16 @@ function input(args: Record<string, any>) {
 export function appInfo(a: A.App) {
   const q = A.queueState();
   const site = A.liveSite(a);
+  const local = A.appLocalAddresses(a);
   return {
     slug: a.slug,
     name: a.name,
     group: groupRef(a),
     url: A.appUrl(a),
+    // Where it listens on its server; with proxy mode none, the user's proxy forwards here.
+    // Deploys alternate between the two local_addresses (such a proxy lists both).
+    local_address: local.live,
+    local_addresses: local.both,
     status: a.status,
     building: q.current?.appId === a.id,
     source: a.repo_url ? { type: 'git', repo: a.repo_url, branch: a.branch } : { type: 'upload' },

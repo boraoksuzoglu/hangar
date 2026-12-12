@@ -48,6 +48,10 @@ export type AppItem = {
   healthPath: string;
   domain: string | null;
   url: string | null;
+  /** Where the live version listens on its server (127.0.0.1:<port>); null before a deploy or for a static site. */
+  localAddress?: string | null;
+  /** The two addresses its deploys alternate between (null for a static site). */
+  localAddresses?: string[] | null;
   status: string;
   liveDeploymentId: number | null;
   supabaseProject: string | null;

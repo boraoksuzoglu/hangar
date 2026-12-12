@@ -18,6 +18,12 @@ import panelErrors from '../locales/en/errors.json';
 // API error codes: the server's catalog is the source (apps/server/src/locales/<locale>/errors.json);
 // the panel adds only its own client-side codes (NETWORK, UNKNOWN).
 import serverErrors from '../../../server/src/locales/en/errors.json';
+// The one-click services' texts (size names and hints, modes, tuning notes,
+// template descriptions and first-run notes) are also the server's catalogs:
+// the server sends them in English with their ids, and the panel names them
+// in its language (useServiceTexts in ServiceSize.tsx).
+import serverSizes from '../../../server/src/locales/en/sizes.json';
+import serverTemplates from '../../../server/src/locales/en/templates.json';
 import functions from '../locales/en/functions.json';
 import groups from '../locales/en/groups.json';
 import jobs from '../locales/en/jobs.json';
@@ -68,7 +74,9 @@ export const en = {
   'settings-system': settingsSystem,
   'settings-uptime': settingsUptime,
   'settings-users': settingsUsers,
+  sizes: serverSizes,
   status,
+  templates: serverTemplates,
 };
 
 export type Namespace = keyof typeof en;
@@ -78,17 +86,20 @@ export const NAMESPACES = Object.keys(en) as Namespace[];
 // already in the main bundle above.
 const lazy = import.meta.glob<{ default: Record<string, unknown> }>(['../locales/*/*.json', '!../locales/en/*.json']);
 
-// The server's error catalog in the other languages, also on demand.
+// The server's catalogs (errors, sizes, templates) in the other languages, also on demand.
+const SERVER_NAMESPACES = ['errors', 'sizes', 'templates'];
 const serverLazy = import.meta.glob<{ default: Record<string, unknown> }>([
   '../../../server/src/locales/*/errors.json',
-  '!../../../server/src/locales/en/errors.json',
+  '../../../server/src/locales/*/sizes.json',
+  '../../../server/src/locales/*/templates.json',
+  '!../../../server/src/locales/en/*.json',
 ]);
 
 /** One namespace of a non-English language; an empty object when the file does not exist (English fills in). */
 export async function loadNamespace(locale: string, ns: string): Promise<Record<string, unknown>> {
   const load = lazy[`../locales/${locale}/${ns}.json`];
   const own = load ? (await load()).default : {};
-  if (ns !== 'errors') return own;
-  const server = serverLazy[`../../../server/src/locales/${locale}/errors.json`];
+  if (!SERVER_NAMESPACES.includes(ns)) return own;
+  const server = serverLazy[`../../../server/src/locales/${locale}/${ns}.json`];
   return { ...(server ? (await server()).default : {}), ...own };
 }

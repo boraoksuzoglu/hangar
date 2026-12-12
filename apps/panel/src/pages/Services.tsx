@@ -7,7 +7,7 @@ import { formatDate, formatMb, formatNumber } from '../i18n/format.ts';
 import { useAppState } from '../App.tsx';
 import { DomainCheck, fullDomain } from '../DomainCheck.tsx';
 import { BrandLogo, brandGlow } from '../brands.tsx';
-import { SizePicker, type Sizing } from '../ServiceSize.tsx';
+import { SizePicker, useServiceTexts, type Sizing } from '../ServiceSize.tsx';
 import { cpuHint, useMyQuota } from '../Quota.tsx';
 import { AddressesSection } from './Addresses.tsx';
 import { GroupFilter, GroupPicker, GroupTag, matchGroup, type GroupRef } from '../Groups.tsx';
@@ -67,6 +67,7 @@ export type ServiceItem = {
   public: boolean;
   status: string;
   statusMessage: string;
+  statusTone?: 'warn' | 'info'; // 'warn': the status text reports a warning or a failed job
   busy: boolean;
   ownerEmail: string | null;
   createdAt: string;
@@ -101,8 +102,6 @@ type Connection = {
 };
 
 const busyStates = ['creating', 'starting', 'stopping', 'deleting', 'restoring'];
-// A running service's message is a warning when it contains "Warning" (the server writes the word in Turkish today).
-const WARNING = /Uyarı|Warning/; // i18n-ignore
 
 // Title and text on the left, the content in a card on the right; `wide`
 // (tables, logs): the title on top, the content at full width. The id is
@@ -232,6 +231,7 @@ export function useServiceTemplates() {
 
 /** A template to pick: brand logo, name, one line. */
 export function TemplateCard({ t, onPick }: { t: Template; onPick: (t: Template) => void }) {
+  const texts = useServiceTexts();
   return (
     <button
       type="button"
@@ -244,7 +244,7 @@ export function TemplateCard({ t, onPick }: { t: Template; onPick: (t: Template)
         </span>
         {t.name}
       </div>
-      <div className="mt-1 text-xs text-muted">{t.description}</div>
+      <div className="mt-1 text-xs text-muted">{texts.description(t.id, t.description)}</div>
     </button>
   );
 }
@@ -308,6 +308,7 @@ export function NewServiceForm({
   onCreated?: () => void;
 }) {
   const { t } = useTranslation(['services', 'common']);
+  const texts = useServiceTexts();
   const navigate = useNavigate();
   const { state } = useAppState();
   const [name, setName] = useState(tpl.name);
@@ -350,7 +351,7 @@ export function NewServiceForm({
   const example = `${slug || t('new.slugExample')}.${suffix}`;
   return (
     <form className="space-y-4" onSubmit={submit}>
-      <p className="text-sm text-muted">{tpl.description}</p>
+      <p className="text-sm text-muted">{texts.description(tpl.id, tpl.description)}</p>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label={t('common:fields.name')}>
           <input value={name} onChange={(e) => setName(e.target.value)} />
@@ -381,7 +382,7 @@ export function NewServiceForm({
       )}
       <ServerPicker value={server} onChange={setServer} hint={linkable ? t('new.serverHint') : undefined} />
       {linkable && <Notice>{t('new.privateNotice')}</Notice>}
-      {tpl.firstRun && <Notice tone="warn">{tpl.firstRun}</Notice>}
+      {tpl.firstRun && <Notice tone="warn">{texts.firstRun(tpl.id, tpl.firstRun)}</Notice>}
       <ErrorBox error={err} />
       <div className="flex justify-between gap-2">
         <Button type="button" variant="ghost" onClick={onBack}>
@@ -402,6 +403,7 @@ export function NewServiceForm({
  */
 export function ServiceDetailPage() {
   const { t } = useTranslation(['services', 'common']);
+  const texts = useServiceTexts();
   const { slug = '' } = useParams();
   const { pathname } = useLocation();
   const { data, error, reload } = usePoll(() => api<Detail>(`/services/${slug}`), 4000, [slug]);
@@ -475,11 +477,11 @@ export function ServiceDetailPage() {
       {s.status === 'creating' && <Notice>{t('detail.creating')}</Notice>}
       {s.status === 'restoring' && <Notice>{t('detail.restoring')}</Notice>}
       {s.status === 'running' && s.statusMessage && (
-        <Notice tone={WARNING.test(s.statusMessage) ? 'warn' : 'ok'}>{s.statusMessage}</Notice>
+        <Notice tone={s.statusTone === 'warn' ? 'warn' : 'ok'}>{s.statusMessage}</Notice>
       )}
       {s.status === 'running' && s.firstRun && s.url && (
         <Notice tone="warn">
-          {s.firstRun}{' '}
+          {texts.firstRun(s.template, s.firstRun)}{' '}
           <a className="font-medium underline" href={s.url} target="_blank" rel="noreferrer">
             {s.url.replace(/^https?:\/\//, '')} ↗
           </a>
@@ -707,6 +709,7 @@ const dockerMem = (v: string) => {
 
 function SizeSection({ d, reload }: { d: Detail; reload: () => void }) {
   const { t } = useTranslation(['services', 'common']);
+  const texts = useServiceTexts();
   const s = d.service;
   const { data } = usePoll(() => api<{ templates: Template[] }>('/service-templates'), 0);
   const tpl = data?.templates.find((x) => x.id === s.template);
@@ -727,6 +730,7 @@ function SizeSection({ d, reload }: { d: Detail; reload: () => void }) {
   useEffect(() => setCpus(curCpus.replace('.', sep)), [curCpus, sep]);
   if (!tpl?.sizes) return null;
   const preset = tpl.sizes.find((p) => p.id === cur.size);
+  const curMode = tpl.modes?.find((m) => m.id === cur.mode);
   const cpuChanged = cpus.trim().replace(',', '.') !== curCpus;
   const changed = !!size && (size !== cur.size || (!!tpl.modes && mode !== (cur.mode ?? '')) || cpuChanged);
   const apply = async () => {
@@ -755,10 +759,10 @@ function SizeSection({ d, reload }: { d: Detail; reload: () => void }) {
             <Trans
               t={t}
               i18nKey="size.current"
-              values={{ size: preset.label, memory: preset.mb ? formatMb(preset.mb) : t('size.noLimit') }}
+              values={{ size: texts.sizeLabel(preset), memory: preset.mb ? formatMb(preset.mb) : t('size.noLimit') }}
               components={{ b: <b /> }}
             />
-            {cur.mode && tpl.modes && <> · {tpl.modes.find((m) => m.id === cur.mode)?.label}</>}
+            {curMode && <> · {texts.modeLabel(tpl.id, curMode)}</>}
           </>
         ) : cur.memory ? (
           t('size.legacyMemory', { memory: dockerMem(cur.memory) })
@@ -785,7 +789,7 @@ function SizeSection({ d, reload }: { d: Detail; reload: () => void }) {
         <details className="text-xs text-muted">
           <summary className="cursor-pointer select-none">{t('size.details')}</summary>
           <ul className="mt-1.5 list-disc space-y-0.5 pl-5">
-            {tpl.tuning.map((x) => (
+            {texts.tuning(tpl.id, tpl.tuning).map((x) => (
               <li key={x}>{x}</li>
             ))}
           </ul>

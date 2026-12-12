@@ -2734,7 +2734,12 @@ test('github: connect via manifest, private repo app, signed push deploys', asyn
     (j) => j.deployments.length >= 3 && ['live', 'failed'].includes(j.deployments[0].status),
   );
   assert.equal((appDeploys.at(-1) as any).gitToken, undefined, 'nor a settings change');
-  await call('/api/apps/privm', { method: 'DELETE', cookie: member, body: { confirm: 'privm' } });
+  // A deploy still running refuses the delete (409); retry until it is gone (slow CI runners).
+  await waitFor(
+    async () =>
+      (await call('/api/apps/privm', { method: 'DELETE', cookie: member, body: { confirm: 'privm' } })).status === 200,
+    30_000,
+  );
 
   const repos = (await call('/api/github/repos', { cookie: admin })).json.repos;
   assert.deepEqual(

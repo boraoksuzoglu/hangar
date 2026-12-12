@@ -36,10 +36,10 @@ export function errorText(err: unknown): string {
 }
 
 // The server's codes for "verify again" and "set up two-step sign-in first".
-const REAUTH = 'reauth';
-const TWO_FACTOR_SETUP = '2fa_setup';
+const REAUTH = 'REAUTH_REQUIRED';
+const TWO_FACTOR_SETUP = 'TWO_FACTOR_SETUP_REQUIRED';
 
-// Sensitive actions answer 403 {code: 'reauth'}: the shell shows the
+// Sensitive actions answer 403 {code: 'REAUTH_REQUIRED'}: the shell shows the
 // verification dialog, then the request is sent once more.
 let reauthHandler: (() => Promise<boolean>) | null = null;
 export function setReauthHandler(fn: (() => Promise<boolean>) | null) {

@@ -576,7 +576,13 @@ if (unused.length) {
 }
 
 // Server error codes without a translation (once the server has its catalog).
-if (fs.existsSync(SERVER_ERRORS) && en.has('errors')) {
+// The panel normally merges the server's catalog into its errors namespace
+// (src/i18n/resources.ts imports it; the server's own tests keep en/tr in
+// sync); only a panel that doesn't is checked code by code.
+const RESOURCES = path.join(ROOT, 'apps/panel/src/i18n/resources.ts');
+const mergesServerCatalog =
+  fs.existsSync(RESOURCES) && fs.readFileSync(RESOURCES, 'utf8').includes('server/src/locales/en/errors.json');
+if (fs.existsSync(SERVER_ERRORS) && en.has('errors') && !mergesServerCatalog) {
   const codesInServer = new Set(Object.keys(JSON.parse(fs.readFileSync(SERVER_ERRORS, 'utf8'))));
   const missingCodes = [...codesInServer].filter((c) => !en.get('errors').has(c));
   if (missingCodes.length)

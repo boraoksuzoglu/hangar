@@ -14,7 +14,10 @@ import backups from '../locales/en/backups.json';
 import common from '../locales/en/common.json';
 import components from '../locales/en/components.json';
 import domains from '../locales/en/domains.json';
-import errors from '../locales/en/errors.json';
+import panelErrors from '../locales/en/errors.json';
+// API error codes: the server's catalog is the source (apps/server/src/locales/<locale>/errors.json);
+// the panel adds only its own client-side codes (NETWORK, UNKNOWN).
+import serverErrors from '../../../server/src/locales/en/errors.json';
 import functions from '../locales/en/functions.json';
 import groups from '../locales/en/groups.json';
 import jobs from '../locales/en/jobs.json';
@@ -36,6 +39,8 @@ import settingsUsers from '../locales/en/settings-users.json';
 import status from '../locales/en/status.json';
 
 /** The English resources: the runtime fallback and the source of the typed keys (i18next.d.ts). */
+const errors = { ...serverErrors, ...panelErrors };
+
 export const en = {
   account,
   apps,
@@ -73,8 +78,17 @@ export const NAMESPACES = Object.keys(en) as Namespace[];
 // already in the main bundle above.
 const lazy = import.meta.glob<{ default: Record<string, unknown> }>(['../locales/*/*.json', '!../locales/en/*.json']);
 
+// The server's error catalog in the other languages, also on demand.
+const serverLazy = import.meta.glob<{ default: Record<string, unknown> }>([
+  '../../../server/src/locales/*/errors.json',
+  '!../../../server/src/locales/en/errors.json',
+]);
+
 /** One namespace of a non-English language; an empty object when the file does not exist (English fills in). */
 export async function loadNamespace(locale: string, ns: string): Promise<Record<string, unknown>> {
   const load = lazy[`../locales/${locale}/${ns}.json`];
-  return load ? (await load()).default : {};
+  const own = load ? (await load()).default : {};
+  if (ns !== 'errors') return own;
+  const server = serverLazy[`../../../server/src/locales/${locale}/errors.json`];
+  return { ...(server ? (await server()).default : {}), ...own };
 }

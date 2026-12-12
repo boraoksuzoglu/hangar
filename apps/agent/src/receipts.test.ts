@@ -8,7 +8,8 @@ import path from 'node:path';
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hangar-receipts-'));
 process.env.HANGAR_HOME = home;
-const { markOrigin, receiptOf, requireOrigin, requireReceipt, writeReceipt } = await import('./receipts.ts');
+const { markOrigin, receiptOf, requireOrigin, requireReceipt, verifyOrigin, writeReceipt } =
+  await import('./receipts.ts');
 const { writeAppEnv, deleteApp } = await import('./apps.ts');
 
 test.after(() => fs.rmSync(home, { recursive: true, force: true }));
@@ -70,4 +71,21 @@ test("the original a move keeps is marked with the move's id; only that mark rem
   );
   assert.ok(!fs.existsSync(path.join(home, 'apps', 'nothing')));
   await assert.rejects(markOrigin(dir, '../x'), (e: Error & { status?: number }) => e.status === 400);
+});
+
+test('starting a kept original again needs its mark: a missing or replaced folder is refused', async () => {
+  const dir = path.join(home, 'services', 'again');
+  fs.mkdirSync(dir, { recursive: true });
+  await markOrigin(dir, 'service-again-k1-aa11bb');
+  assert.deepEqual(await verifyOrigin(dir, 'service-again-k1-aa11bb'), { verified: 'service-again-k1-aa11bb' });
+  // Another move's mark, or none asked for: never a yes.
+  await assert.rejects(verifyOrigin(dir, 'service-again-k2-cc22dd'), refused('MOVE_ORIGIN_MISMATCH'));
+  await assert.rejects(verifyOrigin(dir, undefined), (e: Error & { status?: number }) => e.status === 400);
+  // Replaced under the same name (a rebuilt server, a manual recovery): no mark.
+  fs.rmSync(dir, { recursive: true });
+  fs.mkdirSync(dir);
+  await assert.rejects(verifyOrigin(dir, 'service-again-k1-aa11bb'), refused('MOVE_ORIGIN_MISMATCH'));
+  // Gone.
+  fs.rmSync(dir, { recursive: true });
+  await assert.rejects(verifyOrigin(dir, 'service-again-k1-aa11bb'), refused('MOVE_ORIGIN_MISMATCH'));
 });

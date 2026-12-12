@@ -26,7 +26,7 @@ import {
   reapMeta,
   projectDir,
 } from './projects.ts';
-import { markOrigin, receiptOf, requireOrigin, requireReceipt } from './receipts.ts';
+import { markOrigin, receiptOf, requireOrigin, requireReceipt, verifyOrigin } from './receipts.ts';
 import { siteStatus, syncSites, type Site } from './proxy-nginx.ts';
 import { caddyStatus, syncCaddy } from './proxy-caddy.ts';
 import { executeSql, generateTypes, lints } from './sql.ts';
@@ -342,19 +342,22 @@ route('POST', '/apps/:slug/activate', async (p, b) =>
 route('POST', '/apps/:slug/static/prepare', async (p, b) => prepareStatic(p.slug, String(b?.image ?? '')));
 route('POST', '/apps/:slug/containers/:container/:act', async (p) => appAction(p.slug, p.act, p.container));
 route('DELETE', '/apps/:slug', async (p, b) => deleteApp(p.slug, b?.receipt, b?.origin));
-// A move marks the original it leaves behind before it stops it (receipts.ts).
-route('PUT', '/origins/:kind/:slug', async (p, b) => {
+// A move marks the original it leaves behind before it stops it, and "start
+// the original again" checks that mark before anything stops (receipts.ts).
+const originDir = (kind: string, slug: string) => {
   const dir =
-    p.kind === 'projects'
-      ? projectDir(p.slug)
-      : p.kind === 'services'
-        ? serviceDir(p.slug)
-        : p.kind === 'apps'
-          ? appDir(p.slug)
+    kind === 'projects'
+      ? projectDir(slug)
+      : kind === 'services'
+        ? serviceDir(slug)
+        : kind === 'apps'
+          ? appDir(slug)
           : null;
   if (!dir) throw new AgentError(404, 'not found');
-  return markOrigin(dir, b?.mark);
-});
+  return dir;
+};
+route('PUT', '/origins/:kind/:slug', async (p, b) => markOrigin(originDir(p.kind, p.slug), b?.mark));
+route('POST', '/origins/:kind/:slug/verify', async (p, b) => verifyOrigin(originDir(p.kind, p.slug), b?.mark));
 route('GET', '/apps/:slug/env', async (p) => ({ values: await readAppEnv(p.slug) }));
 route('GET', '/apps/:slug/secret-files', async (p) => listSecretFiles(p.slug));
 route('PUT', '/apps/:slug/secret-files', async (p, b) => writeSecretFiles(p.slug, b ?? {}));

@@ -56,3 +56,15 @@ export async function requireOrigin(dir: string, mark: string | undefined) {
   const have = (await fs.readFile(path.join(dir, ORIGIN), 'utf8').catch(() => '')).trim();
   if (have !== mark) throw new AgentError(409, 'this copy is not the original that move kept', 'MOVE_ORIGIN_MISMATCH');
 }
+
+/**
+ * Confirms (or refuses with 409) that the folder is still the original that
+ * move kept, before the core starts it again: a rebuilt server, a missing
+ * folder or a same-named copy put there since carries no such mark.
+ */
+export async function verifyOrigin(dir: string, mark: unknown) {
+  const id = receiptOf(mark);
+  if (!id) throw new AgentError(400, 'invalid mark');
+  await requireOrigin(dir, id);
+  return { verified: id };
+}

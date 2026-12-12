@@ -72,7 +72,7 @@
       "error": "Son hata: {{error}}",
       "backlog": "Arşivlenen değişiklikler {{at}} tarihinden beri sunucuda bekliyor, henüz depoda değil.",
       "base": "Son 24 saatte taban yedek alınmadı (son: {{at}}). Belirli bir ana dönüş buna bağlı.",
-      "marker": "Sunucudaki PITR işaret dosyası bozuk, bu yüzden bekleyen değişikliklerin hangi arşive ait olduğu bilinmiyor. Onarılana kadar hiçbir şey yüklenmez ya da silinmez (belgelere bakın): {{error}}"
+      "marker": "Sunucudaki PITR işaret dosyası bozuk, bu yüzden bekleyen değişikliklerin hangi arşive ait olduğu bilinmiyor. Onarılana kadar hiçbir şey yüklenmez ya da silinmez (belgelere bak): {{error}}"
     },
     "windows": "Arada PITR kapalıydı ya da veritabanı değişti. Yalnızca şu aralıklara dönülebilir:",
     "window": "{{from}} – {{to}}",
@@ -80,9 +80,9 @@
     "latestHint": "Arşivde olan her şeyi, {{to}} anına kadar geri getir. Son birkaç dakikanın değişiklikleri henüz arşivlenmemiş olabilir.",
     "latestName": "en yeni",
     "legacy": "eski biçim, yalnızca seçilince",
-    "windowsLegacy": "Bu arşiv, Hangar hangi veritabanına ait olduğunu kaydetmeden önce yapıldı. Kopya, onu yalnızca siz seçerseniz kullanır:",
+    "windowsLegacy": "Bu arşiv, Hangar hangi veritabanına ait olduğunu kaydetmeden önce yapıldı. Kopya, onu yalnızca sen seçersen kullanır:",
     "period": "Arşiv dönemi",
     "periodAuto": "Hangar seçsin",
-    "periodHint": "Hangar yalnızca eksiksiz arşiv dönemlerini, en yeni durum için de yalnızca güncel dönemi kullanır. Daha önceki ya da eski biçimdeki bir arşivden bilerek dönmek için bir dönem seçin."
+    "periodHint": "Hangar yalnızca eksiksiz arşiv dönemlerini, en yeni durum için de yalnızca güncel dönemi kullanır. Daha önceki ya da eski biçimdeki bir arşivden bilerek dönmek için bir dönem seç."
   }
 }

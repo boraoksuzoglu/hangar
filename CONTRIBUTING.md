@@ -104,15 +104,43 @@ Tests come in tiers. The first runs anywhere; the others need Docker, root and a
    - The agent tests (`apps/agent/src/*.test.ts`) are unit tests.
    - The server tests include `apps/server/src/api.test.ts`. It starts the real core against a fake agent, a fake GitHub and a fake Telegram, then runs scenarios through the HTTP API and MCP.
    - Add or extend a test for every behaviour you change.
-2. **Clean-install end-to-end: `sudo tests/ci/e2e.sh`.**
+2. **Clean-install end-to-end: `sudo env "PATH=$PATH" tests/ci/e2e.sh --throwaway-machine`.**
    - It installs Hangar the way the README says (built-in Caddy, local certificates).
    - It creates projects, apps and services for real, backs them up to a local S3-compatible store and restores them.
    - It needs a fresh Linux VM with Docker, free ports 80 and 443, about 10 GB of disk and 6 GB of RAM. It writes to `/opt/hangar` and `/etc/hosts`.
+   - Its disaster-recovery step wipes every Hangar project, service and volume on the machine. It refuses to start without `--throwaway-machine`, and refuses if it finds an existing Hangar install unless you also pass `--wipe-existing-hangar`.
 3. **Checks against one project: `scripts/smoke.sh <slug>` and `tests/e2e/*.mjs`.**
    - These run supabase-js (auth, CRUD, RLS, realtime, storage), MCP and restore checks against a project on a **test** server.
    - **Never point them at production**: they create and delete data.
 
 The panel has no automated tests yet. For UI changes, check the screens by hand in both themes and at a 375 px wide viewport.
+
+## CI
+
+GitHub Actions runs these checks ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) on every pull request and every push to `main`. A pull request needs all of them to pass. Run them locally before you push:
+
+| Check                       | Locally                                                                                       |
+| --------------------------- | --------------------------------------------------------------------------------------------- |
+| Format                      | `pnpm format:check` (fix with `pnpm format`)                                                  |
+| Lint                        | `pnpm lint`                                                                                   |
+| Typecheck                   | `pnpm typecheck`                                                                              |
+| Translations                | `pnpm i18n:check`                                                                             |
+| Unit and API tests          | `pnpm test`                                                                                   |
+| Panel build                 | `pnpm build`                                                                                  |
+| Website build               | `pnpm --filter website build` (once `apps/website` exists)                                    |
+| Shell scripts               | `sh -n <script>` and `shellcheck --severity=warning <script>` (see the workflow for the list) |
+| Secret scan                 | `gitleaks git --config .gitleaks.toml --redact .`                                             |
+| Dependency audit            | `pnpm audit --prod --audit-level high`                                                        |
+| Docker image (amd64, arm64) | `docker buildx build --platform linux/amd64,linux/arm64 .` (or just your machine's platform)  |
+
+Other workflows:
+
+- **E2E** ([`e2e.yml`](.github/workflows/e2e.yml)) runs the clean-install test above on a fresh GitHub-hosted runner, weekly and on demand (Actions → E2E → Run workflow, on any branch). It takes about 30 minutes.
+- **Supabase update** ([`supabase-update.yml`](.github/workflows/supabase-update.yml)) checks weekly for a new Supabase self-hosted release and opens a pull request that updates `templates/supabase/upstream` and `supabase-versions.yaml`, then starts CI and E2E on it.
+- **Release** ([`release.yml`](.github/workflows/release.yml)) runs on a pushed `vX.Y.Z` tag: it checks `VERSION` and `CHANGELOG.md` against the tag, runs CI and creates the GitHub release from the changelog section.
+- **Dependabot** opens weekly update pull requests for npm packages, GitHub Actions and the Dockerfile's base images.
+
+Every third-party action is pinned to a full commit SHA, and workflows get read-only permissions unless a job needs more.
 
 ## Commit conventions
 

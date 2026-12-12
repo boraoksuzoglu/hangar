@@ -899,26 +899,48 @@ export async function leftoverRestoreCopies(): Promise<Record<string, string[]>>
 }
 
 // A name of its own for each restore's copy: a copy an earlier restore left
-// (the last good data, if putting it back failed) is never replaced.
+// (the last good data, if putting it back failed) is never replaced. Copies
+// are told apart from live volumes by their label (hangar.prerestore), never
+// by their name: a service may be called "prerestore-cache".
 export const snapshotName = (volume: string, d = new Date()) =>
   `${volume}_prerestore_${d
     .toISOString()
     .replace(/[-:]/g, '')
     .replace(/\.(\d+)Z$/, '$1Z')}`;
 
-/** The service's Docker volumes (its compose project's). */
-async function serviceVolumes(slug: string): Promise<string[]> {
+/**
+ * The service's live Docker volumes: those of its compose project, less any
+ * pre-restore copy (by label). Each named volume its compose.yml declares
+ * must be among them: a restore never goes ahead with a volume it would not
+ * copy first.
+ */
+export async function serviceVolumes(slug: string): Promise<string[]> {
   const r = await run(
     'docker',
     ['volume', 'ls', '-q', '--filter', `label=com.docker.compose.project=hangar_svc_${slug}`],
     { timeoutMs: 60_000 },
   );
   if (r.code !== 0) throw new Error(`docker volume ls: ${tail(r.stderr, 2)}`);
-  return r.stdout
+  const copies = new Set(await volumesLabelled('hangar.prerestore'));
+  const live = r.stdout
     .split('\n')
     .map((v) => v.trim())
-    .filter((v) => VOLUME_RE.test(v) && !v.includes('_prerestore'));
+    .filter((v) => VOLUME_RE.test(v) && !copies.has(v));
+  // What compose.yml declares (an unreadable one is an error, not "none").
+  const declared = composeVolumes(await fs.readFile(path.join(serviceDir(slug), 'compose.yml'), 'utf8')).map((v) =>
+    volumeName(slug, v.name),
+  );
+  const missing = [...new Set(declared)].filter((v) => !live.includes(v));
+  if (missing.length) throw new Error(`the data volume(s) ${missing.join(', ')} were not found`);
+  if (!live.length) throw new Error('the service has no data volume to copy');
+  return live;
 }
+
+// The copy is checked as well as made: same number of files and folders on
+// both sides (the service is stopped, nothing changes them meanwhile).
+const COPY_CHECK =
+  "a=$(cd /hangar-from && find . | wc -l | tr -d ' ') && b=$(cd /hangar-to && find . | wc -l | tr -d ' ') && " +
+  '{ [ "$a" -eq "$b" ] || { echo "the copy is incomplete: $a entries in the source, $b in the copy" >&2; exit 1; }; }';
 
 async function copyVolume(from: string, to: string, wipe: boolean) {
   await runOk(
@@ -933,7 +955,7 @@ async function copyVolume(from: string, to: string, wipe: boolean) {
       HELPER_IMAGE,
       'sh',
       '-c',
-      `${wipe ? 'find /hangar-to -mindepth 1 -delete && ' : ''}cp -a /hangar-from/. /hangar-to/`,
+      `${wipe ? 'find /hangar-to -mindepth 1 -delete && ' : ''}cp -a /hangar-from/. /hangar-to/ && ${COPY_CHECK}`,
     ],
     { timeoutMs: 6 * 3600_000 },
   );
@@ -951,6 +973,16 @@ async function snapshotVolumes(slug: string): Promise<Snapshot[]> {
       if (there.code === 0) throw new Error(`a volume named ${copy} already exists`);
       await runOk('docker', ['volume', 'create', '--label', snapshotLabel(slug), copy], { timeoutMs: 60_000 });
       out.push({ volume, copy });
+      // Ours (labelled for this service) before anything goes into it: a
+      // name Docker would create on the fly in `docker run -v` is not.
+      const label = await run(
+        'docker',
+        ['volume', 'inspect', '--format', '{{index .Labels "hangar.prerestore"}}', copy],
+        {
+          timeoutMs: 60_000,
+        },
+      );
+      if (label.code !== 0 || label.stdout.trim() !== slug) throw new Error(`the copy ${copy} could not be created`);
       await copyVolume(volume, copy, false);
     }
     return out;
@@ -961,6 +993,7 @@ async function snapshotVolumes(slug: string): Promise<Snapshot[]> {
 }
 
 async function rollbackVolumes(snaps: Snapshot[]) {
+  if (!snaps.length) throw new Error('there is no copy to put back');
   for (const s of snaps) await copyVolume(s.copy, s.volume, true);
 }
 

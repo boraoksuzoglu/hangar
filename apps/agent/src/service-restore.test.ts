@@ -16,10 +16,12 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hangar-svcrestore-'));
 const bin = path.join(home, 'bin');
 const bucket = path.join(home, 'bucket');
 const vols = path.join(home, 'volumes');
+const labelDir = path.join(home, 'labels');
 const calls = path.join(home, 'docker-calls');
 process.env.HANGAR_HOME = home;
 fs.mkdirSync(bin);
 fs.mkdirSync(vols);
+fs.mkdirSync(labelDir);
 fs.mkdirSync(path.join(bucket, 'b'), { recursive: true });
 fs.writeFileSync(
   path.join(bin, 'age'),
@@ -56,29 +58,38 @@ fs.writeFileSync(
   path.join(bin, 'docker'),
   `#!/usr/bin/env node
 const fs = require('node:fs'), path = require('node:path'), cp = require('node:child_process');
-const home = ${JSON.stringify(home)}, vols = ${JSON.stringify(vols)};
+const home = ${JSON.stringify(home)}, vols = ${JSON.stringify(vols)}, labels = ${JSON.stringify(labelDir)};
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(calls)}, args.join(' ') + '\\n');
 const fail = (w) => fs.existsSync(path.join(home, 'fail-' + w));
 const stdin = () => { try { return fs.readFileSync(0); } catch { return Buffer.alloc(0); } };
 if (args[0] === 'volume') {
+  // A volume's labels are in labels/<name> ("key=value"); folders without
+  // one are the compose project's own volumes (hangar_<project>_<name>).
+  const label = (v) => { try { return fs.readFileSync(path.join(labels, v), 'utf8'); } catch { return ''; } };
   if (args[1] === 'ls') {
     const f = args[args.indexOf('--filter') + 1];
     const all = fs.readdirSync(vols);
     let out;
-    if (f.startsWith('label=com.docker.compose.project=')) { const p = f.split('=')[2] + '_'; out = all.filter((v) => v.startsWith(p) && !v.includes('_prerestore')); }
-    else if (f === 'label=hangar.prerestore') out = all.filter((v) => v.includes('_prerestore'));
-    else { const slug = f.split('=')[2]; out = all.filter((v) => v.startsWith('hangar_svc_' + slug + '_') && v.includes('_prerestore')); }
+    if (f.startsWith('label=com.docker.compose.project=')) { const p = f.split('=')[2] + '_'; out = all.filter((v) => v.startsWith(p) && !label(v)); }
+    else if (f === 'label=hangar.prerestore') out = all.filter((v) => label(v).startsWith('hangar.prerestore='));
+    else out = all.filter((v) => label(v) === f.slice('label='.length));
     console.log(out.join('\\n')); process.exit(0);
   }
   if (args[1] === 'inspect') {
     const v = args[args.length - 1];
     if (!fs.existsSync(path.join(vols, v))) { console.error('no such volume'); process.exit(1); }
-    if (args.includes('--format')) console.log(/^hangar_svc_(.+?)_data_prerestore/.exec(v)?.[1] ?? '');
+    if (args.includes('--format')) console.log(label(v).replace(/^hangar\\.prerestore=/, ''));
     process.exit(0);
   }
-  if (args[1] === 'create') { if (fail('snapshot')) { console.error('no space left on device'); process.exit(1); } fs.mkdirSync(path.join(vols, args[args.length - 1]), { recursive: true }); process.exit(0); }
-  if (args[1] === 'rm') { fs.rmSync(path.join(vols, args[args.length - 1]), { recursive: true, force: true }); process.exit(0); }
+  if (args[1] === 'create') {
+    if (fail('snapshot')) { console.error('no space left on device'); process.exit(1); }
+    const v = args[args.length - 1];
+    fs.mkdirSync(path.join(vols, v), { recursive: true });
+    if (args[2] === '--label') fs.writeFileSync(path.join(labels, v), args[3]);
+    process.exit(0);
+  }
+  if (args[1] === 'rm') { const v = args[args.length - 1]; fs.rmSync(path.join(vols, v), { recursive: true, force: true }); fs.rmSync(path.join(labels, v), { force: true }); process.exit(0); }
 }
 if (args[0] === 'run') {
   let script = args[args.length - 1];
@@ -141,6 +152,10 @@ function service(slug: string, template: string, backup: unknown[]) {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, '.env'), `HANGAR_SLUG=${slug}\nPOSTGRES_USER=app\nPOSTGRES_DB=app\n`);
   fs.writeFileSync(path.join(dir, '.hangar-service.json'), JSON.stringify({ id: template, backup }));
+  fs.writeFileSync(
+    path.join(dir, 'compose.yml'),
+    `name: hangar_svc_\${HANGAR_SLUG}\nservices:\n  main:\n    volumes:\n      - data:/data\nvolumes:\n  data:\n`,
+  );
   const data = path.join(vols, `hangar_svc_${slug}_data`);
   fs.mkdirSync(data, { recursive: true });
   fs.writeFileSync(path.join(data, 'live.txt'), 'LIVE DATA');
@@ -168,7 +183,8 @@ const reset = () => {
   fs.writeFileSync(calls, '');
 };
 const dockerCalls = () => fs.readFileSync(calls, 'utf8').split('\n').filter(Boolean);
-const leftovers = () => fs.readdirSync(vols).filter((v) => v.includes('_prerestore'));
+// Pre-restore copies: the volumes that carry the label.
+const leftovers = () => fs.readdirSync(labelDir).filter((v) => fs.existsSync(path.join(vols, v)));
 
 test.after(() => fs.rmSync(home, { recursive: true, force: true }));
 
@@ -275,6 +291,7 @@ test('a copy an earlier restore left behind is never replaced or removed by the 
   // An earlier restore whose rollback failed (or an agent that stopped half-way).
   const kept = path.join(vols, 'hangar_svc_kuma6_data_prerestore');
   fs.mkdirSync(kept);
+  fs.writeFileSync(path.join(labelDir, 'hangar_svc_kuma6_data_prerestore'), 'hangar.prerestore=kuma6');
   fs.writeFileSync(path.join(kept, 'live.txt'), 'LAST GOOD DATA');
   const source = putBackup('kuma6', 'uptime-kuma', { 'data.tar': tarOf({ 'kuma.db': 'FROM BACKUP' }) });
   const r = await S.restoreService('kuma6', { source, identity: GOOD });
@@ -293,4 +310,64 @@ test('a copy an earlier restore left behind is never replaced or removed by the 
 test('each restore copy has a name of its own', () => {
   const at = new Date('2026-12-12T10:11:12.345Z');
   assert.equal(S.snapshotName('hangar_svc_x_data', at), 'hangar_svc_x_data_prerestore_20261212T101112345Z');
+});
+
+test('a service named prerestore-…: its live volume is copied, and a failed restore puts its data back', async () => {
+  reset();
+  const R = [{ type: 'redis', service: 'redis', file: 'dump.rdb' }];
+  const data = service('prerestore-cache', 'redis', R);
+  fs.writeFileSync(path.join(data, 'appendonly.aof'), 'LIVE AOF');
+  const source = putBackup('prerestore-cache', 'redis', { 'dump.rdb': 'REDIS0011 snapshot' });
+  // Redis does not come up on the restored data.
+  fs.writeFileSync(path.join(home, 'fail-up'), '');
+  await assert.rejects(S.restoreService('prerestore-cache', { source, identity: GOOD }), /previous data was put back/);
+  assert.equal(fs.readFileSync(path.join(data, 'live.txt'), 'utf8'), 'LIVE DATA');
+  assert.equal(fs.readFileSync(path.join(data, 'appendonly.aof'), 'utf8'), 'LIVE AOF');
+  assert.ok(!fs.existsSync(path.join(data, 'dump.rdb')), 'the restored snapshot is gone again');
+  assert.ok(
+    dockerCalls().some((c) => c.startsWith('volume create --label hangar.prerestore=prerestore-cache')),
+    'a copy was made',
+  );
+  assert.deepEqual(leftovers(), []);
+});
+
+test('no copy of every declared data volume, no restore', async () => {
+  reset();
+  const data = service('kuma7', 'uptime-kuma', KUMA);
+  // compose.yml declares a second volume that is not there.
+  const compose = path.join(home, 'services', 'kuma7', 'compose.yml');
+  fs.writeFileSync(
+    compose,
+    'services:\n  main:\n    volumes:\n      - data:/data\n      - uploads:/uploads\nvolumes:\n  data:\n  uploads:\n',
+  );
+  const source = putBackup('kuma7', 'uptime-kuma', { 'data.tar': tarOf({ 'kuma.db': 'FROM BACKUP' }) });
+  await assert.rejects(
+    S.restoreService('kuma7', { source, identity: GOOD }),
+    /nothing was changed.*hangar_svc_kuma7_uploads were not found/,
+  );
+  assert.equal(fs.readFileSync(path.join(data, 'live.txt'), 'utf8'), 'LIVE DATA');
+  assert.ok(!dockerCalls().some((c) => c.startsWith('run --rm -i')), 'nothing was extracted');
+  // No volume at all: refused too.
+  fs.rmSync(compose);
+  await assert.rejects(S.restoreService('kuma7', { source, identity: GOOD }), /nothing was changed.*compose\.yml/);
+});
+
+test('a copy that is not complete stops the restore before the live data is touched', async () => {
+  reset();
+  const data = service('kuma8', 'uptime-kuma', KUMA);
+  const source = putBackup('kuma8', 'uptime-kuma', { 'data.tar': tarOf({ 'kuma.db': 'FROM BACKUP' }) });
+  // `cp` that silently drops a file (a full disk on some filesystems).
+  fs.writeFileSync(path.join(data, 'second.txt'), 'MORE LIVE DATA');
+  const realCp = path.join(bin, 'cp');
+  fs.writeFileSync(realCp, `#!/bin/sh\n/bin/cp "$@" && find "$(eval echo \\$$#)" -name second.txt -delete\n`, {
+    mode: 0o755,
+  });
+  try {
+    await assert.rejects(S.restoreService('kuma8', { source, identity: GOOD }), /nothing was changed.*incomplete/);
+  } finally {
+    fs.rmSync(realCp);
+  }
+  assert.equal(fs.readFileSync(path.join(data, 'second.txt'), 'utf8'), 'MORE LIVE DATA');
+  assert.ok(!dockerCalls().some((c) => c.startsWith('run --rm -i')), 'nothing was extracted');
+  assert.deepEqual(leftovers(), [], 'the incomplete copy is removed');
 });

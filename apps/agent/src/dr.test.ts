@@ -72,12 +72,17 @@ fs.writeFileSync(
   'BACKUP_S3_ENDPOINT=https://s3.example.com\nBACKUP_S3_BUCKET=b\nBACKUP_S3_ACCESS_KEY_ID=k\nBACKUP_S3_SECRET_ACCESS_KEY=s\n',
 );
 fs.writeFileSync(path.join(W, 'identity'), 'AGE-SECRET-KEY-1GOOD\n');
+const targetEnv = fs.readFileSync(path.join(W, 'target.env'), 'utf8');
 
-const stage = (...args: string[]) =>
-  spawnSync(process.execPath, [path.join(import.meta.dirname, 'dr.ts'), 'stage', ...args], {
+const stage = (...args: string[]) => {
+  // ./hangar removes both when it ends: given again, as restore-all does.
+  fs.writeFileSync(path.join(W, 'target.env'), targetEnv);
+  fs.writeFileSync(path.join(W, 'identity'), 'AGE-SECRET-KEY-1GOOD\n');
+  return spawnSync(process.execPath, [path.join(import.meta.dirname, 'dr.ts'), 'stage', ...args], {
     env: { ...process.env, HANGAR_HOME: home, PATH: `${bin}:${process.env.PATH}` },
     encoding: 'utf8',
   });
+};
 
 test.after(() => fs.rmSync(home, { recursive: true, force: true }));
 
@@ -314,11 +319,20 @@ test('install: an error reading what it replaces is an error, never "not there"'
 // agent) or answers for compose and the core; curl says the core answers;
 // sleep does not wait.
 
+// What the core's `cli.ts dr pending` answers (absent: "no").
+const corePending = path.join(home, 'core-pending');
+const repo = path.resolve(import.meta.dirname, '..', '..', '..');
+const fakes = path.join(home, 'hangar-bin');
+const calls = path.join(home, 'hangar-calls');
+const hangar = (args: string[], env: Record<string, string> = {}) =>
+  spawnSync('sh', [path.join(repo, 'hangar'), 'restore-all', ...args], {
+    env: { ...process.env, HANGAR_HOME: home, PATH: `${fakes}:${bin}:${process.env.PATH}`, ...env },
+    encoding: 'utf8',
+    input: '',
+  });
+
 test('restore-all --resume: a failed attempt keeps the staged copy, and it finishes as it was started', () => {
-  const repo = path.resolve(import.meta.dirname, '..', '..', '..');
-  const fakes = path.join(home, 'hangar-bin');
   fs.mkdirSync(fakes, { recursive: true });
-  const calls = path.join(home, 'hangar-calls');
   fs.writeFileSync(
     path.join(fakes, 'docker'),
     `#!/bin/sh
@@ -327,6 +341,7 @@ if [ "$1" = exec ]; then
   while [ "$1" != node ]; do shift; done; shift
   case "$*" in
     *apps/agent/src/dr.ts*) cd ${JSON.stringify(repo)} && exec ${JSON.stringify(process.execPath)} "$@" ;;
+    *"cli.ts dr pending"*) cat ${JSON.stringify(corePending)} 2>/dev/null || echo no; exit 0 ;;
     *cli.ts*) cat >/dev/null; echo "dr apply: ok"; exit 0 ;;
   esac
 fi
@@ -340,12 +355,6 @@ exit 0
     path.join(home, 'hangar.env'),
     'HANGAR_PROXY_MODE=none\nHANGAR_PANEL_URL=https://hangar.example.com\n',
   );
-  const hangar = (args: string[], env: Record<string, string> = {}) =>
-    spawnSync('sh', [path.join(repo, 'hangar'), 'restore-all', ...args], {
-      env: { ...process.env, HANGAR_HOME: home, PATH: `${fakes}:${bin}:${process.env.PATH}`, ...env },
-      encoding: 'utf8',
-      input: '',
-    });
 
   // An install interrupted half-way (not a rehearsal, no --at).
   assert.equal(stage('--force').status, 0);
@@ -385,4 +394,66 @@ exit 0
   assert.doesNotMatch(ok.stdout, /REHEARSAL/);
   assert.equal(drRun('pending').stdout.trim(), 'no');
   assert.ok(!fs.existsSync(path.join(W, 'identity')), 'the key copy is removed');
+});
+
+test('install: a crash between "installed" and the guard removal is resumable', () => {
+  assert.equal(stage('--force').status, 0);
+  assert.equal(drRun('install').status, 0);
+  // Cut off right after the journal said "installed": the guard is still there.
+  fs.writeFileSync(data('.restore-installing'), 'restore-all is installing\n');
+  assert.equal(drRun('pending').stdout.trim(), 'installed');
+  // --resume finishes that phase (the core can start), then ends the install.
+  const key = path.join(home, 'key.agekey');
+  const r = hangar(['--resume'], { HANGAR_RESTORE_KEY: key });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.ok(!fs.existsSync(data('.restore-installing')), 'the core may start');
+  assert.equal(drRun('pending').stdout.trim(), 'no');
+});
+
+test('rollback: cut off half-way, the core does not start, nothing but a rollback ends it, and it finishes', () => {
+  assert.equal(stage('--force').status, 0);
+  const live = emails(data('hangar.db'));
+  const liveKey = fs.readFileSync(data('secret.key'), 'utf8');
+  const ins = drRun('install');
+  assert.equal(ins.status, 0, ins.stderr);
+  assert.ok(!fs.existsSync(data('.restore-installing')), 'installed: the guard is gone');
+  // The rollback stops after the registry went back, before the apps' env
+  // files (a full disk, a kill).
+  fs.chmodSync(path.join(home, 'apps', 'web'), 0o500);
+  const cut = drRun('rollback');
+  fs.chmodSync(path.join(home, 'apps', 'web'), 0o700);
+  assert.notEqual(cut.status, 0);
+  assert.deepEqual(emails(data('hangar.db')), live, 'the registry was already back');
+  assert.ok(fs.existsSync(data('.restore-installing')), 'a mixed generation: the core must not start');
+  assert.equal(drRun('pending').stdout.trim(), 'rollback');
+  // Not finished the other way round, not started over.
+  assert.match(drRun('install').stderr, /rollback of this install was interrupted/);
+  assert.notEqual(drRun('done').status, 0);
+  const key = path.join(home, 'key.agekey');
+  for (const args of [['--resume'], []]) {
+    const r = hangar(args, { HANGAR_RESTORE_KEY: key, HANGAR_YES: '1' });
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stderr, /--rollback did not finish.*restore-all --rollback/);
+  }
+  assert.ok(fs.existsSync(data('.restore-installing')));
+
+  // Run again: everything back, then the core may start.
+  const journal = fs.readFileSync(path.join(W, 'install.json'), 'utf8');
+  const rb = drRun('rollback');
+  assert.equal(rb.status, 0, rb.stderr);
+  assert.deepEqual(emails(data('hangar.db')), live);
+  assert.equal(fs.readFileSync(data('secret.key'), 'utf8'), liveKey);
+  assert.ok(!fs.existsSync(data('.restore-installing')));
+  assert.equal(drRun('pending').stdout.trim(), 'no');
+
+  // Cut off between the guard's removal and the journal's: everything was
+  // back, so only the journal goes (nothing is copied over again).
+  assert.equal(JSON.parse(journal).phase, 'rolling-back');
+  fs.writeFileSync(path.join(W, 'install.json'), journal);
+  fs.writeFileSync(data('secret.key'), 'WRITTEN SINCE');
+  const end = drRun('rollback');
+  assert.equal(end.status, 0, end.stderr);
+  assert.equal(fs.readFileSync(data('secret.key'), 'utf8'), 'WRITTEN SINCE');
+  assert.equal(drRun('pending').stdout.trim(), 'no');
+  fs.writeFileSync(data('secret.key'), liveKey);
 });

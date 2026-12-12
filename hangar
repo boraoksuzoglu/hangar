@@ -203,8 +203,14 @@ case "${1:-}" in
     # An install that did not end (agent dr.ts): its journal says so. "yes":
     # files were being replaced (the core refuses to start); "installed":
     # all in place, but the core has not answered on it yet. Either can be
-    # finished (--resume) or rolled back (--rollback).
+    # finished (--resume) or rolled back (--rollback). "rollback": a
+    # rollback was cut off (the core refuses to start); only --rollback
+    # ends it.
     pending="$(agent_dr pending)" || { echo "could not ask the Hangar agent (see above); is it running? ./hangar up" >&2; exit 1; }
+    if [ "$pending" = rollback ] && [ "$mode" != rollback ]; then
+      echo "An earlier restore-all --rollback did not finish; the panel does not start until it does. Finish it: ./hangar restore-all --rollback" >&2
+      exit 1
+    fi
     case "$mode" in
       rollback)
         [ "$pending" != no ] || { echo "nothing to roll back: no restore-all stopped while installing" >&2; exit 1; }
@@ -292,18 +298,18 @@ case "${1:-}" in
       fi
       keep=1
     fi
-    if [ "$pending" != installed ]; then
-      dc stop core
-      agent_dr install ${rehearsal:+--rehearsal} || {
-        if [ "$(agent_dr pending 2>/dev/null || true)" = no ]; then
-          dc start core
-          echo "Nothing was changed on this server." >&2
-        else
-          echo "The install did not finish; the core stays stopped. Finish it: ./hangar restore-all --resume, or put back what it replaced: ./hangar restore-all --rollback (a copy is in $W/previous-*)." >&2
-        fi
-        exit 1
-      }
-    fi
+    # Also when the journal says "installed": install then only finishes
+    # that phase (the core's startup guard a crash may have left).
+    dc stop core
+    agent_dr install ${rehearsal:+--rehearsal} || {
+      if [ "$(agent_dr pending 2>/dev/null || true)" = no ]; then
+        dc start core
+        echo "Nothing was changed on this server." >&2
+      else
+        echo "The install did not finish; the core stays stopped. Finish it: ./hangar restore-all --resume, or put back what it replaced: ./hangar restore-all --rollback (a copy is in $W/previous-*)." >&2
+      fi
+      exit 1
+    }
     # The install ends once the core has started on the new registry and
     # answers; until then it can be resumed or rolled back.
     dc start core

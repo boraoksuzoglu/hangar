@@ -30,13 +30,20 @@
 //       can still be rolled back until the core answered on it (done).
 //   node apps/agent/src/dr.ts done
 //       The core started on the new registry: the install is over.
+//       Run again in the "installed" phase, it only finishes what that
+//       phase needs (the core's startup guard removed), so a crash between
+//       the journal's "installed" and the guard's removal is resumable.
 //   node apps/agent/src/dr.ts rollback
 //       An install that did not end (done): put back what it saved
 //       (registry, keys, settings, apps' env files and code, an earlier
-//       restore's kept env files of joined servers) and end it.
+//       restore's kept env files of joined servers) and end it. Journaled
+//       too: before its first change the core's startup guard is put back
+//       and the journal says "rolling-back", so a rollback cut off half-way
+//       never lets the core start on a mixed generation, and only a
+//       rollback (run again, it puts back everything once more) ends it.
 //   node apps/agent/src/dr.ts pending | journal
-//       Whether an install is under way (no | yes | installed), and what it
-//       was started with.
+//       Whether an install is under way (no | yes | installed | rollback),
+//       and what it was started with.
 //
 // Joined servers: their projects, services and apps are not touched (the
 // joined server usually survives and keeps running them; it reconnects to
@@ -270,7 +277,9 @@ type Journal = {
   // "installed": all in place, the core may start; the install ends (done)
   // once the core answered on the new registry. Until then it can be rolled
   // back. Journals from before phases have none: "installing".
-  phase?: 'installing' | 'installed';
+  // "rolling-back": a rollback is putting the saved generation back (the
+  // core must not start); only a rollback ends it.
+  phase?: 'installing' | 'installed' | 'rolling-back';
   rehearsal: boolean;
   at?: string | null; // restore-all --at, as staged
   from?: string; // the Hangar backup being installed
@@ -452,7 +461,12 @@ async function prepareRegistry(rehearsal: boolean): Promise<string> {
 async function install(rehearsalArg: boolean) {
   // An interrupted install is finished with what it started with.
   let j = readJournal();
+  if (j?.phase === 'rolling-back')
+    throw new Error('a rollback of this install was interrupted; finish it: ./hangar restore-all --rollback');
   if (j?.phase === 'installed') {
+    // All in place: what may be left is the guard (a crash between the
+    // journal's "installed" and its removal). Removing it again is harmless.
+    await fs.rm(GUARD, { force: true });
     console.log(`installed already (what it replaced is kept in ${j.previous}); the core may start`);
     return;
   }
@@ -543,6 +557,19 @@ async function done() {
 async function rollback() {
   const j = readJournal();
   if (!j) throw new Error('no install to roll back (restore/install.json is not there)');
+  if (j.phase === 'rolling-back' && !(await lstatOrNone(GUARD))) {
+    // The guard goes only once everything is back: that rollback finished
+    // and only its journal was left.
+    await fs.rm(JOURNAL, { force: true });
+    console.log(`rolled back: the registry from before restore-all is in place again (a copy stays in ${j.previous})`);
+    return;
+  }
+  // Before the first change: the core must not start until every file of
+  // the saved generation is back (it may have been removed once the install
+  // was "installed"), and the journal says a rollback is under way (a
+  // --resume would otherwise finish the install over a half-reverted one).
+  await writeDurable(GUARD, `restore-all is rolling back; see ${JOURNAL}\n`, 0o644);
+  if (j.phase !== 'rolling-back') await writeDurable(JOURNAL, JSON.stringify({ ...j, phase: 'rolling-back' }, null, 2));
   const back = async (relPath: string, mode: number, owner?: number) => {
     const file = path.join(HANGAR_HOME, relPath);
     if (j.saved.includes(relPath)) {
@@ -577,6 +604,8 @@ async function rollback() {
   }
   await fs.rm(path.join(DATA, 'hangar.db.restore'), { force: true });
   await run('sync', [], { timeoutMs: 120_000 });
+  // The guard last but one: without it (and with this journal) the
+  // rollback is known to be complete.
   await fs.rm(GUARD, { force: true });
   await fs.rm(JOURNAL, { force: true });
   console.log(`rolled back: the registry from before restore-all is in place again (a copy stays in ${j.previous})`);
@@ -589,10 +618,11 @@ try {
   else if (cmd === 'install') await install(args.includes('--rehearsal'));
   else if (cmd === 'done') await done();
   else if (cmd === 'rollback') await rollback();
-  // no | yes (files being replaced) | installed (waiting for the core to start on it)
+  // no | yes (files being replaced) | installed (waiting for the core to
+  // start on it) | rollback (a rollback was cut off: only --rollback ends it)
   else if (cmd === 'pending') {
     const j = readJournal();
-    console.log(!j ? 'no' : j.phase === 'installed' ? 'installed' : 'yes');
+    console.log(!j ? 'no' : j.phase === 'installed' ? 'installed' : j.phase === 'rolling-back' ? 'rollback' : 'yes');
   }
   // What an unfinished install was started with: "<phase> <rehearsal 0|1> <at|-> <from|->".
   else if (cmd === 'journal') {

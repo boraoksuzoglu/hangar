@@ -1,1 +1,132 @@
-{}
+{
+  "title": "overview",
+  "mapLabel": "Projects, apps and services on the server",
+  "cpu": "CPU",
+  "kinds": {
+    "group": "Groups",
+    "supabase": "Supabase",
+    "app": "Apps",
+    "service": "Services",
+    "hangar": "Hangar",
+    "other": "Other systems",
+    "os": "Operating system"
+  },
+  "kind": {
+    "group": "Group",
+    "supabase": "Supabase project",
+    "app": "App",
+    "service": "Service",
+    "other": "Other system",
+    "ready": "Ready-made app"
+  },
+  "uptime": {
+    "days_one": "server up for {{count}} day",
+    "days_other": "server up for {{count}} days",
+    "hours_one": "server up for {{count}} hour",
+    "hours_other": "server up for {{count}} hours"
+  },
+  "core": {
+    "ram": "RAM",
+    "disk": "DISK",
+    "up": "UP",
+    "days_one": "{{count}} day",
+    "days_other": "{{count}} days",
+    "hours_one": "{{count}} hr",
+    "hours_other": "{{count}} hr"
+  },
+  "spark": {
+    "collecting": "collecting data…"
+  },
+  "hub": {
+    "mainServer": "Main server",
+    "offline": "{{name}} (not connected)",
+    "zoomIn": "{{name}} — click to zoom in",
+    "allServers": "All servers"
+  },
+  "node": {
+    "title": "{{name}} — {{status}}",
+    "titleMem": "{{name}} — {{status}} · {{mem}}",
+    "otherSystem": "other system",
+    "stopped": "stopped",
+    "resources_one": "{{count}} resource",
+    "resources_other": "{{count}} resources",
+    "containers_one": "{{count}} container",
+    "containers_other": "{{count}} containers"
+  },
+  "empty": {
+    "title": "No projects, apps or services yet",
+    "desc": "Create your first one, or press ⌘K → New…",
+    "newProject": "+ New project",
+    "newApp": "+ New app"
+  },
+  "range": {
+    "h1": "1h",
+    "h24": "24h",
+    "d7": "7d"
+  },
+  "vitals": {
+    "cpuSub_one": "load {{load}} · {{count}} core",
+    "cpuSub_other": "load {{load}} · {{count}} cores",
+    "disk": "Disk",
+    "free": "{{size}} free"
+  },
+  "memory": {
+    "title": "Memory breakdown",
+    "segment": "{{label}}: {{size}}"
+  },
+  "legend": {
+    "problems_one": "{{count}} problem",
+    "problems_other": "{{count}} problems",
+    "allGood": "All good",
+    "other": "Other",
+    "linked": "linked",
+    "running": "running"
+  },
+  "savings": {
+    "label": "Possible savings",
+    "project": "{{name}}: {{items}}"
+  },
+  "groupsPanel": {
+    "title": "Groups",
+    "newGroup": "+ New group",
+    "manage": "Manage",
+    "hint": "Put resources that work together in one group.",
+    "more_one": "+{{count}} more suggestion · Manage",
+    "more_other": "+{{count}} more suggestions · Manage"
+  },
+  "inspector": {
+    "group": "Group",
+    "openCanvas": "Architecture view of the group",
+    "containers": "Containers",
+    "resources": "Resources",
+    "noContainers": "no running containers",
+    "elsewhere_one": "{{count}} more resource on other servers",
+    "elsewhere_other": "{{count}} more resources on other servers",
+    "links": "Links",
+    "usedBy": "Used by",
+    "openArrow": "Open →",
+    "areYouSure": "Are you sure?",
+    "restarting": "Restarting…"
+  },
+  "summary": {
+    "apps": "Apps",
+    "services": "Services",
+    "lastBackup": "Last backup",
+    "noneYet": "none yet",
+    "backup": {
+      "ok": "succeeded",
+      "running": "running",
+      "failed": "failed"
+    },
+    "deployQueue": "Deploy queue",
+    "building_one": "building · {{count}} queued",
+    "building_other": "building · {{count}} queued",
+    "capacity": "Capacity",
+    "roomFor_one": "~{{count}} new project",
+    "roomFor_other": "~{{count}} new projects",
+    "problems": "Problems",
+    "since": "since {{time}}",
+    "topMemory": "Top memory users",
+    "clickHint": "Click to select, double-click to open."
+  }
+}

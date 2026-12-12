@@ -1,5 +1,4 @@
-// i18n-pending: overview — strings here are not translated yet; translate them, then delete this line.
-// Genel bakış: the Hangar map. The server sits in the middle; Supabase
+// Overview: the Hangar map. The server sits in the middle; Supabase
 // projects, apps, services and the other systems on the server orbit it.
 // Lines show real links (an app -> its Supabase project and databases).
 // Ready-made web apps (Umami… template services with category "app") are
@@ -10,8 +9,10 @@
 // thing on the right, layers at the bottom.
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
-import { api, fmtMem, type Project } from '../api.ts';
+import { api, errorText, fmtMem, type Project } from '../api.ts';
+import { formatDate, formatList, formatMb, formatNumber, formatPercent, memParts } from '../i18n/format.ts';
 import {
   Button,
   Dot,
@@ -148,19 +149,38 @@ type Node = {
 
 // Identity colours (validated categorical palette, dark steps). Status uses
 // its own reserved colours (lime / amber / red / grey), always with a label.
-const KIND: Record<Kind | 'hangar' | 'os', { label: string; color: string }> = {
-  group: { label: 'Gruplar', color: GROUP_COLOR },
-  supabase: { label: 'Supabase', color: '#338ced' },
-  app: { label: 'Uygulamalar', color: '#e76624' },
-  service: { label: 'Servisler', color: '#00a888' },
-  hangar: { label: 'Hangar', color: '#d28e05' },
-  other: { label: 'Diğer sistemler', color: '#e24d8b' },
-  os: { label: 'İşletim sistemi', color: '#5b615e' },
+// The label is overview:kinds.<kind>.
+const KIND: Record<Kind | 'hangar' | 'os', { color: string }> = {
+  group: { color: GROUP_COLOR },
+  supabase: { color: '#338ced' },
+  app: { color: '#e76624' },
+  service: { color: '#00a888' },
+  hangar: { color: '#d28e05' },
+  other: { color: '#e24d8b' },
+  os: { color: '#5b615e' },
 };
 
+// The states common:status has a label for; any other one is shown as it is.
+const KNOWN_STATUS = [
+  'creating',
+  'deleting',
+  'error',
+  'restoring',
+  'running',
+  'starting',
+  'stopped',
+  'stopping',
+  'upgrading',
+] as const;
+type KnownStatus = (typeof KNOWN_STATUS)[number];
+const isKnownStatus = (s: string): s is KnownStatus => (KNOWN_STATUS as readonly string[]).includes(s);
+
 const pct = (a: number, b: number) => (b ? (100 * a) / b : 0);
-const uptime = (s: number) =>
-  s >= 86400 ? `${Math.floor(s / 86400)} gündür açık` : `${Math.max(1, Math.floor(s / 3600))} saattir açık`;
+// Uptime in whole days, or in hours (at least one) below a day.
+const uptimeParts = (s: number) =>
+  s >= 86400
+    ? ({ unit: 'days', count: Math.floor(s / 86400) } as const)
+    : ({ unit: 'hours', count: Math.max(1, Math.floor(s / 3600)) } as const);
 const appStatus = (s: string, building: boolean) =>
   building || s === 'building'
     ? 'starting'
@@ -171,7 +191,7 @@ const appStatus = (s: string, building: boolean) =>
         : s === 'new'
           ? 'creating'
           : s;
-const gb = (b: number) => (b / 1024 ** 3).toFixed(1);
+const gb = (b: number) => formatNumber(b / 1024 ** 3, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const problemNode = (key: string) => (key.startsWith('project:') ? `supabase:${key.slice(8)}` : key);
 // A resource that is in a group is shown as its group's node.
 const resolveNode = (nodes: Node[], id: string) =>
@@ -280,6 +300,7 @@ function NodeIcon({ n, size }: { n: Node; size: number }) {
 // are open at the bottom, where the values sit, and a bezel of ticks that
 // light up with the CPU.
 function Core({ cx, cy, host, memP, diskP }: { cx: number; cy: number; host: Host; memP: number; diskP: number }) {
+  const { t } = useTranslation('overview');
   const START = 135; // degrees, clockwise through the top to 405
   const SWEEP = 270;
   const pt = (r: number, deg: number) =>
@@ -297,10 +318,8 @@ function Core({ cx, cy, host, memP, diskP }: { cx: number; cy: number; host: Hos
   ];
   const TICKS = 72;
   const litTicks = Math.round((clamp(host.cpuPercent) / 100) * TICKS);
-  const up =
-    host.uptimeSeconds >= 86400
-      ? `${Math.floor(host.uptimeSeconds / 86400)} gün`
-      : `${Math.max(1, Math.floor(host.uptimeSeconds / 3600))} saat`;
+  const upt = uptimeParts(host.uptimeSeconds);
+  const up = t(`core.${upt.unit}`, { count: upt.count });
   return (
     <g>
       <defs>
@@ -448,14 +467,14 @@ function Core({ cx, cy, host, memP, diskP }: { cx: number; cy: number; host: Hos
         fontWeight={600}
         letterSpacing="0.18em"
       >
-        CPU
+        {t('cpu')}
       </text>
 
       {/* values in the opening */}
       {[
-        { t: 'RAM', v: `%${Math.round(memP)}`, c: 'var(--cyan)', dx: -46 },
-        { t: 'DİSK', v: `%${Math.round(diskP)}`, c: 'var(--text)', dx: 0 },
-        { t: 'AÇIK', v: up, c: 'var(--map-uptime)', dx: 46 },
+        { t: t('core.ram'), v: formatPercent(memP / 100), c: 'var(--cyan)', dx: -46 },
+        { t: t('core.disk'), v: formatPercent(diskP / 100), c: 'var(--text)', dx: 0 },
+        { t: t('core.up'), v: up, c: 'var(--map-uptime)', dx: 46 },
       ].map((x) => (
         <g key={x.t}>
           <text
@@ -493,11 +512,12 @@ function Spark({
   color: string;
   height?: number;
 }) {
+  const { t } = useTranslation('overview');
   const W = 220;
   if (points.length < 2)
     return (
       <div className="text-[11px] text-muted" style={{ height }}>
-        veri toplanıyor…
+        {t('spark.collecting')}
       </div>
     );
   const max = Math.max(10, ...points.map(value)) * 1.1;
@@ -618,6 +638,7 @@ function place(nodes: Node[], cx: number, cy: number, rx: number, ry: number) {
 }
 
 export function OverviewPage() {
+  const { t } = useTranslation(['overview', 'common']);
   const navigate = useNavigate();
   const [hours, setHours] = useState(24);
   const ov = usePoll(() => api<Overview>(`/overview?hours=${hours}`), 20_000, [hours]);
@@ -688,7 +709,7 @@ export function OverviewPage() {
     return [
       {
         id: 0,
-        name: ov.data.mainName ?? 'Ana sunucu',
+        name: ov.data.mainName ?? t('hub.mainServer'),
         online: true,
         arch: null,
         host: ov.data.host,
@@ -705,7 +726,7 @@ export function OverviewPage() {
         history: s.history ?? [],
       })),
     ];
-  }, [ov.data]);
+  }, [ov.data, t]);
   const multi = hubs.length > 1;
   const current = view === 'all' || !hubs.some((x) => x.id === view) ? (multi ? 'all' : 0) : view;
   const nodes = useMemo(() => {
@@ -840,7 +861,7 @@ export function OverviewPage() {
     }
     for (const gn of groupNodes.values()) {
       gn.status = worst(gn.members!.map((m) => m.status));
-      gn.sub = `${gn.members!.length} kaynak`;
+      gn.sub = t('node.resources', { count: gn.members!.length });
       gn.r = r(gn.mem) + 3;
     }
     // Links between members are inside the group; links to and from members go to the group's node.
@@ -865,7 +886,7 @@ export function OverviewPage() {
           'other',
           `${hub}-${o.type}-${o.name}`,
           o.label,
-          o.type === 'hangar' ? 'Hangar' : `${o.containers} container`,
+          o.type === 'hangar' ? 'Hangar' : t('node.containers', { count: o.containers }),
           'running',
           o,
           null,
@@ -877,7 +898,7 @@ export function OverviewPage() {
       }
     }
     return out;
-  }, [ov.data, lists.data]);
+  }, [ov.data, lists.data, t]);
 
   // Where each hub sits: one at the centre, or all of them side by side. The
   // positions change with the view and everything glides there (CSS).
@@ -966,6 +987,8 @@ export function OverviewPage() {
   const h = shown.host;
   const memP = pct(h.memUsed, h.memTotal);
   const diskP = pct(h.diskUsed, h.diskTotal);
+  const upt = uptimeParts(h.uptimeSeconds);
+  const uptimeText = t(`uptime.${upt.unit}`, { count: upt.count });
   const sel = selected ? (nodes.find((n) => n.id === selected) ?? null) : null;
   const projectsAvg = (() => {
     const p = shown.groups.filter((x) => x.type === 'supabase');
@@ -1021,11 +1044,7 @@ export function OverviewPage() {
     <div ref={ref} className="relative flex flex-col lg:block lg:h-[calc(100vh-104px)] lg:min-h-[700px]">
       {/* ---------- map ---------- */}
       <div className="relative order-2 h-[560px] lg:absolute lg:inset-0 lg:h-auto" onClick={() => setSelected(null)}>
-        <svg
-          className="absolute inset-0 h-full w-full overflow-visible"
-          role="img"
-          aria-label="Sunucudaki projeler, uygulamalar ve servisler"
-        >
+        <svg className="absolute inset-0 h-full w-full overflow-visible" role="img" aria-label={t('mapLabel')}>
           <defs>
             <radialGradient id="core-fill" cx="50%" cy="38%" r="65%">
               <stop offset="0" stopColor="var(--map-plate-1)" />
@@ -1144,6 +1163,7 @@ export function OverviewPage() {
           {hubs.map((hb) => {
             const l = L(hb.id);
             const zoomable = multi && current === 'all';
+            const hubLabel = hb.online ? hb.name : t('hub.offline', { name: hb.name });
             return (
               <g
                 key={`c-${hb.id}`}
@@ -1160,9 +1180,7 @@ export function OverviewPage() {
                   setView(hb.id);
                 }}
               >
-                {multi && (
-                  <title>{`${hb.name}${hb.online ? '' : ' (bağlı değil)'}${zoomable ? ' — yakınlaşmak için tıkla' : ''}`}</title>
-                )}
+                {multi && <title>{zoomable ? t('hub.zoomIn', { name: hubLabel }) : hubLabel}</title>}
                 <Core
                   cx={0}
                   cy={0}
@@ -1199,7 +1217,18 @@ export function OverviewPage() {
                 }}
                 onDoubleClick={() => n.to && navigate(n.to)}
               >
-                <title>{`${n.name} — ${n.kind === 'other' ? 'diğer sistem' : n.status}${n.mem ? ` · ${fmtMem(n.mem)}` : ''}`}</title>
+                <title>
+                  {t(n.mem ? 'node.titleMem' : 'node.title', {
+                    name: n.name,
+                    status:
+                      n.kind === 'other'
+                        ? t('node.otherSystem')
+                        : isKnownStatus(n.status)
+                          ? t(`common:status.${n.status}`)
+                          : n.status,
+                    mem: fmtMem(n.mem),
+                  })}
+                </title>
                 {(n.problem || busy) && (
                   <circle
                     r={n.r + 4}
@@ -1243,7 +1272,7 @@ export function OverviewPage() {
                   {n.name.length > 18 ? `${n.name.slice(0, 17)}…` : n.name}
                 </text>
                 <text y={below ? n.r + 31 : -n.r - 8} textAnchor="middle" fill="var(--muted)" fontSize={10.5}>
-                  {n.mem ? fmtMem(n.mem) : n.status === 'stopped' ? 'durdu' : '—'}
+                  {n.mem ? fmtMem(n.mem) : n.status === 'stopped' ? t('node.stopped') : '—'}
                 </text>
               </g>
             );
@@ -1258,10 +1287,10 @@ export function OverviewPage() {
           >
             <EmptyState
               size="compact"
-              title="Henüz proje, uygulama ya da servis yok"
-              description="İlkini oluştur ya da ⌘K → Yeni…"
-              action={{ label: '+ Yeni proje', to: '/supabase?new=1' }}
-              secondary={{ label: '+ Yeni uygulama', to: '/apps?new=1' }}
+              title={t('empty.title')}
+              description={t('empty.desc')}
+              action={{ label: t('empty.newProject'), to: '/supabase?new=1' }}
+              secondary={{ label: t('empty.newApp'), to: '/apps?new=1' }}
             />
           </div>
         )}
@@ -1274,7 +1303,7 @@ export function OverviewPage() {
           style={wide ? { paddingLeft: leftPad, paddingRight: rightPad } : undefined}
         >
           <div className="glass pointer-events-auto flex items-center gap-0.5 rounded-control p-1 text-[12.5px]">
-            {[{ id: 'all' as const, name: 'Tüm sunucular', online: true }, ...hubs].map((x) => {
+            {[{ id: 'all' as const, name: t('hub.allServers'), online: true }, ...hubs].map((x) => {
               const on = current === x.id;
               return (
                 <button
@@ -1299,22 +1328,22 @@ export function OverviewPage() {
       {/* left: vitals */}
       <div className="order-1 px-1 lg:hidden">
         <h1 className="text-[38px] leading-[1.02] font-light tracking-tight">
-          Hangar <span className="text-muted">genel bakış</span>
+          Hangar <span className="text-muted">{t('title')}</span>
         </h1>
-        <div className="pt-1 text-[12px] text-muted">sunucu {uptime(h.uptimeSeconds)}</div>
+        <div className="pt-1 text-[12px] text-muted">{uptimeText}</div>
       </div>
       <div className="order-5 mt-3 space-y-3 lg:absolute lg:top-0 lg:left-0 lg:mt-0 lg:w-[274px] xl:w-[274px] min-[1360px]:w-[316px]">
         <div className="hidden lg:block">
           <h1 className="px-1 pb-1 text-[44px] leading-[1.02] font-light tracking-tight">
             Hangar
             <br />
-            <span className="text-muted">genel bakış</span>
+            <span className="text-muted">{t('title')}</span>
           </h1>
-          <div className="px-1 pb-1 text-[12px] text-muted">sunucu {uptime(h.uptimeSeconds)}</div>
+          <div className="px-1 pb-1 text-[12px] text-muted">{uptimeText}</div>
         </div>
         <Panel className="space-y-5">
           <div className="flex items-center justify-between">
-            <span className="text-sm font-medium">{multi ? shown.name : 'Sunucu'}</span>
+            <span className="text-sm font-medium">{multi ? shown.name : t('common:fields.server')}</span>
             <div className="flex gap-0.5 rounded-control-sm bg-surface-2 p-0.5 text-[11px]">
               {[1, 24, 168].map((x) => (
                 <button
@@ -1322,30 +1351,39 @@ export function OverviewPage() {
                   onClick={() => setHours(x)}
                   className={`rounded-code px-2.5 py-1 transition ${hours === x ? 'bg-tab font-semibold text-tab-ink' : 'text-muted hover:text-strong'}`}
                 >
-                  {x === 1 ? '1s' : x === 24 ? '24s' : '7g'}
+                  {t(x === 1 ? 'range.h1' : x === 24 ? 'range.h24' : 'range.d7')}
                 </button>
               ))}
             </div>
           </div>
           <Vital
-            label="CPU"
-            value={h.cpuPercent.toFixed(0)}
+            label={t('cpu')}
+            value={formatNumber(h.cpuPercent, { maximumFractionDigits: 0 })}
             unit="%"
-            sub={`yük ${h.load[0].toFixed(2)} · ${h.cpus} çekirdek`}
+            sub={t('vitals.cpuSub', {
+              count: h.cpus,
+              load: formatNumber(h.load[0], { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+            })}
             warn={h.cpuPercent > 85}
           >
             <Spark points={shown.history} value={(p) => p.cpu} color="var(--accent-line)" />
           </Vital>
           <Vital
-            label="Bellek"
-            value={memP.toFixed(0)}
+            label={t('common:fields.memory')}
+            value={formatNumber(memP, { maximumFractionDigits: 0 })}
             unit="%"
-            sub={`${gb(h.memUsed)} / ${gb(h.memTotal)} GB`}
+            sub={`${gb(h.memUsed)} / ${gb(h.memTotal)} ${t('common:units.gb')}`}
             warn={memP >= 90}
           >
             <Spark points={shown.history} value={(p) => p.mem} color="var(--cyan)" />
           </Vital>
-          <Vital label="Disk" value={diskP.toFixed(0)} unit="%" sub={`boş ${fmtMem(h.diskFree)}`} warn={diskP >= 85}>
+          <Vital
+            label={t('vitals.disk')}
+            value={formatNumber(diskP, { maximumFractionDigits: 0 })}
+            unit="%"
+            sub={t('vitals.free', { size: fmtMem(h.diskFree) })}
+            warn={diskP >= 85}
+          >
             <div className="h-1.5 overflow-hidden rounded-full bg-surface-3">
               <div className="h-full rounded-full bg-[var(--text)]/60" style={{ width: `${diskP}%` }} />
             </div>
@@ -1353,14 +1391,16 @@ export function OverviewPage() {
         </Panel>
         <Panel className="space-y-3">
           <div className="flex items-baseline justify-between">
-            <span className="text-sm font-medium">Bellek dağılımı</span>
-            <span className="text-[11px] text-muted">boş {fmtMem(Math.max(0, h.memTotal - h.memUsed))}</span>
+            <span className="text-sm font-medium">{t('memory.title')}</span>
+            <span className="text-[11px] text-muted">
+              {t('vitals.free', { size: fmtMem(Math.max(0, h.memTotal - h.memUsed)) })}
+            </span>
           </div>
           <div className="flex h-2.5 gap-[2px] overflow-hidden rounded-full">
             {comp.map((c) => (
               <div
                 key={c.k}
-                title={`${KIND[c.k].label}: ${fmtMem(c.bytes)}`}
+                title={t('memory.segment', { label: t(`kinds.${c.k}`), size: fmtMem(c.bytes) })}
                 style={{ width: `${pct(c.bytes, h.memTotal)}%`, background: KIND[c.k].color }}
               />
             ))}
@@ -1370,7 +1410,7 @@ export function OverviewPage() {
             {comp.map((c) => (
               <div key={c.k} className="flex items-center gap-1.5">
                 <span className="h-2 w-2 shrink-0 rounded-[3px]" style={{ background: KIND[c.k].color }} />
-                <span className="truncate text-muted">{KIND[c.k].label}</span>
+                <span className="truncate text-muted">{t(`kinds.${c.k}`)}</span>
                 <span className="ml-auto tabular-nums">{fmtMem(c.bytes)}</span>
               </div>
             ))}
@@ -1421,12 +1461,12 @@ export function OverviewPage() {
               }}
             >
               <Dot color="var(--bad)" pulse size={7} />
-              {d.problems.length} sorun
+              {t('legend.problems', { count: d.problems.length })}
             </button>
           ) : (
             <span className="flex items-center gap-2 rounded-pill bg-[var(--accent)]/[0.1] px-3 py-1.5 text-[var(--accent-text)]">
               <Dot color="var(--ok)" size={7} />
-              Her şey yolunda
+              {t('legend.allGood')}
             </span>
           )}
           <span className="mx-1 h-4 w-px bg-surface-4" />
@@ -1450,18 +1490,18 @@ export function OverviewPage() {
                     className="h-2.5 w-2.5 rounded-full border-2"
                     style={{ borderColor: KIND[k].color, background: off ? 'transparent' : `${KIND[k].color}66` }}
                   />
-                  {k === 'other' ? 'Diğer' : KIND[k].label}
+                  {k === 'other' ? t('legend.other') : t(`kinds.${k}`)}
                   <span className="text-muted tabular-nums">{nodes.filter((x) => x.kind === k).length}</span>
                 </button>
               );
             })}
           <span className="mx-1 hidden h-4 w-px bg-surface-4 min-[1360px]:block" />
           <span className="hidden items-center gap-2 px-2 text-muted min-[1360px]:flex">
-            <span className="h-[2px] w-5 rounded-full bg-[var(--cyan)]" /> bağlı
+            <span className="h-[2px] w-5 rounded-full bg-[var(--cyan)]" /> {t('legend.linked')}
           </span>
           <span className="hidden items-center gap-2 pr-2 text-muted min-[1360px]:flex">
             <span className="h-[2px] w-5 rounded-full bg-[repeating-linear-gradient(90deg,var(--accent-line)_0_2px,transparent_2px_7px)]" />{' '}
-            çalışıyor
+            {t('legend.running')}
           </span>
         </div>
       </div>
@@ -1493,8 +1533,9 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-// Components that run but are not used (suggestions; see the project's Yönetim tab).
+// Components that run but are not used (suggestions; see the project's Management tab).
 function SavingsRow() {
+  const { t } = useTranslation(['overview', 'common']);
   const { data } = usePoll(
     () =>
       api<{ projects: { slug: string; name: string; savings: { label: string; mb: number }[] }[]; mb: number }>(
@@ -1505,20 +1546,23 @@ function SavingsRow() {
   if (!data?.projects.length) return null;
   const first = data.projects[0];
   return (
-    <Row label="Tasarruf önerisi">
+    <Row label={t('savings.label')}>
       <Link
         to={`/projects/${first.slug}/danger`}
         className="text-[var(--accent-text)] hover:underline"
-        title={data.projects.map((p) => `${p.name}: ${p.savings.map((s) => s.label).join(', ')}`).join('\n')}
+        title={data.projects
+          .map((p) => t('savings.project', { name: p.name, items: formatList(p.savings.map((s) => s.label)) }))
+          .join('\n')}
       >
-        ~{data.mb} MB · {data.projects.length} proje
+        ~{formatMb(data.mb)} · {t('common:counts.project', { count: data.projects.length })}
       </Link>
     </Row>
   );
 }
 
-// Groups on the summary: "Yeni grup", suggested groups (one click) and the manager.
+// Groups on the summary: "New group", suggested groups (one click) and the manager.
 function GroupsPanel({ reload }: { reload: () => void }) {
+  const { t } = useTranslation('overview');
   const { data, reload: again } = usePoll(() => api<GroupsData>('/groups'), 60_000);
   const [manage, setManage] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -1531,30 +1575,30 @@ function GroupsPanel({ reload }: { reload: () => void }) {
     <Panel className="space-y-2">
       <div className="flex items-center justify-between pb-1">
         <span className="flex items-center gap-2 text-sm font-medium">
-          <GroupIcon size={14} color={GROUP_COLOR} /> Gruplar
+          <GroupIcon size={14} color={GROUP_COLOR} /> {t('groupsPanel.title')}
           <span className="text-muted tabular-nums">{data.groups.length}</span>
         </span>
         <span className="flex items-center gap-3">
           <button className="text-[12px] text-[var(--accent-text)] hover:underline" onClick={() => setAdding(true)}>
-            + Yeni grup
+            {t('groupsPanel.newGroup')}
           </button>
           {data.groups.length > 0 && (
             <button className="text-[12px] text-muted hover:text-strong" onClick={() => setManage(true)}>
-              Yönet
+              {t('groupsPanel.manage')}
             </button>
           )}
         </span>
       </div>
       {!data.groups.length && !data.suggestions.length && (
-        <div className="text-[12px] text-muted">Birlikte çalışan kaynakları tek grupta topla.</div>
+        <div className="text-[12px] text-muted">{t('groupsPanel.hint')}</div>
       )}
       {data.suggestions.slice(0, 2).map((s) => (
         <SuggestionRow key={s.key} s={s} reload={refresh} compact />
       ))}
       {data.suggestions.length > 2 && (
-        <div className="text-[11px] text-muted">+{data.suggestions.length - 2} öneri daha · Yönet</div>
+        <div className="text-[11px] text-muted">{t('groupsPanel.more', { count: data.suggestions.length - 2 })}</div>
       )}
-      <Modal open={manage} onClose={() => (setManage(false), refresh())} title="Gruplar">
+      <Modal open={manage} onClose={() => (setManage(false), refresh())} title={t('groupsPanel.title')}>
         {manage && <GroupsManager onChange={reload} />}
       </Modal>
       <NewGroupModal open={adding} onClose={() => setAdding(false)} onCreated={refresh} />
@@ -1578,12 +1622,14 @@ type GroupDetail = {
   }[];
 };
 function GroupInspector({ n, hubName, onClose }: { n: Node; hubName: (id: number) => string; onClose: () => void }) {
+  const { t } = useTranslation(['overview', 'common']);
   const { data } = usePoll(() => api<GroupDetail>(`/groups/${n.slug}`), 15_000, [n.slug]);
   const members = n.members ?? [];
   const elsewhere = (data?.members ?? []).filter((m) => (m.server ?? 0) !== n.hub);
   const others = Math.max(0, (n.total ?? members.length) - members.length);
   const color = KIND.group.color;
-  const [memV, memU] = n.mem ? fmtMem(n.mem).split(' ') : ['—', ''];
+  const [memV, memU] = n.mem ? memParts(n.mem) : ['—', ''];
+  const resources = t('node.resources', { count: members.length });
   return (
     <div className="glass rise relative overflow-hidden rounded-card">
       <div
@@ -1595,17 +1641,17 @@ function GroupInspector({ n, hubName, onClose }: { n: Node; hubName: (id: number
           <div className="min-w-0">
             <div className="eyebrow flex items-center gap-1.5" style={{ color }}>
               <GroupIcon size={13} />
-              Grup
+              {t('inspector.group')}
             </div>
             <div className="mt-1.5 truncate text-[26px] leading-tight font-light tracking-tight">{n.name}</div>
             <div className="truncate text-sm text-muted">
-              {members.length} kaynak{hubName(n.hub) && others > 0 ? ` · ${hubName(n.hub)}` : ''}
+              {hubName(n.hub) && others > 0 ? `${resources} · ${hubName(n.hub)}` : resources}
             </div>
           </div>
           <button
             className="grid h-8 w-8 shrink-0 place-items-center rounded-control-sm text-muted hover:bg-surface-4 hover:text-strong"
             onClick={onClose}
-            aria-label="Kapat"
+            aria-label={t('common:actions.close')}
           >
             ✕
           </button>
@@ -1615,9 +1661,9 @@ function GroupInspector({ n, hubName, onClose }: { n: Node; hubName: (id: number
           <Link
             to={groupPath(n.slug)}
             className="inline-flex items-center gap-1.5 rounded-control bg-[var(--accent)] px-3.5 py-1 text-[13px] font-semibold text-[var(--accent-ink)] hover:brightness-110"
-            title="Grubun mimari görünümü"
+            title={t('inspector.openCanvas')}
           >
-            Aç <span aria-hidden>↗</span>
+            {t('common:actions.open')} <span aria-hidden>↗</span>
           </Link>
         </div>
         {n.problem && (
@@ -1627,26 +1673,26 @@ function GroupInspector({ n, hubName, onClose }: { n: Node; hubName: (id: number
         )}
         <div className="grid grid-cols-3 gap-2">
           <div>
-            <div className="eyebrow">Bellek</div>
+            <div className="eyebrow">{t('common:fields.memory')}</div>
             <div className="num text-[28px] leading-tight">
               {memV}
               <span className="text-sm text-muted"> {memU}</span>
             </div>
           </div>
           <div>
-            <div className="eyebrow">CPU</div>
+            <div className="eyebrow">{t('cpu')}</div>
             <div className="num text-[28px] leading-tight">
-              {n.cpu.toFixed(1)}
+              {formatNumber(n.cpu, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
               <span className="text-sm text-muted">%</span>
             </div>
           </div>
           <div>
-            <div className="eyebrow">Container</div>
+            <div className="eyebrow">{t('inspector.containers')}</div>
             <div className="num text-[28px] leading-tight">{n.containers}</div>
           </div>
         </div>
         <div className="space-y-2">
-          <div className="eyebrow">Kaynaklar</div>
+          <div className="eyebrow">{t('inspector.resources')}</div>
           {members.map((m) => {
             const det = data?.members.find((x) => memberId(x) === m.id);
             return (
@@ -1656,17 +1702,17 @@ function GroupInspector({ n, hubName, onClose }: { n: Node; hubName: (id: number
                   <span className="truncate font-medium">{m.name}</span>
                   <Dot color={m.problem ? 'var(--bad)' : statusColor(m.status)} size={6} />
                   <span className="ml-auto text-muted tabular-nums">
-                    {m.mem ? fmtMem(m.mem) : m.status === 'stopped' ? 'durdu' : '—'}
+                    {m.mem ? fmtMem(m.mem) : m.status === 'stopped' ? t('node.stopped') : '—'}
                   </span>
                   <span className="text-[var(--cyan)]">↗</span>
                 </Link>
                 <div className="mt-0.5 truncate pl-[25px] text-[11.5px] text-muted">
                   {m.ready
-                    ? 'Hazır uygulama'
+                    ? t('kind.ready')
                     : m.kind === 'app'
-                      ? 'Uygulama'
+                      ? t('kind.app')
                       : m.kind === 'service'
-                        ? 'Servis'
+                        ? t('kind.service')
                         : 'Supabase'}{' '}
                   · {m.sub}
                 </div>
@@ -1682,7 +1728,7 @@ function GroupInspector({ n, hubName, onClose }: { n: Node; hubName: (id: number
                   </div>
                 )}
                 {det && det.containers.length === 0 && (
-                  <div className="mt-1 pl-[25px] text-[11.5px] text-muted">çalışan container yok</div>
+                  <div className="mt-1 pl-[25px] text-[11.5px] text-muted">{t('inspector.noContainers')}</div>
                 )}
               </div>
             );
@@ -1690,7 +1736,7 @@ function GroupInspector({ n, hubName, onClose }: { n: Node; hubName: (id: number
         </div>
         {others > 0 && (
           <div className="space-y-1.5 rounded-inner border border-[var(--line)] px-3 py-2.5 text-[12.5px]">
-            <div className="text-muted">Diğer sunucularda {others} kaynak daha</div>
+            <div className="text-muted">{t('inspector.elsewhere', { count: others })}</div>
             {elsewhere.map((m) => (
               <Link
                 key={`${m.type}:${m.slug}`}
@@ -1724,6 +1770,7 @@ function Summary({
   onSelect: (id: string) => void;
   reload: () => void;
 }) {
+  const { t } = useTranslation(['overview', 'common']);
   const b = d.lastNightlyBackup;
   // Ready-made web apps count as apps, not services.
   const ready = services.filter(isReadyApp);
@@ -1735,7 +1782,7 @@ function Summary({
   return (
     <div className="space-y-3">
       <Panel className="space-y-4">
-        <div className="text-sm font-medium">Durum</div>
+        <div className="text-sm font-medium">{t('common:fields.status')}</div>
         <div className="grid grid-cols-3 gap-2">
           <Big
             value={d.counts.projectsRunning}
@@ -1746,56 +1793,52 @@ function Summary({
           <Big
             value={d.counts.appsLive + readyRunning}
             total={d.counts.apps + ready.length}
-            label="Uygulama"
+            label={t('summary.apps')}
             color={KIND.app.color}
           />
           <Big
             value={Math.max(0, (d.counts.servicesRunning ?? 0) - readyRunning)}
             total={Math.max(0, (d.counts.services ?? 0) - ready.length)}
-            label="Servis"
+            label={t('summary.services')}
             color={KIND.service.color}
           />
         </div>
         <div className="space-y-2 text-sm">
-          <Row label="Son gece yedeği">
+          <Row label={t('summary.lastBackup')}>
             {!b ? (
-              <span className="text-muted">henüz yok</span>
+              <span className="text-muted">{t('summary.noneYet')}</span>
             ) : (
               <span className="flex items-center gap-2">
                 <Dot
                   color={b.status === 'ok' ? 'var(--ok)' : b.status === 'running' ? 'var(--warn)' : 'var(--bad)'}
                   size={6}
                 />
-                {b.status === 'ok' ? 'başarılı' : b.status === 'running' ? 'sürüyor' : 'hata'}
-                {b.finished_at && (
-                  <span className="text-muted">
-                    ·{' '}
-                    {new Date(b.finished_at.replace(' ', 'T') + 'Z').toLocaleString('tr-TR', {
-                      day: 'numeric',
-                      month: 'short',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </span>
+                {t(
+                  b.status === 'ok'
+                    ? 'summary.backup.ok'
+                    : b.status === 'running'
+                      ? 'summary.backup.running'
+                      : 'summary.backup.failed',
                 )}
+                {b.finished_at && <span className="text-muted">· {formatDate(b.finished_at, 'dayTime')}</span>}
               </span>
             )}
           </Row>
-          <Row label="Deploy kuyruğu">
+          <Row label={t('summary.deployQueue')}>
             {d.deploys.current ? (
-              <span className="text-[var(--warn)]">derleniyor · {d.deploys.queued} sırada</span>
+              <span className="text-[var(--warn)]">{t('summary.building', { count: d.deploys.queued })}</span>
             ) : (
-              'boş'
+              t('common:values.empty')
             )}
           </Row>
-          <Row label="Kapasite">~{roomFor} yeni proje</Row>
+          <Row label={t('summary.capacity')}>{t('summary.roomFor', { count: roomFor })}</Row>
           <SavingsRow />
         </div>
       </Panel>
       {d.problems.length > 0 && (
         <Panel className="space-y-2 !border-[var(--bad)]/30">
           <div className="flex items-center gap-2 text-sm font-medium">
-            <Dot color="var(--bad)" pulse /> Sorunlar
+            <Dot color="var(--bad)" pulse /> {t('summary.problems')}
           </div>
           {d.problems.map((p) => (
             <button
@@ -1805,7 +1848,7 @@ function Summary({
             >
               {p.reason}
               <div className="text-[11px] text-muted">
-                {new Date(p.since).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}'den beri
+                {t('summary.since', { time: formatDate(p.since, 'hourMinute') })}
               </div>
             </button>
           ))}
@@ -1814,7 +1857,7 @@ function Summary({
       <GroupsPanel reload={reload} />
       {heavy.length > 0 && (
         <Panel className="space-y-1.5">
-          <div className="pb-1 text-sm font-medium">En çok bellek kullananlar</div>
+          <div className="pb-1 text-sm font-medium">{t('summary.topMemory')}</div>
           {heavy.map((n) => (
             <button
               key={n.id}
@@ -1826,7 +1869,7 @@ function Summary({
               <span className="ml-auto text-muted tabular-nums">{fmtMem(n.mem)}</span>
             </button>
           ))}
-          <div className="pt-1 text-[11px] text-muted">Seçmek için tıkla, açmak için çift tıkla.</div>
+          <div className="pt-1 text-[11px] text-muted">{t('summary.clickHint')}</div>
         </Panel>
       )}
     </div>
@@ -1846,20 +1889,18 @@ function Inspector({
   onSelect: (id: string) => void;
   reload: () => void;
 }) {
+  const { t } = useTranslation(['overview', 'common']);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
+  // The outcome of a restart: done (a translated note) or the error's text.
+  const [msg, setMsg] = useState<{ done: true } | { error: string } | null>(null);
   useEffect(() => {
     setConfirm(false);
     setMsg(null);
   }, [n.id]);
   const linkedTo = n.links.map((l) => nodes.find((x) => x.id === l)).filter((x): x is Node => !!x);
   const usedBy = nodes.filter((x) => x.links.includes(n.id));
-  const kindLabel = n.ready
-    ? 'Hazır uygulama'
-    : { group: 'Grup', supabase: 'Supabase projesi', app: 'Uygulama', service: 'Servis', other: 'Diğer sistem' }[
-        n.kind
-      ];
+  const kindLabel = t(n.ready ? 'kind.ready' : `kind.${n.kind}`);
   const restartPath =
     n.kind === 'supabase'
       ? `/projects/${n.slug}/actions/restart`
@@ -1875,17 +1916,17 @@ function Inspector({
     setMsg(null);
     try {
       await api(restartPath, { method: 'POST' });
-      setMsg('Yeniden başlatılıyor…');
+      setMsg({ done: true });
       setConfirm(false);
       reload();
     } catch (e) {
-      setMsg((e as Error).message);
+      setMsg({ error: errorText(e) });
     } finally {
       setBusy(false);
     }
   };
   const color = KIND[n.kind].color;
-  const [memV, memU] = n.mem ? fmtMem(n.mem).split(' ') : ['—', ''];
+  const [memV, memU] = n.mem ? memParts(n.mem) : ['—', ''];
   return (
     <div className="glass rise relative overflow-hidden rounded-card">
       <div
@@ -1905,7 +1946,7 @@ function Inspector({
           <button
             className="grid h-8 w-8 shrink-0 place-items-center rounded-control-sm text-muted hover:bg-surface-4 hover:text-strong"
             onClick={onClose}
-            aria-label="Kapat"
+            aria-label={t('common:actions.close')}
           >
             ✕
           </button>
@@ -1918,27 +1959,27 @@ function Inspector({
         )}
         <div className="grid grid-cols-3 gap-2">
           <div>
-            <div className="eyebrow">Bellek</div>
+            <div className="eyebrow">{t('common:fields.memory')}</div>
             <div className="num text-[28px] leading-tight">
               {memV}
               <span className="text-sm text-muted"> {memU}</span>
             </div>
           </div>
           <div>
-            <div className="eyebrow">CPU</div>
+            <div className="eyebrow">{t('cpu')}</div>
             <div className="num text-[28px] leading-tight">
-              {n.cpu.toFixed(1)}
+              {formatNumber(n.cpu, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
               <span className="text-sm text-muted">%</span>
             </div>
           </div>
           <div>
-            <div className="eyebrow">Container</div>
+            <div className="eyebrow">{t('inspector.containers')}</div>
             <div className="num text-[28px] leading-tight">{n.containers}</div>
           </div>
         </div>
         {(linkedTo.length > 0 || usedBy.length > 0) && (
           <div className="space-y-1.5">
-            <div className="eyebrow">{linkedTo.length ? 'Bağlantılar' : 'Kullanan uygulamalar'}</div>
+            <div className="eyebrow">{t(linkedTo.length ? 'inspector.links' : 'inspector.usedBy')}</div>
             {(linkedTo.length ? linkedTo : usedBy).map((x) => (
               <button
                 key={x.id}
@@ -1953,12 +1994,12 @@ function Inspector({
             ))}
           </div>
         )}
-        {msg && <div className="text-[13px] text-muted">{msg}</div>}
+        {msg && <div className="text-[13px] text-muted">{'error' in msg ? msg.error : t('inspector.restarting')}</div>}
         <div className="flex gap-2">
           {n.to && (
             <Link to={n.to} className="flex-1">
               <Button variant="primary" className="w-full">
-                Aç →
+                {t('inspector.openArrow')}
               </Button>
             </Link>
           )}
@@ -1968,7 +2009,7 @@ function Inspector({
               loading={busy}
               className={confirm ? '!border-[var(--warn)]/60 !text-[var(--warn)]' : ''}
             >
-              {confirm ? 'Emin misin?' : 'Yeniden başlat'}
+              {confirm ? t('inspector.areYouSure') : t('common:actions.restart')}
             </Button>
           )}
         </div>

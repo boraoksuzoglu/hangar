@@ -1,1 +1,132 @@
-{}
+{
+  "title": "genel bakış",
+  "mapLabel": "Sunucudaki projeler, uygulamalar ve servisler",
+  "cpu": "CPU",
+  "kinds": {
+    "group": "Gruplar",
+    "supabase": "Supabase",
+    "app": "Uygulamalar",
+    "service": "Servisler",
+    "hangar": "Hangar",
+    "other": "Diğer sistemler",
+    "os": "İşletim sistemi"
+  },
+  "kind": {
+    "group": "Grup",
+    "supabase": "Supabase projesi",
+    "app": "Uygulama",
+    "service": "Servis",
+    "other": "Diğer sistem",
+    "ready": "Hazır uygulama"
+  },
+  "uptime": {
+    "days_one": "sunucu {{count}} gündür açık",
+    "days_other": "sunucu {{count}} gündür açık",
+    "hours_one": "sunucu {{count}} saattir açık",
+    "hours_other": "sunucu {{count}} saattir açık"
+  },
+  "core": {
+    "ram": "RAM",
+    "disk": "DİSK",
+    "up": "AÇIK",
+    "days_one": "{{count}} gün",
+    "days_other": "{{count}} gün",
+    "hours_one": "{{count}} saat",
+    "hours_other": "{{count}} saat"
+  },
+  "spark": {
+    "collecting": "veri toplanıyor…"
+  },
+  "hub": {
+    "mainServer": "Ana sunucu",
+    "offline": "{{name}} (bağlı değil)",
+    "zoomIn": "{{name}} — yakınlaşmak için tıkla",
+    "allServers": "Tüm sunucular"
+  },
+  "node": {
+    "title": "{{name}} — {{status}}",
+    "titleMem": "{{name}} — {{status}} · {{mem}}",
+    "otherSystem": "diğer sistem",
+    "stopped": "durdu",
+    "resources_one": "{{count}} kaynak",
+    "resources_other": "{{count}} kaynak",
+    "containers_one": "{{count}} container",
+    "containers_other": "{{count}} container"
+  },
+  "empty": {
+    "title": "Henüz proje, uygulama ya da servis yok",
+    "desc": "İlkini oluştur ya da ⌘K → Yeni…",
+    "newProject": "+ Yeni proje",
+    "newApp": "+ Yeni uygulama"
+  },
+  "range": {
+    "h1": "1s",
+    "h24": "24s",
+    "d7": "7g"
+  },
+  "vitals": {
+    "cpuSub_one": "yük {{load}} · {{count}} çekirdek",
+    "cpuSub_other": "yük {{load}} · {{count}} çekirdek",
+    "disk": "Disk",
+    "free": "boş {{size}}"
+  },
+  "memory": {
+    "title": "Bellek dağılımı",
+    "segment": "{{label}}: {{size}}"
+  },
+  "legend": {
+    "problems_one": "{{count}} sorun",
+    "problems_other": "{{count}} sorun",
+    "allGood": "Her şey yolunda",
+    "other": "Diğer",
+    "linked": "bağlı",
+    "running": "çalışıyor"
+  },
+  "savings": {
+    "label": "Tasarruf önerisi",
+    "project": "{{name}}: {{items}}"
+  },
+  "groupsPanel": {
+    "title": "Gruplar",
+    "newGroup": "+ Yeni grup",
+    "manage": "Yönet",
+    "hint": "Birlikte çalışan kaynakları tek grupta topla.",
+    "more_one": "+{{count}} öneri daha · Yönet",
+    "more_other": "+{{count}} öneri daha · Yönet"
+  },
+  "inspector": {
+    "group": "Grup",
+    "openCanvas": "Grubun mimari görünümü",
+    "containers": "Container",
+    "resources": "Kaynaklar",
+    "noContainers": "çalışan container yok",
+    "elsewhere_one": "Diğer sunucularda {{count}} kaynak daha",
+    "elsewhere_other": "Diğer sunucularda {{count}} kaynak daha",
+    "links": "Bağlantılar",
+    "usedBy": "Kullanan uygulamalar",
+    "openArrow": "Aç →",
+    "areYouSure": "Emin misin?",
+    "restarting": "Yeniden başlatılıyor…"
+  },
+  "summary": {
+    "apps": "Uygulama",
+    "services": "Servis",
+    "lastBackup": "Son gece yedeği",
+    "noneYet": "henüz yok",
+    "backup": {
+      "ok": "başarılı",
+      "running": "sürüyor",
+      "failed": "hata"
+    },
+    "deployQueue": "Deploy kuyruğu",
+    "building_one": "derleniyor · {{count}} sırada",
+    "building_other": "derleniyor · {{count}} sırada",
+    "capacity": "Kapasite",
+    "roomFor_one": "~{{count}} yeni proje",
+    "roomFor_other": "~{{count}} yeni proje",
+    "problems": "Sorunlar",
+    "since": "{{time}} itibarıyla",
+    "topMemory": "En çok bellek kullananlar",
+    "clickHint": "Seçmek için tıkla, açmak için çift tıkla."
+  }
+}

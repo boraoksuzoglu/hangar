@@ -2155,7 +2155,7 @@ test('apps: secret files, path routes, proxy timeout', async () => {
   assert.doesNotMatch(JSON.stringify(listed), /secret-p8|sa-secret/);
   assert.equal((await call('/api/apps/pushsvc', { cookie: member })).json.app.secretFilesPending, true);
   // Stored encrypted.
-  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'), { readOnly: true });
+  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'), { readOnly: true, timeout: 10_000 });
   const stored = rdb.prepare('SELECT content_enc FROM app_secret_files').all() as { content_enc: string }[];
   assert.equal(stored.length, 2);
   for (const r of stored)
@@ -2929,7 +2929,7 @@ test('restore-all: a service without a backup is created empty but not counted a
     );
   }
   // As after the agent's install step: the main server's rows are "restoring".
-  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'));
+  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
   rdb.prepare(`UPDATE services SET status = 'restoring' WHERE slug IN ('drkept', 'drlost')`).run();
   rdb.close();
   noServiceBackups.add('drlost');
@@ -3013,7 +3013,7 @@ test('restore-all: one failure never stops the rest; the staged plan is used; ap
   await waitApp('drdep', member, (j) => j.app.status === 'live');
   // As after the agent's install step: rows "restoring", the plan chosen at
   // stage time and what was stopped, in the restore_all marker.
-  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'));
+  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
   rdb.prepare(`UPDATE services SET status = 'restoring' WHERE slug IN ('drfail', 'drok', 'drplan')`).run();
   rdb
     .prepare(`UPDATE apps SET status = 'restoring', active_port = NULL, live_deployment_id = NULL WHERE slug = 'drdep'`)
@@ -3079,7 +3079,7 @@ test('restore-all: the core restart between install and dr apply keeps what is t
   // ./hangar restore-all: the core stops, the agent's install step puts the
   // registry in place (rows "restoring", the restore_all marker), the core starts.
   await stopCore();
-  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'));
+  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
   rdb.prepare(`UPDATE services SET status = 'restoring' WHERE slug = 'drboot'`).run();
   rdb
     .prepare(`INSERT INTO kv (key, value) VALUES ('restore_all', ?)`)
@@ -3094,7 +3094,7 @@ test('restore-all: the core restart between install and dr apply keeps what is t
     assert.match(r.out, /service drboot: ok from _services\/drboot\//);
     assert.match(r.out, /done: projects 0\/0, services 1\/1/);
     assert.equal((await call('/api/services/drboot', { cookie: member })).json.service.status, 'running');
-    const check = new DatabaseSync(path.join(dir, 'hangar.db'));
+    const check = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
     assert.equal(
       check.prepare(`SELECT value FROM kv WHERE key = 'restore_all'`).get(),
       undefined,
@@ -3119,7 +3119,7 @@ test('restore-all --rehearsal: restored apps are held, not built or started', as
     201,
   );
   await waitApp('drheld', admin, (j) => j.app.status === 'live');
-  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'));
+  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
   rdb
     .prepare(
       `UPDATE apps SET status = 'restoring', live_deployment_id = NULL, active_port = NULL WHERE slug = 'drheld'`,
@@ -3164,7 +3164,7 @@ test('restore-all --at: every service from its backup at or before that moment; 
     await waitApp(slug, member, (j) => j.app.status === 'live');
   }
   // As in the restored registry: the live deployments' commits, everything "restoring".
-  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'));
+  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
   for (const [slug, sha] of [
     ['drapp', LIVE],
     ['drgone', GONE],
@@ -3208,14 +3208,14 @@ test('restore-all --at: every service from its backup at or before that moment; 
       /app drgone: the live commit dddddddddddd is gone from the repository; not building main \(newer than 2026-12-10\/003012Z\)/,
     );
     // The cutoff stays for a joined server rebuilt later.
-    const kv = new DatabaseSync(path.join(dir, 'hangar.db'));
+    const kv = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
     const cut = JSON.parse((kv.prepare(`SELECT value FROM kv WHERE key = 'restore_all_cutoff'`).get() as any).value);
     kv.close();
     assert.equal(cut.at, '2026-12-10/003012Z');
     assert.match(cut.applied, /^\d{4}-\d{2}-\d{2}\/\d{6}Z$/);
   } finally {
     serviceBackupTimes.clear();
-    const kv = new DatabaseSync(path.join(dir, 'hangar.db'));
+    const kv = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
     kv.prepare(`DELETE FROM kv WHERE key = 'restore_all_cutoff'`).run();
     kv.close();
     await call('/api/services/drat', { method: 'DELETE', cookie: member, body: { confirm: 'drat' } });
@@ -4111,7 +4111,7 @@ test('overview and notification channels', async () => {
 });
 
 test('rehearsal mode: shown, no notifications go out, ended by an admin only', async () => {
-  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'));
+  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
   rdb
     .prepare(`INSERT INTO kv (key, value) VALUES ('rehearsal', ?)`)
     .run(JSON.stringify({ since: '2026-12-11T10:00:00.000Z' }));
@@ -4167,7 +4167,7 @@ test('rehearsal mode: shown, no notifications go out, ended by an admin only', a
       201,
     );
     await waitApp('reh-held', admin, (j) => j.deployments[0]?.status === 'cancelled');
-    const hdb = new DatabaseSync(path.join(dir, 'hangar.db'));
+    const hdb = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
     hdb.prepare(`UPDATE apps SET status = 'restoring' WHERE slug = 'reh-held'`).run();
     hdb.close();
 
@@ -4194,7 +4194,7 @@ test('rehearsal mode: shown, no notifications go out, ended by an admin only', a
     await waitFor(() => toChannel().length > 0);
     assert.ok(toChannel().every((h) => !/RehBroken\b(?!2)/.test(JSON.stringify(h.body))));
   } finally {
-    const w = new DatabaseSync(path.join(dir, 'hangar.db'));
+    const w = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
     w.prepare(`DELETE FROM kv WHERE key = 'rehearsal'`).run();
     w.close();
     await call(`/api/notifications/channels/${ch.json.channel.id}`, { method: 'DELETE', cookie: admin });
@@ -4951,7 +4951,7 @@ test('restore drill: guards, key handling, report, cancel, history, monthly sche
   // and a channel for the backup events.
   backupConfigured = true;
   assert.equal((await run({})).json.code, 'DRILL_KEY_REQUIRED');
-  const wdb = new DatabaseSync(path.join(dir, 'hangar.db'));
+  const wdb = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
   const P = '2026-12-10/003000Z';
   const ins = wdb.prepare(
     `INSERT INTO backups (project_slug, prefix, status, trigger, bytes, finished_at) VALUES (?, ?, 'ok', 'nightly', 5000, datetime('now'))`,
@@ -5062,7 +5062,7 @@ test('restore drill: guards, key handling, report, cancel, history, monthly sche
 
   // The pasted key is not kept anywhere: not in the registry, the audit log,
   // the database files or the API.
-  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'), { readOnly: true });
+  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'), { readOnly: true, timeout: 10_000 });
   assert.equal(
     (rdb.prepare(`SELECT count(*) AS n FROM kv WHERE value LIKE '%DRILLTESTKEY%'`).get() as { n: number }).n,
     0,
@@ -5662,7 +5662,7 @@ test('catch-all: unknown host names go to one app per server; the customer-domai
       .status,
     404,
   );
-  const db = new DatabaseSync(path.join(dir, 'hangar.db'));
+  const db = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
   const tables = db
     .prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`)
     .all()
@@ -6053,7 +6053,7 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
     200,
   );
   assert.equal(proxySyncs.at(-1)!.find((x: any) => x.domain === 'nearsite.example.com').routes.length, 1);
-  const wdb = new DatabaseSync(path.join(dir, 'hangar.db'));
+  const wdb = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
   wdb.exec('PRAGMA busy_timeout = 5000');
   wdb.prepare('UPDATE apps SET server_id = ? WHERE slug = ?').run(s.id, 'nearsite');
   bodies.delete('PUT /proxy/sites');
@@ -6121,7 +6121,7 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
   assert.equal(online.row.message, '');
   // Restore drill: the joined server opens its own service's backup and
   // compares it with the live one there.
-  const xdb = new DatabaseSync(path.join(dir, 'hangar.db'));
+  const xdb = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
   xdb
     .prepare(
       `INSERT INTO backups (project_slug, prefix, status, trigger, bytes) VALUES ('svc:farsvc', '_services/farsvc/2026-12-10/003000Z', 'ok', 'nightly', 100)`,
@@ -6189,7 +6189,7 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
   assert.match(farApp2.detail, /the uploaded code is not in this backup \(was node-2/);
   assert.equal(drillCalls.find((c) => c.url === '/drill/item' && c.body.item.slug === 'farsvc')!.body.item.live, false);
   backupConfigured = false;
-  const ydb = new DatabaseSync(path.join(dir, 'hangar.db'));
+  const ydb = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
   ydb.prepare(`DELETE FROM backups WHERE prefix = '_services/farsvc/2026-12-10/003000Z'`).run();
   ydb.close();
   // After restore-all the main server keeps them; when the server connects it
@@ -6335,7 +6335,7 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
   assert.equal(bodies.get('POST /projects/farproj/pitr/restore').latest, true);
   assert.equal(bodies.get('POST /projects/farproj/pitr/restore').time, undefined);
   // Without a domain a project is reachable only on its own server: an app on another server cannot link it.
-  const pdb = new DatabaseSync(path.join(dir, 'hangar.db'));
+  const pdb = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
   pdb.prepare(`DELETE FROM projects WHERE slug IN ('farproj-then', 'farproj-newest')`).run();
   pdb.prepare(`UPDATE projects SET domain = NULL WHERE slug = 'farproj'`).run();
   const nearProj = await call('/api/apps', {
@@ -6396,7 +6396,7 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
   // The catch-all of a joined server is separate from the main server's and
   // goes to that server's proxy only; moving it next to another catch-all is refused.
   {
-    const reg = new DatabaseSync(path.join(dir, 'hangar.db'));
+    const reg = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
     reg.prepare(`UPDATE apps SET active_port = 54777 WHERE slug = 'farapp'`).run(); // as if live (upload apps wait for files)
     reg.close();
     const ca = await call('/api/apps/farapp', { method: 'PATCH', cookie: admin, body: { catchAll: true } });
@@ -6533,7 +6533,7 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
   assert.match(rbv.log.join('\n'), /env files from _hangar\/2026-12-09\/010000Z: 1 app\(s\), 1 service\(s\)/);
   assert.match(rbv.log.join('\n'), /done: projects 0\/0, services 1\/1, apps \d\/1/);
   assert.equal((await call('/api/services/farsvc', { cookie: admin })).json.service.status, 'running');
-  const rdb2 = new DatabaseSync(path.join(dir, 'hangar.db'), { readOnly: true });
+  const rdb2 = new DatabaseSync(path.join(dir, 'hangar.db'), { readOnly: true, timeout: 10_000 });
   assert.equal(
     (rdb2.prepare(`SELECT count(*) AS n FROM audit WHERE detail LIKE '%REBUILD%'`).get() as { n: number }).n,
     0,
@@ -6544,7 +6544,7 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
   // server's backups taken after it, up to that restore, belong to the
   // abandoned timeline and are not used (newer ones would be).
   {
-    const reg = new DatabaseSync(path.join(dir, 'hangar.db'));
+    const reg = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
     reg
       .prepare(
         `INSERT INTO kv (key, value) VALUES ('restore_all_cutoff', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
@@ -6560,13 +6560,13 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
     assert.deepEqual(bodies.get('POST /restore/app-sources').sources, { farapp: [farKeys[1]] });
     assert.match(rbAt.log.join('\n'), /service farsvc: NO BACKUP/, 'its only backup is from the abandoned timeline');
     assert.ok(!seen.includes('POST /services/farsvc/restore'), seen.join(','));
-    const kv = new DatabaseSync(path.join(dir, 'hangar.db'));
+    const kv = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
     kv.prepare(`DELETE FROM kv WHERE key = 'restore_all_cutoff'`).run();
     kv.close();
   }
   freshNode = false;
   {
-    const reg = new DatabaseSync(path.join(dir, 'hangar.db'));
+    const reg = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
     reg.prepare(`UPDATE apps SET active_port = 54777 WHERE slug = 'farapp'`).run();
     reg.close();
   }
@@ -6612,7 +6612,7 @@ test('savings suggestions: only after the grace period, only for used projects, 
   // New project: nothing to suggest even without any use.
   assert.deepEqual((await call('/api/projects/saver/savings', { cookie: admin })).json.savings, []);
   // Twenty days later, with traffic only to the Data API.
-  const sdb = new DatabaseSync(path.join(dir, 'hangar.db'));
+  const sdb = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
   sdb.prepare(`UPDATE projects SET created_at = datetime('now', '-20 days') WHERE slug = 'saver'`).run();
   const now = Math.floor(Date.now() / 1000);
   const add = sdb.prepare(
@@ -7759,7 +7759,7 @@ test('addresses: one list grouped by host, add (main, redirect, path, path-only 
     call(`/api/domains?address=${encodeURIComponent(address)}`, { method: 'DELETE', cookie });
   const group = (j: any, host: string) => j.hosts.find((h: any) => h.host === host);
   const rowsOf = (g: any) => g.rows.map((r: any) => [r.address, r.type, `${r.target.kind}:${r.target.slug}`]);
-  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'), { readOnly: true });
+  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'), { readOnly: true, timeout: 10_000 });
   const count = (sql: string) => (rdb.prepare(sql).get() as { n: number }).n;
 
   // A Patio-like setup: the static website owns the host, the API app serves paths of it.
@@ -8292,7 +8292,7 @@ test('addresses: redirects to any URL (host and path), validation, keep_path, 30
   const remove = (cookie: string, address: string) =>
     call(`/api/domains?address=${encodeURIComponent(address)}`, { method: 'DELETE', cookie });
   const group = (j: any, host: string) => j.hosts.find((h: any) => h.host === host);
-  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'), { readOnly: true });
+  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'), { readOnly: true, timeout: 10_000 });
   const count = (sql: string) => (rdb.prepare(sql).get() as { n: number }).n;
 
   assert.equal(
@@ -8822,7 +8822,7 @@ test('hangar versions: running version, update channel, main and stable checks, 
   );
   // New installs follow release tags; an install that existed before that
   // default (migration 32 marks it) keeps following main.
-  const sdb = new DatabaseSync(path.join(dir, 'hangar.db'));
+  const sdb = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
   sdb.prepare(`INSERT INTO kv (key, value) VALUES ('update_channel_default', 'main')`).run();
   sys = (await call('/api/system', { cookie: admin })).json;
   assert.equal(sys.hangar.channel, 'main');
@@ -9107,7 +9107,7 @@ test('languages: a user panel language and the notification language', async () 
 test('moves: write freeze, dependency checks, destination receipts, failures and restarts', async () => {
   backupConfigured = true;
   const KEY = 'AGE-SECRET-KEY-1MOVETESTKEY';
-  const reg = new DatabaseSync(path.join(dir, 'hangar.db'));
+  const reg = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
   const svcRow = (slug: string) =>
     reg.prepare('SELECT status, status_message, server_id, port FROM services WHERE slug = ?').get(slug) as {
       status: string;
@@ -9543,7 +9543,7 @@ test('ports: resources created at the same time never get the same port', async 
     call('/api/services', { method: 'POST', cookie: admin, body: { template: 'redis', slug: 'portrace-c' } }),
   ]);
   for (const r of [svcA, appB, svcC]) assert.ok(r.status < 300, r.text);
-  const pdb = new DatabaseSync(path.join(dir, 'hangar.db'));
+  const pdb = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
   const ports = [
     ...(pdb.prepare(`SELECT port AS p FROM services WHERE slug LIKE 'portrace-%'`).all() as { p: number }[]),
     ...(pdb.prepare(`SELECT port_a AS p FROM apps WHERE slug = 'portrace-b'`).all() as { p: number }[]),

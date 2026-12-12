@@ -41,6 +41,7 @@ Sunucu kodundaki hata kataloğundan üretilir. `code` dile ve sürüme göre de�
 | `APP_GITHUB_INSTALLATION_NOT_FOUND` | Uygulamanın GitHub App kurulumu bulunamadı. |
 | `APP_HEALTH_PATH_INVALID` | Sağlık kontrolü yolu "/" ile başlamalı. |
 | `APP_MEMORY_RANGE` | Bellek 64m ile 8g arası olmalı. |
+| `APP_MOVING` | Bu uygulama başka bir sunucuya taşınıyor; taşıma bitince yeniden deploy et. |
 | `APP_NOT_FOUND` | Uygulama bulunamadı. |
 | `APP_NOT_LIVE` | Uygulamanın yayında bir sürümü yok. Önce deploy et. |
 | `APP_NO_RUNNING_VERSION` | Çalışan bir sürüm yok. Önce deploy et. |
@@ -180,6 +181,8 @@ Sunucu kodundaki hata kataloğundan üretilir. `code` dile ve sürüme göre de�
 | `MIGRATION_RUNNING` | Başka bir taşıma sürüyor; bitmesini bekle. |
 | `MOVE_APP_CATCH_ALL_TAKEN` | "&#123;&#123;app&#125;&#125;" tanımsız alan adlarını karşılıyor. Bu sunucuda tanımsız alan adları zaten "&#123;&#123;holderName&#125;&#125;" (&#123;&#123;holderSlug&#125;&#125;) uygulamasına gidiyor. Önce orada kapat. |
 | `MOVE_APP_DEPENDENCY_ELSEWHERE` | "&#123;&#123;app&#125;&#125;" uygulaması bu servisi ve &#123;&#123;server&#125;&#125; sunucusundaki "&#123;&#123;service&#125;&#125;" servisini kullanıyor; bu yüzden bu taşımaya katılamaz. Önce "&#123;&#123;service&#125;&#125;" servisini hedef sunucuya taşı. |
+| `MOVE_APP_DEPLOYING` | Bu servisi kullanan "&#123;&#123;app&#125;&#125;" uygulaması şu anda deploy ediliyor. O deploy bitince servisi taşı. |
+| `MOVE_APP_JOB_RUNNING` | Bu servisi kullanan "&#123;&#123;app&#125;&#125;" uygulamasının "&#123;&#123;job&#125;&#125;" zamanlanmış işi çalışıyor. Bitince servisi taşı. |
 | `MOVE_APP_PROJECT_NO_DOMAIN` | Bağlı Supabase projesinin alan adı yok; uygulama projeyle aynı sunucuda kalmalı. |
 | `MOVE_APP_SERVICE_ELSEWHERE` | Bu uygulama &#123;&#123;server&#125;&#125; sunucusundaki "&#123;&#123;service&#125;&#125;" servisini kullanıyor. Servisi taşı; uygulama onunla birlikte taşınır. |
 | `MOVE_BACKUPS_REQUIRED` | Taşıma yedekler üzerinden yapılır. Önce yedeklemeyi ayarla: Ayarlar → Yedekler. |
@@ -188,7 +191,9 @@ Sunucu kodundaki hata kataloğundan üretilir. `code` dile ve sürüme göre de�
 | `MOVE_IN_PROGRESS` | Bu taşıma zaten sürüyor. |
 | `MOVE_PROJECT_NOT_RUNNING` | Proje çalışır durumda olmalı. |
 | `MOVE_PROJECT_NO_DOMAIN` | Alan adı olmayan bir proje taşınamaz. |
+| `MOVE_RECEIPT_MISMATCH` | Sunucudaki bu kopyayı Hangar'ın bu taşıması oluşturmadı; bu yüzden kaldırılmadı. |
 | `MOVE_SAME_SERVER` | Zaten o sunucuda. |
+| `MOVE_SERVICE_ENV_MISSING` | Bu servisin ayarları (parolalarını ve anahtarlarını tutan .env dosyası) &#123;&#123;server&#125;&#125; sunucusunda okunamadı. Hiçbir şey değiştirilmedi; servis bunlar olmadan taşınamaz. |
 | `MOVE_SERVICE_NOT_RUNNING` | Servis çalışır durumda olmalı. |
 | `MOVE_SERVICE_PUBLIC` | Bu servis internete açık: taşıma sürerken Hangar dışındaki istemciler yazmaya devam edebilir ve bu yazılanlar kaybolur. Önce genel erişimi kapat; yeni sunucuda yeniden açabilirsin. |
 | `MOVE_SOURCE_SERVER_OFFLINE` | "&#123;&#123;server&#125;&#125;" sunucusu bağlı değil. Taşımak için sunucunun bağlı olması gerekir. |
@@ -310,6 +315,7 @@ Sunucu kodundaki hata kataloğundan üretilir. `code` dile ve sürüme göre de�
 | `REDIRECT_TO_SELF` | Adres kendisine yönlendirilemez. |
 | `REDIRECT_WHOLE_DOMAIN_ONLY` | Yönlendirme yalnızca alan adının tamamı için olur; yol eklenemez. |
 | `REHEARSAL_ACTIVE` | Bu Hangar tatbikat modunda: bir yönetici tatbikat modunu bitirene kadar bildirim göndermez ve DNS değiştirmez. |
+| `REHEARSAL_APPS_HELD` | Bu Hangar tatbikat modunda: bir yönetici tatbikat modunu bitirene kadar uygulamalar derlenmez ve başlatılmaz (canlı ortamın kimlik bilgileriyle çalışırlardı). |
 | `REPORT_NOT_FOUND` | Rapor bulunamadı. |
 | `REQUEST_INVALID` | Geçersiz istek. |
 | `REQUEST_JSON_INVALID` | İstek gövdesi geçerli bir JSON değil. |

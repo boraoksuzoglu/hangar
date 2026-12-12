@@ -58,7 +58,7 @@
   "ARCHIVE_REQUIRED": "An archive is required.",
   "ARCHIVE_TOO_LARGE": "The archive is larger than 200 MB. Leave out node_modules and build folders.",
   "AUTH_PROVIDER_UNKNOWN": "Unknown provider: {{provider}}",
-  "BACKUPS_NOT_CONFIGURED": "Backups are not configured.",
+  "BACKUPS_NOT_CONFIGURED": "Backups are not set up: add backup storage and its encryption key in Settings → Backups.",
   "BACKUP_ALREADY_RUNNING": "A backup of this project is already running.",
   "BACKUP_FREQUENCY_INVALID": "Invalid frequency.",
   "BACKUP_INVALID": "Invalid backup.",

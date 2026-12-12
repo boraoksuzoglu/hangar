@@ -103,8 +103,8 @@ export function BackupSettingsPage() {
       <TargetSection target={data.target} onSaved={reload} />
       <ScheduleSection d={data} onSaved={reload} />
       <ItemsSection d={data} onSaved={reload} />
-      <VerifySection />
-      <RestoreDrillSection />
+      <VerifySection configured={!!data.target?.configured} />
+      <RestoreDrillSection configured={!!data.target?.configured} />
       <LostServerSection />
     </SettingsStack>
   );
@@ -490,7 +490,7 @@ type VView = {
   results: VResult[];
 };
 
-function VerifySection() {
+function VerifySection({ configured }: { configured: boolean }) {
   const { t } = useTranslation(['settings-backups', 'common']);
   const [poll, setPoll] = useState(0);
   const { data, reload } = usePoll(() => api<VView>('/backup-verify'), poll);
@@ -546,6 +546,7 @@ function VerifySection() {
         </div>
       )}
       {data.running && <Notice>{t('verify.running', { done: data.running.done, total: data.running.total })}</Notice>}
+      {!configured && !data.running && <Notice>{t('notSetUp')}</Notice>}
       <div className="space-y-2">
         <textarea
           rows={2}
@@ -574,7 +575,7 @@ function VerifySection() {
         <Button
           variant="primary"
           loading={busy === 'run' || !!data.running}
-          disabled={!key && !data.hasKey}
+          disabled={!configured || (!key && !data.hasKey)}
           onClick={() =>
             act('run', () =>
               api('/backup-verify/run', { method: 'POST', body: { identity: key || undefined } }).then(() =>

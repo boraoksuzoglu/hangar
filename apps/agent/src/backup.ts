@@ -179,9 +179,9 @@ export function backupStatus() {
 
 export function requireConfig() {
   const { s3, recipient } = backupConfig();
-  if (!s3) throw new AgentError(400, 'backup storage is not configured ($HANGAR_HOME/config/backup.env)');
+  if (!s3) throw new AgentError(400, 'backup storage is not set up (Settings → Backups)', 'BACKUPS_NOT_CONFIGURED');
   if (!/^age1[0-9a-z]{58}$/.test(recipient))
-    throw new AgentError(400, 'HANGAR_BACKUP_AGE_RECIPIENT (age public key) is not set');
+    throw new AgentError(400, 'the backup encryption key is not set up (Settings → Backups)', 'BACKUPS_NOT_CONFIGURED');
   return { s3, recipient };
 }
 

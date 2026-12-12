@@ -58,7 +58,7 @@
   "ARCHIVE_REQUIRED": "Arşiv gerekli.",
   "ARCHIVE_TOO_LARGE": "Arşiv 200 MB'tan büyük. node_modules ve build klasörlerini dışarıda bırak.",
   "AUTH_PROVIDER_UNKNOWN": "Bilinmeyen sağlayıcı: {{provider}}",
-  "BACKUPS_NOT_CONFIGURED": "Yedekleme ayarlı değil.",
+  "BACKUPS_NOT_CONFIGURED": "Yedekleme kurulu değil: Ayarlar → Yedekler'de yedek deposunu ve şifreleme anahtarını ekle.",
   "BACKUP_ALREADY_RUNNING": "Bu proje için bir yedek zaten alınıyor.",
   "BACKUP_FREQUENCY_INVALID": "Geçersiz sıklık.",
   "BACKUP_INVALID": "Geçersiz yedek.",

@@ -187,7 +187,7 @@ async function main() {
     let identity = '';
     for await (const chunk of process.stdin) identity += chunk;
     const v = await import('./verify.ts');
-    v.startVerification(user, identity);
+    await v.startVerification(user, identity);
     while (v.verifyView().running) await new Promise((r) => setTimeout(r, 2000));
     for (const r of v.verifyView().results)
       console.log(

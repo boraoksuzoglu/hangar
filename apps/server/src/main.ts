@@ -136,6 +136,7 @@ import {
   backupSettings,
   backupSources,
   backupStatus,
+  backupsConfigured,
   freqOf,
   lastBackups,
   lastSlot,
@@ -2071,7 +2072,7 @@ api.post('/backup-verify/run', adminOnly, async (c) => {
   fresh(c);
   const b = await body(c);
   return c.json(
-    verify.startVerification(c.get('user'), b.identity, typeof b.only === 'string' ? b.only : undefined),
+    await verify.startVerification(c.get('user'), b.identity, typeof b.only === 'string' ? b.only : undefined),
     202,
   );
 });
@@ -2259,6 +2260,8 @@ api.post('/backup-target/test', adminOnly, async (c) => {
 });
 
 api.post('/backups/run-nightly', adminOnly, async (c) => {
+  // Without storage every item would fail on its own; say it once instead.
+  if (!(await backupsConfigured())) throw new HttpError(409, 'BACKUPS_NOT_CONFIGURED');
   runNightly().catch((e) => log.error('nightly', `${e.message}`));
   return c.json({ ok: true }, 202);
 });

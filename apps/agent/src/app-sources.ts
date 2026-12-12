@@ -142,7 +142,7 @@ export async function restoreAppSources(input: { identity?: unknown; sources?: u
     sources.push([slug, keys as string[]]);
   }
   const { s3 } = backupConfig();
-  if (!s3) throw new AgentError(400, 'backup storage is not configured ($HANGAR_HOME/config/backup.env)');
+  if (!s3) throw new AgentError(400, 'backup storage is not set up (Settings → Backups)', 'BACKUPS_NOT_CONFIGURED');
   const out: SourcesRestore = { written: {}, present: [], failed: {} };
   await withIdentity(typeof input.identity === 'string' ? input.identity : '', async (idFile) => {
     for (const [slug, keys] of sources) {

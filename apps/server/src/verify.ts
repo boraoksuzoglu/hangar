@@ -10,6 +10,7 @@ import { HttpError } from './errors.ts';
 import { esc, notify } from './notify.ts';
 import { notifyT } from './locale.ts';
 import { drillRunning } from './drill.ts';
+import { backupsConfigured } from './backups.ts';
 import { log } from '../../agent/src/log.ts';
 
 type Check = { name: string; ok: boolean; detail: string };
@@ -89,9 +90,12 @@ function targets() {
   return out;
 }
 
-export function startVerification(user: User | null, identity?: unknown, only?: string) {
+export async function startVerification(user: User | null, identity?: unknown, only?: string) {
+  // Asked first: without backups there is nothing to verify, whatever the key.
+  const configured = await backupsConfigured();
   if (running) throw new HttpError(409, 'VERIFY_ALREADY_RUNNING');
   if (drillRunning()) throw new HttpError(409, 'VERIFY_DRILL_RUNNING');
+  if (!configured) throw new HttpError(400, 'BACKUPS_NOT_CONFIGURED');
   const s = load();
   const id = isKey(identity) ? identity : s.keyEnc ? decrypt(s.keyEnc) : null;
   if (!id) throw new HttpError(400, 'BACKUP_KEY_REQUIRED');
@@ -161,11 +165,7 @@ export function startVerifyScheduler() {
     const now = new Date();
     if (now.getUTCDay() !== 6 || now.getUTCHours() * 60 + now.getUTCMinutes() < 210) return;
     if (s.lastRun && now.getTime() - new Date(s.lastRun).getTime() < 5 * 86400_000) return;
-    try {
-      startVerification(null);
-    } catch (e) {
-      log.error('verify', `backup verify: ${(e as Error).message}`);
-    }
+    startVerification(null).catch((e) => log.error('verify', `backup verify: ${(e as Error).message}`));
   };
   setInterval(tick, 15 * 60_000).unref();
 }

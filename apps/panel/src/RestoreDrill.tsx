@@ -84,7 +84,8 @@ const KEY_FILE = 'hangar-backup.agekey';
 const when = (d: string | null) => formatDate(d, 'dayTime');
 const dur = (ms: number) => formatDuration(ms);
 
-export function RestoreDrillSection() {
+/** `configured`: backup storage is set up (else there is nothing to drill yet). */
+export function RestoreDrillSection({ configured = true }: { configured?: boolean }) {
   const { t } = useTranslation(['settings-backups', 'common']);
   const [poll, setPoll] = useState(0);
   const { data, reload } = usePoll(() => api<View>('/restore-drill'), poll);
@@ -166,6 +167,7 @@ export function RestoreDrillSection() {
         }
       />
       {data.monthly && !data.hasKey && <Notice tone="warn">{t('drill.monthlyKeyMissing')}</Notice>}
+      {!configured && !r && <Notice>{t('notSetUp')}</Notice>}
       <ErrorBox error={err} />
       <div className="flex flex-wrap justify-end gap-2">
         {r ? (
@@ -177,7 +179,7 @@ export function RestoreDrillSection() {
             {t('drill.cancel')}
           </Button>
         ) : (
-          <Button variant="primary" onClick={() => setModal(true)}>
+          <Button variant="primary" disabled={!configured} onClick={() => setModal(true)}>
             {t('drill.start')}
           </Button>
         )}

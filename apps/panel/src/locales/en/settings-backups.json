@@ -152,5 +152,6 @@
     "body": "The latest backup of the Hangar settings, every project and every service is downloaded, decrypted and opened in temporary containers on its own server (no network, no ports); the counts are compared with the live data, then everything is deleted. It doesn’t start without enough disk space. Depending on the size of the backups it can take a while; you can cancel at any time.",
     "keyStored": "The key is saved on the server; you can leave this empty",
     "keyNote": "The key is used for this drill only; it isn’t saved or logged."
-  }
+  },
+  "notSetUp": "No backups to check yet: set up backup storage above first."
 }

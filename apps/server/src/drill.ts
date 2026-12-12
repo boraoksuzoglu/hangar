@@ -266,10 +266,11 @@ export function setDrillSettings(user: User, input: { monthly?: unknown }) {
 export async function startDrill(user: User | null, input: { identity?: unknown }, trigger: Trigger = 'manual') {
   if (running) throw new HttpError(409, 'DRILL_ALREADY_RUNNING');
   if (verifyRunning()) throw new HttpError(409, 'DRILL_VERIFY_RUNNING');
+  // Without backups there is nothing to drill: say so before asking for the key.
+  if (!(await backupStatus()).configured) throw new HttpError(400, 'BACKUPS_NOT_CONFIGURED');
   const pasted = isKey(input.identity);
   const identity = pasted ? (input.identity as string) : storedIdentity();
   if (!identity) throw new HttpError(400, 'DRILL_KEY_REQUIRED');
-  if (!(await backupStatus()).configured) throw new HttpError(400, 'BACKUPS_NOT_CONFIGURED');
   const items = plan();
   if (!items.some((i) => i.source)) throw new HttpError(400, 'DRILL_NO_BACKUPS');
   const id = crypto.randomBytes(4).toString('hex');

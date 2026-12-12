@@ -4596,7 +4596,17 @@ test('uptime, limits, app jobs (cron + workers), stats, backup verify settings',
     (await call('/api/backup-verify/settings', { method: 'PUT', cookie: admin, body: { weekly: true } })).status,
     400,
   );
-  assert.equal((await call('/api/backup-verify/run', { method: 'POST', cookie: admin, body: {} })).status, 400);
+  // Without backup storage that comes first: there is nothing to verify, key or not.
+  for (const body of [{}, { identity: 'AGE-SECRET-KEY-1VERIFYTESTKEYQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ' }]) {
+    const r = await call('/api/backup-verify/run', { method: 'POST', cookie: admin, body });
+    assert.equal(r.status, 400);
+    assert.equal(r.json.code, 'BACKUPS_NOT_CONFIGURED');
+  }
+  backupConfigured = true;
+  const noKey = await call('/api/backup-verify/run', { method: 'POST', cookie: admin, body: {} });
+  assert.equal(noKey.status, 400);
+  assert.equal(noKey.json.code, 'BACKUP_KEY_REQUIRED');
+  backupConfigured = false;
   assert.equal((await call('/api/backup-verify', { cookie: admin })).json.hasKey, false);
 
   // PITR switch reaches the agent.
@@ -4630,14 +4640,27 @@ test('restore drill: guards, key handling, report, cancel, history, monthly sche
     400,
   );
   const KEY = 'AGE-SECRET-KEY-1DRILLTESTKEYQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ';
-  assert.equal((await run({})).status, 400);
-  const nc = await run({ identity: KEY });
-  assert.equal(nc.status, 400);
-  assert.equal(nc.json.code, 'BACKUPS_NOT_CONFIGURED');
+  // Without backup storage: said first, before any key is asked for.
+  for (const body of [{}, { identity: KEY }]) {
+    const nc = await run(body);
+    assert.equal(nc.status, 400);
+    assert.equal(nc.json.code, 'BACKUPS_NOT_CONFIGURED');
+  }
+  // "Back up all now" without storage: refused once, nothing is attempted.
+  const before = agentCalls.length;
+  const nn = await call('/api/backups/run-nightly', { method: 'POST', cookie: admin });
+  assert.equal(nn.status, 409);
+  assert.equal(nn.json.code, 'BACKUPS_NOT_CONFIGURED');
+  await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(
+    agentCalls.slice(before).filter((x) => /backup/.test(x) && !x.endsWith(' /backup/status')),
+    [],
+  );
 
   // Backups of everything there is, an app added after the registry backup,
   // and a channel for the backup events.
   backupConfigured = true;
+  assert.equal((await run({})).json.code, 'DRILL_KEY_REQUIRED');
   const wdb = new DatabaseSync(path.join(dir, 'hangar.db'));
   const P = '2026-12-10/003000Z';
   const ins = wdb.prepare(
@@ -5789,6 +5812,7 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
     }, 20_000);
     return { body: hangarBackups.at(-1), row: last };
   };
+  backupConfigured = true;
   const online = await hangarRun();
   assert.deepEqual(bodies.get('POST /backup/env-files'), { apps: ['farapp'], services: ['farsvc'] });
   assert.deepEqual(online.body.servers, [

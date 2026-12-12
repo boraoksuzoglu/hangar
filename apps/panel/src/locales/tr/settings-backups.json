@@ -152,5 +152,6 @@
     "body": "Hangar kaydının, her projenin ve her servisin son yedeği indirilir, çözülür ve kendi sunucusunda geçici container'lara açılır (ağsız, portsuz); sayılar canlıyla karşılaştırılır, sonra hepsi silinir. Diskte yer yoksa başlamaz. Yedeklerin boyutuna göre uzun sürebilir; istediğin an iptal edebilirsin.",
     "keyStored": "Anahtar sunucuda kayıtlı; boş bırakabilirsin",
     "keyNote": "Anahtar yalnızca bu tatbikat için kullanılır; kaydedilmez, kayıtlara yazılmaz."
-  }
+  },
+  "notSetUp": "Henüz kontrol edilecek yedek yok: önce yukarıdan yedek deposunu kur."
 }

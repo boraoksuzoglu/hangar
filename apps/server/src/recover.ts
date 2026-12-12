@@ -4,9 +4,12 @@
 // shows a spinner that never ends. At boot nothing is running yet, so every
 // such row is stale: it becomes an error with a message that says what was
 // interrupted. Deployments, restore drills and migrate jobs have their own
-// recovery (apps.ts recoverDeployments, drill.ts, migrate.ts).
+// recovery (apps.ts recoverDeployments, drill.ts, migrate.ts). Moves between
+// servers are journalled (move-journal.ts): their resources get a message
+// that says where they are and what to do.
 
 import type { DatabaseSync } from 'node:sqlite';
+import { reconcileMoves } from './move-journal.ts';
 
 export const TRANSIENT_STATUSES = ['creating', 'deleting', 'restoring', 'upgrading', 'starting', 'stopping'] as const;
 
@@ -19,13 +22,21 @@ const ACTION: Record<(typeof TRANSIENT_STATUSES)[number], string> = {
   stopping: 'stopping it',
 };
 
-const message = (status: string) =>
-  `Interrupted by a restart of Hangar while ${ACTION[status as keyof typeof ACTION] ?? status}. Check its state and try again.`;
+// An upgrade may have stopped before, during or after the agent swapped the
+// files: starting the project shows which version runs, and the upgrade
+// accepts a retry from there (upgrades.ts).
+const NEXT: Partial<Record<string, string>> = {
+  upgrading:
+    'Start or restart it, then run the upgrade again; if it does not start, restore the backup taken before the upgrade into a new project.',
+};
 
-export type Recovered = { projects: string[]; services: string[]; backups: number };
+const message = (status: string) =>
+  `Interrupted by a restart of Hangar while ${ACTION[status as keyof typeof ACTION] ?? status}. ${NEXT[status] ?? 'Check its state and try again.'}`;
+
+export type Recovered = { projects: string[]; services: string[]; backups: number; moves: string[] };
 
 export function reconcileOnBoot(db: DatabaseSync): Recovered {
-  const out: Recovered = { projects: [], services: [], backups: 0 };
+  const out: Recovered = { projects: [], services: [], backups: 0, moves: [] };
   const marks = TRANSIENT_STATUSES.map(() => '?').join(', ');
   for (const table of ['projects', 'services'] as const) {
     const rows = db
@@ -48,5 +59,7 @@ export function reconcileOnBoot(db: DatabaseSync): Recovered {
       )
       .run().changes,
   );
+  // After the generic pass: a move's own message replaces "restoring it".
+  out.moves = reconcileMoves(db).map((r) => `${r.kind} ${r.slug}`);
   return out;
 }

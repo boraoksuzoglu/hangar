@@ -58,5 +58,143 @@ test('transient projects, services and running backups become errors with a mess
     ['ok', 'error'],
   );
   // Running it again changes nothing.
-  assert.deepEqual(reconcileOnBoot(db), { projects: [], services: [], backups: 0 });
+  assert.deepEqual(reconcileOnBoot(db), { projects: [], services: [], backups: 0, moves: [] });
+});
+
+test('interrupted moves: a message per resource, apps back on their server, leftovers known', async () => {
+  const { writeMove, readMoves, leftoverOf, leftoverGone } = await import('./move-journal.ts');
+  const db = new DatabaseSync(':memory:');
+  db.exec(`
+    CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE projects (id INTEGER PRIMARY KEY, slug TEXT, status TEXT, status_message TEXT NOT NULL DEFAULT '');
+    CREATE TABLE services (id INTEGER PRIMARY KEY, slug TEXT, status TEXT, status_message TEXT NOT NULL DEFAULT '');
+    CREATE TABLE backups (id INTEGER PRIMARY KEY, status TEXT, message TEXT NOT NULL DEFAULT '', finished_at TEXT);
+    CREATE TABLE apps (id INTEGER PRIMARY KEY, slug TEXT, server_id INTEGER, port_a INTEGER, port_b INTEGER);
+    CREATE TABLE app_routes (id INTEGER PRIMARY KEY, app_id INTEGER, domain TEXT);
+    CREATE TABLE route_hosts (domain TEXT PRIMARY KEY, server_id INTEGER);
+  `);
+  db.prepare(`INSERT INTO services (slug, status) VALUES ('db1', 'restoring'), ('db2', 'running')`).run();
+  db.prepare(`INSERT INTO projects (slug, status) VALUES ('p1', 'restoring')`).run();
+  db.prepare(`INSERT INTO apps (id, slug, server_id, port_a, port_b) VALUES (1, 'web', 7, 55001, 55002)`).run();
+  db.prepare(`INSERT INTO app_routes (app_id, domain) VALUES (1, 'hooks.example.com')`).run();
+  db.prepare(`INSERT INTO route_hosts (domain, server_id) VALUES ('hooks.example.com', 7)`).run();
+  const base = {
+    fromName: 'main',
+    toName: 'eu-2',
+    from: null,
+    to: 7,
+    status: 'running' as const,
+    created: false,
+    switched: false,
+    sourceStopped: false,
+    sourceDeleted: false,
+    stoppedApps: [] as string[],
+  };
+  // A service cut off while restoring on the target; its app stopped for the freeze.
+  writeMove(db, {
+    ...base,
+    id: 'm1',
+    kind: 'service',
+    slug: 'db1',
+    phase: 'restore',
+    created: true,
+    sourceStopped: true,
+    stoppedApps: ['web2'],
+    startedAt: '2026-12-01T00:00:01Z',
+  });
+  // A service that had switched; cut off while its apps followed.
+  writeMove(db, {
+    ...base,
+    id: 'm2',
+    kind: 'service',
+    slug: 'db2',
+    phase: 'apps',
+    switched: true,
+    sourceStopped: true,
+    stoppedApps: ['web3'],
+    startedAt: '2026-12-01T00:00:02Z',
+  });
+  // A project cut off during its backup (stopped, nothing made on the target).
+  writeMove(db, {
+    ...base,
+    id: 'm3',
+    kind: 'project',
+    slug: 'p1',
+    phase: 'backup',
+    sourceStopped: true,
+    startedAt: '2026-12-01T00:00:03Z',
+  });
+  // An app cut off during its deploy on the target: back to its old ports.
+  writeMove(db, {
+    ...base,
+    id: 'm4',
+    kind: 'app',
+    slug: 'web',
+    phase: 'deploy',
+    switched: true,
+    created: true,
+    ports: { a: 54001, b: 54002 },
+    startedAt: '2026-12-01T00:00:04Z',
+  });
+  writeMove(db, {
+    ...base,
+    id: 'old',
+    kind: 'service',
+    slug: 'db9',
+    phase: 'done',
+    status: 'done',
+    startedAt: '2026-11-01T00:00:00Z',
+  });
+
+  const r = reconcileOnBoot(db);
+  assert.deepEqual(r.moves.sort(), ['app web', 'project p1', 'service db1', 'service db2']);
+  assert.ok(readMoves(db).every((x) => x.status !== 'running'));
+  const svc = Object.fromEntries(
+    (
+      db.prepare('SELECT slug, status, status_message FROM services').all() as {
+        slug: string;
+        status: string;
+        status_message: string;
+      }[]
+    ).map((x) => [x.slug, x]),
+  );
+  assert.equal(svc.db1.status, 'error');
+  assert.match(
+    svc.db1.status_message,
+    /^Moving to eu-2 was interrupted by a restart of Hangar \(step: restore\)\. It is still on main\./,
+  );
+  assert.match(svc.db1.status_message, /start it\./);
+  assert.match(svc.db1.status_message, /Start these apps again: web2\./);
+  assert.match(svc.db1.status_message, /unfinished copy on eu-2 is removed by the next move there/);
+  assert.equal(svc.db2.status, 'running', 'it runs on the target');
+  assert.match(svc.db2.status_message, /^Moved to eu-2, but a restart of Hangar interrupted the end of the move/);
+  assert.match(svc.db2.status_message, /old copy on main may still be there/);
+  assert.match(svc.db2.status_message, /move them to eu-2 \(web3\)/);
+  const p1 = db.prepare(`SELECT status, status_message FROM projects WHERE slug = 'p1'`).get() as {
+    status: string;
+    status_message: string;
+  };
+  assert.equal(p1.status, 'error');
+  assert.match(p1.status_message, /It may be stopped there: start it\./);
+  assert.doesNotMatch(p1.status_message, /unfinished copy/);
+  assert.deepEqual(
+    { ...db.prepare(`SELECT server_id, port_a, port_b FROM apps WHERE slug = 'web'`).get() },
+    { server_id: null, port_a: 54001, port_b: 54002 },
+  );
+  assert.equal((db.prepare('SELECT server_id FROM route_hosts').get() as { server_id: number | null }).server_id, null);
+
+  // Leftovers: the unfinished copy of db1 on server 7 is Hangar's; db2's old
+  // copy on the main server too; nothing else.
+  assert.equal(leftoverOf(db, 'service', 'db1', 7)?.id, 'm1');
+  assert.equal(leftoverOf(db, 'service', 'db1', null), undefined);
+  assert.equal(leftoverOf(db, 'service', 'db2', null)?.id, 'm2');
+  assert.equal(leftoverOf(db, 'service', 'db2', 7), undefined);
+  assert.equal(leftoverOf(db, 'project', 'p1', 7), undefined, 'nothing was made there');
+  assert.equal(leftoverOf(db, 'service', 'other', 7), undefined);
+  leftoverGone(db, leftoverOf(db, 'service', 'db1', 7)!, 7);
+  leftoverGone(db, leftoverOf(db, 'service', 'db2', null)!, null);
+  assert.equal(leftoverOf(db, 'service', 'db1', 7), undefined);
+  assert.equal(leftoverOf(db, 'service', 'db2', null), undefined);
+  // Nothing left to reconcile.
+  assert.deepEqual(reconcileOnBoot(db).moves, []);
 });

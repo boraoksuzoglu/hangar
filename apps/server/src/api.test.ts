@@ -208,6 +208,9 @@ const staticPrepares: { slug: string; image: string }[] = [];
 // Secret files sent to the agent before deploys and (re)starts; container actions.
 const secretFileWrites: { slug: string; files: { path: string; content: string }[] }[] = [];
 const containerActions: string[] = [];
+// Moves: what service backups were asked for, and a service that will not start again.
+const serviceBackupBodies: { slug: string; body: any }[] = [];
+let svcStartFails = false;
 // Quotas: disk use per resource the fake agent reports, and create bodies (CPU limits).
 let fakeDisk: Record<string, number> = {};
 const projectBodies: { slug: string; body: any }[] = [];
@@ -501,12 +504,17 @@ before(async () => {
       fakeServices.get(m[1])!.url = body.url;
       return send({ ok: true });
     }
+    if (/^\/services\/[^/]+\/actions\/start$/.test(url) && svcStartFails)
+      return send({ error: 'docker compose up failed: container unhealthy' }, 500);
     if (/^\/services\/[^/]+\/actions\//.test(url)) return send({ ok: true });
     if (/^\/services\/[^/]+\/restore$/.test(url)) return send({ report: ['dump.rdb: restored'] });
     if ((m = /^\/services\/([^/]+)\/backup$/.exec(url))) {
+      serviceBackupBodies.push({ slug: m[1], body });
       if (serviceBackupFails.has(m[1])) return send({ error: 'storage unavailable' }, 502);
       return send({ prefix: `_services/${m[1]}/2026-12-09/010000Z`, objects: { 'db.dump.age': 1234 } });
     }
+    if (url === '/projects/mvproj/backup')
+      return send({ prefix: 'mvproj/2026-12-09/010000Z', objects: { 'db.dump.age': 1234 } });
     if (url === '/upgrades')
       return send(
         Object.fromEntries([...created].map((s) => [s, { upToDate: upgraded.has(s), blocked: null, current: null }])),
@@ -8663,6 +8671,295 @@ test('languages: a user panel language and the notification language', async () 
   );
   assert.equal((await call('/api/notifications', { cookie: admin })).json.locale, 'tr');
   await call('/api/notifications/locale', { method: 'PUT', cookie: admin, body: { locale: 'en' } });
+});
+
+test('moves: write freeze, dependency checks, destination receipts, failures and restarts', async () => {
+  backupConfigured = true;
+  const KEY = 'AGE-SECRET-KEY-1MOVETESTKEY';
+  const reg = new DatabaseSync(path.join(dir, 'hangar.db'));
+  const svcRow = (slug: string) =>
+    reg.prepare('SELECT status, status_message, server_id, port FROM services WHERE slug = ?').get(slug) as {
+      status: string;
+      status_message: string;
+      server_id: number | null;
+      port: number;
+    };
+  const appRow = (slug: string) =>
+    reg.prepare('SELECT status, server_id FROM apps WHERE slug = ?').get(slug) as {
+      status: string;
+      server_id: number | null;
+    };
+  const moves = () =>
+    JSON.parse((reg.prepare(`SELECT value FROM kv WHERE key = 'moves'`).get() as { value: string })?.value ?? '[]');
+
+  // The target: a joined server whose answers the test controls.
+  const add = await call('/api/servers', { method: 'POST', cookie: admin, body: { name: 'mvnode' } });
+  assert.equal(add.status, 200, add.text);
+  const seenN: string[] = [];
+  const nodeHas = new Set<string>();
+  const nodeProxy: Record<string, { state: string; message: string; at: string }> = {};
+  let restoreFails = false;
+  const ws = new WebSocket(`ws://127.0.0.1:${CORE_PORT}/api/nodes/connect`);
+  const welcome = new Promise<void>((ok) => {
+    ws.onmessage = (ev) => {
+      const m = JSON.parse(String(ev.data));
+      if (m.t === 'welcome') ok();
+      if (m.t !== 'req') return;
+      seenN.push(`${m.method} ${m.path}`);
+      let status = 200;
+      let body: any = {};
+      const res = /^\/(services|projects)\/([^/]+)(\/restore)?$/.exec(m.path);
+      const app = /^\/apps\/([^/]+)\/deploy$/.exec(m.path);
+      let bk: RegExpExecArray | null;
+      if (m.path.startsWith('/ports/')) body = { free: true };
+      else if (res && !res[3]) {
+        const key = `${res[1]}:${res[2]}`;
+        if (m.method === 'POST') nodeHas.add(key);
+        if (m.method === 'DELETE') nodeHas.delete(key);
+        body = { slug: res[2], exists: nodeHas.has(key), containers: [], services: [] };
+      } else if (res && res[3]) {
+        if (res[1] === 'projects') nodeHas.add(`projects:${res[2]}`);
+        if (restoreFails) [status, body] = [500, { error: 'restore failed: disk full' }];
+        else body = { report: ['restored'] };
+      } else if (app)
+        body = {
+          image: `hangar-app/${app[1]}:${m.body.deployId}`,
+          container: `hangar-app-${app[1]}-${m.body.deployId}`,
+          commit: 'abc123',
+          commitMessage: 'init',
+          kind: 'node',
+          containerPort: 3000,
+          baseImages: {},
+        };
+      else if (m.path === '/proxy/sites') {
+        for (const site of m.body.sites)
+          nodeProxy[site.domain] = { state: 'ok', message: 'active', at: new Date().toISOString() };
+      } else if (m.path === '/proxy/status') body = nodeProxy;
+      else if (/\/secret-files$/.test(m.path)) body = { count: 0, hash: '' };
+      else if ((bk = /^\/services\/([^/]+)\/backup$/.exec(m.path)))
+        body = { prefix: `_services/${bk[1]}/2026-12-10/010000Z`, objects: { 'db.dump.age': 1 } };
+      ws.send(JSON.stringify({ t: 'res', id: m.id, status, body }));
+    };
+  });
+  ws.onopen = () =>
+    ws.send(
+      JSON.stringify({
+        t: 'hello',
+        token: add.json.token,
+        info: {
+          hostname: 'mv',
+          arch: 'x64',
+          cpus: 2,
+          memTotal: 4e9,
+          commit: 'x',
+          proxyMode: 'nginx',
+          ipv4: '198.51.100.30',
+          ipv6: null,
+        },
+      }),
+    );
+  await welcome;
+  const nodeId = (await call('/api/servers', { cookie: admin })).json.servers.find(
+    (x: { name: string }) => x.name === 'mvnode',
+  ).id;
+
+  // A database, a cache and two apps on the main server.
+  for (const [template, slug] of [
+    ['postgres', 'mvdb'],
+    ['redis', 'mvcache'],
+  ]) {
+    const r = await call('/api/services', { method: 'POST', cookie: admin, body: { template, slug } });
+    assert.equal(r.status, 201, r.text);
+  }
+  await waitFor(() => svcRow('mvdb').status === 'running' && svcRow('mvcache').status === 'running');
+  for (const [slug, services] of [
+    ['mvapp', ['mvdb']],
+    ['mvapp2', ['mvdb', 'mvcache']],
+  ] as const) {
+    const r = await call('/api/apps', {
+      method: 'POST',
+      cookie: admin,
+      body: { name: slug, slug, repoUrl: 'acme/web', domain: `${slug}.example.com`, services },
+    });
+    assert.equal(r.status, 201, r.text);
+    await waitApp(slug, admin, (j) => j.app.status === 'live');
+  }
+  const move = (body: Record<string, unknown>) =>
+    call('/api/services/mvdb/move', {
+      method: 'POST',
+      cookie: admin,
+      body: { server: 'mvnode', identity: KEY, ...body },
+    });
+
+  // An app that uses another service on the main server could not follow:
+  // refused before anything stops.
+  const callsBefore = agentCalls.length;
+  let r = await move({});
+  assert.equal(r.status, 400, r.text);
+  assert.equal(r.json.code, 'MOVE_APP_DEPENDENCY_ELSEWHERE');
+  assert.deepEqual(r.json.params, { app: 'mvapp2', service: 'mvcache', server: 'Main server' });
+  assert.ok(!agentCalls.slice(callsBefore).some((c) => /actions\/stop|containers\/.*\/stop|\/backup$/.test(c)));
+  assert.equal(
+    (await call('/api/apps/mvapp2', { method: 'DELETE', cookie: admin, body: { confirm: 'mvapp2' } })).status,
+    200,
+  );
+
+  // Open to the internet: writers outside Hangar cannot be stopped.
+  assert.equal(
+    (await call('/api/services/mvdb/public', { method: 'PUT', cookie: admin, body: { public: true } })).status,
+    200,
+  );
+  r = await move({});
+  assert.equal(r.status, 409, r.text);
+  assert.equal(r.json.code, 'MOVE_SERVICE_PUBLIC');
+  await call('/api/services/mvdb/public', { method: 'PUT', cookie: admin, body: { public: false } });
+
+  // Something of that name on the target that no move of Hangar left there:
+  // refused, nothing stopped, nothing deleted.
+  nodeHas.add('services:mvdb');
+  const at = agentCalls.length;
+  seenN.length = 0;
+  r = await move({});
+  assert.equal(r.status, 409, r.text);
+  assert.equal(r.json.code, 'MOVE_DESTINATION_EXISTS');
+  assert.equal(r.json.params.server, 'mvnode');
+  assert.ok(!agentCalls.slice(at).some((c) => /\/stop$|\/mvdb\/backup$/.test(c)), agentCalls.slice(at).join(','));
+  assert.ok(!seenN.some((c) => c.startsWith('DELETE')), 'the existing copy is not touched');
+  nodeHas.delete('services:mvdb');
+
+  // The restore fails on the target: the source and its app start again, the
+  // copy this move made is removed. Writes stopped before the backup: the
+  // app first, then the backup itself freezes the service.
+  restoreFails = true;
+  const start = agentCalls.length;
+  seenN.length = 0;
+  serviceBackupBodies.length = 0;
+  r = await move({});
+  assert.equal(r.status, 202, r.text);
+  await waitFor(() => svcRow('mvdb').status !== 'restoring');
+  assert.equal(svcRow('mvdb').status, 'running');
+  assert.match(svcRow('mvdb').status_message, /^The move failed; the service stayed where it was: .*restore failed/);
+  assert.equal(svcRow('mvdb').server_id, null);
+  const calls = agentCalls.slice(start);
+  const idx = (re: RegExp) => calls.findIndex((c) => re.test(c));
+  assert.ok(idx(/^POST \/apps\/mvapp\/containers\/.*\/stop$/) >= 0, calls.join('\n'));
+  assert.ok(
+    idx(/^POST \/apps\/mvapp\/containers\/.*\/stop$/) < idx(/^POST \/services\/mvdb\/backup$/),
+    'app stops first',
+  );
+  assert.ok(idx(/^POST \/services\/mvdb\/backup$/) < idx(/^POST \/services\/mvdb\/actions\/stop$/));
+  assert.deepEqual(serviceBackupBodies, [{ slug: 'mvdb', body: { freeze: true } }]);
+  assert.ok(idx(/^POST \/services\/mvdb\/actions\/start$/) > idx(/^POST \/services\/mvdb\/actions\/stop$/));
+  assert.ok(idx(/^POST \/apps\/mvapp\/containers\/.*\/start$/) >= 0, 'its app starts again');
+  assert.equal(appRow('mvapp').status, 'live');
+  assert.ok(seenN.includes('DELETE /services/mvdb'), 'the copy it made goes');
+  assert.ok(!nodeHas.has('services:mvdb'));
+  assert.equal(moves()[0].status, 'failed');
+  assert.equal(moves()[0].created, false);
+
+  // The source does not start again: an error that says so.
+  svcStartFails = true;
+  r = await move({});
+  assert.equal(r.status, 202, r.text);
+  await waitFor(() => svcRow('mvdb').status !== 'restoring');
+  svcStartFails = false;
+  assert.equal(svcRow('mvdb').status, 'error');
+  assert.match(svcRow('mvdb').status_message, /did not start again on Main server: start it there/);
+  reg.prepare(`UPDATE services SET status = 'running' WHERE slug = 'mvdb'`).run();
+
+  // It works: service on the target, the app follows and runs there, the
+  // old copies go.
+  restoreFails = false;
+  const ok = agentCalls.length;
+  r = await move({});
+  assert.equal(r.status, 202, r.text);
+  assert.deepEqual(r.json.apps, ['mvapp']);
+  await waitFor(() => moves()[0].status !== 'running', 20_000);
+  assert.equal(moves()[0].status, 'done', JSON.stringify(moves()[0]));
+  assert.equal(svcRow('mvdb').server_id, nodeId);
+  assert.equal(svcRow('mvdb').status, 'running');
+  assert.equal(appRow('mvapp').server_id, nodeId);
+  assert.equal(appRow('mvapp').status, 'live');
+  assert.ok(agentCalls.slice(ok).includes('DELETE /services/mvdb'), 'old service copy removed');
+  assert.ok(agentCalls.slice(ok).includes('DELETE /apps/mvapp'), 'old app copy removed');
+
+  // Back to the main server, where an interrupted move had left a copy
+  // (its journal record vouches for it): that copy goes first.
+  const journal = moves();
+  journal.unshift({
+    id: 'leftover',
+    kind: 'service',
+    slug: 'mvdb',
+    from: nodeId,
+    to: null,
+    fromName: 'mvnode',
+    toName: 'main',
+    phase: 'restore',
+    status: 'interrupted',
+    created: true,
+    switched: false,
+    sourceStopped: true,
+    sourceDeleted: false,
+    stoppedApps: [],
+    startedAt: new Date().toISOString(),
+  });
+  reg.prepare(`UPDATE kv SET value = ? WHERE key = 'moves'`).run(JSON.stringify(journal));
+  fakeServices.set('mvdb', { template: 'postgres', port: 55555, public: false, url: '' });
+  const back = agentCalls.length;
+  r = await call('/api/services/mvdb/move', { method: 'POST', cookie: admin, body: { server: 'main', identity: KEY } });
+  assert.equal(r.status, 202, r.text);
+  await waitFor(() => moves()[0].status !== 'running', 20_000);
+  assert.equal(moves()[0].status, 'done', JSON.stringify(moves()[0]));
+  const backCalls = agentCalls.slice(back);
+  assert.ok(
+    backCalls.indexOf('DELETE /services/mvdb') < backCalls.indexOf('POST /services/mvdb'),
+    backCalls.join('\n'),
+  );
+  assert.equal(moves().find((x: { id: string }) => x.id === 'leftover').created, false);
+  assert.equal(svcRow('mvdb').server_id, null);
+  await waitFor(() => appRow('mvapp').server_id === null && appRow('mvapp').status === 'live', 20_000);
+
+  // A project stops completely before its backup (its database alone runs
+  // for the dump); a copy on the target that is not Hangar's is refused.
+  const pc = await call('/api/projects', {
+    method: 'POST',
+    cookie: admin,
+    body: { name: 'Move me', slug: 'mvproj', domain: 'mvproj.example.com' },
+  });
+  assert.ok(pc.status < 300, pc.text);
+  await waitFor(async () =>
+    (await call('/api/projects', { cookie: admin })).json.projects.some(
+      (x: { slug: string; status: string }) => x.slug === 'mvproj' && x.status === 'running',
+    ),
+  );
+  const pmove = () =>
+    call('/api/projects/mvproj/move', { method: 'POST', cookie: admin, body: { server: 'mvnode', identity: KEY } });
+  nodeHas.add('projects:mvproj');
+  const pAt = agentCalls.length;
+  r = await pmove();
+  assert.equal(r.status, 409, r.text);
+  assert.equal(r.json.code, 'MOVE_DESTINATION_EXISTS');
+  assert.ok(!agentCalls.slice(pAt).some((c) => /mvproj\/(actions|backup)/.test(c)));
+  nodeHas.delete('projects:mvproj');
+  const pOk = agentCalls.length;
+  r = await pmove();
+  assert.equal(r.status, 202, r.text);
+  await waitFor(() => moves()[0].status !== 'running', 20_000);
+  assert.equal(moves()[0].status, 'done', JSON.stringify(moves()[0]));
+  const pCalls = agentCalls.slice(pOk);
+  const stopAt = pCalls.indexOf('POST /projects/mvproj/actions/stop');
+  assert.ok(stopAt >= 0 && stopAt < pCalls.indexOf('POST /projects/mvproj/backup'), pCalls.join('\n'));
+  assert.equal(
+    (reg.prepare(`SELECT server_id FROM projects WHERE slug = 'mvproj'`).get() as { server_id: number }).server_id,
+    nodeId,
+  );
+
+  reg.prepare(`DELETE FROM projects WHERE slug = 'mvproj'`).run();
+  reg.prepare(`DELETE FROM apps WHERE slug = 'mvapp'`).run();
+  reg.prepare(`DELETE FROM services WHERE slug IN ('mvdb', 'mvcache')`).run();
+  reg.close();
+  ws.close();
+  backupConfigured = false;
 });
 
 test('ports: resources created at the same time never get the same port', async () => {

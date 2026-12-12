@@ -16,7 +16,7 @@
     "title": "Move to another server",
     "current": "Current server: <b>{{server}}</b>.",
     "appDesc": "It’s built and started on the new server, then the address switches over. If the build fails, the app stays where it is.",
-    "backupDesc": "A fresh backup moves it to the target server, then the old copy is deleted. Expect a few minutes of downtime.",
+    "backupDesc": "It stops first (apps that use a service stop with it), so nothing written during the move is lost. A fresh backup moves it to the target server, then the old copy is deleted. It is down until the restore on the target finishes.",
     "serviceApps": "Apps that use this service move too.",
     "target": "Target server",
     "key": "Backup key",

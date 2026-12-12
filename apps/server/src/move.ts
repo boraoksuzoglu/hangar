@@ -4,12 +4,20 @@
 //   it is built and started there, then the domain follows (proxy + DNS) and
 //   the old copy is removed. The old container keeps serving until the new
 //   one is live; if the build fails the app stays where it was.
-// - Service / Supabase project: a fresh backup on the old server is restored
-//   on the target (the backup is encrypted; restoring needs the backup's
-//   private key, which Hangar never keeps), then the address follows and the
-//   old copy is removed. Writes made after that backup are not carried over,
-//   so the old copy is stopped right after the backup. Apps that use a moved
-//   service move with it (they must share a server).
+// - Service / Supabase project: writes stop first, then a fresh backup on the
+//   old server is restored on the target (the backup is encrypted; restoring
+//   needs the backup's private key, which Hangar never keeps), then the
+//   address follows and the old copy is removed. So that nothing written
+//   after the backup is lost, a project stops completely (its database runs
+//   alone for the backup); a service's apps and its own web front (Umami…)
+//   stop before its backup and the rest of it right after. A service open to
+//   the internet is refused (clients outside Hangar cannot be stopped). Apps
+//   that use a moved service move with it (they must share a server); the
+//   move is refused up front if one of them could not follow.
+//
+// Every move is journalled (move-journal.ts): after a restart of the core a
+// half-done move is reported with what to do, and a copy a move left on a
+// server is the only kind of existing copy a later move may remove.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,6 +30,7 @@ import * as A from './apps.ts';
 import * as S from './services.ts';
 import * as nodes from './nodes.ts';
 import * as quota from './quotas.ts';
+import { leftoverGone, leftoverOf, writeMove, type MoveKind, type MoveRecord } from './move-journal.ts';
 import { log } from '../../agent/src/log.ts';
 
 const label = (id: number | null) => nodes.serverName(id) ?? nodes.mainLabel();
@@ -41,18 +50,109 @@ function once(key: string) {
   return () => moving.delete(key);
 }
 
+// ---------------- journal ----------------
+
+function begin(kind: MoveKind, slug: string, from: number | null, to: number | null, extra: Partial<MoveRecord> = {}) {
+  const r: MoveRecord = {
+    id: `${kind}-${slug}-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`,
+    kind,
+    slug,
+    from,
+    to,
+    fromName: label(from),
+    toName: label(to),
+    phase: 'checks',
+    status: 'running',
+    created: false,
+    switched: false,
+    sourceStopped: false,
+    sourceDeleted: false,
+    stoppedApps: [],
+    startedAt: new Date().toISOString(),
+    ...extra,
+  };
+  writeMove(db, r);
+  return r;
+}
+
+function step(r: MoveRecord, phase: string, patch: Partial<MoveRecord> = {}) {
+  Object.assign(r, { phase }, patch);
+  writeMove(db, r);
+}
+
+function end(r: MoveRecord, status: 'done' | 'failed', message = '') {
+  Object.assign(r, { status, message, finishedAt: new Date().toISOString() });
+  if (status === 'done') r.phase = 'done';
+  writeMove(db, r);
+}
+
+// ---------------- destination ----------------
+
+/**
+ * Nothing of this name may be on the target already, unless an earlier move
+ * left it there (its journal record says so): that copy is removed first.
+ * Anything else is refused before anything changes.
+ */
+async function destination(kind: 'service' | 'project', slug: string, to: number | null) {
+  const st = await nodes.agentOn<{ exists?: boolean }>(to, 'GET', `/${kind}s/${slug}`, undefined, 60_000);
+  if (st?.exists !== true) return null;
+  const left = leftoverOf(db, kind, slug, to);
+  if (left) return left;
+  throw new HttpError(409, 'MOVE_DESTINATION_EXISTS', { slug, server: label(to) });
+}
+
+async function removeLeftover(kind: 'service' | 'project', slug: string, to: number | null, left: MoveRecord | null) {
+  if (!left) return;
+  await nodes.agentOn(to, 'DELETE', `/${kind}s/${slug}`, { confirm: slug }, 10 * 60_000);
+  leftoverGone(db, left, to);
+  log.info('move', `move ${slug}: removed the copy an earlier move left on ${label(to)}`);
+}
+
+// The copy this move makes on the target (its receipt: r.created). A 409
+// from the agent means something else got there first: not ours.
+async function createOnTarget<T>(r: MoveRecord, call: () => Promise<T>): Promise<T> {
+  step(r, r.phase, { created: true });
+  try {
+    return await call();
+  } catch (e) {
+    if ((e as { status?: number }).status === 409) step(r, r.phase, { created: false });
+    throw e;
+  }
+}
+
+async function dropCreated(r: MoveRecord, kind: 'service' | 'project') {
+  if (!r.created) return;
+  await nodes
+    .agentOn(r.to, 'DELETE', `/${kind}s/${r.slug}`, { confirm: r.slug }, 10 * 60_000)
+    .then(() => step(r, r.phase, { created: false }))
+    .catch((e) => log.error('move', `move ${r.slug}: removing the copy on ${r.toName}: ${(e as Error).message}`));
+}
+
+/** The source again after a move that gave up; false when it did not start. */
+async function startAgain(r: MoveRecord, path: string) {
+  return nodes
+    .agentOn(r.from, 'POST', path, undefined, 10 * 60_000)
+    .then(() => true)
+    .catch((e) => {
+      log.error('move', `move ${r.slug}: starting it again on ${r.fromName}: ${(e as Error).message}`);
+      return false;
+    });
+}
+
 // ---------------- apps ----------------
 
-export async function moveApp(user: User, a: A.App, input: { server?: unknown }) {
-  const to = target(input.server, a.server_id ?? null);
-  const from = a.server_id ?? null;
+/** Refuses a move of the app to `to`. `withService`: a service it uses that moves along. */
+async function checkAppMove(user: User, a: A.App, to: number | null, withService?: string) {
   // Only to servers the owner may use (their quota).
   await quota.enforce(user, a.owner_id, { kind: 'app', slug: a.slug, server: to });
   // Linked services have to be there already (or move them: they take their apps along).
   for (const slug of JSON.parse(a.services || '[]') as string[]) {
+    if (slug === withService) continue;
     const s = S.getService(slug);
-    if (s && (s.server_id ?? null) !== to)
-      throw new HttpError(400, 'MOVE_APP_SERVICE_ELSEWHERE', { service: slug, server: label(s.server_id ?? null) });
+    if (!s || (s.server_id ?? null) === to) continue;
+    const server = label(s.server_id ?? null);
+    if (withService) throw new HttpError(400, 'MOVE_APP_DEPENDENCY_ELSEWHERE', { app: a.slug, service: slug, server });
+    throw new HttpError(400, 'MOVE_APP_SERVICE_ELSEWHERE', { service: slug, server });
   }
   if (to && a.supabase_project) {
     const p = getProject(a.supabase_project);
@@ -60,7 +160,30 @@ export async function moveApp(user: User, a: A.App, input: { server?: unknown })
   }
   // A catch-all app needs a target server without one.
   catchAllFree(a, to);
+}
+
+export async function moveApp(user: User, a: A.App, input: { server?: unknown }) {
+  const to = target(input.server, a.server_id ?? null);
+  await checkAppMove(user, a, to);
+  const m = await startAppMove(user, a, to);
+  return { deploymentId: m.deploymentId, from: label(m.from), to: label(to) };
+}
+
+// The move itself. `finished` resolves with the deploy's outcome once the
+// old copy is removed (live) or the app is back where it was.
+async function startAppMove(user: User, a: A.App, to: number | null) {
+  const from = a.server_id ?? null;
   const done = once(`app:${a.slug}`);
+  let r: MoveRecord | null = null;
+  const back = () => {
+    db.prepare('UPDATE apps SET server_id = ?, port_a = ?, port_b = ? WHERE id = ?').run(
+      from,
+      a.port_a,
+      a.port_b,
+      a.id,
+    );
+    followRouteHosts(a.id, from);
+  };
   try {
     // Env and source to the target first (both servers are reachable now).
     const { values } = await nodes.agentOn<{ values: Record<string, string> }>(from, 'GET', `/apps/${a.slug}/env`);
@@ -68,35 +191,42 @@ export async function moveApp(user: User, a: A.App, input: { server?: unknown })
     if (!a.repo_url) await copySource(a.slug, from, to);
     const portA = await allocatePort([], to);
     const portB = await allocatePort([portA], to);
+    r = begin('app', a.slug, from, to, { ports: { a: a.port_a, b: a.port_b }, created: true });
     db.prepare('UPDATE apps SET server_id = ?, port_a = ?, port_b = ? WHERE id = ?').run(to, portA, portB, a.id);
     followRouteHosts(a.id, to);
+    step(r, 'deploy', { switched: true });
     audit(user.id, 'app.move', a.slug, `${label(from)} → ${label(to)}`);
     const d = A.enqueueDeploy(A.getApp(a.slug)!, 'manual', user.id, undefined, { skipQuota: true });
+    const rec = r;
     // When the new copy is live, the old one goes; if it fails, back.
-    void (async () => {
+    const finished = (async () => {
       try {
         const status = await waitDeploy(d.id);
         if (status === 'live') {
+          step(rec, 'cleanup');
           await nodes
             .agentOn(from, 'DELETE', `/apps/${a.slug}`)
+            .then(() => step(rec, 'cleanup', { sourceDeleted: true }))
             .catch((e) => log.error('move', `move ${a.slug}: old copy: ${e.message}`));
+          end(rec, 'done');
         } else {
-          db.prepare('UPDATE apps SET server_id = ?, port_a = ?, port_b = ? WHERE id = ?').run(
-            from,
-            a.port_a,
-            a.port_b,
-            a.id,
-          );
-          followRouteHosts(a.id, from);
+          back();
+          step(rec, rec.phase, { switched: false });
           await nodes.agentOn(to, 'DELETE', `/apps/${a.slug}`).catch(() => {});
           await syncProxy().catch(() => {});
+          end(rec, 'failed', `deploy ${status}`);
         }
+        return status;
       } finally {
         done();
       }
     })();
-    return { deploymentId: d.id, from: label(from), to: label(to) };
+    return { deploymentId: d.id, from, finished };
   } catch (e) {
+    if (r) {
+      if (r.switched) back();
+      end(r, 'failed', (e as Error).message);
+    }
     done();
     throw e;
   }
@@ -136,7 +266,7 @@ async function waitDeploy(id: number) {
   for (let i = 0; i < 720; i++) {
     const r = db.prepare('SELECT status FROM deployments WHERE id = ?').get(id) as { status: string } | undefined;
     if (!r || ['live', 'failed', 'cancelled', 'superseded'].includes(r.status)) return r?.status ?? 'gone';
-    await new Promise((ok) => setTimeout(ok, 5_000));
+    await new Promise((ok) => setTimeout(ok, 1_000));
   }
   return 'timeout';
 }
@@ -161,59 +291,124 @@ export async function moveService(user: User, s: S.Service, input: { server?: un
   const identity = identityOf(input);
   await backupsOn();
   if (s.status !== 'running') throw new HttpError(409, 'MOVE_SERVICE_NOT_RUNNING');
+  // Writers outside Hangar cannot be stopped for the backup.
+  if (s.public) throw new HttpError(409, 'MOVE_SERVICE_PUBLIC');
   const t = (await S.templates()).find((x) => x.id === s.template);
   if (!t) throw new HttpError(400, 'UNKNOWN_SERVICE_TYPE');
   const apps = (db.prepare('SELECT * FROM apps').all() as A.App[]).filter((a) =>
     (JSON.parse(a.services || '[]') as string[]).includes(s.slug),
   );
-  for (const a of apps) catchAllFree(a, to);
+  // Every app that follows must be able to (its other services, its project,
+  // the catch-all, its owner's servers): checked before anything changes.
+  for (const a of apps) await checkAppMove(user, a, to, s.slug);
+  const left = await destination('service', s.slug, to);
   const done = once(`service:${s.slug}`);
+  const r = begin('service', s.slug, from, to);
   audit(user.id, 'service.move', s.slug, `${label(from)} → ${label(to)}`);
   S.setStatus(s.id, 'restoring', `Moving to ${label(to)}…`);
   void (async () => {
     try {
+      await removeLeftover('service', s.slug, to, left);
       // Same size and settings on the target (services made before sizes:
       // the preset that fits their memory limit).
       const cur = await S.sizeOf(s).catch(() => ({ size: null, mode: null, memory: null }));
-      const b = await S.backupService(s.slug, 'manual', user.id);
+      // Write freeze: its apps stop (they start again on the target), then
+      // the backup stops the service's own writers before its snapshot.
+      step(r, 'freeze');
+      for (const a of apps) {
+        const fresh = A.getApp(a.slug);
+        if (!fresh || fresh.status !== 'live' || A.liveSite(fresh).static) continue;
+        await A.appAction(user, fresh, 'stop');
+        step(r, 'freeze', { stoppedApps: [...r.stoppedApps, a.slug] });
+      }
+      step(r, 'backup', { sourceStopped: true });
+      const b = await S.backupService(s.slug, 'manual', user.id, { freeze: true });
       if (b.status !== 'ok' || !b.prefix) throw new Error(`Backup failed: ${b.message}`);
-      await nodes.agentOn(from, 'POST', `/services/${s.slug}/actions/stop`, undefined, 10 * 60_000).catch(() => {});
+      // The rest of it stops; a stop that fails ends the move (it might still take writes).
+      step(r, 'stop-source');
+      await nodes.agentOn(from, 'POST', `/services/${s.slug}/actions/stop`, undefined, 10 * 60_000);
       const port = await allocatePort([], to);
       const memory = cur.memory ?? t.memory;
       const size = cur.size ?? undefined;
       const mode = cur.mode ?? undefined;
-      await nodes.agentOn(
-        to,
-        'POST',
-        `/services/${s.slug}`,
-        {
-          template: t.id,
-          port,
-          memory,
-          size,
-          mode,
-          ...(s.cpus ? { cpus: String(s.cpus) } : {}),
-          url: s.domain ? `https://${s.domain}` : `http://127.0.0.1:${port}`,
-        },
-        30 * 60_000,
+      step(r, 'create');
+      await createOnTarget(r, () =>
+        nodes.agentOn(
+          to,
+          'POST',
+          `/services/${s.slug}`,
+          {
+            template: t.id,
+            port,
+            memory,
+            size,
+            mode,
+            ...(s.cpus ? { cpus: String(s.cpus) } : {}),
+            url: s.domain ? `https://${s.domain}` : `http://127.0.0.1:${port}`,
+          },
+          30 * 60_000,
+        ),
       );
+      step(r, 'restore');
       await nodes.agentOn(to, 'POST', `/services/${s.slug}/restore`, { source: b.prefix, identity }, 6 * 3600_000);
       db.prepare('UPDATE services SET server_id = ?, port = ? WHERE id = ?').run(to, port, s.id);
+      step(r, 'switch', { switched: true });
       S.setStatus(s.id, 'running', `Moved ${label(from)} → ${label(to)}.`);
       await syncProxy().catch(() => {});
+      // Its apps follow (they reach it over a Docker network on the same server).
+      step(r, 'apps');
+      const failed: string[] = [];
+      for (const a of apps) {
+        try {
+          const m = await startAppMove(user, A.getApp(a.slug)!, to);
+          const status = await m.finished;
+          if (status !== 'live') throw new Error(`its deploy on ${label(to)} ended ${status}`);
+        } catch (e) {
+          failed.push(`${a.slug}: ${(e as Error).message}`);
+          // It stays on the old server without its service: stopped, as the freeze left it.
+          if (r.stoppedApps.includes(a.slug))
+            db.prepare(`UPDATE apps SET status = 'stopped' WHERE slug = ?`).run(a.slug);
+          log.error('move', `move ${a.slug}: ${(e as Error).message}`);
+        }
+      }
+      step(r, 'cleanup');
       await nodes
         .agentOn(from, 'DELETE', `/services/${s.slug}`, { confirm: s.slug }, 10 * 60_000)
+        .then(() => step(r, 'cleanup', { sourceDeleted: true }))
         .catch((e) => log.error('move', `move ${s.slug}: old copy: ${e.message}`));
-      // Its apps follow (they reach it over a Docker network on the same server).
-      for (const a of apps)
-        await moveApp(user, A.getApp(a.slug)!, { server: to ?? 'main' }).catch((e) =>
-          log.error('move', `move ${a.slug}: ${e.message}`),
-        );
+      if (failed.length) {
+        const text = `Moved ${label(from)} → ${label(to)}, but these apps did not follow and are stopped on ${label(from)}: ${failed.join('; ')}. Move them to ${label(to)}.`;
+        S.setStatus(s.id, 'running', text);
+        end(r, 'failed', text);
+      } else end(r, 'done');
     } catch (e) {
-      // The old copy is still there: start it again.
-      await nodes.agentOn(from, 'POST', `/services/${s.slug}/actions/start`, undefined, 10 * 60_000).catch(() => {});
-      await nodes.agentOn(to, 'DELETE', `/services/${s.slug}`, { confirm: s.slug }, 10 * 60_000).catch(() => {});
-      S.setStatus(s.id, 'running', `The move failed; the service stayed where it was: ${(e as Error).message}`);
+      const msg = (e as Error).message;
+      if (r.switched) {
+        // Only the steps after the switch get here: it runs on the target.
+        end(r, 'failed', msg);
+        return;
+      }
+      // The original is still there: start it and its apps again.
+      const started = await startAgain(r, `/services/${s.slug}/actions/start`);
+      const notStarted: string[] = [];
+      for (const slug of r.stoppedApps) {
+        const a = A.getApp(slug);
+        if (!a) continue;
+        await A.appAction(user, a, 'start').catch((err) => {
+          notStarted.push(slug);
+          log.error('move', `move ${s.slug}: starting ${slug} again: ${(err as Error).message}`);
+        });
+      }
+      await dropCreated(r, 'service');
+      const extra = notStarted.length ? ` Start these apps again: ${notStarted.join(', ')}.` : '';
+      if (started) S.setStatus(s.id, 'running', `The move failed; the service stayed where it was: ${msg}${extra}`);
+      else
+        S.setStatus(
+          s.id,
+          'error',
+          `The move failed and the service did not start again on ${label(from)}: start it there. ${msg}${extra}`,
+        );
+      end(r, 'failed', msg);
     } finally {
       done();
     }
@@ -231,22 +426,32 @@ export async function moveProject(user: User, p: Project, input: { server?: unkn
   await backupsOn();
   if (p.status !== 'running') throw new HttpError(409, 'MOVE_PROJECT_NOT_RUNNING');
   if (!p.domain) throw new HttpError(400, 'MOVE_PROJECT_NO_DOMAIN');
+  const left = await destination('project', p.slug, to);
   const done = once(`project:${p.slug}`);
+  const r = begin('project', p.slug, from, to);
   audit(user.id, 'project.move', p.slug, `${label(from)} → ${label(to)}`);
   setProjectStatus(p.id, 'restoring', `Moving to ${label(to)}…`);
   void (async () => {
     const { backupProject } = await import('./backups.ts');
     try {
+      await removeLeftover('project', p.slug, to, left);
+      // Write freeze: the whole project stops (no API, no clients); the
+      // backup starts its database alone for the dump and stops it again.
+      step(r, 'stop-source', { sourceStopped: true });
+      await nodes.agentOn(from, 'POST', `/projects/${p.slug}/actions/stop`, undefined, 10 * 60_000);
+      step(r, 'backup');
       const b = await backupProject(p.slug, 'manual', user.id);
       if (b.status !== 'ok' || !b.prefix) throw new Error(`Backup failed: ${b.message}`);
-      await nodes.agentOn(from, 'POST', `/projects/${p.slug}/actions/stop`, undefined, 10 * 60_000).catch(() => {});
       const gwPort = await allocatePort([], to);
-      const r = await nodes.agentOn<{ report: string[] }>(
-        to,
-        'POST',
-        `/projects/${p.slug}/restore`,
-        { source: b.prefix, identity, gwPort, publicUrl: publicUrl(p), keepKeys: true },
-        6 * 3600_000,
+      step(r, 'restore');
+      const res = await createOnTarget(r, () =>
+        nodes.agentOn<{ report: string[] }>(
+          to,
+          'POST',
+          `/projects/${p.slug}/restore`,
+          { source: b.prefix, identity, gwPort, publicUrl: publicUrl(p), keepKeys: true },
+          6 * 3600_000,
+        ),
       );
       const extra = (
         db.prepare('SELECT domain FROM project_domains WHERE project_id = ?').all(p.id) as { domain: string }[]
@@ -254,15 +459,31 @@ export async function moveProject(user: User, p: Project, input: { server?: unkn
       if (extra.length)
         await nodes.agentOn(to, 'PUT', `/projects/${p.slug}/domains`, { publicUrl: publicUrl(p), extraHosts: extra });
       db.prepare('UPDATE projects SET server_id = ?, gw_port = ? WHERE id = ?').run(to, gwPort, p.id);
-      setProjectStatus(p.id, 'running', `Moved ${label(from)} → ${label(to)}. ${r.report.join('; ')}`);
+      step(r, 'switch', { switched: true });
+      setProjectStatus(p.id, 'running', `Moved ${label(from)} → ${label(to)}. ${(res.report ?? []).join('; ')}`);
       await syncProxy().catch(() => {});
+      step(r, 'cleanup');
       await nodes
         .agentOn(from, 'DELETE', `/projects/${p.slug}`, { confirm: p.slug }, 10 * 60_000)
+        .then(() => step(r, 'cleanup', { sourceDeleted: true }))
         .catch((e) => log.error('move', `move ${p.slug}: old copy: ${e.message}`));
+      end(r, 'done');
     } catch (e) {
-      await nodes.agentOn(from, 'POST', `/projects/${p.slug}/actions/start`, undefined, 10 * 60_000).catch(() => {});
-      await nodes.agentOn(to, 'DELETE', `/projects/${p.slug}`, { confirm: p.slug }, 10 * 60_000).catch(() => {});
-      setProjectStatus(p.id, 'running', `The move failed; the project stayed where it was: ${(e as Error).message}`);
+      const msg = (e as Error).message;
+      if (r.switched) {
+        end(r, 'failed', msg);
+        return;
+      }
+      const started = await startAgain(r, `/projects/${p.slug}/actions/start`);
+      await dropCreated(r, 'project');
+      if (started) setProjectStatus(p.id, 'running', `The move failed; the project stayed where it was: ${msg}`);
+      else
+        setProjectStatus(
+          p.id,
+          'error',
+          `The move failed and the project did not start again on ${label(from)}: start it there. ${msg}`,
+        );
+      end(r, 'failed', msg);
     } finally {
       done();
     }

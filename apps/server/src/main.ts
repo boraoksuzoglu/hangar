@@ -2351,10 +2351,10 @@ nodes.onNodeHello(async (id, info) => {
 });
 // Work a restart left half-done (before the schedulers look at it).
 const recovered = reconcileOnBoot(db);
-if (recovered.projects.length + recovered.services.length + recovered.backups)
+if (recovered.projects.length + recovered.services.length + recovered.backups + recovered.moves.length)
   log.warn(
     'core',
-    `interrupted by the restart: projects [${recovered.projects.join(', ')}], services [${recovered.services.join(', ')}], ${recovered.backups} backups; marked as errors`,
+    `interrupted by the restart: projects [${recovered.projects.join(', ')}], services [${recovered.services.join(', ')}], ${recovered.backups} backups, moves [${recovered.moves.join(', ')}]; marked as errors`,
   );
 startStudioReaper().catch((e) => log.error('core', `studio reaper: ${e.message}`));
 startBackupScheduler();

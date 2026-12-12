@@ -16,7 +16,7 @@
     "title": "Başka sunucuya taşı",
     "current": "Şu an: <b>{{server}}</b>.",
     "appDesc": "Yeni sunucuda derlenip başlatılır, ardından adres oraya geçer. Derleme başarısız olursa uygulama yerinde kalır.",
-    "backupDesc": "Yeni bir yedekle hedef sunucuya taşınır ve eski kopya silinir. Birkaç dakika kesinti olur.",
+    "backupDesc": "Önce durdurulur (bir servisi kullanan uygulamalar da onunla durur), böylece taşıma sırasında yazılan hiçbir şey kaybolmaz. Yeni bir yedekle hedef sunucuya taşınır ve eski kopya silinir. Hedefteki geri yükleme bitene kadar kesinti olur.",
     "serviceApps": "Bu servisi kullanan uygulamalar da taşınır.",
     "target": "Hedef sunucu",
     "key": "Yedek anahtarı",

@@ -4731,6 +4731,9 @@ test('security: new device/network login alert, MCP token end date and no-destru
   assert.equal((await call('/api/app-updates/check', { method: 'POST', cookie: member })).status, 403);
   const upd = (await call('/api/app-updates/check', { method: 'POST', cookie: admin })).json;
   assert.deepEqual(upd.apps.baseapp, [{ image: 'node:22-alpine', built: 'sha256:old', now: 'sha256:new' }]);
+  await waitFor(() => tgMessages.some((m) => /temel imaj/.test(m.text) && /baseapp/.test(m.text)), 5000).catch(
+    () => {},
+  );
   assert.ok(tgMessages.some((m) => /temel imaj/.test(m.text) && /baseapp/.test(m.text)));
   assert.deepEqual((await call('/api/app-updates', { cookie: member })).json.apps.baseapp[0].image, 'node:22-alpine');
   await call('/api/apps/baseapp', { method: 'DELETE', cookie: member, body: { confirm: 'baseapp' } });

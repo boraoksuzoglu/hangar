@@ -99,6 +99,10 @@ case "$cv" in
 esac
 command -v openssl >/dev/null || die "openssl is required"
 command -v curl >/dev/null || die "curl is required"
+# A joined server gets its source from the panel; the main one is a clone.
+if [ "${HANGAR_ROLE:-main}" != node ]; then
+  command -v git >/dev/null || die "git is required: Hangar updates itself from its Git checkout (install it, e.g. apt install git)"
+fi
 # This folder is Hangar's checkout: updates from the panel pull into it, and
 # outside $HANGAR_HOME it is mounted into the agent (a ':' breaks the mount).
 case "$SRC" in
@@ -245,6 +249,11 @@ fi
 say "Panel: $(grep '^HANGAR_PANEL_URL=' "$ENV_FILE" | cut -d= -f2-)"
 if [ "$mode" != none ]; then
   say "Point the panel's DNS record at this server; the certificate is requested automatically."
+else
+  port="$(grep '^HANGAR_CORE_PORT=' "$ENV_FILE" | cut -d= -f2)"
+  say "Proxy mode 'none': the panel listens on 127.0.0.1:${port:-54000}. Point your reverse proxy at it"
+  say "and set HANGAR_TRUSTED_PROXIES in $ENV_FILE to its address (then: sudo $SRC/hangar up)."
+  say "Each project and app shows its own local address (127.0.0.1:<port>) on its page in the panel."
 fi
 # Updates from the panel pull into this checkout.
 if [ ! -d "$SRC/.git" ]; then

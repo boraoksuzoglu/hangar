@@ -43,6 +43,7 @@ ask() { # var prompt default
   if [ -n "$cur" ]; then return; fi
   if [ -n "${HANGAR_YES:-}" ] || [ ! -t 0 ]; then eval "$1=\$3"; return; fi
   printf '%s [%s]: ' "$2" "$3"
+  # shellcheck disable=SC2034 # read by the eval below
   read -r ans
   eval "$1=\${ans:-\$3}"
 }

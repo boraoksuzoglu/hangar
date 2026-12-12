@@ -162,6 +162,7 @@ if [ -f "$SITES/hangar-tuning.conf" ]; then
 fi
 
 # 1) remove sites that are no longer wanted
+# shellcheck disable=SC2010 # file names are domain names Hangar wrote
 gone="$(ls -1 "$SITES" | grep '\.conf$' | grep -v -e '^hangar-x-' -e '^hangar-tuning\.conf$' | sed -e 's/\.conf$//' -e 's/\.acme$//' | sort -u | not_listed)"
 while read -r d; do
   [ -n "$d" ] || continue
@@ -175,6 +176,7 @@ if [ "$changed" = 1 ]; then reload_if_ok || echo "nginx -t failed after removing
 # 1a) results of domains no longer wanted (a failed certificate leaves no
 # site behind, so step 1 does not see it, and the error would be reported
 # again and again for an address that is gone)
+# shellcheck disable=SC2010 # file names are domain keys Hangar wrote
 for d in $(ls -1 "$STATUS" | grep -v '^hangar-x-' | not_listed); do
   rm -f "$STATUS/$d"
 done
@@ -311,7 +313,7 @@ for src in "$RENDERED"/extra/*.conf; do
       continue
     fi
   fi
-  if [ -f "$dst" ] && [ "$dst" -nt "$src" ] && [ -z "$cert" -o ! -f "$EXTERNAL/$cert" ] && status_ok "$xkey"; then continue; fi
+  if [ -f "$dst" ] && [ "$dst" -nt "$src" ] && { [ -z "$cert" ] || [ ! -f "$EXTERNAL/$cert" ]; } && status_ok "$xkey"; then continue; fi
   tmp="$SITES/.$xkey.new"
   render "$src" "$tmp" "$cert"
   if [ -f "$dst" ] && cmp -s "$tmp" "$dst"; then

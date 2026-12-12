@@ -5,11 +5,16 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.ts';
+import { migrate } from './db-migrate.ts';
 
 fs.mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
-export const db = new DatabaseSync(path.join(config.dataDir, 'hangar.db'));
+const DB_FILE = path.join(config.dataDir, 'hangar.db');
+export const db = new DatabaseSync(DB_FILE);
 db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
 
+// Append-only: never edit, reorder or delete a shipped migration (installs
+// that already ran it would never see the change). Add a new entry at the end
+// and bump LATEST below.
 const migrations: string[] = [
   `
   CREATE TABLE users (
@@ -367,7 +372,7 @@ const migrations: string[] = [
   );
   `,
   // 20: the catch-all app of a server (at most one per server). The rest
-  // (customer domains, their TLS mode, app API keys) was removed in 24.
+  // (customer domains, their TLS mode, app API keys) was removed in 25.
   `
   ALTER TABLE apps ADD COLUMN custom_domain_tls TEXT NOT NULL DEFAULT 'auto';
   ALTER TABLE apps ADD COLUMN catch_all INTEGER NOT NULL DEFAULT 0;
@@ -511,21 +516,18 @@ const migrations: string[] = [
   `,
 ];
 
-db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)');
-const row = db.prepare('SELECT version FROM schema_version').get() as { version: number } | undefined;
-let version = row?.version ?? 0;
-if (!row) db.prepare('INSERT INTO schema_version (version) VALUES (0)').run();
-for (; version < migrations.length; version++) {
-  db.exec('BEGIN');
-  try {
-    db.exec(migrations[version]);
-    db.prepare('UPDATE schema_version SET version = ?').run(version + 1);
-    db.exec('COMMIT');
-  } catch (e) {
-    db.exec('ROLLBACK');
-    throw e;
-  }
-}
+// Bump with every new migration: a deleted or reordered entry then fails at
+// startup instead of silently skipping or repeating schema changes.
+const LATEST = 30;
+if (migrations.length !== LATEST)
+  throw new Error(`db.ts has ${migrations.length} migrations, expected ${LATEST}: migrations are append-only`);
+
+const migrated = migrate(db, DB_FILE, migrations);
+if (migrated.to !== migrated.from)
+  console.log(
+    `database: migrated schema ${migrated.from} -> ${migrated.to}` +
+      (migrated.snapshot ? ` (snapshot ${path.basename(migrated.snapshot)})` : ''),
+  );
 
 export function audit(userId: number | null, action: string, target = '', detail = '') {
   db.prepare('INSERT INTO audit (user_id, action, target, detail) VALUES (?, ?, ?, ?)').run(

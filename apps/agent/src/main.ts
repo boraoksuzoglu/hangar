@@ -105,6 +105,7 @@ import {
   setServicePublic,
   setServiceSize,
   setServiceUrl,
+  leftoverRestoreCopies,
 } from './services.ts';
 import { listSecretFiles, writeSecretFiles } from './secret-files.ts';
 import {
@@ -410,6 +411,19 @@ if (SOCKET.startsWith('/')) {
 
 // Leftovers of a restore (its downloaded objects) that was running when the agent stopped.
 sweepStaging().catch((e) => log.error('backup', `staging sweep: ${e.message}`));
+// Copies of a service's data that a restore left (it stopped half-way, or
+// putting the copy back failed): never removed here, they may be the last
+// good data. Said in the log until someone removes them.
+leftoverRestoreCopies().then(
+  (r) => {
+    for (const [slug, vols] of Object.entries(r))
+      log.warn(
+        'services',
+        `service ${slug}: a restore did not finish; the data from before it is kept in ${vols.join(', ')} (check the service, then remove them with docker volume rm)`,
+      );
+  },
+  (e) => log.error('services', `pre-restore copies: ${e.message}`),
+);
 // Leftovers of a restore drill that was running when the agent stopped.
 drillSweep().then(
   (r) =>

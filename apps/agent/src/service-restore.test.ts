@@ -66,9 +66,16 @@ if (args[0] === 'volume') {
     const f = args[args.indexOf('--filter') + 1];
     const all = fs.readdirSync(vols);
     let out;
-    if (f.startsWith('label=com.docker.compose.project=')) { const p = f.split('=')[2] + '_'; out = all.filter((v) => v.startsWith(p) && !v.endsWith('_prerestore')); }
-    else { const slug = f.split('=')[2]; out = all.filter((v) => v.startsWith('hangar_svc_' + slug + '_') && v.endsWith('_prerestore')); }
+    if (f.startsWith('label=com.docker.compose.project=')) { const p = f.split('=')[2] + '_'; out = all.filter((v) => v.startsWith(p) && !v.includes('_prerestore')); }
+    else if (f === 'label=hangar.prerestore') out = all.filter((v) => v.includes('_prerestore'));
+    else { const slug = f.split('=')[2]; out = all.filter((v) => v.startsWith('hangar_svc_' + slug + '_') && v.includes('_prerestore')); }
     console.log(out.join('\\n')); process.exit(0);
+  }
+  if (args[1] === 'inspect') {
+    const v = args[args.length - 1];
+    if (!fs.existsSync(path.join(vols, v))) { console.error('no such volume'); process.exit(1); }
+    if (args.includes('--format')) console.log(/^hangar_svc_(.+?)_data_prerestore/.exec(v)?.[1] ?? '');
+    process.exit(0);
   }
   if (args[1] === 'create') { if (fail('snapshot')) { console.error('no space left on device'); process.exit(1); } fs.mkdirSync(path.join(vols, args[args.length - 1]), { recursive: true }); process.exit(0); }
   if (args[1] === 'rm') { fs.rmSync(path.join(vols, args[args.length - 1]), { recursive: true, force: true }); process.exit(0); }
@@ -88,6 +95,7 @@ if (args[0] === 'compose') {
   const sub = args[1];
   if (sub === 'ps') { console.log(JSON.stringify({ Service: 'main', State: 'running', Health: 'healthy', Status: 'Up' })); process.exit(0); }
   if (sub === 'stop') process.exit(0);
+  if (sub === 'down') process.exit(0);
   // fail-up: the first start after the restored data is in place fails.
   if (sub === 'up') { if (fail('up') && fs.existsSync(path.join(home, 'restored'))) { fs.rmSync(path.join(home, 'fail-up')); console.error('container is unhealthy'); process.exit(1); } process.exit(0); }
   if (sub === 'exec') {
@@ -160,7 +168,7 @@ const reset = () => {
   fs.writeFileSync(calls, '');
 };
 const dockerCalls = () => fs.readFileSync(calls, 'utf8').split('\n').filter(Boolean);
-const leftovers = () => fs.readdirSync(vols).filter((v) => v.endsWith('_prerestore'));
+const leftovers = () => fs.readdirSync(vols).filter((v) => v.includes('_prerestore'));
 
 test.after(() => fs.rmSync(home, { recursive: true, force: true }));
 
@@ -259,4 +267,30 @@ test('postgres: one transaction; a failed pg_restore is an error and the previou
   const r = await S.restoreService('pg1', { source: good, identity: GOOD });
   assert.deepEqual(r.report, ['db.dump: restored']);
   assert.equal(fs.readFileSync(path.join(data, 'db'), 'utf8'), 'PGDMP good');
+});
+
+test('a copy an earlier restore left behind is never replaced or removed by the next restore', async () => {
+  reset();
+  const data = service('kuma6', 'uptime-kuma', KUMA);
+  // An earlier restore whose rollback failed (or an agent that stopped half-way).
+  const kept = path.join(vols, 'hangar_svc_kuma6_data_prerestore');
+  fs.mkdirSync(kept);
+  fs.writeFileSync(path.join(kept, 'live.txt'), 'LAST GOOD DATA');
+  const source = putBackup('kuma6', 'uptime-kuma', { 'data.tar': tarOf({ 'kuma.db': 'FROM BACKUP' }) });
+  const r = await S.restoreService('kuma6', { source, identity: GOOD });
+  assert.match(r.report[0], /earlier restore that did not finish are kept: hangar_svc_kuma6_data_prerestore/);
+  assert.equal(fs.readFileSync(path.join(data, 'kuma.db'), 'utf8'), 'FROM BACKUP');
+  assert.equal(fs.readFileSync(path.join(kept, 'live.txt'), 'utf8'), 'LAST GOOD DATA', 'the old copy is untouched');
+  assert.deepEqual(leftovers(), ['hangar_svc_kuma6_data_prerestore'], "only this restore's own copy was removed");
+  assert.ok(!dockerCalls().some((c) => c === 'volume rm -f hangar_svc_kuma6_data_prerestore'));
+  // The agent reports it when it starts.
+  assert.deepEqual(await S.leftoverRestoreCopies(), { kuma6: ['hangar_svc_kuma6_data_prerestore'] });
+  // Deleting the service removes it.
+  await S.deleteService('kuma6', 'kuma6');
+  assert.deepEqual(leftovers(), []);
+});
+
+test('each restore copy has a name of its own', () => {
+  const at = new Date('2026-12-12T10:11:12.345Z');
+  assert.equal(S.snapshotName('hangar_svc_x_data', at), 'hangar_svc_x_data_prerestore_20261212T101112345Z');
 });

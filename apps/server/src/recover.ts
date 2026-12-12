@@ -42,6 +42,14 @@ const NEXT: Partial<Record<string, string>> = {
 const message = (status: string) =>
   `Interrupted by a restart of Hangar while ${ACTION[status as keyof typeof ACTION] ?? status}. ${NEXT[status] ?? 'Check its state and try again.'}`;
 
+// A service restore replaces the live volumes after copying them (agent
+// services.ts restoreService); one cut off half-way leaves that copy, which
+// no later restore removes.
+const serviceMessage = (slug: string, status: string) =>
+  status === 'restoring'
+    ? `Interrupted by a restart of Hangar while restoring it. Its data may be half restored: the data from before the restore is kept in the Docker volume(s) labelled hangar.prerestore=${slug} (docker volume ls --filter label=hangar.prerestore=${slug}). Check the service, restore it again, and remove those volumes once the data is right.`
+    : message(status);
+
 export const RESTORE_ALL_KEY = 'restore_all';
 const DR_INTERRUPTED =
   'Disaster recovery was interrupted by a restart of Hangar before this was restored. Restore it from its newest backup.';
@@ -101,7 +109,7 @@ export function reconcileOnBoot(db: DatabaseSync): Recovered {
         if (waiting) continue; // dr apply restores it next
       }
       db.prepare(`UPDATE ${table} SET status = 'error', status_message = ? WHERE id = ?`).run(
-        dr ? DR_INTERRUPTED : message(r.status),
+        dr ? DR_INTERRUPTED : table === 'services' ? serviceMessage(r.slug, r.status) : message(r.status),
         r.id,
       );
       out[table].push(r.slug);

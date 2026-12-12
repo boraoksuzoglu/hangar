@@ -258,3 +258,19 @@ test('interrupted moves: a message per resource, apps back on their server, left
   // Nothing left to reconcile.
   assert.deepEqual(reconcileOnBoot(db).moves, []);
 });
+
+test('a service restore cut off by a restart says where the data from before it is kept', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec(`
+    CREATE TABLE projects (id INTEGER PRIMARY KEY, slug TEXT, status TEXT, status_message TEXT NOT NULL DEFAULT '');
+    CREATE TABLE services (id INTEGER PRIMARY KEY, slug TEXT, status TEXT, status_message TEXT NOT NULL DEFAULT '');
+    CREATE TABLE backups (id INTEGER PRIMARY KEY, status TEXT, message TEXT NOT NULL DEFAULT '', finished_at TEXT);
+  `);
+  db.prepare(`INSERT INTO services (slug, status) VALUES ('cache', 'restoring'), ('db', 'starting')`).run();
+  assert.deepEqual(reconcileOnBoot(db).services, ['cache', 'db']);
+  const msg = (slug: string) =>
+    (db.prepare('SELECT status_message FROM services WHERE slug = ?').get(slug) as { status_message: string })
+      .status_message;
+  assert.match(msg('cache'), /label=hangar\.prerestore=cache/);
+  assert.match(msg('db'), /^Interrupted by a restart of Hangar while starting it\./);
+});

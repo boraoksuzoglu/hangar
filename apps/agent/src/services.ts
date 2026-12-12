@@ -420,11 +420,7 @@ export async function deleteService(slug: string, confirm: string) {
   return withLock(`svc:${slug}`, async () => {
     await composeOk(slug, ['down', '-v', '--remove-orphans']);
     // Copies a failed restore could not put back (restoreService) go with it.
-    const left = await run('docker', ['volume', 'ls', '-q', '--filter', `label=${snapshotLabel(slug)}`], {
-      timeoutMs: 60_000,
-    });
-    for (const v of left.stdout.split('\n').filter((x) => /^[a-zA-Z0-9][a-zA-Z0-9_.-]+$/.test(x)))
-      await run('docker', ['volume', 'rm', '-f', v], { timeoutMs: 120_000 });
+    for (const v of await restoreCopies(slug)) await run('docker', ['volume', 'rm', '-f', v], { timeoutMs: 120_000 });
     await fs.rm(serviceDir(slug), { recursive: true, force: true });
     return { slug, deleted: true };
   });
@@ -657,7 +653,10 @@ export async function listServiceBackups(slug: string, s3: S3 = requireConfig().
 // object of the backup is downloaded, decrypted and checked, and a copy of
 // the service's volumes is taken first: if anything fails after that, the
 // copy is put back. The copy is removed once the service runs again on the
-// restored data.
+// restored data, or once it was put back. A copy that could not be put back
+// (or one left by an agent that stopped half-way) is never removed by a
+// later restore: each restore makes its own (restoreCopies), and only
+// deleting the service removes them.
 export async function restoreService(slug: string, input: { source: string; identity: string }) {
   const { s3 } = requireConfig();
   if (!/^_services\/[a-z][a-z0-9-]{1,30}[a-z0-9]\/\d{4}-\d{2}-\d{2}\/\d{6}Z$/.test(input.source))
@@ -686,6 +685,12 @@ export async function restoreService(slug: string, input: { source: string; iden
           await checkStaged(step, file);
           files.set(step, file);
         }
+        // Copies an earlier restore left behind: kept, and said so.
+        const earlier = await restoreCopies(slug);
+        if (earlier.length)
+          report.push(
+            `copies of the data from an earlier restore that did not finish are kept: ${earlier.join(', ')} (remove them once checked: docker volume rm)`,
+          );
         // 2. A copy of the live volumes, taken with the service stopped.
         await composeOk(slug, ['stop'], 300_000);
         let snaps: Snapshot[];
@@ -854,6 +859,41 @@ async function restoreStep(
 
 type Snapshot = { volume: string; copy: string };
 const snapshotLabel = (slug: string) => `hangar.prerestore=${slug}`;
+const VOLUME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]+$/;
+
+async function volumesLabelled(label: string): Promise<string[]> {
+  const r = await run('docker', ['volume', 'ls', '-q', '--filter', `label=${label}`], { timeoutMs: 60_000 });
+  if (r.code !== 0) throw new Error(`docker volume ls: ${tail(r.stderr, 2)}`);
+  return r.stdout
+    .split('\n')
+    .map((v) => v.trim())
+    .filter((v) => VOLUME_RE.test(v))
+    .sort();
+}
+
+/** Pre-restore copies of a service's volumes that are still there (a restore that did not finish). */
+export const restoreCopies = (slug: string) => volumesLabelled(snapshotLabel(slug));
+
+/** Every service's leftover pre-restore copies (logged when the agent starts). */
+export async function leftoverRestoreCopies(): Promise<Record<string, string[]>> {
+  const out: Record<string, string[]> = {};
+  for (const v of await volumesLabelled('hangar.prerestore')) {
+    const r = await run('docker', ['volume', 'inspect', '--format', '{{index .Labels "hangar.prerestore"}}', v], {
+      timeoutMs: 60_000,
+    });
+    const slug = r.stdout.trim() || '?';
+    (out[slug] ??= []).push(v);
+  }
+  return out;
+}
+
+// A name of its own for each restore's copy: a copy an earlier restore left
+// (the last good data, if putting it back failed) is never replaced.
+export const snapshotName = (volume: string, d = new Date()) =>
+  `${volume}_prerestore_${d
+    .toISOString()
+    .replace(/[-:]/g, '')
+    .replace(/\.(\d+)Z$/, '$1Z')}`;
 
 /** The service's Docker volumes (its compose project's). */
 async function serviceVolumes(slug: string): Promise<string[]> {
@@ -866,7 +906,7 @@ async function serviceVolumes(slug: string): Promise<string[]> {
   return r.stdout
     .split('\n')
     .map((v) => v.trim())
-    .filter((v) => /^[a-zA-Z0-9][a-zA-Z0-9_.-]+$/.test(v));
+    .filter((v) => VOLUME_RE.test(v) && !v.includes('_prerestore'));
 }
 
 async function copyVolume(from: string, to: string, wipe: boolean) {
@@ -891,9 +931,13 @@ async function copyVolume(from: string, to: string, wipe: boolean) {
 async function snapshotVolumes(slug: string): Promise<Snapshot[]> {
   const out: Snapshot[] = [];
   try {
+    const at = new Date();
     for (const volume of await serviceVolumes(slug)) {
-      const copy = `${volume}_prerestore`;
-      await run('docker', ['volume', 'rm', '-f', copy], { timeoutMs: 120_000 });
+      const copy = snapshotName(volume, at);
+      // `docker volume create` of an existing name succeeds and keeps its
+      // contents: never reuse one.
+      const there = await run('docker', ['volume', 'inspect', copy], { timeoutMs: 60_000 });
+      if (there.code === 0) throw new Error(`a volume named ${copy} already exists`);
       await runOk('docker', ['volume', 'create', '--label', snapshotLabel(slug), copy], { timeoutMs: 60_000 });
       out.push({ volume, copy });
       await copyVolume(volume, copy, false);

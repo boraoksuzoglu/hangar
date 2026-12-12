@@ -1,0 +1,6 @@
+{
+  "backup_failed": {
+    "title": "Servis {{slug}} yedeği alınamadı",
+    "service": "Servis"
+  }
+}

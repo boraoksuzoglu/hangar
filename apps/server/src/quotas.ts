@@ -1,6 +1,6 @@
 // Sharing a server: per-member quotas.
 //
-// An admin sets a quota per member (Ayarlar → Kullanıcılar) and defaults that
+// An admin sets a quota per member (Settings → Users) and defaults that
 // new members get. A member without a quota row is unlimited (as before
 // quotas existed); admins are never limited.
 //
@@ -22,6 +22,8 @@ import { audit, db, kvGet, kvSet, type User } from './db.ts';
 import { config } from './config.ts';
 import { HttpError, QuotaError, type ErrorCode, type ErrorParams } from './errors.ts';
 import { notify } from './notify.ts';
+import { t, type TParams } from './i18n.ts';
+import { notifyLocale } from './locale.ts';
 import * as nodes from './nodes.ts';
 
 export type Quota = {
@@ -45,10 +47,10 @@ type Sized = Pick<Quota, 'projects' | 'apps' | 'services' | 'memoryMb' | 'cpuMax
 // total: limits are caps, not reservations, and the counts above at the
 // per-resource cap would not fit any small total.
 export const PRESETS: Record<PresetId, Sized & { label: string }> = {
-  small: { label: 'Küçük', projects: 1, apps: 2, services: 2, memoryMb: 1024, cpuMax: 1, cpuTotal: null, diskGb: 10 },
-  medium: { label: 'Orta', projects: 2, apps: 5, services: 5, memoryMb: 4096, cpuMax: 2, cpuTotal: null, diskGb: 40 },
+  small: { label: 'Small', projects: 1, apps: 2, services: 2, memoryMb: 1024, cpuMax: 1, cpuTotal: null, diskGb: 10 },
+  medium: { label: 'Medium', projects: 2, apps: 5, services: 5, memoryMb: 4096, cpuMax: 2, cpuTotal: null, diskGb: 40 },
   large: {
-    label: 'Büyük',
+    label: 'Large',
     projects: 5,
     apps: 10,
     services: 10,
@@ -195,18 +197,19 @@ export function quotaOf(userId: number | null | undefined): Quota | null {
 const userEmail = (id: number) =>
   (db.prepare('SELECT email FROM users WHERE id = ?').get(id) as { email: string } | undefined)?.email ?? `#${id}`;
 
+// The audit-log summary of a quota (English, stored once).
 function describe(q: Quota | null) {
-  if (!q) return 'sınırsız';
+  if (!q) return 'unlimited';
   const parts = [
-    q.preset !== 'custom' ? PRESETS[q.preset].label : 'özel',
-    `proje ${q.projects ?? '∞'}`,
-    `uygulama ${q.apps ?? '∞'}`,
-    `servis ${q.services ?? '∞'}`,
-    `bellek ${q.memoryMb === null ? '∞' : fmtMb(q.memoryMb)}`,
+    q.preset !== 'custom' ? PRESETS[q.preset].label : 'custom',
+    `projects ${q.projects ?? '∞'}`,
+    `apps ${q.apps ?? '∞'}`,
+    `services ${q.services ?? '∞'}`,
+    `memory ${q.memoryMb === null ? '∞' : fmtMb(q.memoryMb)}`,
     `CPU ${q.cpuMax ?? '∞'}/${q.cpuTotal ?? '∞'}`,
     `disk ${q.diskGb ?? '∞'} GB`,
-    `sunucular ${q.servers ? q.servers.map(serverLabel).join(',') || '-' : 'hepsi'}`,
-    `alan adları ${q.domains ? [...q.domains, ...(q.defaultDomain ? ['<varsayılan>'] : [])].join(',') || '-' : 'hepsi'}`,
+    `servers ${q.servers ? q.servers.map(serverLabel).join(',') || '-' : 'all'}`,
+    `domains ${q.domains ? [...q.domains, ...(q.defaultDomain ? ['<default>'] : [])].join(',') || '-' : 'all'}`,
   ];
   return parts.join(' · ');
 }
@@ -262,9 +265,9 @@ const memMb = (mem: string | null | undefined) => {
   return m ? Number(m[1]) * (m[2] === 'g' ? 1024 : 1) : 0;
 };
 
-export const fmtMb = (mb: number) =>
-  mb >= 1024 ? `${(Math.round((mb / 1024) * 10) / 10).toLocaleString('tr-TR')} GB` : `${Math.round(mb)} MB`;
-const fmtCpu = (c: number) => `${Math.round(c * 100) / 100}`.replace('.', ',');
+export const fmtMb = (mb: number, locale = 'en') =>
+  mb >= 1024 ? `${(Math.round((mb / 1024) * 10) / 10).toLocaleString(locale)} GB` : `${Math.round(mb)} MB`;
+const fmtCpu = (c: number, locale = 'en') => (Math.round(c * 100) / 100).toLocaleString(locale);
 
 // A Supabase project's memory, estimated from its components (measured idle,
 // same numbers as the panel's component picker).
@@ -419,7 +422,7 @@ export async function quotaView(userId: number) {
     usage,
     servers: q?.servers ? q.servers.map((id) => ({ id, name: serverLabel(id) })) : null,
     cpuDefault: ceilingOf(q),
-    defaultDomain: q && q.defaultDomain && config.domainSuffix ? `<kısa ad>.${config.domainSuffix}` : null,
+    defaultDomain: q && q.defaultDomain && config.domainSuffix ? `<slug>.${config.domainSuffix}` : null,
     softDisk: q?.diskGb != null,
   };
 }
@@ -528,14 +531,8 @@ function allowedDomainsParam(q: Quota) {
   return list.length ? list.join(', ') : '—';
 }
 
-function allowedDomainsText(q: Quota) {
-  const list = [...q.domains!, ...(q.defaultDomain && config.domainSuffix ? [`<kısa ad>.${config.domainSuffix}`] : [])];
-  return list.length ? list.join(', ') : 'yok';
-}
-
 // ---------------- enforcement ----------------
 
-const KIND_LABEL: Record<Kind, string> = { project: 'Supabase projesi', app: 'uygulama', service: 'servis' };
 const COUNT_CODE: Record<Kind, ErrorCode> = {
   project: 'QUOTA_PROJECTS_LIMIT',
   app: 'QUOTA_APPS_LIMIT',
@@ -553,34 +550,41 @@ export type Change = {
   disk?: boolean; // new data on disk (create, deploy): the soft disk limit
 };
 
-// Error params: plain numbers and sizes, not the Turkish-formatted ones above.
+// Error params: plain numbers and sizes; the notification formats them in
+// its own language (deny's `local`).
 const mbParam = (mb: number) => (mb >= 1024 ? `${Math.round((mb / 1024) * 10) / 10} GB` : `${Math.round(mb)} MB`);
 const cpuParam = (c: number) => Math.round(c * 100) / 100;
 
+/**
+ * Refuses a change: audit (English, the error's message), a notification to
+ * the admins in the notification language (the reason: quotas:reason.<code>,
+ * filled with `local(lng)`, default `params`), then the QuotaError.
+ */
 function deny(
   actor: User | null,
   ownerId: number,
   what: string,
-  message: string,
   code: ErrorCode,
   params: ErrorParams = {},
+  local: (lng: string) => TParams = () => params,
 ): never {
   const email = userEmail(ownerId);
-  const text = actor?.id === ownerId ? `Kotan dolu: ${message}` : `${email} kullanıcısının kotası dolu: ${message}`;
-  audit(actor?.id ?? null, 'quota.denied', email, text.slice(0, 500));
+  const err = new QuotaError(code, { owner: email, ...params });
+  audit(actor?.id ?? null, 'quota.denied', email, err.message.slice(0, 500));
+  const lng = notifyLocale();
   notify(
     'quota',
     {
-      title: `${email} kotasına ulaştı`,
-      text: message,
+      title: t(lng, 'quotas:notify.title', { email }),
+      text: t(lng, `quotas:reason.${code}`, local(lng)),
       severity: 'warn',
       icon: '⛔️',
       link: `${config.panelUrl}/settings/users`,
-      fields: [{ name: 'Kullanıcı', value: email }],
+      fields: [{ name: t(lng, 'quotas:notify.user'), value: email }],
     },
     { key: `${ownerId}:${what}`, everyMs: 6 * 3600_000 },
   );
-  throw new QuotaError(code, { owner: email, ...params });
+  throw err;
 }
 
 /**
@@ -595,41 +599,28 @@ export async function enforce(
 ): Promise<{ cpus: number | null | undefined }> {
   const q = quotaOf(ownerId);
   if (!q || !ownerId) return { cpus: c.cpus };
-  const label = KIND_LABEL[c.kind];
   if (c.server !== undefined && !serverAllowed(q, c.server))
-    deny(
-      actor,
-      ownerId,
-      'server',
-      `bu sunucuyu (${serverLabel(c.server ?? 0)}) kullanma iznin yok. İzinli sunucular: ${q.servers!.map(serverLabel).join(', ') || 'yok'}.`,
-      'QUOTA_SERVER_NOT_ALLOWED',
-      { server: serverLabel(c.server ?? 0), allowed: q.servers!.map(serverLabel).join(', ') || '—' },
-    );
+    deny(actor, ownerId, 'server', 'QUOTA_SERVER_NOT_ALLOWED', {
+      server: serverLabel(c.server ?? 0),
+      allowed: q.servers!.map(serverLabel).join(', ') || '—',
+    });
   for (const d of c.domains ?? [])
     if (d && !domainAllowed(q, d, c.slug))
-      deny(
-        actor,
-        ownerId,
-        'domain',
-        `${d} alan adını kullanma iznin yok. İzin verilenler: ${allowedDomainsText(q)}.`,
-        'QUOTA_DOMAIN_NOT_ALLOWED',
-        { domain: d, allowed: allowedDomainsParam(q) },
-      );
+      deny(actor, ownerId, 'domain', 'QUOTA_DOMAIN_NOT_ALLOWED', { domain: d, allowed: allowedDomainsParam(q) });
   const used = await usageOf(ownerId, q, { kind: c.kind, slug: c.slug });
   if (c.isNew) {
     const max = q[`${c.kind}s` as 'projects' | 'apps' | 'services'];
     const have = used[`${c.kind}s` as 'projects' | 'apps' | 'services'];
-    if (max !== null && have + 1 > max)
-      deny(actor, ownerId, `count:${c.kind}`, `en fazla ${max} ${label}.`, COUNT_CODE[c.kind], { max });
+    if (max !== null && have + 1 > max) deny(actor, ownerId, `count:${c.kind}`, COUNT_CODE[c.kind], { max });
   }
   if (c.memMb !== undefined && q.memoryMb !== null && used.memoryMb + c.memMb > q.memoryMb)
     deny(
       actor,
       ownerId,
       'memory',
-      `toplam bellek en fazla ${fmtMb(q.memoryMb)}. Şu an ${fmtMb(used.memoryMb)} kullanılıyor, bu işlem ${fmtMb(c.memMb)} istiyor.`,
       'QUOTA_MEMORY_LIMIT',
       { limit: mbParam(q.memoryMb), used: mbParam(used.memoryMb), requested: mbParam(c.memMb) },
+      (lng) => ({ limit: fmtMb(q.memoryMb!, lng), used: fmtMb(used.memoryMb, lng), requested: fmtMb(c.memMb!, lng) }),
     );
   // CPU: the per-resource ceiling, and the total.
   const ceiling = ceilingOf(q);
@@ -639,28 +630,18 @@ export async function enforce(
     if (cpus === undefined && c.isNew) {
       cpus = Math.min(ceiling, left);
       if (cpus < 0.1)
-        deny(
-          actor,
-          ownerId,
-          'cpu',
-          `toplam CPU en fazla ${fmtCpu(q.cpuTotal!)} çekirdek; hepsi kullanılıyor.`,
-          'QUOTA_CPU_EXHAUSTED',
-          { total: cpuParam(q.cpuTotal!) },
-        );
+        deny(actor, ownerId, 'cpu', 'QUOTA_CPU_EXHAUSTED', { total: cpuParam(q.cpuTotal!) }, (lng) => ({
+          total: fmtCpu(q.cpuTotal!, lng),
+        }));
     }
     if (cpus === null)
-      deny(
-        actor,
-        ownerId,
-        'cpu',
-        `CPU sınırı boş bırakılamaz (kaynak başına en fazla ${fmtCpu(ceiling)} çekirdek).`,
-        'QUOTA_CPU_LIMIT_REQUIRED',
-        { max: cpuParam(ceiling) },
-      );
+      deny(actor, ownerId, 'cpu', 'QUOTA_CPU_LIMIT_REQUIRED', { max: cpuParam(ceiling) }, (lng) => ({
+        max: fmtCpu(ceiling, lng),
+      }));
     if (cpus !== undefined && cpus > ceiling)
-      deny(actor, ownerId, 'cpu', `kaynak başına en fazla ${fmtCpu(ceiling)} çekirdek CPU.`, 'QUOTA_CPU_PER_RESOURCE', {
-        max: cpuParam(ceiling),
-      });
+      deny(actor, ownerId, 'cpu', 'QUOTA_CPU_PER_RESOURCE', { max: cpuParam(ceiling) }, (lng) => ({
+        max: fmtCpu(ceiling, lng),
+      }));
     if (
       cpus !== undefined &&
       q.cpuTotal !== null &&
@@ -671,9 +652,9 @@ export async function enforce(
         actor,
         ownerId,
         'cpu',
-        `toplam CPU en fazla ${fmtCpu(q.cpuTotal)} çekirdek. Şu an ${fmtCpu(used.cpuTotal)} kullanılıyor, bu işlem ${fmtCpu(cpus)} istiyor.`,
         'QUOTA_CPU_TOTAL_LIMIT',
         { total: cpuParam(q.cpuTotal), used: cpuParam(used.cpuTotal), requested: cpuParam(cpus) },
+        (lng) => ({ total: fmtCpu(q.cpuTotal!, lng), used: fmtCpu(used.cpuTotal, lng), requested: fmtCpu(cpus!, lng) }),
       );
   }
   if (c.disk) checkDisk(actor, ownerId, q);
@@ -690,9 +671,12 @@ export function checkDisk(actor: User | null, ownerId: number | null | undefined
       actor,
       ownerId,
       'disk',
-      `disk ${(d.bytes / 1e9).toLocaleString('tr-TR', { maximumFractionDigits: 1 })} GB / ${q.diskGb} GB kullanılıyor. Yeni kaynak ve deploy için yer aç (eski veriler, dosyalar) ya da yöneticine yaz.`,
       'QUOTA_DISK_LIMIT',
       { used: Math.round(d.bytes / 1e8) / 10, limit: q.diskGb },
+      (lng) => ({
+        used: (d.bytes! / 1e9).toLocaleString(lng, { maximumFractionDigits: 1 }),
+        limit: q.diskGb!.toLocaleString(lng),
+      }),
     );
 }
 

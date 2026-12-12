@@ -28,7 +28,7 @@ async function restoreProjects(identity: string, log: Log, server?: number) {
       (b) => b.complete,
     );
     if (!latest) {
-      setStatus(p.id, 'error', 'Felaket kurtarma: bu projenin yedeği yok.');
+      setStatus(p.id, 'error', 'Disaster recovery: this project has no backup.');
       log(`project ${p.slug}: NO BACKUP`);
       continue;
     }
@@ -43,11 +43,15 @@ async function restoreProjects(identity: string, log: Log, server?: number) {
       const extra = extraDomains(p);
       if (extra.length)
         await agent('PUT', `/projects/${p.slug}/domains`, { publicUrl: publicUrl(p), extraHosts: extra });
-      setStatus(p.id, 'running', `Felaket kurtarma: ${latest.prefix} yedeğinden geri geldi (${r.report.join('; ')})`);
+      setStatus(
+        p.id,
+        'running',
+        `Disaster recovery: restored from the backup ${latest.prefix} (${r.report.join('; ')})`,
+      );
       log(`project ${p.slug}: ok from ${latest.prefix} in ${Math.round((Date.now() - t) / 1000)}s`);
       ok++;
     } catch (e) {
-      setStatus(p.id, 'error', `Felaket kurtarma başarısız: ${(e as Error).message}`);
+      setStatus(p.id, 'error', `Disaster recovery failed: ${(e as Error).message}`);
       log(`project ${p.slug}: FAILED ${(e as Error).message}`);
     }
   }
@@ -79,15 +83,15 @@ async function restoreServices(identity: string, log: Log, server?: number) {
       );
       if (latest) {
         await agent('POST', `/services/${s.slug}/restore`, { source: latest.prefix, identity }, 6 * 3600_000);
-        set(s, 'running', `Felaket kurtarma: ${latest.prefix} yedeğinden geri geldi`);
+        set(s, 'running', `Disaster recovery: restored from the backup ${latest.prefix}`);
         log(`service ${s.slug}: ok from ${latest.prefix}`);
       } else {
-        set(s, 'running', 'Felaket kurtarma: yedeği yoktu, boş kuruldu');
+        set(s, 'running', 'Disaster recovery: there was no backup, created empty');
         log(`service ${s.slug}: created EMPTY (no backup)`);
       }
       ok++;
     } catch (e) {
-      set(s, 'error', `Felaket kurtarma başarısız: ${(e as Error).message}`);
+      set(s, 'error', `Disaster recovery failed: ${(e as Error).message}`);
       log(`service ${s.slug}: FAILED ${(e as Error).message}`);
     }
   }
@@ -196,7 +200,7 @@ export async function startRebuild(user: User, serverId: number, identity: unkno
     user.id,
     'server.rebuild',
     name,
-    `${projects.length} proje, ${services.length} servis, ${apps.length} uygulama`,
+    `${projects.length} projects, ${services.length} services, ${apps.length} apps`,
   );
   const log: Log = (l) => {
     state.log.push(l);
@@ -262,7 +266,7 @@ export async function startRebuild(user: User, serverId: number, identity: unkno
       }
       for (const a of uploads.filter((x) => !(x in code)))
         log(`app ${a}: no uploaded code in the backups, upload it again`);
-      const msg = 'Sunucu geri kuruluyor: yedekten geri geliyor';
+      const msg = 'Rebuilding the server: restoring from the backups';
       db.prepare(`UPDATE projects SET status = 'restoring', status_message = ? WHERE server_id = ?`).run(msg, serverId);
       db.prepare(`UPDATE services SET status = 'restoring', status_message = ? WHERE server_id = ?`).run(msg, serverId);
       db.prepare(

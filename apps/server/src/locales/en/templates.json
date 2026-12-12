@@ -1,0 +1,23 @@
+{
+  "mongodb": {
+    "description": "Document database."
+  },
+  "plausible": {
+    "description": "Privacy-friendly web analytics.",
+    "firstRun": "Open the address and create your account. The first account to sign up becomes the admin; later sign-ups need an invite."
+  },
+  "postgres": {
+    "description": "Relational database, for apps that do not need Supabase."
+  },
+  "redis": {
+    "description": "Key-value store for caches, queues and sessions."
+  },
+  "umami": {
+    "description": "Simple, cookie-free web analytics.",
+    "firstRun": "The username is admin and the password is below. Change your password after the first sign-in."
+  },
+  "uptime-kuma": {
+    "description": "Site and service monitoring, status pages.",
+    "firstRun": "Open the address and create the admin account. Whoever opens it first becomes the admin."
+  }
+}

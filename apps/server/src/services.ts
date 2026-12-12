@@ -5,6 +5,7 @@ import { agent } from './agent.ts';
 import { config } from './config.ts';
 import { audit, db, type User } from './db.ts';
 import { notify } from './notify.ts';
+import { notifyT } from './locale.ts';
 import { allocatePort, checkDomain, slugTaken, syncProxy, SLUG_RE } from './projects.ts';
 import { HttpError, QuotaError } from './errors.ts';
 import * as quota from './quotas.ts';
@@ -236,7 +237,7 @@ export async function createService(
           },
           30 * 60_000,
         );
-        setStatus(id, 'running', r.warnings?.length ? `Uyarı: ${r.warnings.join('; ')}` : '');
+        setStatus(id, 'running', r.warnings?.length ? `Warning: ${r.warnings.join('; ')}` : '');
         if (domain) await syncProxy().catch((e) => console.error(`proxy sync failed: ${e.message}`));
         if (domain) import('./uptime.ts').then((u) => u.autoWatch(`service:${slug}`)).catch(() => {});
       } catch (e) {
@@ -323,9 +324,9 @@ export async function setSize(user: User, s: Service, input: { size?: unknown; m
     user.id,
     'service.size',
     s.slug,
-    `${size}${mode ? ` ${mode}` : ''}${cpus !== undefined ? ` cpu ${cpus ?? 'yok'}` : ''}`,
+    `${size}${mode ? ` ${mode}` : ''}${cpus !== undefined ? ` cpu ${cpus ?? 'none'}` : ''}`,
   );
-  if (s.status === 'running') setStatus(s.id, 'starting', `Boyut değişiyor: ${label.label}`);
+  if (s.status === 'running') setStatus(s.id, 'starting', `Changing size: ${label.label}`);
   track(
     s.slug,
     (async () => {
@@ -338,9 +339,9 @@ export async function setSize(user: User, s: Service, input: { size?: unknown; m
           20 * 60_000,
         );
         const up = (st.containers ?? []).some((c) => c.state === 'running');
-        setStatus(s.id, up ? 'running' : 'stopped', `Boyut: ${label.label} (en fazla ${label.mb} MB RAM)`);
+        setStatus(s.id, up ? 'running' : 'stopped', `Size: ${label.label} (at most ${label.mb} MB RAM)`);
       } catch (e) {
-        setStatus(s.id, 'error', `Boyut değiştirilemedi: ${(e as Error).message}`);
+        setStatus(s.id, 'error', `Size change failed: ${(e as Error).message}`);
       }
     })(),
   );
@@ -375,7 +376,8 @@ export async function deleteService(user: User, s: Service, confirm: unknown, op
           const { backupStatus } = await import('./backups.ts');
           if ((await backupStatus()).configured) {
             const b = await backupService(s.slug, 'before-delete', user.id);
-            if (b.status !== 'ok') throw new Error(`Son yedek alınamadı, servis silinmedi: ${b.message}`);
+            if (b.status !== 'ok')
+              throw new Error(`The last backup failed, so the service was not deleted: ${b.message}`);
           }
         }
         if (services.includes(s.slug)) await agent('DELETE', `/services/${s.slug}`, { confirm: s.slug }, 10 * 60_000);
@@ -499,12 +501,12 @@ export async function backupService(
       notify(
         'backup_failed',
         {
-          title: `Servis ${slug} yedeği alınamadı`,
+          title: notifyT('services:backup_failed.title', { slug }),
           text: (e as Error).message.slice(0, 300),
           severity: 'critical',
           icon: '❌',
           link: `${config.panelUrl}/services/${slug}`,
-          fields: [{ name: 'Servis', value: slug }],
+          fields: [{ name: notifyT('services:backup_failed.service'), value: slug }],
         },
         { key: `${key}:${id}`, everyMs: 0 },
       );
@@ -547,7 +549,7 @@ export async function restoreService(user: User, s: Service, input: { source?: u
     throw new HttpError(400, 'BACKUP_KEY_REQUIRED');
   if (jobs.has(s.slug)) throw new HttpError(409, 'SERVICE_BUSY');
   audit(user.id, 'service.restore', s.slug, source);
-  setStatus(s.id, 'restoring', `Geri yükleniyor: ${source}`);
+  setStatus(s.id, 'restoring', `Restoring: ${source}`);
   const identity = input.identity;
   track(
     s.slug,
@@ -559,9 +561,9 @@ export async function restoreService(user: User, s: Service, input: { source?: u
           { source, identity },
           6 * 3600_000,
         );
-        setStatus(s.id, 'running', `Yedekten geri yüklendi (${source}): ${r.report.join('; ')}`);
+        setStatus(s.id, 'running', `Restored from backup (${source}): ${r.report.join('; ')}`);
       } catch (e) {
-        setStatus(s.id, 'error', `Geri yükleme başarısız: ${(e as Error).message}`);
+        setStatus(s.id, 'error', `Restore failed: ${(e as Error).message}`);
       }
     })(),
   );

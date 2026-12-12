@@ -1,7 +1,7 @@
 {
   "name": "Redis",
   "category": "database",
-  "description": "Önbellek, kuyruk ve oturumlar için anahtar-değer deposu.",
+  "description": "Key-value store for caches, queues and sessions.",
   "main": "redis",
   "tcp": { "port": 6379 },
   "memory": "128m",

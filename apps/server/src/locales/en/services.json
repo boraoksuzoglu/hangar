@@ -1,0 +1,6 @@
+{
+  "backup_failed": {
+    "title": "Backup of service {{slug}} failed",
+    "service": "Service"
+  }
+}

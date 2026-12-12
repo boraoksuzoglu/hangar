@@ -65,7 +65,7 @@ test('row counts: against the manifest exactly, against live with drift tolerate
   const bad = P.compareCounts(restored, { 'public.orders': 1200, 'auth.users': 40 }, null);
   assert.equal(bad.length, 1);
   assert.equal(bad[0].level, 'error');
-  assert.match(bad[0].detail, /public\.orders: yedekte 1200, açılan 1000/);
+  assert.match(bad[0].detail, /public\.orders: 1200 in the backup, 1000 restored/);
   // Big drops either way are flagged; small growth is not.
   const drift = P.compareCounts({ 'public.orders': 100, 'public.logs': 50_000 }, null, {
     'public.orders': 10_000,
@@ -73,9 +73,9 @@ test('row counts: against the manifest exactly, against live with drift tolerate
     'public.new': 300,
   });
   assert.equal(drift[1].level, 'warn');
-  assert.match(drift[1].detail, /public\.orders: yedekte 100, canlıda 10000 \(yedek eksik kalır\)/);
-  assert.match(drift[1].detail, /public\.logs: yedekte 50000, canlıda 400 \(canlıda silinmiş olabilir\)/);
-  assert.match(drift[1].detail, /public\.new: canlıda 300, yedekte tablo yok/);
+  assert.match(drift[1].detail, /public\.orders: 100 in the backup, 10000 live \(the backup falls short\)/);
+  assert.match(drift[1].detail, /public\.logs: 50000 in the backup, 400 live \(possibly deleted since\)/);
+  assert.match(drift[1].detail, /public\.new: 300 live, table missing from the backup/);
   assert.equal(P.compareCounts({}, null, null)[0].level, 'warn');
 });
 
@@ -183,25 +183,25 @@ test('registry comparison: age, schema, counts, what the backup lacks', () => {
   assert.deepEqual(
     same.map((c) => [c.name, c.level]),
     [
-      ['yaş', 'ok'],
-      ['şema', 'ok'],
-      ['kayıt sayıları', 'ok'],
+      ['age', 'ok'],
+      ['schema', 'ok'],
+      ['record counts', 'ok'],
     ],
   );
-  assert.match(same[0].detail, /12 saat önce/);
+  assert.match(same[0].detail, /taken 12 h ago/);
   const old = P.registrySummary(registry(true));
   const diff = P.compareRegistry(old, live, '2026-12-08T00:30:00Z', now);
   const by = Object.fromEntries(diff.map((c) => [c.name, c]));
-  assert.equal(by['yaş'].level, 'warn');
-  assert.match(by['yaş'].detail, /3 gün/);
-  assert.match(by['şema'].detail, /yedek v11, açılınca v20'e yükseltilir/);
-  assert.equal(by['kayıt sayıları'].level, 'warn');
-  assert.match(by['kayıt sayıları'].detail, /uygulamalar 1 → 3/);
-  assert.match(by['yedekte olmayanlar'].detail, /uygulama farapp, uygulama up, servis farsvc/);
+  assert.equal(by['age'].level, 'warn');
+  assert.match(by['age'].detail, /3 days/);
+  assert.match(by['schema'].detail, /backup v11, upgraded to v20 when restored/);
+  assert.equal(by['record counts'].level, 'warn');
+  assert.match(by['record counts'].detail, /apps 1 → 3/);
+  assert.match(by['not in the backup'].detail, /app farapp, app up, service farsvc/);
   // A newer backup cannot be opened by an older Hangar; a week-old one is an error.
   const n = P.compareRegistry({ ...live, schemaVersion: 21 }, live, '2026-11-30T00:00:00Z', now);
-  assert.equal(n.find((c) => c.name === 'şema')!.level, 'error');
-  assert.equal(n.find((c) => c.name === 'yaş')!.level, 'error');
+  assert.equal(n.find((c) => c.name === 'schema')!.level, 'error');
+  assert.equal(n.find((c) => c.name === 'age')!.level, 'error');
   // Something deleted since the backup would come back.
   const gone = P.compareRegistry(
     live,
@@ -209,7 +209,7 @@ test('registry comparison: age, schema, counts, what the backup lacks', () => {
     '2026-12-11T00:30:00Z',
     now,
   );
-  assert.match(gone.find((c) => c.name === 'artık olmayanlar')!.detail, /proje demo/);
+  assert.match(gone.find((c) => c.name === 'no longer live')!.detail, /project demo/);
 });
 
 test('apps: what a redeploy needs from the registry backup', () => {
@@ -226,19 +226,22 @@ test('apps: what a redeploy needs from the registry backup', () => {
   ];
   const lv = (cs: P.DrillCheck[]) => Object.fromEntries(cs.map((c) => [c.name, c.level]));
   assert.deepEqual(lv(P.appChecks(app('site'), files, app('site'))), {
-    kaynak: 'ok',
-    'ortam değişkenleri': 'ok',
-    'gizli dosyalar': 'ok',
-    adres: 'ok',
+    source: 'ok',
+    'environment variables': 'ok',
+    'secret files': 'ok',
+    address: 'ok',
   });
   assert.deepEqual(lv(P.appChecks(app('up'), files, app('up'))), {
-    kaynak: 'ok',
-    'ortam değişkenleri': 'ok',
-    adres: 'ok',
+    source: 'ok',
+    'environment variables': 'ok',
+    address: 'ok',
   });
   const far = P.appChecks(app('farapp'), files, app('farapp'));
   assert.equal(far[0].level, 'warn');
-  assert.match(far[0].detail, /yüklenen kod bu yedekte yok \(node-2 yedek sırasında bağlı değil miydi\?\)/);
+  assert.match(
+    far[0].detail,
+    /the uploaded code is not in this backup \(was node-2 disconnected during the backup\?\)/,
+  );
   assert.equal(far[1].level, 'ok');
   // The joined server uploaded it next to the registry backup: ok.
   const farOk = P.appChecks(
@@ -246,7 +249,7 @@ test('apps: what a redeploy needs from the registry backup', () => {
     [...files, ...P.sourceMarkers(['hangar.tar.age', 'servers/node-2/apps/farapp/source.tar.age'])],
     app('farapp'),
   );
-  assert.deepEqual([farOk[0].level, farOk[0].detail], ['ok', 'yüklenen kod yedekte']);
+  assert.deepEqual([farOk[0].level, farOk[0].detail], ['ok', 'the uploaded code is in the backup']);
   // Another server's code does not count.
   assert.equal(
     P.appChecks(
@@ -258,15 +261,24 @@ test('apps: what a redeploy needs from the registry backup', () => {
   );
   // No GitHub App, no secret key, no env: gaps.
   const gaps = lv(P.appChecks(app('site'), ['apps/up/env'], { ...app('site'), domain: 'new.example.com' }));
-  assert.deepEqual(gaps, { kaynak: 'error', 'ortam değişkenleri': 'warn', 'gizli dosyalar': 'error', adres: 'warn' });
+  assert.deepEqual(gaps, {
+    source: 'error',
+    'environment variables': 'warn',
+    'secret files': 'error',
+    address: 'warn',
+  });
   assert.equal(P.appChecks(null, files, app('site'))[0].level, 'error');
   // An app without env vars (a static site) needs no env file; unknown stays a warning.
   assert.equal(
-    lv(P.appChecks(app('site'), ['data/github-app.json', 'data/secret.key'], app('site'), false))['ortam değişkenleri'],
+    lv(P.appChecks(app('site'), ['data/github-app.json', 'data/secret.key'], app('site'), false))[
+      'environment variables'
+    ],
     'ok',
   );
   assert.equal(
-    lv(P.appChecks(app('site'), ['data/github-app.json', 'data/secret.key'], app('site'), true))['ortam değişkenleri'],
+    lv(P.appChecks(app('site'), ['data/github-app.json', 'data/secret.key'], app('site'), true))[
+      'environment variables'
+    ],
     'warn',
   );
   // Redis: an empty backup of a non-empty live Redis is worth a look.
@@ -296,10 +308,10 @@ test('recovery estimate: measured times plus setup, start-up and builds per serv
   assert.equal(main.appsMs, 90_000 + P.OVERHEAD.appBuildMs);
   assert.equal(e.servers[1].ms, P.OVERHEAD.nodeSetupMs + P.OVERHEAD.dnsMs + 10_000 + P.OVERHEAD.serviceStartMs);
   assert.equal(e.totalMs, main.ms + e.servers[1].ms);
-  assert.equal(P.durText(45_000), '45 sn');
-  assert.equal(P.durText(25 * 60_000), '25 dk');
-  assert.equal(P.durText(95 * 60_000), '1 sa 35 dk');
-  assert.equal(P.durText(120 * 60_000), '2 sa');
+  assert.equal(P.durText(45_000), '45 s');
+  assert.equal(P.durText(25 * 60_000), '25 min');
+  assert.equal(P.durText(95 * 60_000), '1 h 35 min');
+  assert.equal(P.durText(120 * 60_000), '2 h');
 });
 
 test('monthly slot: first Sunday of the month, 04:00 UTC', () => {

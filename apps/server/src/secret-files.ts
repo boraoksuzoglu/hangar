@@ -12,6 +12,7 @@ import crypto from 'node:crypto';
 import { agent } from './agent.ts';
 import { audit, db, type User } from './db.ts';
 import { HttpError } from './errors.ts';
+import { DEFAULT_LOCALE, t } from './i18n.ts';
 import { decrypt, encrypt } from './security.ts';
 import type { App } from './apps.ts';
 
@@ -60,8 +61,8 @@ const SYSTEM_DIRS = new Set([
   '/etc/ssl/certs',
 ]);
 
-export const APPLY_NOTE =
-  'Değişiklik yeniden deploy edince uygulanır. Yalnızca var olan bir dosyanın içeriği değiştiyse yeniden başlatmak da yeter.';
+// API messages in English; the panel translates them by key (apps:secretFiles.*).
+export const APPLY_NOTE = t(DEFAULT_LOCALE, 'apps:secretFiles.applyNote');
 
 export function checkSecretPath(raw: unknown): string {
   const p = typeof raw === 'string' ? raw : '';
@@ -153,11 +154,11 @@ export function setSecretFile(user: User, a: App, input: { path?: unknown; conte
     `INSERT INTO app_secret_files (app_id, path, content_enc, size, sha256, updated_at) VALUES (?, ?, ?, ?, ?, datetime('now'))
      ON CONFLICT(app_id, path) DO UPDATE SET content_enc = excluded.content_enc, size = excluded.size, sha256 = excluded.sha256, updated_at = excluded.updated_at`,
   ).run(a.id, p, encrypt(buf.toString('base64')), buf.length, sha256);
-  audit(user.id, 'app.secret_file.set', a.slug, `${p} (${buf.length} B${existed ? ', değişti' : ', yeni'})`);
+  audit(user.id, 'app.secret_file.set', a.slug, `${p} (${buf.length} B${existed ? ', changed' : ', new'})`);
   return {
     files: listSecretFiles(a),
     restartEnough: existed,
-    message: existed ? APPLY_NOTE : 'Yeni dosya yeniden deploy edince uygulanır.',
+    message: existed ? APPLY_NOTE : t(DEFAULT_LOCALE, 'apps:secretFiles.newFileApplies'),
   };
 }
 
@@ -166,7 +167,11 @@ export function deleteSecretFile(user: User, a: App, rawPath: unknown) {
   if (!db.prepare('DELETE FROM app_secret_files WHERE app_id = ? AND path = ?').run(a.id, p).changes)
     throw new HttpError(404, 'SECRET_FILE_NOT_FOUND');
   audit(user.id, 'app.secret_file.delete', a.slug, p);
-  return { files: listSecretFiles(a), restartEnough: false, message: 'Dosya yeniden deploy edince kaldırılır.' };
+  return {
+    files: listSecretFiles(a),
+    restartEnough: false,
+    message: t(DEFAULT_LOCALE, 'apps:secretFiles.removedOnDeploy'),
+  };
 }
 
 /**

@@ -1,0 +1,6 @@
+{
+  "release": "Hangar {{version}} is out",
+  "releaseCurrent": "(running {{current}})",
+  "available": "Hangar update available",
+  "changes": "{{count}} changes"
+}

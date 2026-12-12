@@ -1,12 +1,12 @@
 {
   "name": "Uptime Kuma",
   "category": "app",
-  "description": "Site ve servis izleme, durum sayfaları.",
+  "description": "Site and service monitoring, status pages.",
   "main": "kuma",
   "web": { "port": 3001, "health": "/" },
   "memory": "256m",
   "defaults": {},
   "secrets": {},
-  "firstRun": "Adresi aç ve yönetici hesabını oluştur. İlk açan yönetici olur.",
+  "firstRun": "Open the address and create the admin account. Whoever opens it first becomes the admin.",
   "backup": [{ "type": "volume", "volume": "data", "stop": ["kuma"], "file": "data.tar" }]
 }

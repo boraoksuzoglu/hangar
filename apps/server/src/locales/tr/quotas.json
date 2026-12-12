@@ -1,0 +1,25 @@
+{
+  "notify": {
+    "title": "{{email}} kotasına ulaştı",
+    "user": "Kullanıcı"
+  },
+  "reason": {
+    "QUOTA_SERVER_NOT_ALLOWED": "bu sunucuyu ({{server}}) kullanma iznin yok. İzinli sunucular: {{allowed}}.",
+    "QUOTA_DOMAIN_NOT_ALLOWED": "{{domain}} alan adını kullanma iznin yok. İzin verilenler: {{allowed}}.",
+    "QUOTA_PROJECTS_LIMIT": "en fazla {{max}} Supabase projesi.",
+    "QUOTA_APPS_LIMIT": "en fazla {{max}} uygulama.",
+    "QUOTA_SERVICES_LIMIT": "en fazla {{max}} servis.",
+    "QUOTA_MEMORY_LIMIT": "toplam bellek en fazla {{limit}}. Şu an {{used}} kullanılıyor, bu işlem {{requested}} istiyor.",
+    "QUOTA_CPU_EXHAUSTED": "toplam CPU en fazla {{total}} çekirdek; hepsi kullanılıyor.",
+    "QUOTA_CPU_LIMIT_REQUIRED": "CPU sınırı boş bırakılamaz (kaynak başına en fazla {{max}} çekirdek).",
+    "QUOTA_CPU_PER_RESOURCE": "kaynak başına en fazla {{max}} çekirdek CPU.",
+    "QUOTA_CPU_TOTAL_LIMIT": "toplam CPU en fazla {{total}} çekirdek. Şu an {{used}} kullanılıyor, bu işlem {{requested}} istiyor.",
+    "QUOTA_DISK_LIMIT": "disk {{used}} GB / {{limit}} GB kullanılıyor. Yeni kaynak ve deploy için yer aç (eski veriler, dosyalar) ya da yöneticine yaz."
+  },
+  "presets": {
+    "small": "Küçük",
+    "medium": "Orta",
+    "large": "Büyük",
+    "custom": "Özel"
+  }
+}

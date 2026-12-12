@@ -14,6 +14,7 @@ import { agent } from './agent.ts';
 import { config } from './config.ts';
 import { audit, db, type User } from './db.ts';
 import { esc, notify } from './notify.ts';
+import { notifyT } from './locale.ts';
 import { serviceEnvFor, validateLinks } from './services.ts';
 import { HttpError } from './errors.ts';
 import {
@@ -690,8 +691,8 @@ export function enqueueDeploy(
       `UPDATE deployments SET status = 'cancelled', error = ?, finished_at = datetime('now') WHERE app_id = ? AND status = 'waiting'`,
     ).run(
       trigger === 'manual'
-        ? "Elle deploy başlatıldı; branch'in son commit'i onunla yayına alınır."
-        : 'Yerine daha yeni bir push geçti; yalnızca en son commit deploy edilir.',
+        ? "A manual deploy was started; it ships the branch's latest commit."
+        : 'Replaced by a newer push; only the latest commit is deployed.',
       a.id,
     );
   const id = Number(
@@ -795,7 +796,7 @@ async function runDeployment(d: Deployment) {
             Deployment | undefined)
         : undefined;
     if (d.trigger === 'rollback' && (!old?.image || (!old.container_port && old.static !== 1)))
-      throw new Error('Bu sürümün imajı yok.');
+      throw new Error('This version has no image.');
     if (old?.image && old.static === 1) {
       // A static version: its files (extracted again from the kept image if pruned).
       await agent('POST', `/apps/${a.slug}/static/prepare`, { image: old.image }, 10 * 60_000);
@@ -805,7 +806,7 @@ async function runDeployment(d: Deployment) {
         static: true,
         site: JSON.parse(old.site || 'null') ?? undefined,
         commit: old.commit_sha,
-        commitMessage: `geri dönüş: ${old.commit_message}`,
+        commitMessage: `rollback: ${old.commit_message}`,
         kind: old.kind,
         containerPort: null,
         baseImages: JSON.parse(old.base_images || '{}'),
@@ -832,7 +833,7 @@ async function runDeployment(d: Deployment) {
         image: old.image,
         container: rr.container,
         commit: old.commit_sha,
-        commitMessage: `geri dönüş: ${old.commit_message}`,
+        commitMessage: `rollback: ${old.commit_message}`,
         kind: old.kind,
         containerPort: old.container_port,
         baseImages: JSON.parse(old.base_images || '{}'),
@@ -911,24 +912,25 @@ async function runDeployment(d: Deployment) {
     // the files of the kept images stay for rollbacks.
     const keepSites = keepImages.map((x) => Number(/:(\d+)$/.exec(x)?.[1])).filter((x) => x > 0);
     await agent('POST', `/apps/${a.slug}/activate`, { container: r.container ?? '', keepImages, keepSites });
+    const commit = `${r.commit ? ` · ${esc(r.commit.slice(0, 7))}` : ''}${r.commitMessage ? ` ${esc(r.commitMessage.slice(0, 80))}` : ''}`;
     notify(
       'deploy_ok',
-      `🚀 <b>${esc(a.name)}</b> yayında (#${d.id}${r.commit ? ` · ${esc(r.commit.slice(0, 7))}` : ''}${r.commitMessage ? ` ${esc(r.commitMessage.slice(0, 80))}` : ''})${appUrl(a) ? `\n${esc(appUrl(a)!)}` : ''}`,
+      `🚀 ${notifyT('apps:deploy.live', { app: esc(a.name), id: d.id, commit })}${appUrl(a) ? `\n${esc(appUrl(a)!)}` : ''}`,
       { key: String(d.id), everyMs: 0 },
     );
   } catch (e) {
     notify(
       'deploy_failed',
       {
-        title: `${a.name}: deploy #${d.id} başarısız`,
-        text: `${a.live_deployment_id ? 'Yayındaki sürüm çalışmaya devam ediyor.\n' : ''}${(e as Error).message.slice(0, 300)}`,
+        title: notifyT('apps:deploy.failed.title', { app: a.name, id: d.id }),
+        text: `${a.live_deployment_id ? `${notifyT('apps:deploy.failed.liveKeepsRunning')}\n` : ''}${(e as Error).message.slice(0, 300)}`,
         severity: 'critical',
         icon: '❌',
         link: `${config.panelUrl}/apps/${a.slug}`,
         fields: [
-          { name: 'Uygulama', value: a.name },
-          { name: 'Deploy', value: `#${d.id}` },
-          ...(d.commit_sha ? [{ name: 'Commit', value: d.commit_sha.slice(0, 7) }] : []),
+          { name: notifyT('apps:fields.app'), value: a.name },
+          { name: notifyT('apps:fields.deploy'), value: `#${d.id}` },
+          ...(d.commit_sha ? [{ name: notifyT('apps:fields.commit'), value: d.commit_sha.slice(0, 7) }] : []),
         ],
       },
       { key: String(d.id), everyMs: 0 },
@@ -951,7 +953,7 @@ export function queueState() {
 // Deployments interrupted by a restart of the core.
 export function recoverDeployments() {
   db.prepare(
-    `UPDATE deployments SET status = 'failed', error = 'Hangar yeniden başladı; deploy yarıda kaldı.', finished_at = datetime('now')
+    `UPDATE deployments SET status = 'failed', error = 'Hangar restarted; the deploy was interrupted.', finished_at = datetime('now')
               WHERE status IN ('building')`,
   ).run();
   for (const d of db.prepare(`SELECT id FROM deployments WHERE status = 'queued' ORDER BY id`).all() as {

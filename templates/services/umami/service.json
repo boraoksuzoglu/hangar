@@ -1,7 +1,7 @@
 {
   "name": "Umami",
   "category": "app",
-  "description": "Çerezsiz, sade web analitiği.",
+  "description": "Simple, cookie-free web analytics.",
   "main": "umami",
   "web": { "port": 3000, "health": "/api/heartbeat" },
   "memory": "384m",
@@ -9,6 +9,6 @@
   "secrets": { "UMAMI_DB_PASSWORD": "hex24", "UMAMI_APP_SECRET": "hex32", "HANGAR_ADMIN_PASSWORD": "hex12" },
   "setup": "umami",
   "login": { "user": "admin", "passwordVar": "HANGAR_ADMIN_PASSWORD" },
-  "firstRun": "Kullanıcı adı admin, şifre aşağıda. İlk girişten sonra şifreni değiştir.",
+  "firstRun": "The username is admin and the password is below. Change your password after the first sign-in.",
   "backup": [{ "type": "pg_dump", "service": "db", "user": "umami", "db": "umami", "file": "db.dump" }]
 }

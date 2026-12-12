@@ -23,6 +23,7 @@
 import { db } from './db.ts';
 import { config } from './config.ts';
 import { notify } from './notify.ts';
+import { notifyT } from './locale.ts';
 import { HttpError } from './errors.ts';
 import { releaseWaiting, type App, type Deployment } from './apps.ts';
 import { githubApi, githubAppId } from './github.ts';
@@ -117,7 +118,7 @@ export function matchesRequired(name: string, req: string): boolean {
   return n === r || n.startsWith(`${r} (`);
 }
 
-const ago = (ms: number) => (ms >= 60_000 ? `${Math.round(ms / 60_000)} dakika` : `${Math.round(ms / 1000)} saniye`);
+const ago = (ms: number) => (ms >= 60_000 ? `${Math.round(ms / 60_000)} minutes` : `${Math.round(ms / 1000)} seconds`);
 const names = (list: CheckItem[]) => [...new Set(list.map((x) => x.name))].join(', ');
 
 export function decide(
@@ -127,7 +128,7 @@ export function decide(
   const req = st.required;
   const relevant = req.length ? st.items.filter((x) => req.some((r) => matchesRequired(x.name, r))) : st.items;
   const failed = relevant.filter((x) => x.state === 'failure');
-  if (failed.length) return { decision: 'skip', text: `GitHub kontrolleri geçmedi: ${names(failed)}` };
+  if (failed.length) return { decision: 'skip', text: `GitHub checks failed: ${names(failed)}` };
   const pending = relevant.filter((x) => x.state === 'pending');
   if (req.length) {
     const missing = req.filter((r) => !st.items.some((x) => matchesRequired(x.name, r)));
@@ -135,22 +136,22 @@ export function decide(
       return {
         decision: 'wait',
         text: missing.length
-          ? `Beklenen GitHub kontrolleri gelmedi: ${missing.join(', ')}`
-          : `Bitmeyen GitHub kontrolleri: ${names(pending)}`,
+          ? `Expected GitHub checks have not arrived: ${missing.join(', ')}`
+          : `GitHub checks still running: ${names(pending)}`,
       };
-    return { decision: 'deploy', text: `Gerekli GitHub kontrolleri geçti: ${names(relevant)}` };
+    return { decision: 'deploy', text: `Required GitHub checks passed: ${names(relevant)}` };
   }
   if (!relevant.length && !st.busySuites.length) {
     if (elapsedMs >= GRACE_MS)
       return {
         decision: 'deploy',
-        text: `Commit'te GitHub kontrolü yok; ${ago(GRACE_MS)} beklendi, yine de deploy ediliyor.`,
+        text: `The commit has no GitHub checks; waited ${ago(GRACE_MS)}, deploying anyway.`,
       };
-    return { decision: 'wait', text: "Commit'te henüz GitHub kontrolü yok." };
+    return { decision: 'wait', text: 'The commit has no GitHub checks yet.' };
   }
   if (pending.length || st.busySuites.length)
-    return { decision: 'wait', text: `Bitmeyen GitHub kontrolleri: ${names(pending) || st.busySuites.join(', ')}` };
-  return { decision: 'deploy', text: `GitHub kontrolleri geçti: ${names(relevant)}` };
+    return { decision: 'wait', text: `GitHub checks still running: ${names(pending) || st.busySuites.join(', ')}` };
+  return { decision: 'deploy', text: `GitHub checks passed: ${names(relevant)}` };
 }
 
 // ---------------- reading the checks ----------------
@@ -227,7 +228,7 @@ async function readChecks(a: App, sha: string, allChecks: boolean): Promise<Pick
 export function waitForChecks(a: App, sha: string, message: string): Deployment {
   db.prepare(
     `UPDATE deployments SET status = 'cancelled', error = ?, finished_at = datetime('now') WHERE app_id = ? AND status = 'waiting'`,
-  ).run(`Yerine daha yeni bir push geçti (${sha.slice(0, 7)}); yalnızca en son commit deploy edilir.`, a.id);
+  ).run(`Replaced by a newer push (${sha.slice(0, 7)}); only the latest commit is deployed.`, a.id);
   const st: ChecksState = {
     sha,
     since: Date.now(),
@@ -294,14 +295,14 @@ function end(id: number, a: App, st: ChecksState, status: 'skipped' | 'cancelled
     notify(
       'deploy_failed',
       {
-        title: `${a.name}: deploy #${id} atlandı`,
+        title: notifyT('apps:deploy.skipped.title', { app: a.name, id }),
         text: reason.slice(0, 300),
         severity: 'warn',
         icon: '⏭',
         link: `${config.panelUrl}/apps/${a.slug}`,
         fields: [
-          { name: 'Uygulama', value: a.name },
-          { name: 'Commit', value: st.sha.slice(0, 7) },
+          { name: notifyT('apps:fields.app'), value: a.name },
+          { name: notifyT('apps:fields.commit'), value: st.sha.slice(0, 7) },
         ],
       },
       { key: String(id), everyMs: 0 },
@@ -320,8 +321,9 @@ async function checkOnce(id: number) {
   const a = db.prepare('SELECT * FROM apps WHERE id = ?').get(d.app_id) as App | undefined;
   const st = checksOf(d);
   if (!a || !st) return;
-  if (a.auto_deploy !== 1 || !a.github_repo) return end(id, a, st, 'cancelled', 'Push ile otomatik deploy kapatıldı.');
-  if (a.deploy_after_checks !== 1) return release(id, st, 'GitHub kontrollerini bekleme kapatıldı; deploy ediliyor.');
+  if (a.auto_deploy !== 1 || !a.github_repo)
+    return end(id, a, st, 'cancelled', 'Automatic deploy on push was turned off.');
+  if (a.deploy_after_checks !== 1) return release(id, st, 'Waiting for GitHub checks was turned off; deploying.');
   st.required = requiredChecksOf(a);
   const elapsed = Date.now() - st.since;
   try {
@@ -335,11 +337,11 @@ async function checkOnce(id: number) {
         a,
         st,
         'skipped',
-        `GitHub kontrolleri okunamadı: ${msg}. GitHub App'in "Checks" ve "Commit statuses" okuma izni olmalı ve kurulum yeni izinleri onaylamış olmalı.`,
+        `Could not read the GitHub checks: ${msg}. The GitHub App needs read access to "Checks" and "Commit statuses", and the installation must have accepted the new permissions.`,
       );
     st.error = msg;
     if (elapsed >= TIMEOUT_MS)
-      return end(id, a, st, 'skipped', `GitHub kontrolleri ${ago(TIMEOUT_MS)} içinde okunamadı: ${msg}`);
+      return end(id, a, st, 'skipped', `Could not read the GitHub checks within ${ago(TIMEOUT_MS)}: ${msg}`);
     return save(id, st);
   }
   st.checkedAt = Date.now();
@@ -347,7 +349,7 @@ async function checkOnce(id: number) {
   if (r.decision === 'deploy') return release(id, st, r.text);
   if (r.decision === 'skip') return end(id, a, st, 'skipped', r.text);
   if (elapsed >= TIMEOUT_MS)
-    return end(id, a, st, 'skipped', `GitHub kontrolleri ${ago(TIMEOUT_MS)} içinde bitmedi. ${r.text}`);
+    return end(id, a, st, 'skipped', `The GitHub checks did not finish within ${ago(TIMEOUT_MS)}. ${r.text}`);
   save(id, st);
 }
 

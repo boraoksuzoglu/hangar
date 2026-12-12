@@ -49,7 +49,7 @@ export async function pitrRestore(
         v.domain,
         port,
         src.owner_id ?? user.id,
-        `${src.name} projesinin ${time.toISOString()} anındaki hali geri getiriliyor…`,
+        `Restoring ${src.name} as it was at ${time.toISOString()}…`,
         src.components,
         cpus ?? null,
       ).lastInsertRowid,
@@ -72,14 +72,14 @@ export async function pitrRestore(
           },
           8 * 3600_000,
         );
-        setStatus(id, 'running', `${src.name} projesinin ${r.recoveredTo} anındaki hali: ${r.report.join('; ')}`);
+        setStatus(id, 'running', `${src.name} as it was at ${r.recoveredTo}: ${r.report.join('; ')}`);
         if (cpus)
           await agent('PUT', `/projects/${v.slug}/limits`, { cpus: String(cpus) }, 15 * 60_000).catch((e) =>
             console.error(`limits ${v.slug}: ${(e as Error).message}`),
           );
         await syncProxy().catch((e) => console.error(`proxy sync failed: ${e.message}`));
       } catch (e) {
-        setStatus(id, 'error', `Geri dönüş başarısız: ${(e as Error).message}`);
+        setStatus(id, 'error', `Point-in-time restore failed: ${(e as Error).message}`);
       }
     })(),
   );

@@ -16,7 +16,7 @@ import { audit, db, kvGet, kvSet, type Project, type User } from './db.ts';
 function gatewayUrl(p: Project) {
   if (!p.server_id) return `http://127.0.0.1:${p.gw_port}`;
   if (!p.domain)
-    throw new Error('Bu proje başka bir sunucuda ve alan adı yok. Dosyaları kopyalamak için bir alan adı ekle.');
+    throw new Error('This project is on another server and has no domain. Add a domain to copy its files.');
   return `https://${p.domain}`;
 }
 import { decrypt, encrypt } from './security.ts';
@@ -130,7 +130,7 @@ export function listJobs(): Job[] {
   return saved.map(
     (j) =>
       jobs.get(j.id) ??
-      (j.status === 'running' ? { ...j, status: 'failed', error: 'Hangar yeniden başladı; iş yarıda kaldı.' } : j),
+      (j.status === 'running' ? { ...j, status: 'failed', error: 'Hangar restarted; the job was interrupted.' } : j),
   );
 }
 
@@ -172,11 +172,11 @@ function startJob(
     try {
       await work(log, job);
       job.status = 'done';
-      log('Taşıma bitti.', 'ok');
+      log('Move finished.', 'ok');
     } catch (e) {
       job.status = 'failed';
       job.error = (e as Error).message;
-      log(`Durdu: ${job.error}`, 'error');
+      log(`Stopped: ${job.error}`, 'error');
     } finally {
       job.finishedAt = new Date().toISOString();
       persist(job);
@@ -284,7 +284,7 @@ async function copyObjects(
           headers: authHeaders(from.key),
           signal: AbortSignal.timeout(30 * 60_000),
         });
-        if (!src.ok || !src.body) throw new Error(`indirilemedi (${src.status})`);
+        if (!src.ok || !src.body) throw new Error(`download failed (${src.status})`);
         const len = src.headers.get('content-length');
         const put = await fetch(`${to.url}/storage/v1/object/${p}`, {
           method: 'PUT',
@@ -298,7 +298,7 @@ async function copyObjects(
           duplex: 'half',
           signal: AbortSignal.timeout(30 * 60_000),
         } as RequestInit);
-        if (!put.ok) throw new Error(`yüklenemedi (${put.status} ${(await put.text()).slice(0, 120)})`);
+        if (!put.ok) throw new Error(`upload failed (${put.status} ${(await put.text()).slice(0, 120)})`);
         done++;
         bytes += Number(len ?? 0);
       } catch (e) {
@@ -306,21 +306,21 @@ async function copyObjects(
       }
       if (Date.now() - lastLog > 15_000) {
         lastLog = Date.now();
-        log(`Dosyalar: ${done}/${list.length}`);
+        log(`Files: ${done}/${list.length}`);
       }
     }
   };
   await Promise.all(Array.from({ length: 4 }, worker));
-  log(`Dosyalar kopyalandı: ${done}/${list.length} (${(bytes / 1e6).toFixed(1)} MB)`, failed.length ? 'warn' : 'ok');
+  log(`Files copied: ${done}/${list.length} (${(bytes / 1e6).toFixed(1)} MB)`, failed.length ? 'warn' : 'ok');
   for (const f of failed.slice(0, 10)) log(f, 'warn');
-  if (failed.length > 10) log(`…ve ${failed.length - 10} dosya daha kopyalanamadı.`, 'warn');
+  if (failed.length > 10) log(`…and ${failed.length - 10} more files could not be copied.`, 'warn');
   return failed.length;
 }
 
 function loadReport(r: { errors: number; sample: string[] }, log: (t: string, tone?: Step['tone']) => void) {
-  if (!r.errors) return log('Veritabanı yüklendi, hata yok.', 'ok');
+  if (!r.errors) return log('Database loaded, no errors.', 'ok');
   log(
-    `Veritabanı yüklendi; ${r.errors} SQL hatası. Çoğu "zaten var" türündedir ve genelde zararsızdır. İlkler:`,
+    `Database loaded with ${r.errors} SQL errors. Most are "already exists" errors and usually harmless. The first ones:`,
     'warn',
   );
   for (const s of r.sample.slice(0, 8)) log(s, 'warn');
@@ -353,19 +353,19 @@ export async function startImport(
           .toLowerCase()
           .replace(/[^a-z0-9]+/g, '-')
           .replace(/^[^a-z]+|-+$/g, '')
-          .slice(0, 32) || `proje-${ref.slice(0, 6)}`;
+          .slice(0, 32) || `project-${ref.slice(0, 6)}`;
   const target = await createProject(user, { name, slug, domain: input.domain, server: server ?? undefined });
   audit(user.id, 'migration.import', target.slug, ref);
 
   return startJob('import', ref, target.slug, async (log, job) => {
-    log(`supabase.com projesi: ${cloud.name} (${ref}, ${cloud.region}, Postgres ${cloud.postgres})`);
-    log(`Hangar'da “${target.name}” projesi açılıyor…`);
+    log(`supabase.com project: ${cloud.name} (${ref}, ${cloud.region}, Postgres ${cloud.postgres})`);
+    log(`Creating the project “${target.name}” on Hangar…`);
     await waitForJob(target.slug);
     const p = getProject(target.slug)!;
-    if (p.status !== 'running') throw new Error(`Hangar projesi açılamadı: ${p.status_message}`);
-    log('Hangar projesi hazır.', 'ok');
+    if (p.status !== 'running') throw new Error(`The Hangar project could not be created: ${p.status_message}`);
+    log('The Hangar project is ready.', 'ok');
 
-    log("Veritabanı supabase.com'dan alınıyor (roller, şema, veri)…");
+    log('Taking the database from supabase.com (roles, schema, data)…');
     const dump = await (
       await import('./nodes.ts')
     ).agentOn<{ sizes: Record<string, number> }>(
@@ -376,12 +376,12 @@ export async function startImport(
       6 * 3600_000,
     );
     log(
-      `Döküm alındı: ${Object.entries(dump.sizes)
+      `Dump taken: ${Object.entries(dump.sizes)
         .map(([f, n]) => `${f} ${(n / 1e6).toFixed(1)} MB`)
         .join(', ')}`,
       'ok',
     );
-    log('Hangar projesine yükleniyor…');
+    log('Loading into the Hangar project…');
     loadReport(
       await (
         await import('./nodes.ts')
@@ -395,7 +395,7 @@ export async function startImport(
       log,
     );
 
-    log('Storage dosyaları kopyalanıyor…');
+    log('Copying Storage files…');
     const keys = await cloudKeys(ref);
     const mine = await projectKeys(p, true);
     const list = await objectList(p.slug);
@@ -406,12 +406,12 @@ export async function startImport(
         { url: gatewayUrl(p), key: mine.SERVICE_ROLE_KEY },
         log,
       );
-    else log("Storage'da dosya yok.");
+    else log('No files in Storage.');
 
     const platform = createSupabaseApiPlatform({ accessToken: token(), apiUrl: API });
     const list2 = await platform.functions!.listEdgeFunctions(ref);
     if (list2.length) {
-      log(`${list2.length} Edge Function alınıyor…`);
+      log(`Taking ${list2.length} Edge Functions…`);
       for (const f of list2) {
         try {
           const full = await platform.functions!.getEdgeFunction(ref, f.slug);
@@ -421,9 +421,9 @@ export async function startImport(
             importMapPath: full.import_map_path,
             verifyJwt: full.verify_jwt ?? true,
           });
-          log(`Fonksiyon ${f.slug}: v${r.version} yayında`, 'ok');
+          log(`Function ${f.slug}: v${r.version} is live`, 'ok');
         } catch (e) {
-          log(`Fonksiyon ${f.slug} alınamadı: ${(e as Error).message}`, 'warn');
+          log(`Function ${f.slug} could not be taken: ${(e as Error).message}`, 'warn');
         }
       }
     }
@@ -432,10 +432,10 @@ export async function startImport(
       .filter((n) => !n.startsWith('SUPABASE_'));
     if (secrets.length)
       job.todo.push(
-        `Edge Function sırlarının değerlerini gir; supabase.com bunları dışa vermiyor: ${secrets.join(', ')}`,
+        `Enter the values of the Edge Function secrets; supabase.com does not export them: ${secrets.join(', ')}`,
       );
 
-    log('Auth ayarları aktarılıyor…');
+    log('Moving the Auth settings…');
     const cfg = await sb<Record<string, unknown>>('GET', `/projects/${ref}/config/auth`);
     const values: Record<string, string> = {};
     for (const [env, field, type] of AUTH_MAP) {
@@ -447,21 +447,21 @@ export async function startImport(
       if (values[`${pr}_ENABLED`] === 'true') {
         values[`${pr}_ENABLED`] = 'false';
         job.todo.push(
-          `${pr[0] + pr.slice(1).toLowerCase()} girişi: client secret'ı Auth ayarlarına girip sağlayıcıyı aç; supabase.com secret'ı dışa vermiyor. Sağlayıcıda geri dönüş adresine ${publicUrl(p)}/auth/v1/callback ekle.`,
+          `${pr[0] + pr.slice(1).toLowerCase()} sign-in: enter the client secret in the Auth settings and turn the provider on; supabase.com does not export the secret. Add ${publicUrl(p)}/auth/v1/callback as a callback URL at the provider.`,
         );
       }
     }
     if (cfg.smtp_host && !kvGet('smtp'))
       job.todo.push(
-        `supabase.com'da özel SMTP vardı (${cfg.smtp_host}); Ayarlar → E-posta'dan ortak SMTP kur ya da projenin Auth ayarlarına gir.`,
+        `The supabase.com project had its own SMTP (${cfg.smtp_host}); set up the shared SMTP in Settings → Email or enter it in the project's Auth settings.`,
       );
     await writeSettings(user, p, values);
-    log('Auth ayarları aktarıldı.', 'ok');
+    log('Auth settings moved.', 'ok');
 
     job.todo.push(
-      `Uygulamalarda adresi ve anahtarları değiştir: URL ${publicUrl(p)}, anon/publishable anahtar projenin Bağlan sekmesinde. Kullanıcıların şifreleri geçerli; açık oturumlar yeni JWT anahtarı yüzünden bir kez çıkış yapar.`,
+      `Change the URL and keys in your apps: URL ${publicUrl(p)}, the anon/publishable key is on the project's Connect tab. Users' passwords still work; open sessions are signed out once because of the new JWT key.`,
     );
-    job.todo.push('Her şey yolundaysa supabase.com projesini duraklatabilirsin. Silmeden önce birkaç gün bekle.');
+    job.todo.push('If everything works, you can pause the supabase.com project. Wait a few days before deleting it.');
   });
 }
 
@@ -507,8 +507,8 @@ export async function startExport(
   audit(user.id, 'migration.export', p.slug, ref);
 
   return startJob('export', ref, p.slug, async (log, job) => {
-    log(`Hangar projesi “${p.name}” → supabase.com “${cloud.name}” (${ref}, Postgres ${cloud.postgres})`);
-    log('Veritabanı dökümü alınıyor…');
+    log(`Hangar project “${p.name}” → supabase.com “${cloud.name}” (${ref}, Postgres ${cloud.postgres})`);
+    log('Taking a database dump…');
     const dump = await (
       await import('./nodes.ts')
     ).agentOn<{ sizes: Record<string, number> }>(
@@ -519,12 +519,12 @@ export async function startExport(
       6 * 3600_000,
     );
     log(
-      `Döküm alındı: ${Object.entries(dump.sizes)
+      `Dump taken: ${Object.entries(dump.sizes)
         .map(([f, n]) => `${f} ${(n / 1e6).toFixed(1)} MB`)
         .join(', ')}`,
       'ok',
     );
-    log('supabase.com veritabanına yükleniyor…');
+    log('Loading into the supabase.com database…');
     loadReport(
       await (
         await import('./nodes.ts')
@@ -532,7 +532,7 @@ export async function startExport(
       log,
     );
 
-    log('Storage dosyaları kopyalanıyor…');
+    log('Copying Storage files…');
     const keys = await cloudKeys(ref);
     const mine = await projectKeys(p, true);
     const list = await objectList(p.slug);
@@ -543,11 +543,11 @@ export async function startExport(
         { url: keys.url, key: keys.service },
         log,
       );
-    else log("Storage'da dosya yok.");
+    else log('No files in Storage.');
 
     const st = await fns.functionsStatus(p);
     if (st.functions.length) {
-      log(`${st.functions.length} Edge Function yayınlanıyor…`);
+      log(`Deploying ${st.functions.length} Edge Functions…`);
       const platform = createSupabaseApiPlatform({ accessToken: token(), apiUrl: API });
       for (const f of st.functions) {
         try {
@@ -559,9 +559,9 @@ export async function startExport(
             verify_jwt: full.verify_jwt ?? st.verifyJwt,
             files: full.files,
           });
-          log(`Fonksiyon ${f.slug} yayında`, 'ok');
+          log(`Function ${f.slug} is live`, 'ok');
         } catch (e) {
-          log(`Fonksiyon ${f.slug} yayınlanamadı: ${(e as Error).message}`, 'warn');
+          log(`Function ${f.slug} could not be deployed: ${(e as Error).message}`, 'warn');
         }
       }
     }
@@ -573,10 +573,10 @@ export async function startExport(
         `/projects/${ref}/secrets`,
         names.map((name) => ({ name, value: secrets[name] })),
       );
-      log(`Fonksiyon sırları aktarıldı: ${names.join(', ')}`, 'ok');
+      log(`Function secrets moved: ${names.join(', ')}`, 'ok');
     }
 
-    log('Auth ayarları aktarılıyor…');
+    log('Moving the Auth settings…');
     const env = await agent<Record<string, string>>('POST', `/projects/${p.slug}/values`, {
       keys: [...AUTH_MAP.map(([k]) => k), ...SMTP_MAP.map(([k]) => k), ...PROVIDERS.map((x) => `${x}_SECRET`)],
     });
@@ -597,19 +597,19 @@ export async function startExport(
     if (smtpOn) for (const [k, field] of SMTP_MAP) if (env[k]) patch[field] = env[k];
     try {
       await sb('PATCH', `/projects/${ref}/config/auth`, patch);
-      log('Auth ayarları aktarıldı.', 'ok');
+      log('Auth settings moved.', 'ok');
     } catch (e) {
-      log(`Auth ayarlarının bir kısmı aktarılamadı: ${(e as Error).message}`, 'warn');
-      job.todo.push('supabase.com → Authentication ayarlarını kontrol et.');
+      log(`Some Auth settings could not be moved: ${(e as Error).message}`, 'warn');
+      job.todo.push('Check the settings in supabase.com → Authentication.');
     }
     for (const pr of PROVIDERS)
       if (patch[`external_${pr.toLowerCase()}_enabled`] === true)
         job.todo.push(
-          `${pr[0] + pr.slice(1).toLowerCase()} girişi: sağlayıcıda geri dönüş adresine https://${ref}.supabase.co/auth/v1/callback ekle.`,
+          `${pr[0] + pr.slice(1).toLowerCase()} sign-in: add https://${ref}.supabase.co/auth/v1/callback as a callback URL at the provider.`,
         );
     job.todo.push(
-      `Uygulamalarda adresi ve anahtarları değiştir: URL https://${ref}.supabase.co, anahtarlar supabase.com → Project Settings → API Keys.`,
+      `Change the URL and keys in your apps: URL https://${ref}.supabase.co, the keys are in supabase.com → Project Settings → API Keys.`,
     );
-    job.todo.push('Kullanıcıların şifreleri geçerli; açık oturumlar yeni JWT anahtarı yüzünden bir kez çıkış yapar.');
+    job.todo.push("Users' passwords still work; open sessions are signed out once because of the new JWT key.");
   });
 }

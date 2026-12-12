@@ -152,7 +152,7 @@ async function sync() {
 export type RedirectInput = { url?: unknown; permanent?: unknown; keepPath?: unknown; server?: unknown };
 
 const describe = (r: { target_url: string; status: number }) =>
-  `${r.target_url} (${r.status === 301 ? 'kalıcı' : 'geçici'})`;
+  `${r.target_url} (${r.status === 301 ? 'permanent' : 'temporary'})`;
 
 /** Adds a redirect for a host (path null) or a host + path prefix. */
 export async function addRedirect(
@@ -212,7 +212,7 @@ export async function addRedirect(
     const row = findRedirect(host, prefix)!;
     return {
       row,
-      message: `${text} → ${describe(row)} yönlendirmesi eklendi.${h.newHost ? ` ${host} yalnızca yollardan oluşan yeni bir adres; kökü 404 döner.` : ''}`,
+      message: `Redirect ${text} → ${describe(row)} added.${h.newHost ? ` ${host} is a new path-only address; its root answers 404.` : ''}`,
     };
   }
   db.prepare(
@@ -221,7 +221,7 @@ export async function addRedirect(
   audit(user.id, 'domain.redirect.add', text, `-> ${url} ${status}${keep ? ' keep_path' : ''}`);
   await sync();
   const row = wholeRedirect(host)!;
-  return { row, message: `${text} → ${describe(row)} yönlendirmesi eklendi.` };
+  return { row, message: `Redirect ${text} → ${describe(row)} added.` };
 }
 
 /** Changes the target, permanence or keep_path; what is not given stays. */
@@ -271,7 +271,7 @@ export async function removeRedirect(user: User, r: RedirectRow): Promise<string
   }
   audit(user.id, 'domain.redirect.remove', text, r.target_url);
   await sync();
-  return `${text} yönlendirmesi kaldırıldı.`;
+  return `Redirect ${text} removed.`;
 }
 
 /**

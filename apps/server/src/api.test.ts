@@ -148,7 +148,11 @@ let backupConfigured = false;
 const drillResult = (level: 'ok' | 'error', extra: Record<string, unknown> = {}) => ({
   level,
   checks: [
-    { name: 'veritabanı', level, detail: level === 'ok' ? "geçici Postgres'e açıldı" : 'açılmadı: bozuk arşiv' },
+    {
+      name: 'database',
+      level,
+      detail: level === 'ok' ? 'restored into a temporary Postgres' : 'not restored: corrupt archive',
+    },
   ],
   durations: { downloadMs: 1200, decryptMs: 300, restoreMs: 4500 },
   bytes: 5000,
@@ -530,7 +534,7 @@ before(async () => {
         const summary = { ...body.live, apps: body.live.apps.filter((a: { slug: string }) => a.slug !== 'drillnew') };
         return send({
           ...drillResult('ok'),
-          checks: [{ name: 'kayıt', level: 'ok', detail: 'açıldı' }],
+          checks: [{ name: 'registry', level: 'ok', detail: 'opened' }],
           summary,
           files: [
             'data/registry-backup.db',
@@ -1413,7 +1417,7 @@ test('mcp: tokens, scope and tools', async () => {
     name: 'supabase_execute_sql',
     arguments: { project: 'adminproj', query: 'select 1' },
   });
-  assert.match(JSON.stringify(denied.json), /not found|bulunamadı/i);
+  assert.match(JSON.stringify(denied.json), /not found/i);
 
   // read_only=true on the URL: SQL goes to the read-only role.
   await mcp(
@@ -1940,7 +1944,7 @@ test('apps: secret files, path routes, proxy timeout', async () => {
     '-----BEGIN PRIVATE KEY-----\nMIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQg-secret-p8\n-----END PRIVATE KEY-----\n';
   const set1 = await put({ path: '/run/secrets/apple.p8', content: P8 });
   assert.equal(set1.status, 200, set1.text);
-  assert.match(set1.json.message, /yeniden deploy/);
+  assert.match(set1.json.message, /next deploy/);
   assert.doesNotMatch(set1.text, /secret-p8/, 'content is never returned');
   const sa = Buffer.from('{"type":"service_account","private_key":"sa-secret"}').toString('base64');
   assert.equal((await put({ path: '/app/keys/sa.json', content: sa, encoding: 'base64' })).status, 200);
@@ -2266,7 +2270,10 @@ test('apps: secret files, path routes, proxy timeout', async () => {
     200,
   );
   assert.equal((await call('/api/apps/pushsvc/routes', { cookie: member })).json.routes[0].state, 'owner_missing');
-  assert.match((await call('/api/apps/pushsvc/routes', { cookie: member })).json.routes[0].message, /silindi/);
+  assert.match(
+    (await call('/api/apps/pushsvc/routes', { cookie: member })).json.routes[0].message,
+    /its owner was deleted/,
+  );
   for (const [s, c] of [
     ['pushsvc', member],
     ['pushtwo', member],
@@ -2506,7 +2513,7 @@ test('services: create, connection, link to an app, public port, backup, delete'
   const resized = await waitSvc('maindb');
   assert.deepEqual(sizeCalls.at(-1), { slug: 'maindb', body: { size: 'large' } });
   assert.deepEqual(resized.size, { size: 'large', mode: null, memory: '1024m' });
-  assert.match(resized.service.statusMessage, /Boyut: large/);
+  assert.match(resized.service.statusMessage, /Size: large/);
   assert.equal(
     (await call('/api/services/cache/size', { method: 'PUT', cookie: member, body: { size: 'medium', mode: 'data' } }))
       .status,
@@ -3025,7 +3032,7 @@ test("github: deploy only after the commit's checks pass", async () => {
   j = await waitFor((x) => dep(x, s1).status === 'live');
   assert.equal(appDeploys.length, n1 + 1);
   assert.equal((appDeploys.at(-1) as any).commit, s1, 'the commit that passed is built');
-  assert.match((appDeploys.at(-1) as any).notes[0], /^GitHub kontrolleri geçti: test$/);
+  assert.match((appDeploys.at(-1) as any).notes[0], /^GitHub checks passed: test$/);
   const firstGated = dep(j, s1).id;
 
   // 2. Fail: a failed job or commit status skips the deploy; nothing changes on the server.
@@ -3033,12 +3040,12 @@ test("github: deploy only after the commit's checks pass", async () => {
   ghChecks.set(s2, { runs: [run('lint', 'completed', 'success'), run('test', 'completed', 'failure')] });
   assert.deepEqual((await push(s2)).waiting, ['gated']);
   j = await waitFor((x) => dep(x, s2)?.status === 'skipped');
-  assert.equal(dep(j, s2).error, 'GitHub kontrolleri geçmedi: test');
+  assert.equal(dep(j, s2).error, 'GitHub checks failed: test');
   const s2b = sha(0x2b);
   ghChecks.set(s2b, { runs: [run('build', 'completed', 'cancelled')] });
   await push(s2b);
   j = await waitFor((x) => dep(x, s2b)?.status === 'skipped');
-  assert.equal(dep(j, s2b).error, 'GitHub kontrolleri geçmedi: build');
+  assert.equal(dep(j, s2b).error, 'GitHub checks failed: build');
   const s2c = sha(0x2c);
   ghChecks.set(s2c, { statuses: [{ context: 'ci/circleci', state: 'pending' }] });
   await push(s2c);
@@ -3048,7 +3055,7 @@ test("github: deploy only after the commit's checks pass", async () => {
     checking: ['gated'],
   });
   j = await waitFor((x) => dep(x, s2c)?.status === 'skipped');
-  assert.equal(dep(j, s2c).error, 'GitHub kontrolleri geçmedi: ci/circleci');
+  assert.equal(dep(j, s2c).error, 'GitHub checks failed: ci/circleci');
   assert.equal(appDeploys.length, n1 + 1, 'no build for skipped commits');
   assert.equal(await liveId(), firstGated);
 
@@ -3060,7 +3067,7 @@ test("github: deploy only after the commit's checks pass", async () => {
   await waitFor((x) => dep(x, s3)?.status === 'waiting');
   await push(s4);
   j = await waitFor((x) => dep(x, s3)?.status === 'cancelled' && dep(x, s4)?.status === 'waiting');
-  assert.match(dep(j, s3).error, /daha yeni bir push geçti \(0004ccc\)/);
+  assert.match(dep(j, s3).error, /Replaced by a newer push \(0004ccc\)/);
   ghChecks.set(s3, { runs: [run('test', 'completed', 'success')] });
   ghChecks.set(s4, { runs: [run('test', 'completed', 'success')] });
   await hook('check_run', { action: 'completed', check_run: { head_sha: s3, app: actions }, repository });
@@ -3100,7 +3107,7 @@ test("github: deploy only after the commit's checks pass", async () => {
   assert.equal((appDeploys.at(-1) as any).commit, s5);
   assert.match(
     (appDeploys.at(-1) as any).notes[0],
-    /^Gerekli GitHub kontrolleri geçti: test \(18\), test \(20\), Deploy Preview$/,
+    /^Required GitHub checks passed: test \(18\), test \(20\), Deploy Preview$/,
   );
 
   // 5. No checks at all: deploys after the grace period and says so in the build log.
@@ -3112,7 +3119,7 @@ test("github: deploy only after the commit's checks pass", async () => {
   assert.ok(Date.now() - t6 >= 1400, 'waited for the grace period');
   assert.match(
     (appDeploys.at(-1) as any).notes[0],
-    /^Commit'te GitHub kontrolü yok; 2 saniye beklendi, yine de deploy ediliyor\.$/,
+    /^The commit has no GitHub checks; waited 2 seconds, deploying anyway\.$/,
   );
 
   // 6. A manual deploy ignores the setting and cancels the wait.
@@ -3124,7 +3131,7 @@ test("github: deploy only after the commit's checks pass", async () => {
   assert.equal((await call('/api/apps/gated/deploy', { method: 'POST', cookie: admin })).status, 202);
   j = await waitFor((x) => x.deployments[0].trigger === 'manual' && x.deployments[0].status === 'live');
   assert.equal(dep(j, s7).status, 'cancelled');
-  assert.match(dep(j, s7).error, /Elle deploy/);
+  assert.match(dep(j, s7).error, /A manual deploy was started/);
   assert.equal(appDeploys.length, n7 + 1);
   assert.equal((appDeploys.at(-1) as any).commit, undefined, 'a manual deploy builds the branch');
 
@@ -3136,7 +3143,7 @@ test("github: deploy only after the commit's checks pass", async () => {
   j = await waitFor((x) => dep(x, s8)?.status === 'skipped', 9000);
   assert.match(
     dep(j, s8).error,
-    /^GitHub kontrolleri 6 saniye içinde bitmedi\. Beklenen GitHub kontrolleri gelmedi: e2e$/,
+    /^The GitHub checks did not finish within 6 seconds\. Expected GitHub checks have not arrived: e2e$/,
   );
 
   // 8. The installation cannot read checks (permissions not accepted): skipped with the reason.
@@ -3146,7 +3153,7 @@ test("github: deploy only after the commit's checks pass", async () => {
   j = await waitFor((x) => dep(x, s9)?.status === 'skipped');
   assert.match(
     dep(j, s9).error,
-    /okunamadı: GitHub 403: Resource not accessible by integration.*"Checks" ve "Commit statuses"/,
+    /Could not read the GitHub checks: GitHub 403: Resource not accessible by integration.*"Checks" and "Commit statuses"/,
   );
 
   // MCP: the setting and a deployment's checks.
@@ -3174,7 +3181,7 @@ test("github: deploy only after the commit's checks pass", async () => {
   assert.equal((await tool('app_update', { app: 'gated', deploy_after_checks: false })).deploy_after_checks, false);
   await waitFor((x) => dep(x, s10)?.status === 'live');
   assert.equal((appDeploys.at(-1) as any).commit, s10);
-  assert.match((appDeploys.at(-1) as any).notes[0], /bekleme kapatıldı/);
+  assert.match((appDeploys.at(-1) as any).notes[0], /Waiting for GitHub checks was turned off/);
   // Off: pushes deploy at once again.
   assert.deepEqual(await push(sha(11)), { deployed: ['gated'], skipped: [] });
   await waitFor((x) => x.deployments[0].status === 'live');
@@ -3208,15 +3215,15 @@ test('overview and notification channels', async () => {
   const TOKEN = '123456:ABCdefGHIjklMNOpqrSTUvwxYZ0123456789';
   assert.equal(JSON.stringify(pub).includes('ABCdef'), false, 'bot token never goes back to the browser');
   assert.equal(JSON.stringify(pub).includes('/hooks/legacy'), false, 'webhook URL never goes back to the browser');
-  assert.deepEqual(pub.groups, ['Sunucu', 'Deploy', 'Yedek', 'Güvenlik', 'Güncelleme', 'Rapor']);
-  assert.equal(pub.events.find((e: any) => e.key === 'weekly_report').group, 'Rapor');
+  assert.deepEqual(pub.groups, ['server', 'deploy', 'backup', 'security', 'update', 'report']);
+  assert.equal(pub.events.find((e: any) => e.key === 'weekly_report').group, 'report');
   assert.equal(pub.smtp.configured, false);
   // The migrated webhook still works (saved before the address rules: used as it was).
   const t1 = await call(`/api/notifications/channels/${legacyWh.id}/test`, { method: 'POST', cookie: admin });
   assert.equal(t1.status, 200, t1.text);
   const legacyHook = hookCalls.findLast((h) => h.path === '/hooks/legacy')!;
   assert.equal(legacyHook.body.source, 'hangar');
-  assert.match(legacyHook.body.text, /Test mesajı/);
+  assert.match(legacyHook.body.text, /Test message/);
   assert.ok(t1.json.channel.lastOkAt);
 
   // Telegram: the bot, then the chat, then the channel (the old chat goes).
@@ -3240,7 +3247,7 @@ test('overview and notification channels', async () => {
     body: { token: TOKEN },
   });
   assert.deepEqual(link.json, { chatId: '4242', chatName: 'Ada', botName: 'hangar_test_bot' });
-  assert.match(tgMessages.at(-1)!.text, /bu sohbete gelecek/);
+  assert.match(tgMessages.at(-1)!.text, /will come to this chat/);
   assert.equal(
     (
       await call('/api/notifications/channels', {
@@ -3265,7 +3272,7 @@ test('overview and notification channels', async () => {
     (await call(`/api/notifications/channels/${tg.id}/test`, { method: 'POST', cookie: admin })).status,
     200,
   );
-  assert.match(tgMessages.at(-1)!.text, /Test mesajı/);
+  assert.match(tgMessages.at(-1)!.text, /Test message/);
   // A second chat with the same bot.
   const tg2 = await call('/api/notifications/channels', {
     method: 'POST',
@@ -3273,7 +3280,7 @@ test('overview and notification channels', async () => {
     body: {
       type: 'telegram',
       name: 'Grup',
-      config: { botFrom: tg.id, chatId: '-1001', chatName: 'Ekip' },
+      config: { botFrom: tg.id, chatId: '-1001', chatName: 'Team' },
       events: ['quota'],
     },
   });
@@ -3330,12 +3337,12 @@ test('overview and notification channels', async () => {
       config: { url: `${H}/signed`, secret: 'a-long-signing-secret' },
       events: ['deploy_failed'],
     },
-    broken: { type: 'webhook', name: 'Kırık', config: { url: `${H}/broken` }, events: ['deploy_failed'] },
-    slow: { type: 'webhook', name: 'Yavaş', config: { url: `${H}/slow` }, events: ['deploy_failed'] },
-    quotaOnly: { type: 'webhook', name: 'Kota', config: { url: `${H}/quota-only` }, events: ['quota'] },
+    broken: { type: 'webhook', name: 'Broken hook', config: { url: `${H}/broken` }, events: ['deploy_failed'] },
+    slow: { type: 'webhook', name: 'Slow hook', config: { url: `${H}/slow` }, events: ['deploy_failed'] },
+    quotaOnly: { type: 'webhook', name: 'Quota', config: { url: `${H}/quota-only` }, events: ['quota'] },
     email: {
       type: 'email',
-      name: 'Ekip',
+      name: 'Team',
       config: { to: 'ops@example.com, Dev@Example.com', admins: true },
       events: ['deploy_failed'],
     },
@@ -3349,7 +3356,7 @@ test('overview and notification channels', async () => {
   assert.equal(made.ntfy.hasToken, true);
   assert.equal(made.hook.signed, true);
   assert.deepEqual(made.email.to, ['ops@example.com', 'dev@example.com']);
-  assert.equal(made.email.target, 'Yöneticiler, ops@example.com, dev@example.com');
+  assert.equal(made.email.target, 'Admins, ops@example.com, dev@example.com');
   pub = (await call('/api/notifications', { cookie: admin })).json;
   assert.ok(
     !pub.defaults.telegram.includes('weekly_report'),
@@ -3413,15 +3420,15 @@ test('overview and notification channels', async () => {
       ),
   );
   assert.ok(
-    tgMessages.some((m) => /Broken.*başarısız/s.test(m.text)),
+    tgMessages.some((m) => /Broken.*failed/s.test(m.text)),
     'deploy failure notified',
   );
   const hook = (p: string) => hookCalls.find((h) => h.path.startsWith(p))!;
   const embed = hook('/hooks/discord').body.embeds[0];
-  assert.match(embed.title, /^❌ Broken: deploy #\d+ başarısız$/);
+  assert.match(embed.title, /^❌ Broken: deploy #\d+ failed$/);
   assert.equal(embed.color, 0xe5484d);
   assert.equal(embed.url, `${PANEL}/apps/broken-app`);
-  assert.equal(embed.fields[0].name, 'Uygulama');
+  assert.equal(embed.fields[0].name, 'App');
   assert.match(JSON.stringify(hook('/hooks/slack').body.attachments[0].blocks), /Broken: deploy/);
   assert.equal(hook('/hooks/ntfy').body.topic, 'hangar-ops');
   assert.equal(hook('/hooks/ntfy').body.priority, 5);
@@ -3437,7 +3444,7 @@ test('overview and notification channels', async () => {
       .update(`${ts}.${JSON.stringify(signed.body)}`)
       .digest('hex')}`,
   );
-  assert.match(hook('/hooks/legacy').body.text, /Broken: deploy #\d+ başarısız/);
+  assert.match(hook('/hooks/legacy').body.text, /Broken: deploy #\d+ failed/);
   assert.equal(
     hookCalls.some((h) => h.path === '/hooks/quota-only'),
     false,
@@ -3447,7 +3454,7 @@ test('overview and notification channels', async () => {
     const list = (await call('/api/notifications', { cookie: admin })).json.channels;
     const get = (id: number) => list.find((c: any) => c.id === id);
     return (
-      /Zaman aşımı/.test(get(made.slow.id).lastError ?? '') &&
+      /Timed out/.test(get(made.slow.id).lastError ?? '') &&
       /404/.test(get(made.broken.id).lastError ?? '') &&
       /SMTP/.test(get(made.email.id).lastError ?? '') &&
       !!get(made.discord.id).lastOkAt
@@ -3499,7 +3506,7 @@ test('overview and notification channels', async () => {
       .json.result.content[0].text,
   );
   assert.deepEqual(tested.results, [{ id: made.discord.id, name: '#alerts', ok: true }]);
-  assert.match(hookCalls.at(-1)!.body.embeds[0].title, /Test mesajı/);
+  assert.match(hookCalls.at(-1)!.body.embeds[0].title, /Test message/);
   const mtok = (await call('/api/mcp/tokens', { method: 'POST', cookie: member, body: { name: 'm' } })).json.token;
   const tools = (await mcp(mtok, 'tools/list')).json.result.tools.map((t: { name: string }) => t.name);
   assert.ok(!tools.includes('hangar_notifications'), 'admin only');
@@ -3549,18 +3556,20 @@ test('supabase upgrade: plan, failed download, failed start + retry', async () =
   // Download fails: nothing changed, still running.
   upgradeFails = 'download';
   assert.equal((await call('/api/projects/demo/upgrade', { method: 'POST', cookie: member, body: {} })).status, 202);
-  const notStarted = await waitProject((p) => p.status === 'running' && /eski sürümde çalışıyor/.test(p.statusMessage));
-  assert.match(notStarted.statusMessage, /Güncelleme/);
+  const notStarted = await waitProject(
+    (p) => p.status === 'running' && /running the old version/.test(p.statusMessage),
+  );
+  assert.match(notStarted.statusMessage, /upgrade failed/);
 
   // Start fails: the project is left on the new files in "error"; retry works.
   upgradeFails = 'start';
   assert.equal((await call('/api/projects/demo/upgrade', { method: 'POST', cookie: member, body: {} })).status, 202);
   const half = await waitProject((p) => p.status === 'error');
-  assert.match(half.statusMessage, /yarım kaldı/);
+  assert.match(half.statusMessage, /left incomplete/);
   assert.equal((await call('/api/projects/demo/upgrade', { cookie: member })).json.incomplete, true);
   upgradeFails = false;
   assert.equal((await call('/api/projects/demo/upgrade', { method: 'POST', cookie: member, body: {} })).status, 202);
-  const done = await waitProject((p) => p.status === 'running' && /güncellendi/.test(p.statusMessage));
+  const done = await waitProject((p) => p.status === 'running' && /Supabase upgraded/.test(p.statusMessage));
   assert.match(done.statusMessage, /v0\.8\.6/);
   assert.equal(
     (await call('/api/projects/demo/upgrade', { method: 'POST', cookie: member, body: {} })).status,
@@ -3716,7 +3725,7 @@ test('shared SMTP: save, password hidden, apply to a project', async () => {
     user: 'resend',
     pass: 're_secret_value',
     from: 'no-reply@example.com',
-    senderName: 'Örnek',
+    senderName: 'Example',
     autoApply: true,
     notify: false,
   };
@@ -3765,7 +3774,7 @@ test('copy a project', async () => {
     await new Promise((x) => setTimeout(x, 100));
   const p = (await call('/api/projects/demo-kopya', { cookie: member })).json.project;
   assert.equal(p.status, 'running');
-  assert.match(p.statusMessage ?? p.status_message ?? '', /kopyalandı/);
+  assert.match(p.statusMessage ?? p.status_message ?? '', /^Copied from Demo: /);
   assert.equal(
     (
       await call('/api/projects/demo/clone', {
@@ -4212,7 +4221,7 @@ test('restore drill: guards, key handling, report, cancel, history, monthly sche
   assert.equal(v0.hasKey, false);
   assert.equal(v0.last, null);
   assert.equal(v0.running, null);
-  assert.match(v0.runbookUrl, /docs\/DISASTER-RECOVERY\.md$/);
+  assert.match(v0.runbookUrl, /\/docs\/disaster-recovery$/);
   // Monthly runs need a key kept on the server; a run needs a key.
   assert.equal(
     (await call('/api/restore-drill/settings', { method: 'PUT', cookie: admin, body: { monthly: true } })).status,
@@ -4305,7 +4314,7 @@ test('restore drill: guards, key handling, report, cancel, history, monthly sche
   const prog = (await view()).running;
   assert.equal(prog.done, 0);
   assert.equal(prog.total, 1 + projects.length + services.length + reg.live.apps.length);
-  assert.match(prog.current, /Hangar kaydı/);
+  assert.match(prog.current, /Hangar registry/);
   open();
   drillGate = null;
   await done();
@@ -4321,7 +4330,7 @@ test('restore drill: guards, key handling, report, cancel, history, monthly sche
   assert.equal(item('project:demo').source, `demo/${P}`);
   assert.deepEqual(item('project:demo').durations, { downloadMs: 1200, decryptMs: 300, restoreMs: 4500 });
   assert.equal(item('app:drillnew').level, 'error');
-  assert.match(item('app:drillnew').checks[0].detail, /Hangar yedeğinde yok/);
+  assert.match(item('app:drillnew').checks[0].detail, /not in the Hangar backup/);
   const itemCalls = drillCalls.filter((c) => c.url === '/drill/item');
   assert.equal(itemCalls.length, projects.length + services.length);
   assert.ok(itemCalls.every((c) => c.body.identity === KEY && c.body.item.live === true && c.body.id === rep.id));
@@ -4329,11 +4338,11 @@ test('restore drill: guards, key handling, report, cancel, history, monthly sche
   assert.equal(drillCalls.filter((c) => c.url === '/drill/end').length, 1);
   assert.ok(rep.estimate.totalMs > 0);
   assert.equal(rep.estimate.servers[0].main, true);
-  assert.match(rep.summary, /Tahmini toplam geri yükleme süresi: ~/);
+  assert.match(rep.summary, /Estimated total restore time: ~/);
   assert.equal(rep.space[0].free, 80e9);
   // A failed drill goes to the backup channels.
   await waitFor(() =>
-    hookCalls.some((h) => h.path === '/hooks/drill' && /Geri dönüş tatbikatı: \d+ hata/.test(JSON.stringify(h.body))),
+    hookCalls.some((h) => h.path === '/hooks/drill' && /Restore drill: \d+ errors?/.test(JSON.stringify(h.body))),
   );
 
   // The pasted key is not kept anywhere: not in the registry, the audit log,
@@ -4670,7 +4679,7 @@ test('security: new device/network login alert, MCP token end date and no-destru
   });
   assert.equal(l1.status, 200, l1.text);
   // The alert is sent after the response (through the outbound URL guard): wait for it.
-  const isAlert = (m: { text: string }) => /sec@example\.com/.test(m.text) && /yeni bir cihazdan/.test(m.text);
+  const isAlert = (m: { text: string }) => /sec@example\.com/.test(m.text) && /from a new device/.test(m.text);
   await waitFor(() => tgMessages.slice(before).some(isAlert), 5000).catch(() => {});
   const alert = tgMessages.slice(before).find(isAlert);
   assert.ok(alert, JSON.stringify(tgMessages.slice(before)));
@@ -4694,8 +4703,8 @@ test('security: new device/network login alert, MCP token end date and no-destru
     cookie: seen,
     body: { email: 'sec@example.com', password: 'sec-password-123' },
   });
-  await waitFor(() => tgMessages.slice(n).some((m) => /yeni bir ağdan/.test(m.text)), 5000).catch(() => {});
-  assert.ok(tgMessages.slice(n).some((m) => /yeni bir ağdan/.test(m.text)));
+  await waitFor(() => tgMessages.slice(n).some((m) => /from a new network/.test(m.text)), 5000).catch(() => {});
+  assert.ok(tgMessages.slice(n).some((m) => /from a new network/.test(m.text)));
   assert.ok(
     (await call('/api/audit?kind=login&limit=10', { cookie: admin })).json.entries.some(
       (e: { action: string }) => e.action === 'login.new',
@@ -4738,10 +4747,10 @@ test('security: new device/network login alert, MCP token end date and no-destru
   assert.equal((await call('/api/app-updates/check', { method: 'POST', cookie: member })).status, 403);
   const upd = (await call('/api/app-updates/check', { method: 'POST', cookie: admin })).json;
   assert.deepEqual(upd.apps.baseapp, [{ image: 'node:22-alpine', built: 'sha256:old', now: 'sha256:new' }]);
-  await waitFor(() => tgMessages.some((m) => /temel imaj/.test(m.text) && /baseapp/.test(m.text)), 5000).catch(
+  await waitFor(() => tgMessages.some((m) => /base images/.test(m.text) && /baseapp/.test(m.text)), 5000).catch(
     () => {},
   );
-  assert.ok(tgMessages.some((m) => /temel imaj/.test(m.text) && /baseapp/.test(m.text)));
+  assert.ok(tgMessages.some((m) => /base images/.test(m.text) && /baseapp/.test(m.text)));
   assert.deepEqual((await call('/api/app-updates', { cookie: member })).json.apps.baseapp[0].image, 'node:22-alpine');
   await call('/api/apps/baseapp', { method: 'DELETE', cookie: member, body: { confirm: 'baseapp' } });
 });
@@ -4757,19 +4766,19 @@ test('error alarms (5xx spike, error flood in logs) and the weekly report', asyn
   const minute = () => Math.floor(Date.now() / 60_000) * 60;
 
   // 5xx: 40 of 100 requests in the last minutes, nothing before -> one alarm.
-  const spike = (m: { text: string }) => /Spiky/.test(m.text) && /5xx hataları arttı/.test(m.text);
+  const spike = (m: { text: string }) => /Spiky/.test(m.text) && /5xx errors increased/.test(m.text);
   extraBuckets.push({ key: 'app-spiky', ts: minute(), n: 100, e4: 0, e5: 40, bytes: 0, api: {} });
   await waitFor(() => tgMessages.some(spike));
   const alarm = tgMessages.find(spike)!;
-  assert.match(alarm.text, /<b>40<\/b> hata \/ 100 istek \(%40\)/);
+  assert.match(alarm.text, /<b>40<\/b> errors \/ 100 requests \(40%\)/);
   assert.match(alarm.text, /https:\/\/panel\.example\.com\/apps\/spiky\/stats/);
   await sleep(2500);
   assert.equal(tgMessages.filter(spike).length, 1, 'one message per incident, not one per check');
   // Lots of good requests: the rate drops, "back to normal" once.
   extraBuckets.push({ key: 'app-spiky', ts: minute(), n: 10_000, e4: 0, e5: 0, bytes: 0, api: {} });
-  await waitFor(() => tgMessages.some((m) => /Spiky.*normale döndü/s.test(m.text)));
+  await waitFor(() => tgMessages.some((m) => /Spiky.*back to normal/s.test(m.text)));
   await sleep(1000);
-  assert.equal(tgMessages.filter((m) => /Spiky.*normale döndü/s.test(m.text)).length, 1);
+  assert.equal(tgMessages.filter((m) => /Spiky.*back to normal/s.test(m.text)).length, 1);
   assert.equal(tgMessages.filter(spike).length, 1);
 
   // Logs: 25 error lines in the last minutes (old ones and noise do not count), samples escaped.
@@ -4781,41 +4790,67 @@ test('error alarms (5xx spike, error flood in logs) and the weekly report', asyn
     `${at(4)} build finished, 0 errors`,
     `${at(3)} GET / 200`,
   ].join('\n');
-  const flood = (m: { text: string }) => /Spiky/.test(m.text) && /loglarında hata artışı/.test(m.text);
+  const flood = (m: { text: string }) => /Spiky/.test(m.text) && /more errors in the app's logs/.test(m.text);
   await waitFor(() => tgMessages.some(flood));
   const fl = tgMessages.find(flood)!;
-  assert.match(fl.text, /<b>25<\/b> hata satırı/);
+  assert.match(fl.text, /<b>25<\/b> error lines/);
   assert.match(fl.text, /<code>TypeError: &lt;b&gt;x&lt;\/b&gt; is undefined<\/code>/);
   assert.equal((fl.text.match(/<code>/g) ?? []).length, 2, 'the same error with other numbers is one sample');
   assert.match(fl.text, /\/apps\/spiky\/logs/);
   await sleep(1500);
   assert.equal(tgMessages.filter(flood).length, 1);
   fakeLogs.spiky = '';
-  await waitFor(() => tgMessages.some((m) => /Spiky.*hatalar azaldı/s.test(m.text)));
+  await waitFor(() => tgMessages.some((m) => /Spiky.*the errors in the logs went down/s.test(m.text)));
 
   // Weekly report: admins only, one message with every section.
   assert.equal((await call('/api/notifications/weekly-report', { method: 'POST', cookie: member })).status, 403);
   assert.equal((await call('/api/notifications', { cookie: admin })).json.weeklyReport.tz, 'UTC');
   const sent = await call('/api/notifications/weekly-report', { method: 'POST', cookie: admin });
   assert.equal(sent.status, 200, sent.text);
-  const reports = tgMessages.filter((m) => /Haftalık rapor/.test(m.text));
+  const reports = tgMessages.filter((m) => /Weekly report/.test(m.text));
   assert.equal(reports.length, 1);
   const r = reports[0].text;
   for (const part of [
-    'Sunucular',
-    'Ana sunucu: CPU %13 · RAM %38 · disk %30',
-    'Çalışanlar',
+    'Servers',
+    'Main server: CPU 13% · RAM 38% · disk 30%',
+    'Running',
     'Supabase:',
-    'Uygulama:',
-    'Yedekler',
-    'Güncellemeler',
-    'Geçen hafta',
-    'Deploy:',
-    'En çok 5xx: Spiky 40',
+    'Apps:',
+    'Backups',
+    'Updates',
+    'Last week',
+    'Deploys:',
+    'Most 5xx: Spiky 40',
     'https://panel.example.com',
   ])
     assert.ok(r.includes(part), `${part} in:\n${r}`);
   assert.ok(r.length < 4096);
+
+  // The notification language (admin setting): Turkish once chosen, English again after.
+  assert.equal(
+    (await call('/api/notifications/locale', { method: 'PUT', cookie: admin, body: { locale: 'tr' } })).status,
+    200,
+  );
+  try {
+    const before = tgMessages.length;
+    assert.equal((await call('/api/notifications/weekly-report', { method: 'POST', cookie: admin })).status, 200);
+    const tr = tgMessages.slice(before).find((m) => /Haftalık rapor/.test(m.text));
+    assert.ok(tr, 'the report in Turkish');
+    for (const part of ['Sunucular', 'CPU %13 · RAM %38 · disk %30', 'Geçen hafta'])
+      assert.ok(tr.text.includes(part), part);
+    assert.doesNotMatch(tr.text, /Weekly report|Last week|report:/);
+  } finally {
+    await call('/api/notifications/locale', { method: 'PUT', cookie: admin, body: { locale: 'en' } });
+  }
+  const before = tgMessages.length;
+  await call('/api/notifications/weekly-report', { method: 'POST', cookie: admin });
+  assert.match(
+    tgMessages
+      .slice(before)
+      .map((m) => m.text)
+      .join('\n'),
+    /Weekly report/,
+  );
   await call('/api/apps/spiky', { method: 'DELETE', cookie: admin, body: { confirm: 'spiky' } });
 });
 
@@ -5019,7 +5054,7 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
                             : m.path === '/uptime/probe'
                               ? probeOk
                                 ? { ok: true, ms: 12, code: 200, error: '' }
-                                : { ok: false, ms: 15000, code: null, error: '15 sn içinde cevap yok' }
+                                : { ok: false, ms: 15000, code: null, error: 'No answer within 15 s' }
                               : // Its env files (a stray slug too: the core keeps only what it asked for).
                                 m.path === '/backup/env-files'
                                 ? {
@@ -5062,7 +5097,11 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
                                           ? {
                                               level: 'ok',
                                               checks: [
-                                                { name: 'dump.rdb', level: 'ok', detail: "geçici Redis'e yüklendi" },
+                                                {
+                                                  name: 'dump.rdb',
+                                                  level: 'ok',
+                                                  detail: 'loaded into a temporary Redis',
+                                                },
                                               ],
                                               durations: { downloadMs: 10, decryptMs: 5, restoreMs: 20 },
                                               bytes: 100,
@@ -5117,7 +5156,7 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
   assert.deepEqual(
     mm.locations.map((l: { server: string; ok: boolean }) => [l.server, l.ok]),
     [
-      ['Ana sunucu', true],
+      ['Main server', true],
       ['node-2', true],
     ],
   );
@@ -5158,11 +5197,11 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
       config: { server: `http://127.0.0.1:${GITHUB_PORT}/hooks/ntfy`, topic: 'ops' },
       events: ['servers'],
     },
-    { type: 'webhook', name: 'Kota', config: { url: `http://127.0.0.1:${GITHUB_PORT}/hooks/q` }, events: ['quota'] },
-    { type: 'email', name: 'Ekip', config: { to: 'ops@example.com' }, events: ['servers'] },
+    { type: 'webhook', name: 'Quota', config: { url: `http://127.0.0.1:${GITHUB_PORT}/hooks/q` }, events: ['quota'] },
+    { type: 'email', name: 'Team', config: { to: 'ops@example.com' }, events: ['servers'] },
     {
       type: 'discord',
-      name: 'Kapalı',
+      name: 'Disabled',
       config: { url: `http://127.0.0.1:${GITHUB_PORT}/hooks/discord/api/webhooks/1/x` },
       events: ['servers'],
       enabled: false,
@@ -5212,13 +5251,13 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
     'quick reconnect is not reported',
   );
   ws.close();
-  await waitFor(() => tgMessages.slice(tgBefore).some((m) => /Sunucuya ulaşılamıyor: node-2/.test(m.text)));
-  const lost = tgMessages.slice(tgBefore).find((m) => /Sunucuya ulaşılamıyor: node-2/.test(m.text))!;
-  assert.match(lost.text, /süredir panele bağlı değil/);
+  await waitFor(() => tgMessages.slice(tgBefore).some((m) => /Server unreachable: node-2/.test(m.text)));
+  const lost = tgMessages.slice(tgBefore).find((m) => /Server unreachable: node-2/.test(m.text))!;
+  assert.match(lost.text, /Not connected to the panel for /);
   assert.match(lost.text, /198\.51\.100\.9|127\.0\.0\.1/);
   ({ ws, welcome } = join());
   await welcome;
-  await waitFor(() => tgMessages.slice(tgBefore).some((m) => /node-2.*tekrar bağlandı/s.test(m.text)));
+  await waitFor(() => tgMessages.slice(tgBefore).some((m) => /node-2 is connected to the panel again/.test(m.text)));
   assert.equal(tgMessages.slice(tgBefore).filter((m) => /node-2/.test(m.text)).length, 2, 'one message each way');
   const list = (await call('/api/servers', { cookie: admin })).json;
   assert.ok(list.main.host, 'the main server is listed with its metrics');
@@ -5309,7 +5348,7 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
   );
   const moved = (await call('/api/apps/nearapi/routes', { cookie: admin })).json.routes[0];
   assert.equal(moved.state, 'other_server');
-  assert.match(moved.message, /başka bir sunucuda/);
+  assert.match(moved.message, /is on another server/);
   await waitFor(() => bodies.has('PUT /proxy/sites'));
   const there = bodies.get('PUT /proxy/sites').sites.find((x: any) => x.domain === 'nearsite.example.com');
   assert.ok(there, 'the owner is served by its new server');
@@ -5389,8 +5428,8 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
   const d1 = await drillRun();
   const farApp1 = d1.items.find((i: { key: string }) => i.key === 'app:farapp');
   assert.deepEqual(
-    farApp1.checks.find((c: { name: string }) => c.name === 'kaynak'),
-    { name: 'kaynak', level: 'ok', detail: 'yüklenen kod yedekte' },
+    farApp1.checks.find((c: { name: string }) => c.name === 'source'),
+    { name: 'source', level: 'ok', detail: 'the uploaded code is in the backup' },
   );
   drillSourceMarkers = [];
   const far1 = d1.items.find((i: { key: string }) => i.key === 'service:farsvc');
@@ -5417,7 +5456,7 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
   assert.equal(offline.row.status, 'ok');
   assert.match(
     offline.row.message,
-    /node-2 sunucusu bağlı değil: oradaki 1 uygulamanın ve 1 servisin env dosyaları ile 1 uygulamanın yüklenen kodu bu yedekte yok/,
+    /server node-2 is not connected: the env files of its 1 apps and 1 services and the uploaded code of 1 apps are not in this backup/,
   );
   // While it is gone, the main server opens that backup instead (no live comparison).
   drillCalls.length = 0;
@@ -5425,13 +5464,13 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
   const far2 = d2.items.find((i: { key: string }) => i.key === 'service:farsvc');
   assert.notEqual(far2.ranOn, 'node-2');
   assert.equal(far2.level, 'warn');
-  assert.match(far2.checks[0].detail, /node-2 bağlı değil: yedek ana sunucuda açıldı/);
+  assert.match(far2.checks[0].detail, /node-2 is not connected: the backup was opened on the main server/);
   // Without its code in that backup: a warning, as before.
   const farApp2 = d2.items
     .find((i: { key: string }) => i.key === 'app:farapp')
-    .checks.find((c: { name: string }) => c.name === 'kaynak');
+    .checks.find((c: { name: string }) => c.name === 'source');
   assert.equal(farApp2.level, 'warn');
-  assert.match(farApp2.detail, /yüklenen kod bu yedekte yok \(node-2/);
+  assert.match(farApp2.detail, /the uploaded code is not in this backup \(was node-2/);
   assert.equal(drillCalls.find((c) => c.url === '/drill/item' && c.body.item.slug === 'farsvc')!.body.item.live, false);
   backupConfigured = false;
   const ydb = new DatabaseSync(path.join(dir, 'hangar.db'));
@@ -5452,7 +5491,7 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
   assert.equal(bodies.get('POST /services/farsvc').restoreEnv, true);
   assert.deepEqual(keptForgets.at(-1), { apps: ['farapp'], services: ['farsvc'] });
   await waitFor(async () =>
-    /eski şifreleriyle boş kuruldu/.test(
+    /created empty with its old passwords/.test(
       (await call('/api/services/farsvc', { cookie: admin })).json.service.statusMessage ?? '',
     ),
   );
@@ -5475,7 +5514,7 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
   assert.deepEqual(
     bt.json.servers.map((x: { name: string; ok: boolean }) => [x.name, x.ok]),
     [
-      ['Ana sunucu', true],
+      ['Main server', true],
       ['node-2', true],
     ],
   );
@@ -5786,8 +5825,8 @@ test('savings suggestions: only after the grace period, only for used projects, 
     JSON.stringify(sv),
   );
   assert.equal(sv[1].mb, 85);
-  assert.match(sv[1].message, /151 istek/);
-  // "Önerme" hides it for good; the overview total follows.
+  assert.match(sv[1].message, /^151 requests in the last /);
+  // "Don't suggest" hides it for good; the overview total follows.
   assert.equal(
     (
       await call('/api/projects/saver/savings/dismiss', {
@@ -5885,7 +5924,7 @@ test('groups: CRUD, access rules, suggestions (links, routes, same repo), delete
     admEnv[0].names.includes('NEXT_PUBLIC_SUPABASE_URL') && !admEnv[0].names.includes('SUPABASE_SECRET_KEY'),
     JSON.stringify(admEnv),
   );
-  // "Önerme": gone for good.
+  // "Don't suggest": gone for good.
   assert.equal(
     (await call('/api/groups/suggestions/dismiss', { method: 'POST', cookie: admin, body: { key: adm!.key } })).status,
     200,
@@ -6030,7 +6069,7 @@ test('groups: CRUD, access rules, suggestions (links, routes, same repo), delete
     ['demo', 'merch-web', 'patio-api'],
   );
 
-  // "Üye ekle": several at once, moving them out of their group; validation and access.
+  // "Add members": several at once, moving them out of their group; validation and access.
   const add = await call('/api/groups/patio/members', {
     method: 'POST',
     cookie: member,
@@ -6270,8 +6309,8 @@ test('group canvas: graph (service links, Supabase, path routes, workers, cron),
     'job job:store-api:nightly > app:store-api',
     'job job:store-api:queue > app:store-api',
     'route app:store-web > app:store-api [/api/, /ws/]',
-    'service app:store-api > service:stcache [kullanır]',
-    'service app:store-api > service:stdb [kullanır]',
+    'service app:store-api > service:stcache [uses]',
+    'service app:store-api > service:stdb [uses]',
     'supabase app:store-api > project:demo [Supabase]',
   ]);
   const node = (x: G, id: string) => x.nodes.find((n) => n.id === id);
@@ -6290,7 +6329,7 @@ test('group canvas: graph (service links, Supabase, path routes, workers, cron),
   // The admin sees everything, the back office's edge included.
   const ga = await graph(admin);
   assert.equal(ga.nodes.length, 8);
-  assert.ok(edges(ga).includes('service app:store-admin > service:stdb [kullanır]'));
+  assert.ok(edges(ga).includes('service app:store-admin > service:stdb [uses]'));
 
   // Layout: merged, rounded, only visible nodes; the same for everyone; reset touches only what one sees.
   const put = (cookie: string, positions: unknown) =>
@@ -6666,13 +6705,13 @@ test('quotas: counts, memory, CPU ceiling, allowed servers and domains, soft dis
     detail: string;
   }[];
   assert.ok(
-    auditRows.some((e) => e.action === 'quota.set' && e.target === 'friend@example.com' && /^Orta/.test(e.detail)),
+    auditRows.some((e) => e.action === 'quota.set' && e.target === 'friend@example.com' && /^Medium/.test(e.detail)),
     JSON.stringify(auditRows.slice(0, 3)),
   );
   assert.ok(auditRows.some((e) => e.action === 'quota.defaults'));
   assert.ok(
     auditRows.some(
-      (e) => e.action === 'quota.denied' && e.target === 'friend@example.com' && /en fazla 2 uygulama/.test(e.detail),
+      (e) => e.action === 'quota.denied' && e.target === 'friend@example.com' && /at most 2 apps/.test(e.detail),
     ),
   );
 
@@ -6752,7 +6791,7 @@ test('quotas: counts, memory, CPU ceiling, allowed servers and domains, soft dis
     );
   await welcome;
   assert.deepEqual((await call('/api/servers/choices', { cookie: friend })).json, {
-    main: 'Ana sunucu',
+    main: 'Main server',
     mainAllowed: true,
     servers: [{ name: 'qnode', online: true, arch: 'arm64' }],
   });
@@ -6810,7 +6849,7 @@ test('quotas: counts, memory, CPU ceiling, allowed servers and domains, soft dis
   const st = JSON.parse(res.content[0].text);
   assert.equal(st.quota.apps, '2 of 5');
   assert.equal(st.quota.cpu_per_resource, 2);
-  assert.deepEqual(st.quota.servers, ['Ana sunucu']);
+  assert.deepEqual(st.quota.servers, ['Main server']);
   assert.deepEqual(st.quota.domains.allowed, ['*.friends.example.com']);
   res = (
     await mcp(ftok, 'tools/call', {
@@ -6865,7 +6904,7 @@ test('quotas: counts, memory, CPU ceiling, allowed servers and domains, soft dis
   );
   assert.ok(
     (await call('/api/audit?kind=quota&limit=5', { cookie: admin })).json.entries.some(
-      (e: { action: string; detail: string }) => e.action === 'quota.set' && /^Büyük/.test(e.detail),
+      (e: { action: string; detail: string }) => e.action === 'quota.set' && /^Large/.test(e.detail),
     ),
   );
 
@@ -6973,7 +7012,7 @@ test('addresses: one list grouped by host, add (main, redirect, path, path-only 
     [r.json.action, r.json.address, r.json.host, r.json.dnsServer],
     ['path', 'patio.example.com/api/', 'patio.example.com', ''],
   );
-  assert.match(r.json.message, /kök adresi "plweb"/);
+  assert.match(r.json.message, /stays with the app "plweb"/);
   r = await add(member, { address: 'patio.example.com/socket.io/', type: 'app', slug: 'plapi', timeoutS: 86400 });
   assert.equal(r.status, 201, r.text);
   assert.deepEqual(sitesOf('patio.example.com')[0].routes, [
@@ -7048,7 +7087,7 @@ test('addresses: one list grouped by host, add (main, redirect, path, path-only 
   // Host + path, nothing on the host yet: a path-only host (root 404, only the routes).
   r = await add(member, { address: 'hooks.example.com/v1', type: 'app', slug: 'plapi', stripPrefix: true });
   assert.equal(r.status, 201, r.text);
-  assert.match(r.json.message, /yalnızca yollardan oluşan yeni bir adres/);
+  assert.match(r.json.message, /is a new path-only address/);
   assert.deepEqual(sitesOf('hooks.example.com'), [
     {
       domain: 'hooks.example.com',
@@ -7147,7 +7186,7 @@ test('addresses: one list grouped by host, add (main, redirect, path, path-only 
   // Removing the owner's main address keeps the paths: the host is path-only again.
   r = await remove(member, 'hooks.example.com');
   assert.equal(r.status, 200, r.text);
-  assert.match(r.json.message, /yollar çalışmaya devam ediyor/);
+  assert.match(r.json.message, /the paths on it keep working/);
   assert.deepEqual(
     sitesOf('hooks.example.com').map((x: any) => [x.kind, x.routes.map((y: any) => y.slug)]),
     [['routes', ['plapi2']]],
@@ -7162,7 +7201,7 @@ test('addresses: one list grouped by host, add (main, redirect, path, path-only 
   // Make a redirect the main address: the old main redirects to it, the paths on it stop (and say so).
   r = await edit(member, { address: 'pl.example.com', makeMain: true });
   assert.equal(r.status, 200, r.text);
-  assert.match(r.json.message, /patio\.example\.com üzerindeki 2 yol artık çalışmıyor/);
+  assert.match(r.json.message, /2 path\(s\) on patio\.example\.com no longer work/);
   assert.deepEqual(sitesOf('patio.example.com'), [
     { domain: 'patio.example.com', kind: 'redirect', target: 'pl.example.com' },
   ]);
@@ -7526,7 +7565,7 @@ test('addresses: redirects to any URL (host and path), validation, keep_path, 30
   let r = await add(member, { address: 'moved.example.com', type: 'redirect', url: 'New.Example.org/home/' });
   assert.equal(r.status, 201, r.text);
   assert.equal(r.json.action, 'redirect');
-  assert.match(r.json.message, /moved\.example\.com → https:\/\/new\.example\.org\/home\/ \(kalıcı\)/);
+  assert.match(r.json.message, /moved\.example\.com → https:\/\/new\.example\.org\/home\/ \(permanent\)/);
   assert.deepEqual(sitesOf('moved.example.com'), [
     {
       domain: 'moved.example.com',
@@ -7561,7 +7600,7 @@ test('addresses: redirects to any URL (host and path), validation, keep_path, 30
   // A path on an app's main domain: only that path, 302; the path is not kept by default.
   r = await add(member, { address: 'rd.example.com/eski-sayfa', url: 'https://google.com', permanent: false });
   assert.equal(r.status, 201, r.text);
-  assert.match(r.json.message, /\(geçici\)/);
+  assert.match(r.json.message, /\(temporary\)/);
   assert.deepEqual(sitesOf('rd.example.com')[0].redirects, [
     { prefix: '/eski-sayfa/', url: 'https://google.com', status: 302, keepPath: false },
   ]);
@@ -7664,7 +7703,7 @@ test('addresses: redirects to any URL (host and path), validation, keep_path, 30
   // A path on a host nothing uses: a path-only host (root 404) with just the redirect.
   r = await add(member, { address: 'go.example.com/docs', url: 'https://docs.example.org', keepPath: true });
   assert.equal(r.status, 201, r.text);
-  assert.match(r.json.message, /yalnızca yollardan oluşan yeni bir adres/);
+  assert.match(r.json.message, /is a new path-only address/);
   assert.deepEqual(sitesOf('go.example.com'), [
     {
       domain: 'go.example.com',
@@ -7955,7 +7994,7 @@ test('versions: semver order, stable tags, changelog sections, commit groups', (
     [
       ['Panel', ['Panel: a']],
       ['Apps', ['Apps: c']],
-      ['Diğer', ['Fix b']],
+      ['Other', ['Fix b']],
     ],
   );
   assert.deepEqual([g.total, g.shown], [4, 3], 'merges left out, at most max');
@@ -8019,7 +8058,7 @@ test('hangar versions: running version, update channel, main and stable checks, 
     [
       ['Panel', ['Panel: new Sistem page', 'Panel: footer']],
       ['Apps', ['Apps: faster deploys']],
-      ['Diğer', ['Fix a typo']],
+      ['Other', ['Fix a typo']],
     ],
   );
   assert.equal(r.json.totalCommits, 75);

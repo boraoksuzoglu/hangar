@@ -39,6 +39,8 @@ export type Message = {
   event?: string;
   /** A joined server that sends the message itself. */
   server?: string;
+  /** Text of the "open in panel" link/button (the sender's language); English by default. */
+  openLabel?: string;
 };
 
 export const CHANNEL_TYPES = ['telegram', 'email', 'discord', 'slack', 'ntfy', 'webhook'] as const;
@@ -204,7 +206,8 @@ export function fromHtml(html: string, extra: Partial<Message> = {}): Message {
 }
 
 const icon = (m: Message) => m.icon ?? ICON[m.severity ?? 'info'];
-const byLine = (m: Message) => (m.server ? `Bu mesajı ${m.server} sunucusu gönderdi.` : '');
+const byLine = (m: Message) => (m.server ? `Sent by the server ${m.server}.` : '');
+const openLabel = (m: Message) => m.openLabel || 'Open in panel';
 
 /** Everything as plain text (webhook "text", ntfy, e-mail text part). */
 export function plainText(m: Message, withTitle = true) {
@@ -287,7 +290,7 @@ export function slackPayload(m: Message, panelHost: string) {
         .map((f) => ({ type: 'mrkdwn', text: cut(`*${esc(f.name)}*\n${esc(f.value)}`, 2000) })),
     });
   const ctx = [
-    m.link && safeHref(m.link) ? `<${m.link}|Panelde aç>` : '',
+    m.link && safeHref(m.link) ? `<${m.link}|${esc(openLabel(m))}>` : '',
     esc(m.server ? `${m.server} · ${panelHost}` : panelHost),
   ]
     .filter(Boolean)
@@ -350,7 +353,7 @@ export function emailContent(m: Message, panelUrl: string, org = 'Hangar') {
     : '';
   const link =
     m.link && safeHref(m.link)
-      ? `<p style="margin:18px 0 0"><a href="${esc(m.link).replace(/"/g, '&quot;')}" style="display:inline-block;background:#111;color:#fff;text-decoration:none;padding:8px 16px;border-radius:999px;font-size:14px">Panelde aç</a></p>`
+      ? `<p style="margin:18px 0 0"><a href="${esc(m.link).replace(/"/g, '&quot;')}" style="display:inline-block;background:#111;color:#fff;text-decoration:none;padding:8px 16px;border-radius:999px;font-size:14px">${esc(openLabel(m))}</a></p>`
       : '';
   const html = `<!doctype html><html><body style="margin:0;background:#f6f7f6;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1b1d1c">
 <div style="max-width:560px;margin:24px auto;background:#fff;border-radius:12px;overflow:hidden;border:1px solid #e3e6e4">
@@ -367,21 +370,21 @@ export function emailContent(m: Message, panelUrl: string, org = 'Hangar') {
 // ---------------- where a webhook may point ----------------
 
 // The checks themselves are net-guard.ts (shared with hangar_check_url and
-// the uptime monitors); these give the reasons in Turkish for the panel.
+// the uptime monitors); these give the reasons in English (last_error, logs).
 
 /** HANGAR_NOTIFY_ALLOW_PRIVATE: "true" (any) or a comma list of hosts that may be local/private. */
 export { parseAllow, type Allow };
 export const privateIp = isBlockedIp;
 
-function turkish(e: unknown, host: string): string {
+function reasonText(e: unknown, host: string): string {
   const reason = e instanceof BlockedUrlError ? e.reason : '';
-  if (reason === 'invalid' || reason === 'scheme') return 'Adres geçersiz.';
-  if (reason === 'https') return 'Adres https:// ile başlamalı.';
-  if (reason === 'credentials') return 'Adreste kullanıcı adı ya da şifre olmamalı.';
-  if (reason === 'port') return 'Bu port kullanılamaz (80, 443 ya da 1024 ve üstü).';
-  if (reason === 'dns') return `${host} çözümlenemedi.`;
-  if (reason === 'private') return `${host} özel bir ağ adresine çıkıyor; bildirim gönderilmedi.`;
-  return 'Yerel ya da özel ağdaki adreslere bildirim gönderilmez (HANGAR_NOTIFY_ALLOW_PRIVATE ile izin verilebilir).';
+  if (reason === 'invalid' || reason === 'scheme') return 'Invalid address.';
+  if (reason === 'https') return 'The address must start with https://.';
+  if (reason === 'credentials') return 'The address must not contain a user name or password.';
+  if (reason === 'port') return 'This port cannot be used (80, 443 or 1024 and above).';
+  if (reason === 'dns') return `${host} could not be resolved.`;
+  if (reason === 'private') return `${host} resolves to a private network address; the notification was not sent.`;
+  return 'Notifications are not sent to local or private network addresses (HANGAR_NOTIFY_ALLOW_PRIVATE can allow them).';
 }
 const hostOf = (raw: string) => {
   try {
@@ -391,13 +394,13 @@ const hostOf = (raw: string) => {
   }
 };
 
-/** A problem with a notification address, in Turkish, or null. */
+/** A problem with a notification address, in English, or null. */
 export function urlProblem(raw: string, allow: Allow): string | null {
   try {
     checkUrl(raw, { allow, requireHttps: true });
     return null;
   } catch (e) {
-    return turkish(e, hostOf(raw));
+    return reasonText(e, hostOf(raw));
   }
 }
 
@@ -407,7 +410,7 @@ export async function resolveProblem(raw: string, allow: Allow): Promise<string 
     await resolveChecked(checkUrl(raw, { allow, requireHttps: true }), { allow });
     return null;
   } catch (e) {
-    return turkish(e, hostOf(raw));
+    return reasonText(e, hostOf(raw));
   }
 }
 
@@ -424,8 +427,8 @@ export type SendContext = {
 function friendly(e: unknown, timeoutMs: number) {
   const err = e as Error & { cause?: { code?: string; message?: string } };
   if (err?.name === 'TimeoutError' || err?.name === 'AbortError')
-    return new Error(`Zaman aşımı (${Math.round(timeoutMs / 1000)} sn)`);
-  if (err?.cause?.code) return new Error(`Bağlanamadı (${err.cause.code})`);
+    return new Error(`Timed out (${Math.round(timeoutMs / 1000)} s)`);
+  if (err?.cause?.code) return new Error(`Could not connect (${err.cause.code})`);
   return err instanceof Error ? err : new Error(String(e));
 }
 
@@ -448,7 +451,7 @@ async function post(url: string, body: string, headers: Record<string, string>, 
       { allow: ctx.allow },
     ));
   } catch (e) {
-    if (e instanceof BlockedUrlError) throw new Error(turkish(e, hostOf(url)));
+    if (e instanceof BlockedUrlError) throw new Error(reasonText(e, hostOf(url)));
     throw friendly(e, timeoutMs);
   }
   const text = await res.text().catch(() => '');
@@ -497,7 +500,7 @@ export async function deliver(t: Target, m: Message, ctx: SendContext): Promise<
   })();
   switch (t.type) {
     case 'telegram':
-      if (!t.chatId) throw new Error('Telegram sohbeti bağlı değil.');
+      if (!t.chatId) throw new Error('The Telegram chat is not linked.');
       await telegramCall(
         ctx.telegramApi ?? 'https://api.telegram.org',
         t.token,

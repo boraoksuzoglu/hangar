@@ -14,6 +14,8 @@ import { appUpdates } from './appupdates.ts';
 import { currentProblems, type Host } from './monitor.ts';
 import { listMonitors } from './uptime.ts';
 import { openIncidents } from './alerts.ts';
+import { fixedT } from './i18n.ts';
+import { notifyLocale } from './locale.ts';
 
 function validTz(tz: string) {
   try {
@@ -48,23 +50,31 @@ export function localParts(d: Date, tz = REPORT_TZ) {
   return { weekday: p.weekday as string, day: `${p.year}-${p.month}-${p.day}`, hour: Number(p.hour) };
 }
 
-const n = (x: number) => x.toLocaleString('tr-TR');
-const pct = (x: number) => `%${Math.round(x)}`;
 const gb = (b: number) => `${(b / 1024 ** 3).toFixed(0)} GB`;
-const date = (d: Date, withTime = false) =>
-  new Intl.DateTimeFormat('tr-TR', {
-    timeZone: REPORT_TZ,
-    day: 'numeric',
-    month: 'short',
-    ...(withTime ? { hour: '2-digit', minute: '2-digit' } : {}),
-  }).format(d);
 const sqlDate = (s: string) => new Date(`${s.replace(' ', 'T')}Z`);
 
 export async function buildWeeklyReport(): Promise<string> {
   const nodes = await import('./nodes.ts');
   const now = new Date();
   const weekAgo = new Date(now.getTime() - 7 * 86400_000);
-  const out: string[] = [`📋 <b>Haftalık rapor</b> · ${date(weekAgo)} – ${date(now)}`];
+  // In the notification language: words, numbers, percentages and dates.
+  const loc = notifyLocale();
+  const r = fixedT(loc);
+  const n = (x: number) => x.toLocaleString(loc);
+  const pct = (x: number, digits = 0) =>
+    new Intl.NumberFormat(loc, {
+      style: 'percent',
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    }).format(x / 100);
+  const date = (d: Date, withTime = false) =>
+    new Intl.DateTimeFormat(loc, {
+      timeZone: REPORT_TZ,
+      day: 'numeric',
+      month: 'short',
+      ...(withTime ? { hour: '2-digit', minute: '2-digit' } : {}),
+    }).format(d);
+  const out: string[] = [`📋 <b>${r('report:title')}</b> · ${date(weekAgo)} – ${date(now)}`];
   const warn: string[] = [];
 
   // Servers.
@@ -76,22 +86,22 @@ export async function buildWeeklyReport(): Promise<string> {
     [0, nodes.mainLabel()],
     ...joined.map((s) => [s.id, s.name] as [number, string]),
   ]);
-  out.push('', `🖥 <b>Sunucular</b>`);
+  out.push('', `🖥 <b>${r('report:servers')}</b>`);
   for (const [id, name] of serverNames) {
     const h = hosts.get(id);
     const online = id === 0 || joined.find((s) => s.id === id)?.online;
     if (!h) {
-      out.push(`• ${esc(name)}: 🔴 ${online ? 'yanıt vermedi' : 'bağlı değil'}`);
-      warn.push(`${esc(name)} ${online ? 'yanıt vermedi' : 'panele bağlı değil'}`);
+      out.push(`• ${esc(name)}: 🔴 ${r(online ? 'report:noAnswer' : 'report:notConnected')}`);
+      warn.push(r(online ? 'report:warnNoAnswer' : 'report:warnNotConnected', { name: esc(name) }));
       continue;
     }
     const mem = (100 * h.memUsed) / h.memTotal;
     const disk = (100 * h.diskUsed) / h.diskTotal;
     const flag = disk >= 85 || mem >= 90 ? ' ⚠️' : '';
     out.push(
-      `• ${esc(name)}: CPU ${pct(h.cpuPercent)} · RAM ${pct(mem)} · disk ${pct(disk)} (${gb(h.diskFree)} boş)${flag}`,
+      `• ${esc(name)}: CPU ${pct(h.cpuPercent)} · RAM ${pct(mem)} · disk ${pct(disk)} (${r('report:free', { size: gb(h.diskFree) })})${flag}`,
     );
-    if (disk >= 85) warn.push(`${esc(name)}: disk ${pct(disk)} dolu`);
+    if (disk >= 85) warn.push(r('report:warnDisk', { name: esc(name), pct: pct(disk) }));
     if (mem >= 90) warn.push(`${esc(name)}: RAM ${pct(mem)}`);
   }
 
@@ -112,26 +122,28 @@ export async function buildWeeklyReport(): Promise<string> {
       joined.length && rows.length
         ? ` (${rows.map((x) => `${esc(serverNames.get(x.s ?? 0) ?? '?')}: ${x.n}`).join(', ')})`
         : '';
-    return total ? `${label}: ${ok}/${total} ${state}${split}` : `${label}: yok`;
+    return total ? `${r('report:line', { label, ok, total, state })}${split}` : r('report:lineNone', { label });
   };
   out.push(
     '',
-    `📦 <b>Çalışanlar</b>`,
-    line('Supabase', projects, 'çalışıyor'),
-    line('Uygulama', apps, 'yayında'),
-    line('Servis', svcs, 'çalışıyor'),
+    `📦 <b>${r('report:running')}</b>`,
+    line(r('report:kind.supabase'), projects, r('report:state.running')),
+    line(r('report:kind.apps'), apps, r('report:state.live')),
+    line(r('report:kind.services'), svcs, r('report:state.running')),
   );
 
   // Backups.
-  out.push('', `💾 <b>Yedekler</b>`);
+  out.push('', `💾 <b>${r('report:backups')}</b>`);
   const bs = await backupStatus();
   if (!bs.configured) {
-    out.push(`⚠️ Yedek deposu ayarlı değil, yedek alınmıyor.`);
+    out.push(`⚠️ ${r('report:backupsNotConfigured')}`);
   } else {
     const w = one(
       `SELECT sum(status = 'ok') AS n, sum(status = 'error') AS r FROM backups WHERE started_at >= datetime('now', '-7 days')`,
     );
-    out.push(`Son 7 gün: ${w.n ?? 0} başarılı${w.r ? `, <b>${w.r} hatalı</b>` : ''}`);
+    out.push(
+      `${r('report:backupsWeek', { ok: w.n ?? 0 })}${w.r ? `, <b>${r('report:backupsWeekFailed', { count: w.r })}</b>` : ''}`,
+    );
     // The last scheduled run: the nightly rows of the 3 hours up to the newest one.
     const last = db
       .prepare(`SELECT max(started_at) AS at FROM backups WHERE trigger = 'nightly' AND status != 'running'`)
@@ -143,11 +155,11 @@ export async function buildWeeklyReport(): Promise<string> {
         )
         .get(last.at, last.at) as { n: number | null; r: number | null };
       out.push(
-        `Son zamanlanmış yedek: ${date(sqlDate(last.at), true)} · ${run.r ? `❌ ${run.r} hata, ${run.n ?? 0} başarılı` : `✅ ${run.n ?? 0} başarılı`}`,
+        `${r('report:lastRun', { date: date(sqlDate(last.at), true) })} · ${run.r ? `❌ ${r('report:runFailed', { failed: run.r, ok: run.n ?? 0 })}` : `✅ ${r('report:runOk', { ok: run.n ?? 0 })}`}`,
       );
       if (backupSettings().frequency !== 'off' && Date.now() - sqlDate(last.at).getTime() > 2 * 86400_000)
-        warn.push('Son 2 günde zamanlanmış yedek alınmadı');
-    } else out.push('Henüz zamanlanmış yedek yok.');
+        warn.push(r('report:warnNoRecentBackup'));
+    } else out.push(r('report:noBackupYet'));
     const failed = db
       .prepare(
         `SELECT DISTINCT project_slug AS s FROM backups WHERE status = 'error' AND started_at >= datetime('now', '-7 days') LIMIT 4`,
@@ -155,7 +167,19 @@ export async function buildWeeklyReport(): Promise<string> {
       .all() as { s: string }[];
     if (failed.length)
       out.push(
-        `Hata veren: ${failed.map((f) => esc(f.s === '_hangar' ? 'Hangar kaydı' : f.s.replace(/^svc:/, 'servis '))).join(', ')}`,
+        r('report:failing', {
+          list: failed
+            .map((f) =>
+              esc(
+                f.s === '_hangar'
+                  ? r('report:hangarRegistry')
+                  : f.s.startsWith('svc:')
+                    ? r('report:serviceName', { name: f.s.slice(4) })
+                    : f.s,
+              ),
+            )
+            .join(', '),
+        }),
       );
   }
 
@@ -163,22 +187,31 @@ export async function buildWeeklyReport(): Promise<string> {
   const upd: string[] = [];
   const hangar = lastCheck();
   if (hangar?.available?.tag)
-    upd.push(`Hangar: ${esc(hangar.available.version ?? '')} sürümü çıktı (şu an ${esc(hangar.current.version)})`);
-  else if (hangar?.available) upd.push(`Hangar: ${hangar.totalCommits || hangar.behind.length} yeni değişiklik`);
+    upd.push(
+      r('report:hangarRelease', { version: esc(hangar.available.version ?? ''), current: esc(hangar.current.version) }),
+    );
+  else if (hangar?.available)
+    upd.push(r('report:hangarCommits', { count: hangar.totalCommits || hangar.behind.length }));
   const sb = Object.entries(await upgradesAvailable()).filter(([, v]) => !v.upToDate && !v.blocked);
   if (sb.length)
     upd.push(
-      `Supabase sürümü: ${sb.length} proje (${sb
-        .slice(0, 4)
-        .map(([s]) => esc(s))
-        .join(', ')}${sb.length > 4 ? '…' : ''})`,
+      r('report:supabaseUpgrades', {
+        count: sb.length,
+        list: `${sb
+          .slice(0, 4)
+          .map(([s]) => esc(s))
+          .join(', ')}${sb.length > 4 ? '…' : ''}`,
+      }),
     );
   const base = Object.keys(appUpdates().apps);
   if (base.length)
     upd.push(
-      `Temel imaj: ${base.length} uygulama (${base.slice(0, 4).map(esc).join(', ')}${base.length > 4 ? '…' : ''})`,
+      r('report:baseImages', {
+        count: base.length,
+        list: `${base.slice(0, 4).map(esc).join(', ')}${base.length > 4 ? '…' : ''}`,
+      }),
     );
-  out.push('', `⬆️ <b>Güncellemeler</b>`, ...(upd.length ? upd : ['Bekleyen güncelleme yok.']));
+  out.push('', `⬆️ <b>${r('report:updates')}</b>`, ...(upd.length ? upd : [r('report:noUpdates')]));
 
   // Last week.
   const d = one(
@@ -205,12 +238,18 @@ export async function buildWeeklyReport(): Promise<string> {
       (x) => [`project-${x.slug}`, x.name] as [string, string],
     ),
   ]);
-  out.push('', `📈 <b>Geçen hafta</b>`, `Deploy: ${d.n}${d.r ? ` (${d.r} başarısız)` : ''}`);
+  out.push(
+    '',
+    `📈 <b>${r('report:lastWeek')}</b>`,
+    d.r ? r('report:deploysFailed', { count: d.n, failed: d.r }) : r('report:deploys', { count: d.n }),
+  );
   if (req.n)
-    out.push(`İstek: ${n(req.n)} · 5xx: ${n(req.e5)} (%${((100 * req.e5) / req.n).toFixed(2).replace('.', ',')})`);
+    out.push(r('report:requests', { requests: n(req.n), errors: n(req.e5), pct: pct((100 * req.e5) / req.n, 2) }));
   if (top.length)
     out.push(
-      `En çok 5xx: ${top.map((t) => `${esc(names.get(t.key) ?? t.key.replace(/^(app|project)-/, ''))} ${n(t.e5)}`).join(', ')}`,
+      r('report:top5xx', {
+        list: top.map((t) => `${esc(names.get(t.key) ?? t.key.replace(/^(app|project)-/, ''))} ${n(t.e5)}`).join(', '),
+      }),
     );
 
   // Problems now.
@@ -222,21 +261,27 @@ export async function buildWeeklyReport(): Promise<string> {
       .map((x) => x.reason),
     ...listMonitors()
       .filter((m) => m.state === 'down')
-      .map((m) => `Uptime: ${esc(m.name)} kapalı`),
+      .map((m) => r('report:uptimeDown', { name: esc(m.name) })),
     ...openIncidents().map(esc),
   ];
-  out.push('', all.length ? `⚠️ <b>Dikkat</b>` : `✅ Açık sorun yok.`, ...all.slice(0, 8).map((x) => `• ${x}`));
-  if (all.length > 8) out.push(`• … ve ${all.length - 8} tane daha`);
+  out.push(
+    '',
+    all.length ? `⚠️ <b>${r('report:attention')}</b>` : `✅ ${r('report:noProblems')}`,
+    ...all.slice(0, 8).map((x) => `• ${x}`),
+  );
+  if (all.length > 8) out.push(`• ${r('report:more', { count: all.length - 8 })}`);
 
   // Components that run but were not used lately (suggestions only).
   const sv = allSavings();
   if (sv.projects.length)
     out.push(
       '',
-      `💡 <b>Tasarruf önerisi</b> (~${sv.mb} MB)`,
+      `💡 <b>${r('report:savings')}</b> (~${sv.mb} MB)`,
       ...sv.projects
         .slice(0, 5)
-        .map((x) => `• ${esc(x.name)}: ${x.savings.map((s) => s.label).join(', ')} kullanılmıyor`),
+        .map(
+          (x) => `• ${r('report:unused', { name: esc(x.name), components: x.savings.map((s) => s.label).join(', ') })}`,
+        ),
     );
 
   out.push('', esc(config.panelUrl));
@@ -244,7 +289,7 @@ export async function buildWeeklyReport(): Promise<string> {
   return html.length > 4000 ? `${html.slice(0, 3990)}…` : html;
 }
 
-/** "Şimdi gönder" in the panel: to every enabled channel that takes the weekly report. */
+/** "Send now" in the panel: to every enabled channel that takes the weekly report. */
 export async function sendWeeklyReport() {
   return sendNow('weekly_report', await buildWeeklyReport());
 }

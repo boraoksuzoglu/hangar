@@ -1,0 +1,36 @@
+{
+  "fields": {
+    "app": "App",
+    "deploy": "Deploy",
+    "commit": "Commit"
+  },
+  "deploy": {
+    "live": "<b>{{app}}</b> is live (#{{id}}{{commit}})",
+    "failed": {
+      "title": "{{app}}: deploy #{{id}} failed",
+      "liveKeepsRunning": "The live version keeps running."
+    },
+    "skipped": {
+      "title": "{{app}}: deploy #{{id}} skipped"
+    }
+  },
+  "jobFailed": "<b>{{app}}</b> · job <b>{{job}}</b>: {{status}}",
+  "baseImageUpdates": "The base images of some apps have updates (usually security patches). A redeploy is enough:",
+  "routeState": {
+    "hostOtherServer": "{{domain}} is served on another server; a path only works on the same server, so it is disabled.",
+    "appNotLive": "This app is not running; this path answers 503.",
+    "ownerMovedAway": "{{domain}} is no longer the main domain of any app (\"{{owner}}\" changed its address); this path is disabled.",
+    "ownerDeleted": "{{domain}} is no longer the main domain of any app (its owner was deleted); this path is disabled.",
+    "ownerChanged": "{{domain}} now belongs to another app (\"{{owner}}\"); this path is disabled. Save to add it again.",
+    "ownerOtherServer": "The owner of {{domain}}, \"{{owner}}\", is on another server; a path only works on the same server, so it is disabled.",
+    "ownerNotLive": "The owner of {{domain}}, \"{{owner}}\", is not live; this path is disabled."
+  },
+  "secretFiles": {
+    "applyNote": "The change applies on the next deploy. If only the content of an existing file changed, a restart is enough too.",
+    "newFileApplies": "A new file applies on the next deploy.",
+    "removedOnDeploy": "The file is removed on the next deploy."
+  },
+  "releases": {
+    "otherGroup": "Other"
+  }
+}

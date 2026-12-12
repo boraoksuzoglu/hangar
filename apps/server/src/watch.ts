@@ -10,6 +10,7 @@ import { config } from './config.ts';
 import * as nodes from './nodes.ts';
 import { standbyList } from './uptime.ts';
 import { agentChannels, notify, onNotifySettingsChange } from './notify.ts';
+import { notifyLocale, notifyT } from './locale.ts';
 
 const GRACE_MS = Number(process.env.HANGAR_SERVER_GRACE_MS) || 180_000;
 const REMIND_MS = 6 * 3600_000;
@@ -44,14 +45,17 @@ export async function pushAlertSettings(id?: number) {
 
 export function duration(ms: number) {
   const m = Math.max(1, Math.round(ms / 60_000));
-  if (m < 60) return `${m} dk`;
+  if (m < 60) return notifyT('monitor:duration.minutes', { m });
   const h = Math.floor(m / 60);
-  if (h < 48) return m % 60 ? `${h} sa ${m % 60} dk` : `${h} sa`;
-  return `${Math.round(h / 24)} gün`;
+  if (h < 48)
+    return m % 60
+      ? notifyT('monitor:duration.hoursMinutes', { h, m: m % 60 })
+      : notifyT('monitor:duration.hours', { h });
+  return notifyT('monitor:duration.days', { d: Math.round(h / 24) });
 }
 
 export function clock(t: number) {
-  return new Intl.DateTimeFormat('tr-TR', {
+  return new Intl.DateTimeFormat(notifyLocale(), {
     day: 'numeric',
     month: 'short',
     hour: '2-digit',
@@ -73,8 +77,8 @@ function tick() {
         notify(
           'servers',
           {
-            title: `${s.name} sunucusu panele tekrar bağlandı`,
-            text: `Kesinti: ${duration(now - st.since)}.`,
+            title: notifyT('monitor:serverBack', { name: s.name }),
+            text: notifyT('monitor:serverBackText', { duration: duration(now - st.since) }),
             severity: 'ok',
             icon: '🟢',
             link,
@@ -95,13 +99,13 @@ function tick() {
       notify(
         'servers',
         {
-          title: `Sunucuya ulaşılamıyor: ${s.name}`,
-          text: `${duration(now - d.since)} süredir panele bağlı değil. Bu sunucudaki uygulama ve servisler de etkilenmiş olabilir.`,
+          title: notifyT('monitor:serverDown', { name: s.name }),
+          text: notifyT('monitor:serverDownText', { duration: duration(now - d.since) }),
           severity: 'critical',
           icon: '🔴',
           link,
           fields: [
-            { name: 'Son bağlantı', value: clock(d.since) },
+            { name: notifyT('monitor:lastSeen'), value: clock(d.since) },
             ...(s.lastIp ? [{ name: 'IP', value: s.lastIp }] : []),
           ],
         },
@@ -112,8 +116,8 @@ function tick() {
       notify(
         'servers',
         {
-          title: `${s.name} sunucusuna hâlâ ulaşılamıyor`,
-          text: `Kesinti ${duration(now - d.since)} sürüyor.`,
+          title: notifyT('monitor:serverStillDown', { name: s.name }),
+          text: notifyT('monitor:serverStillDownText', { duration: duration(now - d.since) }),
           severity: 'critical',
           icon: '🔴',
           link,

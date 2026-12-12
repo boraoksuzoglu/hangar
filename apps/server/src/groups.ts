@@ -68,7 +68,7 @@ export function slugify(name: string): string {
     .replace(/^-+|-+$/g, '')
     .slice(0, 40)
     .replace(/-+$/, '');
-  return base || 'grup';
+  return base || 'group';
 }
 
 function freeSlug(name: string): string {
@@ -243,7 +243,7 @@ export function setResourceGroup(
   return { group: target ? { slug: target.slug, name: target.name } : null };
 }
 
-/** Adds resources to a group; those in another group move (the panel's "Üye ekle"). */
+/** Adds resources to a group; those in another group move (the panel's "Add members"). */
 export function addMembers(user: User, ref: unknown, input: { members?: unknown }): GroupView {
   const g = groupForUser(user, ref);
   const list = Array.isArray(input.members) ? input.members : [];

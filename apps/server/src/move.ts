@@ -168,14 +168,14 @@ export async function moveService(user: User, s: S.Service, input: { server?: un
   for (const a of apps) catchAllFree(a, to);
   const done = once(`service:${s.slug}`);
   audit(user.id, 'service.move', s.slug, `${label(from)} → ${label(to)}`);
-  S.setStatus(s.id, 'restoring', `${label(to)} sunucusuna taşınıyor…`);
+  S.setStatus(s.id, 'restoring', `Moving to ${label(to)}…`);
   void (async () => {
     try {
       // Same size and settings on the target (services made before sizes:
       // the preset that fits their memory limit).
       const cur = await S.sizeOf(s).catch(() => ({ size: null, mode: null, memory: null }));
       const b = await S.backupService(s.slug, 'manual', user.id);
-      if (b.status !== 'ok' || !b.prefix) throw new Error(`Yedek alınamadı: ${b.message}`);
+      if (b.status !== 'ok' || !b.prefix) throw new Error(`Backup failed: ${b.message}`);
       await nodes.agentOn(from, 'POST', `/services/${s.slug}/actions/stop`, undefined, 10 * 60_000).catch(() => {});
       const port = await allocatePort([], to);
       const memory = cur.memory ?? t.memory;
@@ -198,7 +198,7 @@ export async function moveService(user: User, s: S.Service, input: { server?: un
       );
       await nodes.agentOn(to, 'POST', `/services/${s.slug}/restore`, { source: b.prefix, identity }, 6 * 3600_000);
       db.prepare('UPDATE services SET server_id = ?, port = ? WHERE id = ?').run(to, port, s.id);
-      S.setStatus(s.id, 'running', `${label(from)} → ${label(to)} taşındı.`);
+      S.setStatus(s.id, 'running', `Moved ${label(from)} → ${label(to)}.`);
       await syncProxy().catch(() => {});
       await nodes
         .agentOn(from, 'DELETE', `/services/${s.slug}`, { confirm: s.slug }, 10 * 60_000)
@@ -212,7 +212,7 @@ export async function moveService(user: User, s: S.Service, input: { server?: un
       // The old copy is still there: start it again.
       await nodes.agentOn(from, 'POST', `/services/${s.slug}/actions/start`, undefined, 10 * 60_000).catch(() => {});
       await nodes.agentOn(to, 'DELETE', `/services/${s.slug}`, { confirm: s.slug }, 10 * 60_000).catch(() => {});
-      S.setStatus(s.id, 'running', `Taşıma başarısız, servis yerinde kaldı: ${(e as Error).message}`);
+      S.setStatus(s.id, 'running', `The move failed; the service stayed where it was: ${(e as Error).message}`);
     } finally {
       done();
     }
@@ -232,12 +232,12 @@ export async function moveProject(user: User, p: Project, input: { server?: unkn
   if (!p.domain) throw new HttpError(400, 'MOVE_PROJECT_NO_DOMAIN');
   const done = once(`project:${p.slug}`);
   audit(user.id, 'project.move', p.slug, `${label(from)} → ${label(to)}`);
-  setProjectStatus(p.id, 'restoring', `${label(to)} sunucusuna taşınıyor…`);
+  setProjectStatus(p.id, 'restoring', `Moving to ${label(to)}…`);
   void (async () => {
     const { backupProject } = await import('./backups.ts');
     try {
       const b = await backupProject(p.slug, 'manual', user.id);
-      if (b.status !== 'ok' || !b.prefix) throw new Error(`Yedek alınamadı: ${b.message}`);
+      if (b.status !== 'ok' || !b.prefix) throw new Error(`Backup failed: ${b.message}`);
       await nodes.agentOn(from, 'POST', `/projects/${p.slug}/actions/stop`, undefined, 10 * 60_000).catch(() => {});
       const gwPort = await allocatePort([], to);
       const r = await nodes.agentOn<{ report: string[] }>(
@@ -253,7 +253,7 @@ export async function moveProject(user: User, p: Project, input: { server?: unkn
       if (extra.length)
         await nodes.agentOn(to, 'PUT', `/projects/${p.slug}/domains`, { publicUrl: publicUrl(p), extraHosts: extra });
       db.prepare('UPDATE projects SET server_id = ?, gw_port = ? WHERE id = ?').run(to, gwPort, p.id);
-      setProjectStatus(p.id, 'running', `${label(from)} → ${label(to)} taşındı. ${r.report.join('; ')}`);
+      setProjectStatus(p.id, 'running', `Moved ${label(from)} → ${label(to)}. ${r.report.join('; ')}`);
       await syncProxy().catch(() => {});
       await nodes
         .agentOn(from, 'DELETE', `/projects/${p.slug}`, { confirm: p.slug }, 10 * 60_000)
@@ -261,7 +261,7 @@ export async function moveProject(user: User, p: Project, input: { server?: unkn
     } catch (e) {
       await nodes.agentOn(from, 'POST', `/projects/${p.slug}/actions/start`, undefined, 10 * 60_000).catch(() => {});
       await nodes.agentOn(to, 'DELETE', `/projects/${p.slug}`, { confirm: p.slug }, 10 * 60_000).catch(() => {});
-      setProjectStatus(p.id, 'running', `Taşıma başarısız, proje yerinde kaldı: ${(e as Error).message}`);
+      setProjectStatus(p.id, 'running', `The move failed; the project stayed where it was: ${(e as Error).message}`);
     } finally {
       done();
     }

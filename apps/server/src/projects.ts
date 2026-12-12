@@ -335,7 +335,7 @@ export async function setComponents(user: User, p: Project, input: unknown) {
   const r = await agent<Components & { functions: boolean }>('PUT', `/projects/${p.slug}/features`, want, 10 * 60_000);
   const now: Components = Object.fromEntries(COMPONENTS.map((k) => [k, !!r[k]])) as Components;
   db.prepare('UPDATE projects SET components = ? WHERE id = ?').run(JSON.stringify(now), p.id);
-  audit(user.id, 'project.components', p.slug, COMPONENTS.filter((k) => now[k]).join(',') || 'yalnız veritabanı');
+  audit(user.id, 'project.components', p.slug, COMPONENTS.filter((k) => now[k]).join(',') || 'database only');
   return { ...r, ...now };
 }
 
@@ -428,7 +428,7 @@ export async function cloneProject(
         v.domain,
         port,
         user.id,
-        `${src.name} kopyalanıyor…`,
+        `Copying ${src.name}…`,
         src.server_id ?? null,
         src.components,
         cpus ?? null,
@@ -450,11 +450,11 @@ export async function cloneProject(
           },
           6 * 3600_000,
         );
-        setStatus(id, 'running', `${src.name} projesinden kopyalandı: ${r.report.join('; ')}`);
+        setStatus(id, 'running', `Copied from ${src.name}: ${r.report.join('; ')}`);
         import('./uptime.ts').then((u) => u.autoWatch(`project:${v.slug}`)).catch(() => {});
         await syncProxy().catch((e) => console.error(`proxy sync failed: ${e.message}`));
       } catch (e) {
-        setStatus(id, 'error', `Kopyalama başarısız: ${(e as Error).message}`);
+        setStatus(id, 'error', `Copy failed: ${(e as Error).message}`);
       }
     })(),
   );
@@ -517,7 +517,8 @@ export async function deleteProject(user: User, p: Project, confirm: unknown, op
         const { backupProject, backupStatus } = await import('./backups.ts');
         if ((await backupStatus()).configured) {
           const b = await backupProject(p.slug, 'before-delete', user.id);
-          if (b.status !== 'ok') throw new Error(`Son yedek alınamadı, proje silinmedi: ${b.message}`);
+          if (b.status !== 'ok')
+            throw new Error(`The last backup failed, so the project was not deleted: ${b.message}`);
         }
       }
       if (projects.includes(p.slug)) await agent('DELETE', `/projects/${p.slug}`, { confirm: p.slug });
@@ -748,7 +749,7 @@ export async function setPrimaryDomain(user: User, p: Project, raw: unknown, kee
   setStatus(
     p.id,
     p.status,
-    `Ana alan adı ${domain} oldu. OAuth sağlayıcılarındaki geri dönüş adresini güncelle: https://${domain}/auth/v1/callback`,
+    `The main domain is now ${domain}. Update the callback URL at your OAuth providers: https://${domain}/auth/v1/callback`,
   );
   await applyDomains(p);
 }

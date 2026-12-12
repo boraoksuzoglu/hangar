@@ -355,18 +355,18 @@ async function projectItem(
   stop(a);
   if (counted.code !== 0) {
     checks.push({
-      name: 'veritabanı',
+      name: 'database',
       level: 'error',
-      detail: `açılmadı: ${tail(restore.stderr || counted.stderr, 3)}`,
+      detail: `not restored: ${tail(restore.stderr || counted.stderr, 3)}`,
     });
     res.durations.restoreMs = Date.now() - t;
     return;
   }
   const restored = json(counted.stdout) as Record<string, number>;
   checks.push({
-    name: 'veritabanı',
+    name: 'database',
     level: 'ok',
-    detail: `geçici Postgres'e açıldı${warnings ? ` (${warnings} pg_restore uyarısı)` : ''}`,
+    detail: `restored into a throwaway Postgres${warnings ? ` (${warnings} pg_restore warnings)` : ''}`,
   });
   checks.push(...P.compareCounts(restored, man.counts ?? null, live ? await liveProjectCounts(a, slug) : null));
 
@@ -376,7 +376,7 @@ async function projectItem(
     const x = await drun(a, 'tar', ['-C', dir, '-xf', got.files['storage.tar.age']]);
     stop(a);
     if (x.code !== 0)
-      checks.push({ name: 'dosyalar', level: 'error', detail: `Storage arşivi açılmadı: ${tail(x.stderr, 2)}` });
+      checks.push({ name: 'files', level: 'error', detail: `the Storage archive did not open: ${tail(x.stderr, 2)}` });
     else {
       const w = await walk(dir);
       const objects = Number(restored['storage.objects'] ?? 0);
@@ -384,16 +384,16 @@ async function projectItem(
         live && existsSync(path.join(projectDir(slug), 'volumes', 'storage'))
           ? (await walk(path.join(projectDir(slug), 'volumes', 'storage'))).files
           : null;
-      const detail = `${w.files} dosya, ${P.fmtBytes(w.bytes)} açıldı; Storage kaydı ${objects}${liveFiles !== null ? `, canlıda ${liveFiles} dosya` : ''}`;
+      const detail = `${w.files} files, ${P.fmtBytes(w.bytes)} restored; ${objects} Storage objects${liveFiles !== null ? `, ${liveFiles} files live` : ''}`;
       const level: P.Level =
         w.files < objects
           ? 'error'
           : liveFiles !== null && liveFiles - w.files > 100 && w.files < liveFiles * 0.5
             ? 'warn'
             : 'ok';
-      checks.push({ name: 'dosyalar', level, detail: w.files < objects ? `eksik: ${detail}` : detail });
+      checks.push({ name: 'files', level, detail: w.files < objects ? `missing: ${detail}` : detail });
     }
-  } else checks.push({ name: 'dosyalar', level: 'error', detail: 'yedekte Storage arşivi yok' });
+  } else checks.push({ name: 'files', level: 'error', detail: 'the backup has no Storage archive' });
 
   if (got.files['config.tar.age']) {
     const l = await drun(a, 'tar', ['-tf', got.files['config.tar.age']]);
@@ -405,13 +405,13 @@ async function projectItem(
     );
     const env = list.some((p) => /^(\.\/)?\.env$/.test(p));
     checks.push({
-      name: 'ayarlar',
+      name: 'settings',
       level: env ? 'ok' : 'error',
       detail: env
-        ? `anahtarlar ve ayarlar var${fns.size ? `, ${fns.size} Edge Function` : ''}`
-        : '.env yok: eski anahtarlarla açılamaz',
+        ? `keys and settings present${fns.size ? `, ${fns.size} Edge Functions` : ''}`
+        : 'no .env: it cannot be restored with the old keys',
     });
-  } else checks.push({ name: 'ayarlar', level: 'error', detail: 'yedekte ayar arşivi yok' });
+  } else checks.push({ name: 'settings', level: 'error', detail: 'the backup has no settings archive' });
   res.durations.restoreMs = Date.now() - t;
 }
 
@@ -465,7 +465,7 @@ async function serviceItem(
   for (const step of tm.backup) {
     const file = got.files[`${step.file}.age`];
     if (!file) {
-      checks.push({ name: step.file, level: 'error', detail: 'yedekte yok' });
+      checks.push({ name: step.file, level: 'error', detail: 'not in the backup' });
       continue;
     }
     k++;
@@ -503,13 +503,13 @@ async function serviceItem(
       );
       stop(a);
       if (c.code !== 0) {
-        checks.push({ name: step.file, level: 'error', detail: `açılmadı: ${tail(r.stderr || c.stderr, 3)}` });
+        checks.push({ name: step.file, level: 'error', detail: `not restored: ${tail(r.stderr || c.stderr, 3)}` });
         continue;
       }
       checks.push({
         name: step.file,
         level: 'ok',
-        detail: `geçici Postgres'e açıldı${warnings ? ` (${warnings} pg_restore uyarısı)` : ''}`,
+        detail: `restored into a throwaway Postgres${warnings ? ` (${warnings} pg_restore warnings)` : ''}`,
       });
       const liveOut = liveEnv
         ? await liveExec(step.service, [
@@ -571,13 +571,16 @@ async function serviceItem(
       });
       stop(a);
       if (c.code !== 0) {
-        checks.push({ name: step.file, level: 'error', detail: `açılmadı: ${tail(r.stderr || c.stderr, 3)}` });
+        checks.push({ name: step.file, level: 'error', detail: `not restored: ${tail(r.stderr || c.stderr, 3)}` });
         continue;
       }
       checks.push({
         name: step.file,
         level: r.code === 0 ? 'ok' : 'warn',
-        detail: r.code === 0 ? "geçici MongoDB'ye açıldı" : `açıldı, mongorestore uyarıyla bitti: ${tail(r.stderr, 2)}`,
+        detail:
+          r.code === 0
+            ? 'restored into a throwaway MongoDB'
+            : `restored, mongorestore finished with warnings: ${tail(r.stderr, 2)}`,
       });
       const liveOut = liveEnv
         ? await liveExec(step.service, [
@@ -596,7 +599,7 @@ async function serviceItem(
       checks.push(
         ...P.compareCounts(json(c.stdout), null, liveOut ? json(liveOut) : null).map((x) => ({
           ...x,
-          name: `${step.file}: ${x.name.replace('satır', 'belge')}`,
+          name: `${step.file}: ${x.name.replace('row', 'document')}`,
         })),
       );
     } else if (step.type === 'redis') {
@@ -652,7 +655,7 @@ async function serviceItem(
       );
       const info = await drunOk(a, 'docker', ['exec', name, 'redis-cli', 'INFO', 'keyspace'], { timeoutMs: 60_000 });
       const keys = P.keyspaceKeys(info);
-      checks.push({ name: step.file, level: 'ok', detail: "geçici Redis'e yüklendi" });
+      checks.push({ name: step.file, level: 'ok', detail: 'loaded into a throwaway Redis' });
       const liveOut = liveEnv ? await liveExec(step.service, ['redis-cli', 'INFO', 'keyspace']) : null;
       checks.push({
         ...P.compareKeys(keys, liveOut === null ? null : P.keyspaceKeys(liveOut)),
@@ -693,14 +696,14 @@ async function serviceItem(
       checks.push({
         name: step.file,
         level: files > 0 ? 'ok' : 'warn',
-        detail: files > 0 ? `${files} dosya, ${P.fmtBytes((kb || 0) * 1024)} açıldı` : 'arşiv boş',
+        detail: files > 0 ? `${files} files, ${P.fmtBytes((kb || 0) * 1024)} restored` : 'the archive is empty',
       });
     }
   }
   const known = new Set(tm.backup.map((s) => `${s.file}.age`));
   const extra = names.filter((x) => !known.has(x));
   if (extra.length)
-    checks.push({ name: 'şablon', level: 'warn', detail: `şablonun bilmediği dosyalar: ${extra.join(', ')}` });
+    checks.push({ name: 'template', level: 'warn', detail: `files the template does not know: ${extra.join(', ')}` });
   res.durations.restoreMs = Date.now() - t;
 }
 
@@ -909,9 +912,9 @@ export async function drillRegistry(input: { id?: unknown; source?: unknown; ide
         const qc = (db.prepare('PRAGMA quick_check').get() as Record<string, string>) ?? {};
         const ok = Object.values(qc)[0] === 'ok';
         res.checks.push({
-          name: 'kayıt',
+          name: 'registry',
           level: ok ? 'ok' : 'error',
-          detail: ok ? 'açıldı, bütünlük denetimi tamam' : `bütünlük denetimi: ${Object.values(qc)[0]}`,
+          detail: ok ? 'opened, integrity check passed' : `integrity check: ${Object.values(qc)[0]}`,
         });
         summary = P.registrySummary(db);
       } finally {
@@ -925,21 +928,21 @@ export async function drillRegistry(input: { id?: unknown; source?: unknown; ide
         res.checks.push(
           miss.length
             ? {
-                name: 'dosyalar',
+                name: 'files',
                 level: 'warn',
-                detail: `yedekte yok: ${miss.join(', ')} (2 adımlı giriş, SMTP ve kanal şifreleri ya da sunucu ayarları elle girilir)`,
+                detail: `not in the backup: ${miss.join(', ')} (two-step sign-in, SMTP and channel secrets or the server settings must be entered by hand)`,
               }
             : {
-                name: 'dosyalar',
+                name: 'files',
                 level: 'ok',
-                detail: `şifre anahtarı, hangar.env, ${files.filter((f) => /\/env$|\.env$/.test(f)).length} env dosyası ve ${files.filter((f) => /\/source$/.test(f)).length} uygulamanın yüklenen kodu var`,
+                detail: `the encryption key, hangar.env, ${files.filter((f) => /\/env$|\.env$/.test(f)).length} env files and the uploaded code of ${files.filter((f) => /\/source$/.test(f)).length} apps are present`,
               },
         );
       } else
         res.checks.push({
-          name: 'dosyalar',
+          name: 'files',
           level: 'warn',
-          detail: 'eski biçim: yalnızca kayıt; env dosyaları ve şifre anahtarı yok',
+          detail: 'old format: the registry only; no env files and no encryption key',
         });
       res.durations.restoreMs = Date.now() - t;
     });

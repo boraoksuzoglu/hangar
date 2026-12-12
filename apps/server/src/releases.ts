@@ -129,12 +129,12 @@ export function groupCommits<C extends CommitLike>(
   const groups: CommitGroup<C>[] = [];
   for (const c of real.slice(0, max)) {
     const m = /^([A-Za-zÇĞİÖŞÜçğıöşü][\w ./+-]{0,30}?):\s+\S/.exec(c.subject);
-    const title = m ? m[1].trim() : 'Diğer';
+    const title = m ? m[1].trim() : 'Other';
     const g = groups.find((x) => x.title.toLowerCase() === title.toLowerCase());
     if (g) g.commits.push(c);
     else groups.push({ title, commits: [c] });
   }
-  // "Diğer" (no area) last.
-  groups.sort((a, b) => (a.title === 'Diğer' ? 1 : 0) - (b.title === 'Diğer' ? 1 : 0));
+  // "Other" (no area) last.
+  groups.sort((a, b) => (a.title === 'Other' ? 1 : 0) - (b.title === 'Other' ? 1 : 0));
   return { groups, total: real.length, shown: Math.min(real.length, max) };
 }

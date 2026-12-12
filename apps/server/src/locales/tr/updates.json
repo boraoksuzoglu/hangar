@@ -1,0 +1,6 @@
+{
+  "release": "Hangar {{version}} çıktı",
+  "releaseCurrent": "(şu an {{current}})",
+  "available": "Hangar güncellemesi var",
+  "changes": "{{count}} değişiklik"
+}

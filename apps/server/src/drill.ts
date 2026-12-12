@@ -1,4 +1,4 @@
-// Restore drill ("Geri dönüş tatbikatı"): proves that everything can be
+// Restore drill: proves that everything can be
 // brought back after losing a server, without touching anything live and
 // without a second server. The newest backup of everything is opened in
 // throwaway containers on the server it belongs to (agent/drill.ts), checked
@@ -26,6 +26,7 @@ import { config } from './config.ts';
 import { audit, db, kvGet, kvSet, type User } from './db.ts';
 import { HttpError } from './errors.ts';
 import { notify } from './notify.ts';
+import { notifyT } from './locale.ts';
 import { isKey, storedIdentity, verifyRunning } from './verify.ts';
 import { backupSettings, backupStatus, freqOf } from './backups.ts';
 import * as nodes from './nodes.ts';
@@ -70,8 +71,7 @@ type Stored = {
 
 // Reports kept (newest first).
 export const KEEP_REPORTS = 10;
-export const RUNBOOK_URL =
-  process.env.HANGAR_RUNBOOK_URL ?? 'https://github.com/boraoksuzoglu/hangar/blob/main/docs/DISASTER-RECOVERY.md';
+export const RUNBOOK_URL = process.env.HANGAR_RUNBOOK_URL ?? 'https://hangar.borao.dev/docs/disaster-recovery';
 
 const load = (): Stored => JSON.parse(kvGet('restore_drill') ?? '{"monthly":false,"reports":[]}') as Stored;
 const save = (s: Stored) => kvSet('restore_drill', JSON.stringify(s));
@@ -119,8 +119,8 @@ function plan(): Planned[] {
   });
   const missing = (key: string, what: string): P.DrillCheck =>
     freqOf(settings, key) === 'off'
-      ? { name: 'yedek', level: 'warn', detail: `yedekleme kapalı: ${what} geri gelmez` }
-      : { name: 'yedek', level: 'error', detail: `başarılı yedeği yok: ${what} geri gelmez` };
+      ? { name: 'backup', level: 'warn', detail: `backups are off: ${what} would not come back` }
+      : { name: 'backup', level: 'error', detail: `no successful backup: ${what} would not come back` };
 
   const reg = latest('_hangar');
   out.push(
@@ -128,7 +128,7 @@ function plan(): Planned[] {
       key: 'registry',
       kind: 'registry',
       slug: '_hangar',
-      name: 'Hangar kaydı',
+      name: 'Hangar registry',
       source: reg?.prefix ?? null,
       bytes: reg?.bytes ?? 0,
       ...(reg
@@ -137,11 +137,11 @@ function plan(): Planned[] {
             level: 'error',
             checks: [
               {
-                name: 'yedek',
+                name: 'backup',
                 level: 'error',
                 detail: settings.hangar
-                  ? 'Hangar kaydının başarılı yedeği yok'
-                  : '"Hangar ayarlarını da yedekle" kapalı: sunucu kaybolursa kullanıcılar, ayarlar ve env dosyaları geri gelmez',
+                  ? 'the Hangar registry has no successful backup'
+                  : '"Also back up Hangar\'s settings" is off: if the server is lost, users, settings and env files would not come back',
               },
             ],
           }),
@@ -164,7 +164,7 @@ function plan(): Planned[] {
         serverId: p.server_id,
         source: b?.prefix ?? null,
         bytes: b?.bytes ?? 0,
-        ...(b ? {} : { checks: [missing(`project:${p.slug}`, 'veritabanı ve dosyalar')] }),
+        ...(b ? {} : { checks: [missing(`project:${p.slug}`, 'the database and files')] }),
       }),
     );
   }
@@ -189,7 +189,7 @@ function plan(): Planned[] {
         template: s.template,
         source: b?.prefix ?? null,
         bytes: b?.bytes ?? 0,
-        ...(b ? {} : { checks: [missing(`service:${s.slug}`, 'verisi')] }),
+        ...(b ? {} : { checks: [missing(`service:${s.slug}`, 'its data')] }),
       }),
     );
   }
@@ -349,7 +349,7 @@ export async function startDrill(user: User | null, input: { identity?: unknown 
     user?.id ?? null,
     'backup.drill',
     id,
-    `${trigger}, ${items.length} öğe, anahtar: ${pasted ? 'yapıştırıldı' : 'kayıtlı'}`,
+    `${trigger}, ${items.length} items, key: ${pasted ? 'pasted' : 'stored'}`,
   );
   void execute(identity);
   return drillView();
@@ -376,12 +376,12 @@ async function execute(identity: string) {
         r.report.items.push({
           ...strip(item),
           level: 'skipped',
-          checks: [{ name: 'iptal', level: 'warn', detail: 'tatbikat iptal edildi' }],
+          checks: [{ name: 'cancelled', level: 'warn', detail: 'the drill was cancelled' }],
         });
         r.done++;
         continue;
       }
-      r.current = `${item.kind === 'registry' ? 'Hangar kaydı' : item.kind === 'project' ? `proje ${item.slug}` : item.kind === 'service' ? `servis ${item.slug}` : `uygulama ${item.slug}`}`;
+      r.current = `${item.kind === 'registry' ? 'Hangar registry' : item.kind === 'project' ? `project ${item.slug}` : item.kind === 'service' ? `service ${item.slug}` : `app ${item.slug}`}`;
       if (item.kind === 'app') {
         const backed = registry?.summary?.apps.find((a) => a.slug === item.slug) ?? null;
         // Does it have env vars at all? (Asked from its server; unknown if offline.)
@@ -402,9 +402,9 @@ async function execute(identity: string) {
           ? P.appChecks(backed, registry.files, liveApps.get(item.slug) ?? null, liveEnv)
           : [
               {
-                name: 'kayıt',
+                name: 'registry',
                 level: 'error',
-                detail: 'Hangar kaydının yedeği açılamadı: bu uygulamanın ayarları geri gelmez',
+                detail: "the Hangar registry backup could not be opened: this app's settings would not come back",
               },
             ];
         item.level = P.levelOf(item.checks);
@@ -453,9 +453,9 @@ async function execute(identity: string) {
             const checks = [...res.checks];
             if (item.serverId && on !== item.serverId)
               checks.unshift({
-                name: 'sunucu',
+                name: 'server',
                 level: 'warn',
-                detail: `${item.server} bağlı değil: yedek ana sunucuda açıldı, canlıyla karşılaştırılamadı`,
+                detail: `${item.server} is not connected: the backup was opened on the main server and could not be compared with live`,
               });
             if (item.kind === 'service' && registry?.files.length)
               checks.push(P.serviceEnvCheck(item.slug, item.serverId ? item.server : null, registry.files));
@@ -469,10 +469,7 @@ async function execute(identity: string) {
             if ((res as { cancelled?: boolean }).cancelled) item.level = 'skipped';
           }
         } catch (e) {
-          item.checks = [
-            ...item.checks,
-            { name: 'tatbikat', level: 'error', detail: (e as Error).message.slice(0, 300) },
-          ];
+          item.checks = [...item.checks, { name: 'drill', level: 'error', detail: (e as Error).message.slice(0, 300) }];
           item.level = 'error';
         }
         r.at = undefined;
@@ -530,8 +527,8 @@ async function finish(r: NonNullable<typeof running>) {
   );
   const n = (l: string) => report.items.filter((i) => i.level === l).length;
   report.summary = r.cancelled
-    ? `İptal edildi: ${report.items.filter((i) => i.level !== 'skipped').length}/${report.items.length} öğe denetlendi.`
-    : `${n('ok')} sorunsuz, ${n('warn')} uyarı, ${n('error')} hata. Tahmini toplam geri yükleme süresi: ~${P.durText(report.estimate.totalMs)}.`;
+    ? `Cancelled: ${report.items.filter((i) => i.level !== 'skipped').length}/${report.items.length} items checked.`
+    : `${n('ok')} ok, ${n('warn')} warnings, ${n('error')} errors. Estimated total restore time: ~${P.durText(report.estimate.totalMs)}.`;
   const s = load();
   s.reports = [report, ...s.reports.filter((x) => x.id !== report.id)].slice(0, KEEP_REPORTS);
   delete s.current;
@@ -552,15 +549,15 @@ async function finish(r: NonNullable<typeof running>) {
     notify(
       'backup_failed',
       {
-        title: `Geri dönüş tatbikatı: ${bad.length} hata`,
+        title: notifyT('backups:drill.failed.title', { count: bad.length }),
         text: bad.join('\n').slice(0, 1500),
         severity: 'critical',
         icon: '🧯',
         link,
         fields: [
-          { name: 'Sorunsuz', value: String(n('ok')) },
-          { name: 'Uyarı', value: String(n('warn')) },
-          { name: 'Hata', value: String(bad.length) },
+          { name: notifyT('backups:fields.ok'), value: String(n('ok')) },
+          { name: notifyT('backups:fields.warnings'), value: String(n('warn')) },
+          { name: notifyT('backups:fields.errors'), value: String(bad.length) },
         ],
       },
       { key: `drill:${report.id}`, everyMs: 0 },
@@ -569,7 +566,7 @@ async function finish(r: NonNullable<typeof running>) {
     notify(
       'backup_ok',
       {
-        title: `Geri dönüş tatbikatı tamam${report.level === 'warn' ? ' (uyarılarla)' : ''}`,
+        title: notifyT(report.level === 'warn' ? 'backups:drill.ok.titleWarnings' : 'backups:drill.ok.title'),
         text: report.summary,
         severity: 'ok',
         icon: '🧯',
@@ -610,7 +607,7 @@ function recoverInterrupted() {
       items: [],
       space: [],
       estimate: null,
-      summary: 'Yarıda kaldı: Hangar tatbikat sürerken yeniden başladı.',
+      summary: 'Interrupted: Hangar restarted while the drill was running.',
     },
     ...s.reports,
   ].slice(0, KEEP_REPORTS);
@@ -639,7 +636,7 @@ export function startDrillScheduler() {
       notify(
         'backup_failed',
         {
-          title: 'Aylık geri dönüş tatbikatı başlamadı',
+          title: notifyT('backups:drill.monthlyNotStarted.title'),
           text: (e as Error).message.slice(0, 500),
           severity: 'warn',
           icon: '🧯',

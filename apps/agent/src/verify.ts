@@ -65,10 +65,10 @@ async function checkObject(idFile: string, key: string, name: string): Promise<C
   } catch (e) {
     return { name, ok: false, detail: (e as Error).message.slice(0, 300) };
   }
-  if (tar) return { name, ok: true, detail: 'arşiv açılıyor' };
+  if (tar) return { name, ok: true, detail: 'the archive opens' };
   const m = MAGIC.find(([re]) => re.test(name));
-  if (bytes === 0) return { name, ok: false, detail: 'boş' };
-  if (m && !m[2](head)) return { name, ok: false, detail: `${m[1]} biçiminde değil` };
+  if (bytes === 0) return { name, ok: false, detail: 'empty' };
+  if (m && !m[2](head)) return { name, ok: false, detail: `not in ${m[1]} format` };
   return { name, ok: true, detail: `${(bytes / 1e6).toFixed(1)} MB${m ? `, ${m[1]}` : ''}` };
 }
 
@@ -153,7 +153,7 @@ export async function verifyProjectBackup(input: { source?: string; identity?: s
       try {
         await download(s3, idFile, `${source}/db.dump.age`, restore, true);
       } catch (e) {
-        checks.push({ name: 'veritabanı', ok: false, detail: (e as Error).message.slice(0, 300) });
+        checks.push({ name: 'database', ok: false, detail: (e as Error).message.slice(0, 300) });
         throw e;
       }
       const r = await run(
@@ -162,7 +162,7 @@ export async function verifyProjectBackup(input: { source?: string; identity?: s
         { timeoutMs: 30 * 60_000 },
       );
       if (r.code !== 0) {
-        checks.push({ name: 'veritabanı', ok: false, detail: `açılmadı: ${r.stderr.slice(-300)}` });
+        checks.push({ name: 'database', ok: false, detail: `not restored: ${r.stderr.slice(-300)}` });
       } else {
         const got = JSON.parse(r.stdout.trim() || '{}') as Record<string, number>;
         const want = man.counts ?? null;
@@ -170,9 +170,9 @@ export async function verifyProjectBackup(input: { source?: string; identity?: s
         const rows = Object.values(got).reduce((a, b) => a + Number(b), 0);
         if (!want)
           checks.push({
-            name: 'veritabanı',
+            name: 'database',
             ok: true,
-            detail: `açıldı: ${tables} tablo, ${rows} satır; bu yedekte karşılaştırma sayısı yok`,
+            detail: `restored: ${tables} tables, ${rows} rows; this backup has no counts to compare with`,
           });
         else {
           // Writes during the backup can move a count a little.
@@ -181,21 +181,21 @@ export async function verifyProjectBackup(input: { source?: string; identity?: s
               const g = Number(got[t] ?? -1);
               return g < 0 || Math.abs(g - Number(n)) > Math.max(5, Number(n) * 0.01);
             })
-            .map(([t, n]) => `${t}: yedekte ${n}, açılan ${got[t] ?? 'yok'}`);
+            .map(([t, n]) => `${t}: ${n} in the backup, ${got[t] ?? 'none'} restored`);
           checks.push({
-            name: 'veritabanı',
+            name: 'database',
             ok: diffs.length === 0,
             detail: diffs.length
-              ? `farklı: ${diffs.slice(0, 8).join('; ')}`
-              : `açıldı: ${tables} tablo, ${rows} satır; sayılar yedekle aynı`,
+              ? `different: ${diffs.slice(0, 8).join('; ')}`
+              : `restored: ${tables} tables, ${rows} rows; the counts match the backup`,
           });
         }
         const objects = Number(got['storage.objects'] ?? 0);
         try {
           const files = await tarCount(idFile, `${source}/storage.tar.age`);
-          checks.push({ name: 'dosyalar', ok: files >= objects, detail: `${files} dosya, Storage kaydı ${objects}` });
+          checks.push({ name: 'files', ok: files >= objects, detail: `${files} files, ${objects} Storage objects` });
         } catch (e) {
-          checks.push({ name: 'dosyalar', ok: false, detail: (e as Error).message.slice(0, 300) });
+          checks.push({ name: 'files', ok: false, detail: (e as Error).message.slice(0, 300) });
         }
       }
       const cfg = spawnLogged('tar', ['-tf', '-']);
@@ -204,16 +204,16 @@ export async function verifyProjectBackup(input: { source?: string; identity?: s
       try {
         await download(s3, idFile, `${source}/config.tar.age`, cfg);
         checks.push({
-          name: 'ayarlar',
+          name: 'settings',
           ok: /(^|\n)(\.\/)?\.env(\n|$)/.test(list),
-          detail: list.includes('.env') ? 'anahtarlar ve ayarlar var' : '.env yok',
+          detail: list.includes('.env') ? 'keys and settings present' : 'no .env',
         });
       } catch (e) {
-        checks.push({ name: 'ayarlar', ok: false, detail: (e as Error).message.slice(0, 300) });
+        checks.push({ name: 'settings', ok: false, detail: (e as Error).message.slice(0, 300) });
       }
     } catch (e) {
       if (!checks.some((c) => !c.ok))
-        checks.push({ name: 'doğrulama', ok: false, detail: (e as Error).message.slice(0, 300) });
+        checks.push({ name: 'verification', ok: false, detail: (e as Error).message.slice(0, 300) });
     } finally {
       await run('docker', ['rm', '-f', '-v', name], { timeoutMs: 120_000 });
     }

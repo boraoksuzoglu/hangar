@@ -24,7 +24,7 @@ type Limits = Record<string, number>;
 export type SizePreset = {
   id: SizeId;
   label: string;
-  hint: string; // what it suits (Turkish, for the panel and MCP)
+  hint: string; // what it suits (English; the panel translates by service and size id)
   containers: Limits;
   mb: number; // sum of the limits: the most the service can take (0 = no limit)
 };
@@ -36,13 +36,14 @@ export type ServiceSizing = {
   sizes: SizePreset[];
   modes?: ServiceMode[];
   defaultMode?: string;
-  // What Hangar turns down or off in this service (Turkish, for the panel).
+  // What Hangar turns down or off in this service (English; the panel
+  // translates them: apps/server/src/locales/<lng>/sizes.json).
   tuning: string[];
 };
 
 export type Rendered = { env: Record<string, string>; files: Record<string, string> };
 
-const LABEL: Record<SizeId, string> = { small: 'Küçük', medium: 'Orta', large: 'Büyük', unlimited: 'Sınırsız' };
+const LABEL: Record<SizeId, string> = { small: 'Small', medium: 'Medium', large: 'Large', unlimited: 'Unlimited' };
 
 // ---------------- Postgres ----------------
 
@@ -288,7 +289,7 @@ const preset = (id: SizeId, hint: string, containers: Limits): SizePreset => ({
 const unlimited = (large: SizePreset): SizePreset => ({
   id: 'unlimited',
   label: LABEL.unlimited,
-  hint: 'Bellek sınırı yok; sunucunun boş belleğini kullanabilir.',
+  hint: 'No memory limit; it can use the free memory of the server.',
   containers: large.containers,
   mb: 0,
 });
@@ -297,75 +298,72 @@ const SIZING: Record<string, ServiceSizing> = {
   postgres: {
     defaultSize: 'small',
     sizes: [
-      preset('small', 'Kişisel projeler', { postgres: 256 }),
-      preset('medium', 'Ekipler', { postgres: 512 }),
-      preset('large', 'Üretim', { postgres: 1024 }),
+      preset('small', 'Personal projects', { postgres: 256 }),
+      preset('medium', 'Teams', { postgres: 512 }),
+      preset('large', 'Production', { postgres: 1024 }),
     ],
     tuning: [
-      'Önbellek, sorgu belleği, bağlantı sayısı ve autovacuum boyuta göre ayarlanır.',
-      'JIT yalnızca Büyük boyutta açık.',
+      'Cache, query memory, connection count and autovacuum are set by size.',
+      'JIT is on only in the Large size.',
     ],
   },
   mongodb: {
     defaultSize: 'small',
     sizes: [
-      preset('small', 'Kişisel projeler', { mongodb: 512 }),
-      preset('medium', 'Ekipler', { mongodb: 1024 }),
-      preset('large', 'Üretim', { mongodb: 2048 }),
+      preset('small', 'Personal projects', { mongodb: 512 }),
+      preset('medium', 'Teams', { mongodb: 1024 }),
+      preset('large', 'Production', { mongodb: 2048 }),
     ],
-    tuning: ['Önbellek ve bağlantı sınırı boyuta göre ayarlanır.', 'Teşhis verisi toplama ve telemetri kapalı.'],
+    tuning: ['Cache and connection limit are set by size.', 'Diagnostic data collection and telemetry are off.'],
   },
   redis: {
     defaultSize: 'small',
     sizes: [
-      preset('small', 'Oturumlar, küçük kuyruklar', { redis: 128 }),
-      preset('medium', 'Ekipler', { redis: 256 }),
-      preset('large', 'Büyük önbellek, yoğun kuyruk', { redis: 1024 }),
+      preset('small', 'Sessions, small queues', { redis: 128 }),
+      preset('medium', 'Teams', { redis: 256 }),
+      preset('large', 'Large cache, busy queues', { redis: 1024 }),
     ],
     modes: [
       {
         id: 'data',
-        label: 'Kalıcı veri / kuyruk',
-        hint: 'Kuyruk, oturum ve sayaçlar için. Veri diske yazılır, hiçbir anahtar silinmez.',
+        label: 'Persistent data / queue',
+        hint: 'For queues, sessions and counters. Data is written to disk; no key is ever evicted.',
       },
       {
         id: 'cache',
-        label: 'Önbellek',
-        hint: 'Yeniden üretilebilen veri için. Dolunca en az kullanılan anahtarlar silinir.',
+        label: 'Cache',
+        hint: 'For data that can be rebuilt. When full, the least recently used keys are evicted.',
       },
     ],
     defaultMode: 'data',
-    tuning: ["Veri sınırı belleğin yaklaşık %60'ı; kalanı diske kaydetme için ayrılır."],
+    tuning: ['The data limit is about 60% of the memory; the rest is kept for saving to disk.'],
   },
   umami: {
     defaultSize: 'small',
     sizes: [
-      preset('small', 'Birkaç site', { umami: 384, db: 192 }),
-      preset('medium', 'Birçok site', { umami: 512, db: 256 }),
-      preset('large', 'Yoğun trafik', { umami: 1024, db: 512 }),
+      preset('small', 'A few sites', { umami: 384, db: 192 }),
+      preset('medium', 'Many sites', { umami: 512, db: 256 }),
+      preset('large', 'Heavy traffic', { umami: 1024, db: 512 }),
     ],
-    tuning: ['Uygulama ve veritabanı belleği boyuta göre ayarlanır.'],
+    tuning: ['App and database memory are set by size.'],
   },
   plausible: {
     defaultSize: 'small',
     sizes: [
-      preset('small', 'Kişisel siteler', { plausible: 512, plausible_db: 128, plausible_events_db: 640 }),
-      preset('medium', 'Birçok site', { plausible: 768, plausible_db: 256, plausible_events_db: 1024 }),
-      preset('large', 'Yoğun trafik', { plausible: 1024, plausible_db: 512, plausible_events_db: 2048 }),
+      preset('small', 'Personal sites', { plausible: 512, plausible_db: 128, plausible_events_db: 640 }),
+      preset('medium', 'Many sites', { plausible: 768, plausible_db: 256, plausible_events_db: 1024 }),
+      preset('large', 'Heavy traffic', { plausible: 1024, plausible_db: 512, plausible_events_db: 2048 }),
     ],
-    tuning: [
-      'ClickHouse önbellekleri ve eş zamanlı işler boyuta göre ayarlanır.',
-      'ClickHouse sistem log tabloları kapalı.',
-    ],
+    tuning: ['ClickHouse caches and concurrent jobs are set by size.', 'ClickHouse system log tables are off.'],
   },
   'uptime-kuma': {
     defaultSize: 'small',
     sizes: [
-      preset('small', '25 izlemeye kadar', { kuma: 256 }),
-      preset('medium', '100 izlemeye kadar', { kuma: 384 }),
-      preset('large', 'Yüzlerce izleme', { kuma: 768 }),
+      preset('small', 'Up to 25 monitors', { kuma: 256 }),
+      preset('medium', 'Up to 100 monitors', { kuma: 384 }),
+      preset('large', 'Hundreds of monitors', { kuma: 768 }),
     ],
-    tuning: ['Uygulama belleği boyuta göre ayarlanır.', 'Veritabanı olarak SQLite kullanılır.'],
+    tuning: ['App memory is set by size.', 'SQLite is used as the database.'],
   },
 };
 

@@ -17,6 +17,7 @@ import path from 'node:path';
 import { config } from './config.ts';
 import { audit, db, kvGet, kvSet, type User } from './db.ts';
 import { HttpError } from './errors.ts';
+import { notifyT } from './locale.ts';
 import { decrypt, encrypt } from './security.ts';
 import { adminEmails, legacyNotifyOn, sendMail, smtpConfigured } from './smtp.ts';
 import {
@@ -45,32 +46,46 @@ const TG = process.env.HANGAR_TELEGRAM_API ?? 'https://api.telegram.org';
 const ALLOW = parseAllow(process.env.HANGAR_NOTIFY_ALLOW_PRIVATE);
 const TIMEOUT_MS = Number(process.env.HANGAR_NOTIFY_TIMEOUT_MS) || 15_000;
 
-export const GROUPS = ['Sunucu', 'Deploy', 'Yedek', 'Güvenlik', 'Güncelleme', 'Rapor'] as const;
+// Group ids are stable (the panel translates them: notify:groups.<id>, and
+// notify:events.<key> for the labels); the labels here are the English ones.
+export const GROUPS = ['server', 'deploy', 'backup', 'security', 'update', 'report'] as const;
+export const GROUP_LABELS: Record<(typeof GROUPS)[number], string> = {
+  server: 'Server',
+  deploy: 'Deploy',
+  backup: 'Backup',
+  security: 'Security',
+  update: 'Updates',
+  report: 'Report',
+};
 export const EVENTS = {
-  servers: { label: 'Sunucuya ulaşılamıyor / tekrar bağlandı', group: 'Sunucu', default: true },
-  down: { label: 'Proje / uygulama çöktü ya da düzeldi', group: 'Sunucu', default: true },
-  resources: { label: 'Disk %85 / RAM %90 üstünde', group: 'Sunucu', default: true },
-  certificate: { label: 'Sertifika / adres sorunu', group: 'Sunucu', default: true },
-  deploy_failed: { label: 'Deploy başarısız', group: 'Deploy', default: true },
-  deploy_ok: { label: 'Deploy başarılı', group: 'Deploy', default: false },
-  job_failed: { label: 'Zamanlanmış iş başarısız / işçi durdu', group: 'Deploy', default: true },
-  app_errors: { label: "Uygulamada ya da Supabase API'sinde hata artışı (5xx / log)", group: 'Deploy', default: true },
-  backup_failed: { label: 'Yedek alınamadı, doğrulanamadı ya da tatbikatta hata', group: 'Yedek', default: true },
-  backup_ok: { label: 'Yedek, doğrulama ve tatbikat özeti (başarılı)', group: 'Yedek', default: false },
-  security: { label: 'Panelde çok sayıda hatalı giriş', group: 'Güvenlik', default: true },
-  login_new: { label: 'Panele yeni bir cihazdan ya da ağdan giriş', group: 'Güvenlik', default: true },
-  quota: { label: 'Bir üye kotasına ulaştı (kaynak sayısı, bellek, CPU, disk)', group: 'Güvenlik', default: true },
-  upgrade: { label: 'Supabase sürüm güncellemesi', group: 'Güncelleme', default: true },
-  hangar_update: { label: 'Hangar güncellemesi var', group: 'Güncelleme', default: true },
-  app_updates: { label: 'Uygulamaların temel imajında güncelleme (haftalık)', group: 'Güncelleme', default: true },
-  weekly_report: { label: 'Haftalık sağlık raporu (pazartesi sabahı)', group: 'Rapor', default: true },
+  servers: { label: 'Server unreachable / reconnected', group: 'server', default: true },
+  down: { label: 'Project / app down or recovered', group: 'server', default: true },
+  resources: { label: 'Disk above 85% / RAM above 90%', group: 'server', default: true },
+  certificate: { label: 'Certificate / address problem', group: 'server', default: true },
+  deploy_failed: { label: 'Deploy failed', group: 'deploy', default: true },
+  deploy_ok: { label: 'Deploy succeeded', group: 'deploy', default: false },
+  job_failed: { label: 'Scheduled job failed / worker stopped', group: 'deploy', default: true },
+  app_errors: { label: 'Error spike in an app or a Supabase API (5xx / logs)', group: 'deploy', default: true },
+  backup_failed: { label: 'Backup, verification or restore drill failed', group: 'backup', default: true },
+  backup_ok: { label: 'Backup, verification and drill summary (successful)', group: 'backup', default: false },
+  security: { label: 'Many failed sign-ins to the panel', group: 'security', default: true },
+  login_new: { label: 'Sign-in to the panel from a new device or network', group: 'security', default: true },
+  quota: {
+    label: 'A member reached their quota (resource count, memory, CPU, disk)',
+    group: 'security',
+    default: true,
+  },
+  upgrade: { label: 'Supabase version upgrade', group: 'update', default: true },
+  hangar_update: { label: 'Hangar update available', group: 'update', default: true },
+  app_updates: { label: "Updates to apps' base images (weekly)", group: 'update', default: true },
+  weekly_report: { label: 'Weekly health report (Monday morning)', group: 'report', default: true },
 } as const;
 export type EventName = keyof typeof EVENTS;
 const isEvent = (k: unknown): k is EventName => typeof k === 'string' && Object.hasOwn(EVENTS, k);
 
 const TYPE_LABEL: Record<ChannelType, string> = {
   telegram: 'Telegram',
-  email: 'E-posta',
+  email: 'Email',
   discord: 'Discord',
   slack: 'Slack',
   ntfy: 'ntfy',
@@ -236,7 +251,7 @@ function migrateLegacy() {
     if (legacyNotifyOn())
       insert({
         type: 'email',
-        name: 'E-posta (yöneticiler)',
+        name: 'Email (admins)',
         config: { to: [], admins: true },
         secrets: {},
         events,
@@ -295,13 +310,14 @@ const recipients = (c: Channel) => [
   ...new Set([...(c.config.admins ? adminEmails() : []), ...(c.config.to ?? [])].map((x) => x.toLowerCase())),
 ];
 
-async function sendTo(c: Channel, m: Message): Promise<void> {
+async function sendTo(c: Channel, msg: Message): Promise<void> {
+  const m: Message = { openLabel: notifyT('notify:openInPanel'), ...msg };
   if (c.type === 'email') {
     await sendMail(recipients(c), emailContent(m, config.panelUrl, config.orgName));
     return;
   }
   const t = target(c);
-  if (!t) throw new Error('Kanal eksik ayarlı.');
+  if (!t) throw new Error('The channel is not fully set up.');
   // Every webhook address is checked and pinned when it is sent to (older,
   // migrated channels too): only public addresses or the ones in ALLOW.
   await deliver(t, m, { panelUrl: config.panelUrl, telegramApi: TG, timeoutMs: TIMEOUT_MS, allow: ALLOW });
@@ -364,7 +380,7 @@ export function notify(event: EventName, msg: string | Message, opts: { key?: st
   void fanOut(list, m);
 }
 
-/** "Şimdi gönder" (weekly report): to every enabled channel that takes the category. */
+/** "Send now" (weekly report): to every enabled channel that takes the category. */
 export async function sendNow(event: EventName, msg: string | Message) {
   const list = channels().filter((c) => subscribed(c, event));
   if (!list.length) throw new HttpError(400, 'NOTIFY_NO_CHANNEL_FOR_EVENT', { event });
@@ -387,11 +403,11 @@ function summary(c: Channel) {
   switch (c.type) {
     case 'telegram':
       return c.config.chatId
-        ? `${c.config.chatName || 'sohbet'}${c.config.botName ? ` · @${c.config.botName}` : ''}`
-        : 'Sohbet bağlı değil';
+        ? `${c.config.chatName || 'chat'}${c.config.botName ? ` · @${c.config.botName}` : ''}`
+        : 'Chat not linked';
     case 'email': {
       const to = c.config.to ?? [];
-      const head = [c.config.admins ? 'Yöneticiler' : '', ...to.slice(0, 2)].filter(Boolean);
+      const head = [c.config.admins ? 'Admins' : '', ...to.slice(0, 2)].filter(Boolean);
       const rest = to.length - Math.min(2, to.length);
       return `${head.join(', ')}${rest > 0 ? ` +${rest}` : ''}`;
     }
@@ -447,6 +463,7 @@ export function publicSettings() {
       default: EVENTS[k].default,
     })),
     groups: GROUPS,
+    groupLabels: GROUP_LABELS,
     defaults: Object.fromEntries(CHANNEL_TYPES.map((t) => [t, defaultEvents(t, list)])),
     smtp: { configured: smtpConfigured() },
   };
@@ -653,15 +670,15 @@ export function deleteChannel(user: User, id: number) {
 }
 
 const testMessage = (name: string): Message => ({
-  title: 'Test mesajı',
-  text: `Bu kanal (${name}) Hangar bildirimlerini alıyor.`,
+  title: notifyT('notify:test.title'),
+  text: notifyT('notify:test.text', { name }),
   severity: 'info',
   icon: '🔔',
   link: config.panelUrl,
   event: 'test',
 });
 
-/** "Test gönder" on a saved channel (records the outcome like any delivery). */
+/** "Send test" on a saved channel (records the outcome like any delivery). */
 export async function testChannel(user: User, id: number) {
   const c = channel(id);
   try {
@@ -675,7 +692,7 @@ export async function testChannel(user: User, id: number) {
   return publicChannel(channel(id));
 }
 
-/** "Test gönder" in the form, before saving (`id`: the channel being edited, its stored secrets fill the gaps). */
+/** "Send test" in the form, before saving (`id`: the channel being edited, its stored secrets fill the gaps). */
 export async function testDraft(user: User, input: Input & { id?: unknown }) {
   const cur = input.id !== undefined && input.id !== null ? channel(Number(input.id)) : undefined;
   const c = await build(input, cur);
@@ -723,7 +740,7 @@ export async function telegramLink(user: User, input: { token?: unknown; channel
   ).slice(0, 100);
   await telegramCall(TG, token, 'sendMessage', {
     chat_id: chatId,
-    text: '✅ <b>Hangar</b> bildirimleri bu sohbete gelecek.',
+    text: notifyT('notify:telegramLinked'),
     parse_mode: 'HTML',
   }).catch(() => {});
   audit(user.id, 'notify.telegram.link', chatName);

@@ -6,12 +6,16 @@ service's `.env`) and `service.json` (what Hangar needs to know).
 `category` in `service.json` decides where the panel shows it:
 
 - `"app"`: a ready-made web app (Umami, Plausible, Uptime Kuma). Listed under
-  Uygulamalar next to the user's own apps, created from "Yeni uygulama" →
-  Hazır uygulama, page `/apps/ready/<slug>`.
+  Apps next to the user's own apps, created from "New app" → Ready-made app,
+  page `/apps/ready/<slug>`.
 - anything else (`"database"` today; a queue, cache or storage template would
   use its own word): a service, infrastructure the apps use behind the
-  scenes. Listed under Servisler; with a `connection` it can be linked to
+  scenes. Listed under Services; with a `connection` it can be linked to
   apps.
+
+`description` and `firstRun` are English. The panel shows them translated by
+template id from `apps/server/src/locales/<lng>/templates.json` (add the
+English text there too when you add a template), falling back to these.
 
 Both are the same thing inside Hangar (`/api/services`, MCP `service_*`).
 

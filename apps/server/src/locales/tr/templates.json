@@ -1,0 +1,23 @@
+{
+  "mongodb": {
+    "description": "Doküman veritabanı."
+  },
+  "plausible": {
+    "description": "Gizlilik odaklı web analitiği.",
+    "firstRun": "Adresi aç ve hesabını oluştur. İlk kayıt olan yönetici olur; sonraki kayıtlar davetle yapılır."
+  },
+  "postgres": {
+    "description": "İlişkisel veritabanı. Supabase gerekmeyen uygulamalar için."
+  },
+  "redis": {
+    "description": "Önbellek, kuyruk ve oturumlar için anahtar-değer deposu."
+  },
+  "umami": {
+    "description": "Çerezsiz, sade web analitiği.",
+    "firstRun": "Kullanıcı adı admin, şifre aşağıda. İlk girişten sonra şifreni değiştir."
+  },
+  "uptime-kuma": {
+    "description": "Site ve servis izleme, durum sayfaları.",
+    "firstRun": "Adresi aç ve yönetici hesabını oluştur. İlk açan yönetici olur."
+  }
+}

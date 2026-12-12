@@ -15,11 +15,11 @@ export type ProbeResult = { ok: boolean; ms: number; code: number | null; error:
 export const uptimeAllow = () => parseAllow(process.env.HANGAR_UPTIME_ALLOW_PRIVATE);
 
 export function blockedReason(e: BlockedUrlError): string {
-  if (e.reason === 'dns') return 'Adres çözümlenemedi (DNS).';
-  if (e.reason === 'port') return 'Bu port izlenemez (80, 443 ya da 1024 ve üstü).';
-  if (e.reason === 'credentials') return 'Adreste kullanıcı adı ya da şifre olmamalı.';
-  if (e.reason === 'invalid' || e.reason === 'scheme') return 'Sadece http(s) adresleri izlenebilir.';
-  return 'Yerel ya da özel ağdaki adresler izlenmez (HANGAR_UPTIME_ALLOW_PRIVATE ile izin verilebilir).';
+  if (e.reason === 'dns') return 'The address could not be resolved (DNS).';
+  if (e.reason === 'port') return 'This port cannot be monitored (80, 443 or 1024 and above).';
+  if (e.reason === 'credentials') return 'The address must not contain a user name or password.';
+  if (e.reason === 'invalid' || e.reason === 'scheme') return 'Only http(s) addresses can be monitored.';
+  return 'Local or private network addresses are not monitored (HANGAR_UPTIME_ALLOW_PRIVATE can allow them).';
 }
 
 export async function probe(input: { url?: unknown; keyword?: unknown }): Promise<ProbeResult> {
@@ -39,7 +39,7 @@ export async function probe(input: { url?: unknown; keyword?: unknown }): Promis
     let error = okCode ? '' : `HTTP ${res.status}`;
     if (okCode && keyword) {
       const body = await res.text();
-      if (!body.includes(keyword)) error = `"${keyword}" sayfada yok`;
+      if (!body.includes(keyword)) error = `"${keyword}" not found on the page`;
     } else await res.body?.cancel().catch(() => {});
     return { ok: !error, ms, code: res.status, error };
   } catch (e) {
@@ -51,7 +51,7 @@ export async function probe(input: { url?: unknown; keyword?: unknown }): Promis
       code: null,
       error:
         err.name === 'TimeoutError'
-          ? '15 sn içinde cevap yok'
+          ? 'No answer within 15 s'
           : (err.cause?.code ?? err.cause?.message ?? err.message).slice(0, 200),
     };
   }

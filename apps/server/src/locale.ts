@@ -1,7 +1,7 @@
 // Which language the server writes in, per recipient (see i18n.ts).
 
 import { db, kvGet, kvSet } from './db.ts';
-import { DEFAULT_LOCALE, normalizeLocale } from './i18n.ts';
+import { DEFAULT_LOCALE, normalizeLocale, t, type TParams } from './i18n.ts';
 
 const NOTIFY_LOCALE_KEY = 'notify_locale';
 
@@ -33,4 +33,15 @@ export function userLocale(userId: number | null | undefined): string {
 export function localeForEmail(email: string): string {
   const row = db.prepare('SELECT id FROM users WHERE email = ?').get(email) as { id: number } | undefined;
   return userLocale(row?.id);
+}
+
+/** t() in the notification language (channel notifications, instance-wide mail). */
+export function notifyT(key: string, params?: TParams): string {
+  return t(notifyLocale(), key, params);
+}
+
+/** t() in a user's language (mail to that user). */
+export function userT(userId: number | null | undefined) {
+  const lng = userLocale(userId);
+  return (key: string, params?: TParams) => t(lng, key, params);
 }

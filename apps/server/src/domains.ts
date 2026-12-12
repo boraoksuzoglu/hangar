@@ -188,7 +188,7 @@ export async function listAddresses(
         target: appT(a),
         redirectTo: a.domain,
         server: a.server_id ?? null,
-        ...(a.domain ? {} : { note: 'Uygulamanın ana adresi yok; yönlendirme çalışmıyor.' }),
+        ...(a.domain ? {} : { note: 'The app has no main address; this redirect does not work.' }),
       });
   }
   for (const r of db.prepare('SELECT * FROM app_routes ORDER BY domain, path_prefix').all() as R.RouteRow[]) {
@@ -284,7 +284,7 @@ export async function listAddresses(
       permanent: r.status === 301,
       keepPath: r.keep_path === 1,
       server: path ? (hostServer(r.host) ?? r.server_id ?? null) : (r.server_id ?? null),
-      ...(served ? {} : { note: `${r.host} şu an yayında değil; bu yönlendirme çalışmıyor.` }),
+      ...(served ? {} : { note: `${r.host} is not served right now; this redirect does not work.` }),
     });
   }
   let list = rows;
@@ -551,12 +551,12 @@ export async function addAddress(user: User, input: AddInput): Promise<AddResult
     const o = mainOwner(user, to.host);
     if (o.app) {
       await A.updateApp(user, o.app, { redirectDomains: [...A.redirectDomains(o.app), a.host] });
-      return done('redirect', `${a.host} → ${to.host} (301) yönlendirmesi eklendi.`, o.app.server_id ?? null);
+      return done('redirect', `Redirect ${a.host} → ${to.host} (301) added.`, o.app.server_id ?? null);
     }
     await addResourceRedirect(user, a.host, o);
     return done(
       'redirect',
-      `${a.host} → ${to.host} (301) yönlendirmesi eklendi.`,
+      `Redirect ${a.host} → ${to.host} (301) added.`,
       (o.project ?? o.service)!.server_id ?? null,
     );
   }
@@ -574,7 +574,7 @@ export async function addAddress(user: User, input: AddInput): Promise<AddResult
       : null;
     return done(
       'path',
-      `${addressText(a)} → "${t.app.slug}"${r.strip ? ` (önek çıkarılarak: ${a.path}x → /x)` : ''}. ${owner ? `${a.host} kök adresi "${owner}" uygulamasında kalır.` : r.newHost ? `${a.host} yalnızca yollardan oluşan yeni bir adres; kökü 404 döner.` : `${a.host} yalnızca yollardan oluşuyor.`}`,
+      `${addressText(a)} → "${t.app.slug}"${r.strip ? ` (prefix stripped: ${a.path}x → /x)` : ''}. ${owner ? `The root of ${a.host} stays with the app "${owner}".` : r.newHost ? `${a.host} is a new path-only address; its root answers 404.` : `${a.host} has paths only.`}`,
       t.app.server_id ?? null,
     );
   }
@@ -582,7 +582,7 @@ export async function addAddress(user: User, input: AddInput): Promise<AddResult
     const app = t.app;
     if (!app.domain) {
       await A.updateApp(user, app, { domain: a.host });
-      return done('main', `${a.host} artık "${app.slug}" uygulamasının ana adresi.`, app.server_id ?? null);
+      return done('main', `${a.host} is now the main address of the app "${app.slug}".`, app.server_id ?? null);
     }
     if (makeMain) {
       const old = app.domain;
@@ -592,12 +592,12 @@ export async function addAddress(user: User, input: AddInput): Promise<AddResult
       });
       return done(
         'main',
-        `${a.host} artık "${app.slug}" uygulamasının ana adresi; ${old} oraya yönlendiriyor.${incomingNote(old)}`,
+        `${a.host} is now the main address of the app "${app.slug}"; ${old} redirects to it.${incomingNote(old)}`,
         app.server_id ?? null,
       );
     }
     await A.updateApp(user, app, { redirectDomains: [...A.redirectDomains(app), a.host] });
-    return done('redirect', `${a.host} → ${app.domain} (301) yönlendirmesi eklendi.`, app.server_id ?? null);
+    return done('redirect', `Redirect ${a.host} → ${app.domain} (301) added.`, app.server_id ?? null);
   }
   if (t.project) {
     const p = t.project;
@@ -605,14 +605,14 @@ export async function addAddress(user: User, input: AddInput): Promise<AddResult
       await P.setPrimaryDomain(user, p, a.host, true);
       return done(
         'supabase',
-        `${a.host} artık "${p.slug}" projesinin ana adresi${p.domain ? `; ${p.domain} ek adres olarak kalır` : ''}. OAuth geri dönüş adresini güncelle.`,
+        `${a.host} is now the main address of the project "${p.slug}"${p.domain ? `; ${p.domain} stays as an extra address` : ''}. Update the OAuth redirect URL.`,
         p.server_id ?? null,
       );
     }
     await P.addDomain(user, p, a.host);
     return done(
       'supabase',
-      `${a.host}, "${p.slug}" projesinin ek adresi oldu (API ve Studio orada da açılır).`,
+      `${a.host} is now an extra address of the project "${p.slug}" (the API and Studio open there too).`,
       p.server_id ?? null,
     );
   }
@@ -625,17 +625,19 @@ export async function addAddress(user: User, input: AddInput): Promise<AddResult
     await P.syncProxy().catch((e) => console.error(`proxy sync failed: ${(e as Error).message}`));
     return done(
       'main',
-      `${a.host} artık "${s.slug}" servisinin adresi; ${old} oraya yönlendiriyor.`,
+      `${a.host} is now the address of the service "${s.slug}"; ${old} redirects to it.`,
       s.server_id ?? null,
     );
   }
   await addResourceRedirect(user, a.host, { service: s });
-  return done('redirect', `${a.host} → ${s.domain} (301) yönlendirmesi eklendi.`, s.server_id ?? null);
+  return done('redirect', `Redirect ${a.host} → ${s.domain} (301) added.`, s.server_id ?? null);
 }
 
 function incomingNote(host: string) {
   const n = (db.prepare('SELECT COUNT(*) AS n FROM app_routes WHERE domain = ?').get(host) as { n: number }).n;
-  return n ? ` ${host} üzerindeki ${n} yol artık çalışmıyor (adres yönlendirme oldu); yolları yeni adrese taşı.` : '';
+  return n
+    ? ` ${n} path(s) on ${host} no longer work (the address is a redirect now); move them to the new address.`
+    : '';
 }
 
 // ---------------- remove ----------------
@@ -648,24 +650,24 @@ export async function removeAddress(user: User, raw: unknown): Promise<{ address
   switch (pl.type) {
     case 'path':
       await R.removeRoute(user, pl.route);
-      return { address: text, message: `${text} kaldırıldı.` };
+      return { address: text, message: `${text} removed.` };
     case 'path-host':
       throw new HttpError(400, 'ADDRESS_PATH_ONLY_HOST', { host: a.host });
     case 'url':
       return { address: text, message: await X.removeRedirect(user, pl.redirect) };
     case 'redirect':
       await A.updateApp(user, pl.app, { redirectDomains: A.redirectDomains(pl.app).filter((d) => d !== a.host) });
-      return { address: text, message: `${text} yönlendirmesi kaldırıldı.` };
+      return { address: text, message: `Redirect ${text} removed.` };
     case 'redirect-project':
     case 'redirect-service':
       db.prepare('DELETE FROM resource_redirects WHERE domain = ?').run(a.host);
       audit(user.id, 'domain.redirect.remove', (pl.type === 'redirect-project' ? pl.project : pl.service).slug, a.host);
       await sync();
-      return { address: text, message: `${text} yönlendirmesi kaldırıldı.` };
+      return { address: text, message: `Redirect ${text} removed.` };
     case 'supabase':
       if (pl.primary) throw new HttpError(400, 'PROJECT_PRIMARY_ADDRESS_REMOVE');
       await P.removeDomain(user, pl.project, a.host);
-      return { address: text, message: `${text} kaldırıldı.` };
+      return { address: text, message: `${text} removed.` };
     case 'service':
       throw new HttpError(400, 'SERVICE_ADDRESS_REMOVE');
     case 'main': {
@@ -687,8 +689,8 @@ export async function removeAddress(user: User, raw: unknown): Promise<{ address
       return {
         address: text,
         message: kept
-          ? `${a.host} artık "${app.slug}" uygulamasının değil; üzerindeki yollar çalışmaya devam ediyor, kök adres 404 döner.`
-          : `${a.host} kaldırıldı; "${app.slug}" uygulamasının adresi yok.`,
+          ? `${a.host} no longer belongs to the app "${app.slug}"; the paths on it keep working and its root answers 404.`
+          : `${a.host} removed; the app "${app.slug}" has no address now.`,
       };
     }
   }
@@ -728,7 +730,7 @@ export async function updateAddress(user: User, input: UpdateInput): Promise<{ a
     await R.updateRoute(user, pl.route, app, { stripPrefix: input.stripPrefix, timeoutS: input.timeoutS });
     return {
       address: text,
-      message: app.id !== pl.app.id ? `${text} artık "${app.slug}" uygulamasında.` : `${text} güncellendi.`,
+      message: app.id !== pl.app.id ? `${text} now goes to the app "${app.slug}".` : `${text} updated.`,
     };
   }
   if (input.makeMain === true && !type && !slug && !to && !hasUrl) {
@@ -742,15 +744,15 @@ export async function updateAddress(user: User, input: UpdateInput): Promise<{ a
         });
         return {
           address: text,
-          message: `${a.host} artık "${app.slug}" uygulamasının ana adresi; ${old} oraya yönlendiriyor.${incomingNote(old)}`,
+          message: `${a.host} is now the main address of the app "${app.slug}"; ${old} redirects to it.${incomingNote(old)}`,
         };
       }
       case 'supabase':
-        if (pl.primary) return { address: text, message: `${a.host} zaten ana adres.` };
+        if (pl.primary) return { address: text, message: `${a.host} is already the main address.` };
         await P.setPrimaryDomain(user, pl.project, a.host, true);
         return {
           address: text,
-          message: `${a.host} artık "${pl.project.slug}" projesinin ana adresi; eskisi ek adres olarak kalır. OAuth geri dönüş adresini güncelle.`,
+          message: `${a.host} is now the main address of the project "${pl.project.slug}"; the old one stays as an extra address. Update the OAuth redirect URL.`,
         };
       case 'redirect-project': {
         db.prepare('DELETE FROM resource_redirects WHERE domain = ?').run(a.host);
@@ -765,7 +767,7 @@ export async function updateAddress(user: User, input: UpdateInput): Promise<{ a
         }
         return {
           address: text,
-          message: `${a.host} artık "${pl.project.slug}" projesinin ana adresi; eskisi ek adres olarak kalır.`,
+          message: `${a.host} is now the main address of the project "${pl.project.slug}"; the old one stays as an extra address.`,
         };
       }
       case 'redirect-service': {
@@ -780,10 +782,13 @@ export async function updateAddress(user: User, input: UpdateInput): Promise<{ a
         }
         db.prepare('INSERT OR IGNORE INTO resource_redirects (domain, service_id) VALUES (?, ?)').run(old, s.id);
         await P.syncProxy().catch((e) => console.error(`proxy sync failed: ${(e as Error).message}`));
-        return { address: text, message: `${a.host} artık "${s.slug}" servisinin adresi; ${old} oraya yönlendiriyor.` };
+        return {
+          address: text,
+          message: `${a.host} is now the address of the service "${s.slug}"; ${old} redirects to it.`,
+        };
       }
       default:
-        return { address: text, message: `${a.host} zaten ana adres.` };
+        return { address: text, message: `${a.host} is already the main address.` };
     }
   }
   if (!type && !slug && !to && !hasUrl) throw new HttpError(400, 'NOTHING_TO_CHANGE');

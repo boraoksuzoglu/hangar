@@ -1,0 +1,64 @@
+{
+  "labels": {
+    "small": "Small",
+    "medium": "Medium",
+    "large": "Large",
+    "unlimited": "Unlimited"
+  },
+  "hints": {
+    "unlimited": "No memory limit; it can use the free memory of the server.",
+    "postgres": {
+      "small": "Personal projects",
+      "medium": "Teams",
+      "large": "Production"
+    },
+    "mongodb": {
+      "small": "Personal projects",
+      "medium": "Teams",
+      "large": "Production"
+    },
+    "redis": {
+      "small": "Sessions, small queues",
+      "medium": "Teams",
+      "large": "Large cache, busy queues"
+    },
+    "umami": {
+      "small": "A few sites",
+      "medium": "Many sites",
+      "large": "Heavy traffic"
+    },
+    "plausible": {
+      "small": "Personal sites",
+      "medium": "Many sites",
+      "large": "Heavy traffic"
+    },
+    "uptime-kuma": {
+      "small": "Up to 25 monitors",
+      "medium": "Up to 100 monitors",
+      "large": "Hundreds of monitors"
+    }
+  },
+  "modes": {
+    "redis": {
+      "data": {
+        "label": "Persistent data / queue",
+        "hint": "For queues, sessions and counters. Data is written to disk; no key is ever evicted."
+      },
+      "cache": {
+        "label": "Cache",
+        "hint": "For data that can be rebuilt. When full, the least recently used keys are evicted."
+      }
+    }
+  },
+  "tuning": {
+    "postgres": [
+      "Cache, query memory, connection count and autovacuum are set by size.",
+      "JIT is on only in the Large size."
+    ],
+    "mongodb": ["Cache and connection limit are set by size.", "Diagnostic data collection and telemetry are off."],
+    "redis": ["The data limit is about 60% of the memory; the rest is kept for saving to disk."],
+    "umami": ["App and database memory are set by size."],
+    "plausible": ["ClickHouse caches and concurrent jobs are set by size.", "ClickHouse system log tables are off."],
+    "uptime-kuma": ["App memory is set by size.", "SQLite is used as the database."]
+  }
+}

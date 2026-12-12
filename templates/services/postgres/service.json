@@ -1,7 +1,7 @@
 {
   "name": "PostgreSQL",
   "category": "database",
-  "description": "İlişkisel veritabanı. Supabase gerekmeyen uygulamalar için.",
+  "description": "Relational database, for apps that do not need Supabase.",
   "main": "postgres",
   "tcp": { "port": 5432 },
   "memory": "256m",

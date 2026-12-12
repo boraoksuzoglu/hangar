@@ -12,6 +12,7 @@
 import { agent } from './agent.ts';
 import { audit, db, kvDelete, kvGet, kvSet, type User } from './db.ts';
 import { esc, notify } from './notify.ts';
+import { notifyT } from './locale.ts';
 import { config } from './config.ts';
 import { HttpError } from './errors.ts';
 import {
@@ -431,8 +432,8 @@ export function startMaintenance() {
         if (newest && kvGet('update_notified') !== newest) {
           kvSet('update_notified', newest);
           const text = r.available?.tag
-            ? `⬆️ <b>Hangar ${esc(r.available.version ?? '')} çıktı</b> (şu an ${esc(r.current.version)})\n${esc(noteLines(r.notes).slice(0, 6).join('\n'))}`
-            : `⬆️ <b>Hangar güncellemesi var</b>: ${r.totalCommits} değişiklik\n${esc(
+            ? `⬆️ <b>${notifyT('updates:release', { version: esc(r.available.version ?? '') })}</b> ${notifyT('updates:releaseCurrent', { current: esc(r.current.version) })}\n${esc(noteLines(r.notes).slice(0, 6).join('\n'))}`
+            : `⬆️ <b>${notifyT('updates:available')}</b>: ${notifyT('updates:changes', { count: r.totalCommits })}\n${esc(
                 r.groups
                   .flatMap((g) => g.commits)
                   .slice(0, 5)

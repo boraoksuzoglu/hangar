@@ -22,6 +22,7 @@ import { audit, db, kvGet, kvSet, type User } from './db.ts';
 import { newToken, sha256 } from './auth.ts';
 import { HttpError } from './errors.ts';
 import { esc, notify } from './notify.ts';
+import { notifyT } from './locale.ts';
 
 const FRESH_MS = 10 * 60_000;
 export const REMEMBER_DAYS = 30;
@@ -65,7 +66,7 @@ export function saveSecuritySettings(user: User, input: { require?: unknown; tru
   if (JSON.stringify(cur.trustedIps) !== JSON.stringify(next.trustedIps))
     notify(
       'security',
-      `🔐 Güvenilir IP listesi değişti (${esc(user.email)}): ${esc(next.trustedIps.join(', ') || 'boş')}`,
+      `🔐 ${notifyT('auth:trustedIpsChanged', { email: esc(user.email), list: esc(next.trustedIps.join(', ') || notifyT('auth:trustedIpsEmpty')) })}`,
       { everyMs: 0 },
     );
   return next;
@@ -215,8 +216,8 @@ function failed(userId: number, ip: string) {
     notify(
       'security',
       {
-        title: '2 adımlı doğrulamada 5 hatalı kod',
-        text: 'Hesap 15 dakika kilitlendi.',
+        title: notifyT('auth:twoFactorLocked.title'),
+        text: notifyT('auth:twoFactorLocked.text'),
         severity: 'warn',
         icon: '🔐',
         fields: [{ name: 'IP', value: ip }],

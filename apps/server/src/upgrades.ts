@@ -5,6 +5,7 @@
 import { agent } from './agent.ts';
 import { audit, type Project, type User } from './db.ts';
 import { esc, notify } from './notify.ts';
+import { notifyT } from './locale.ts';
 import { config } from './config.ts';
 import { getProject, jobRunning, setStatus, trackJob } from './projects.ts';
 import { HttpError } from './errors.ts';
@@ -56,7 +57,7 @@ export async function upgradesAvailable() {
 }
 
 const label = (v: Version | null) =>
-  v ? (v.version ? `v${v.version}` : `${v.date} (${v.commit.slice(0, 7)})`) : 'eski sürüm';
+  v ? (v.version ? `v${v.version}` : `${v.date} (${v.commit.slice(0, 7)})`) : 'old version';
 
 export async function startUpgrade(user: User, p: Project, options: { skipBackup?: boolean } = {}) {
   if (jobRunning(p.slug)) throw new HttpError(409, 'PROJECT_BUSY');
@@ -68,7 +69,7 @@ export async function startUpgrade(user: User, p: Project, options: { skipBackup
   if (plan.upToDate) throw new HttpError(400, 'PROJECT_UP_TO_DATE');
   cache = null;
   audit(user.id, 'project.upgrade.start', p.slug, `${label(plan.current)} -> ${label(plan.available)}`);
-  setStatus(p.id, 'upgrading', options.skipBackup ? 'Güncelleniyor…' : 'Güncellemeden önce yedek alınıyor…');
+  setStatus(p.id, 'upgrading', options.skipBackup ? 'Upgrading…' : 'Taking a backup before the upgrade…');
   trackJob(
     p.slug,
     (async () => {
@@ -78,10 +79,10 @@ export async function startUpgrade(user: User, p: Project, options: { skipBackup
           const { backupProject, backupStatus } = await import('./backups.ts');
           if ((await backupStatus()).configured) {
             const b = await backupProject(p.slug, 'before-upgrade', user.id);
-            if (b.status !== 'ok') throw new Error(`Yedek alınamadığı için güncelleme yapılmadı: ${b.message}`);
+            if (b.status !== 'ok') throw new Error(`The backup failed, so the upgrade was not done: ${b.message}`);
           }
         }
-        setStatus(p.id, 'upgrading', 'Yeni sürüm kuruluyor…');
+        setStatus(p.id, 'upgrading', 'Installing the new version…');
         agentCalled = true;
         const r = await agent<UpgradePlan & { report: string[] }>(
           'POST',
@@ -89,7 +90,7 @@ export async function startUpgrade(user: User, p: Project, options: { skipBackup
           undefined,
           60 * 60_000,
         );
-        setStatus(p.id, 'running', `Supabase güncellendi: ${label(plan.available)}`);
+        setStatus(p.id, 'running', `Supabase upgraded: ${label(plan.available)}`);
         audit(
           user.id,
           'project.upgrade',
@@ -98,7 +99,7 @@ export async function startUpgrade(user: User, p: Project, options: { skipBackup
         );
         notify(
           'upgrade',
-          `⬆️ <b>${esc(p.name)}</b> Supabase güncellendi: ${esc(label(plan.available))}\n${esc(config.panelUrl)}/projects/${p.slug}`,
+          `⬆️ <b>${esc(p.name)}</b> ${esc(notifyT('projects:upgrade.done', { version: label(plan.available) }))}\n${esc(config.panelUrl)}/projects/${p.slug}`,
           {
             key: `upgrade:${p.slug}`,
             everyMs: 0,
@@ -115,13 +116,13 @@ export async function startUpgrade(user: User, p: Project, options: { skipBackup
         const started = agentCalled && !/^NOT_STARTED: /.test(raw);
         const msg = raw.replace(/^(NOT_)?STARTED: /, '');
         const text = started
-          ? `Güncelleme yarım kaldı; yeni sürüm sağlıklı başlamadı. Tekrar dene ya da güncelleme öncesi yedeği yeni bir projeye geri yükle. Hata: ${msg}`
-          : `Güncelleme başarısız, proje eski sürümde çalışıyor. Hata: ${msg}`;
+          ? `The upgrade was left incomplete: the new version did not start cleanly. Try again, or restore the backup taken before the upgrade into a new project. Error: ${msg}`
+          : `The upgrade failed; the project is running the old version. Error: ${msg}`;
         setStatus(p.id, started ? 'error' : 'running', text);
         audit(user.id, 'project.upgrade.failed', p.slug, msg.slice(0, 500));
         notify(
           'upgrade',
-          `❌ <b>${esc(p.name)}</b> Supabase güncellemesi ${started ? 'yarım kaldı' : 'yapılamadı (eski sürüm çalışıyor)'}\n${esc(msg.slice(0, 400))}\n${esc(config.panelUrl)}/projects/${p.slug}/danger`,
+          `❌ <b>${esc(p.name)}</b> ${esc(notifyT(started ? 'projects:upgrade.incomplete' : 'projects:upgrade.failed'))}\n${esc(msg.slice(0, 400))}\n${esc(config.panelUrl)}/projects/${p.slug}/danger`,
           {
             key: `upgrade:${p.slug}`,
             everyMs: 0,

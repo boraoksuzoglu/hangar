@@ -1,0 +1,39 @@
+{
+  "backup": {
+    "failed": { "title": "{{slug}} yedeği alınamadı" }
+  },
+  "nightly": {
+    "failed": { "title_one": "Yedek: {{count}} hata", "title_other": "Yedek: {{count}} hata" },
+    "incomplete": { "title": "Yedek alındı ama eksik" },
+    "ok": { "title": "Yedekler tamam: {{list}}" }
+  },
+  "parts": {
+    "projects_one": "{{count}} proje",
+    "projects_other": "{{count}} proje",
+    "services_one": "{{count}} servis",
+    "services_other": "{{count}} servis",
+    "registry": "Hangar kaydı"
+  },
+  "verify": {
+    "failed": { "title": "Yedek doğrulaması başarısız" },
+    "ok": {
+      "text_one": "Yedek doğrulaması: {{count}} yedek açıldı, sayılar tutuyor.",
+      "text_other": "Yedek doğrulaması: {{count}} yedek açıldı, sayılar tutuyor."
+    }
+  },
+  "drill": {
+    "failed": {
+      "title_one": "Geri dönüş tatbikatı: {{count}} hata",
+      "title_other": "Geri dönüş tatbikatı: {{count}} hata"
+    },
+    "ok": { "title": "Geri dönüş tatbikatı tamam", "titleWarnings": "Geri dönüş tatbikatı tamam (uyarılarla)" },
+    "monthlyNotStarted": { "title": "Aylık geri dönüş tatbikatı başlamadı" }
+  },
+  "fields": {
+    "project": "Proje",
+    "taken": "Alınan",
+    "ok": "Sorunsuz",
+    "warnings": "Uyarı",
+    "errors": "Hata"
+  }
+}

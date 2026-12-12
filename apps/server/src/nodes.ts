@@ -161,11 +161,11 @@ export function rememberPlan(id: string, server: number | null) {
 
 // ---- names ----
 
-/** The main server's name (renamable; '' = not named, shown as "Ana sunucu"). */
+/** The main server's name (renamable; '' = not named, shown as "Main server"). */
 export function mainName() {
   return kvGet('server.main.name') ?? '';
 }
-export const mainLabel = () => mainName() || 'Ana sunucu';
+export const mainLabel = () => mainName() || 'Main server';
 
 /** Renames a server: 0 = the main one. Names are what MCP's "server" takes. */
 export function renameServer(user: User, id: number, input: { name?: unknown }) {

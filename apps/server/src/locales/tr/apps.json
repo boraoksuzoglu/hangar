@@ -1,0 +1,36 @@
+{
+  "fields": {
+    "app": "Uygulama",
+    "deploy": "Deploy",
+    "commit": "Commit"
+  },
+  "deploy": {
+    "live": "<b>{{app}}</b> yayında (#{{id}}{{commit}})",
+    "failed": {
+      "title": "{{app}}: deploy #{{id}} başarısız",
+      "liveKeepsRunning": "Yayındaki sürüm çalışmaya devam ediyor."
+    },
+    "skipped": {
+      "title": "{{app}}: deploy #{{id}} atlandı"
+    }
+  },
+  "jobFailed": "<b>{{app}}</b> · iş <b>{{job}}</b>: {{status}}",
+  "baseImageUpdates": "Uygulamaların temel imajında güncelleme var (genelde güvenlik yaması). Yeniden deploy etmen yeterli:",
+  "routeState": {
+    "hostOtherServer": "{{domain}} başka bir sunucuda sunuluyor; yol yalnızca aynı sunucuda çalışır, devre dışı.",
+    "appNotLive": "Bu uygulama çalışmıyor; bu yol 503 döner.",
+    "ownerMovedAway": "{{domain}} artık hiçbir uygulamanın ana alan adı değil (\"{{owner}}\" adresini değiştirdi); bu yol devre dışı.",
+    "ownerDeleted": "{{domain}} artık hiçbir uygulamanın ana alan adı değil (sahibi silindi); bu yol devre dışı.",
+    "ownerChanged": "{{domain}} artık başka bir uygulamanın (\"{{owner}}\"); bu yol devre dışı. Yeniden eklemek için kaydet.",
+    "ownerOtherServer": "{{domain}} adresinin sahibi \"{{owner}}\" başka bir sunucuda; yol yalnızca aynı sunucuda çalışır, devre dışı.",
+    "ownerNotLive": "{{domain}} adresinin sahibi \"{{owner}}\" yayında değil; yol devre dışı."
+  },
+  "secretFiles": {
+    "applyNote": "Değişiklik yeniden deploy edince uygulanır. Yalnızca var olan bir dosyanın içeriği değiştiyse yeniden başlatmak da yeter.",
+    "newFileApplies": "Yeni dosya yeniden deploy edince uygulanır.",
+    "removedOnDeploy": "Dosya yeniden deploy edince kaldırılır."
+  },
+  "releases": {
+    "otherGroup": "Diğer"
+  }
+}

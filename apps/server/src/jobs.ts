@@ -6,6 +6,7 @@ import { agent } from './agent.ts';
 import { audit, db, type User } from './db.ts';
 import { HttpError } from './errors.ts';
 import { notify } from './notify.ts';
+import { notifyT } from './locale.ts';
 import { linkedServices, liveSite, supabaseEnv, type App } from './apps.ts';
 import { serviceEnvFor } from './services.ts';
 
@@ -265,7 +266,7 @@ export async function runJobNow(user: User | null, a: App, id: number) {
     if (status !== 'ok')
       notify(
         'job_failed',
-        `⚠️ <b>${a.name}</b> · iş <b>${j.name}</b>: ${status}\n<pre>${r.output.slice(-600).replace(/</g, '&lt;')}</pre>`,
+        `⚠️ ${notifyT('apps:jobFailed', { app: a.name, job: j.name, status })}\n<pre>${r.output.slice(-600).replace(/</g, '&lt;')}</pre>`,
         { key: `job:${j.id}` },
       );
     return { status, ...r };

@@ -122,14 +122,14 @@ async function readJson<T>(file: string): Promise<T | null> {
 
 export function duration(ms: number) {
   const m = Math.max(1, Math.round(ms / 60_000));
-  if (m < 60) return `${m} dk`;
+  if (m < 60) return `${m} min`;
   const h = Math.floor(m / 60);
-  if (h < 48) return m % 60 ? `${h} sa ${m % 60} dk` : `${h} sa`;
-  return `${Math.round(h / 24)} gün`;
+  if (h < 48) return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
+  return `${Math.round(h / 24)} days`;
 }
 
 const clock = (t: number) =>
-  new Intl.DateTimeFormat('tr-TR', {
+  new Intl.DateTimeFormat('en-GB', {
     day: 'numeric',
     month: 'short',
     hour: '2-digit',
@@ -229,8 +229,8 @@ export function startPanelWatch(o: WatchOptions) {
         if (state) {
           // Back: one message (kept until it goes out).
           const back: Message = {
-            title: 'Ana sunucu tekrar erişilebilir',
-            text: `${name} — kesinti yaklaşık ${duration(now - state.since)} sürdü.`,
+            title: 'The main server is reachable again',
+            text: `${name} — the outage lasted about ${duration(now - state.since)}.`,
             severity: 'ok',
             icon: '🟢',
             link: panel,
@@ -246,11 +246,11 @@ export function startPanelWatch(o: WatchOptions) {
       await standbyChecks(s, telegramApi);
       if (!state) {
         const affected = s.onMain?.length
-          ? `\nAna sunucudaki izlenen adresler: ${s.onMain.slice(0, 15).join(', ')}${s.onMain.length > 15 ? '…' : ''}`
+          ? `\nWatched addresses on the main server: ${s.onMain.slice(0, 15).join(', ')}${s.onMain.length > 15 ? '…' : ''}`
           : '';
         const down: Message = {
-          title: 'Ana sunucuya ulaşılamıyor',
-          text: `${name} ${duration(now - downSince)} süredir yanıt vermiyor (başlangıç: ${clock(downSince)}).\nPanel, bildirimler ve ana sunucudaki projeler/uygulamalar etkilenmiş olabilir.${affected}\nDiğer izlenen adresleri bu sunucu kontrol etmeye devam ediyor.`,
+          title: 'The main server is unreachable',
+          text: `${name} has not answered for ${duration(now - downSince)} (since ${clock(downSince)}).\nThe panel, notifications and the projects/apps on the main server may be affected.${affected}\nThis server keeps checking the other watched addresses.`,
           severity: 'critical',
           icon: '🔴',
           link: panel,
@@ -258,7 +258,7 @@ export function startPanelWatch(o: WatchOptions) {
         if (await send(s, 'servers', down, telegramApi)) await save({ since: downSince, notifiedAt: now });
       } else if (now - state.notifiedAt >= remindMs) {
         const again: Message = {
-          title: 'Ana sunucuya hâlâ ulaşılamıyor',
+          title: 'The main server is still unreachable',
           text: `${name}, ${duration(now - state.since)}.`,
           severity: 'critical',
           icon: '🔴',
@@ -286,8 +286,8 @@ export function startPanelWatch(o: WatchOptions) {
             s,
             'down',
             {
-              title: `${m.name} yeniden çalışıyor`,
-              text: `${duration(Date.now() - cur.since)} kesinti`,
+              title: `${m.name} is up again`,
+              text: `Outage: ${duration(Date.now() - cur.since)}`,
               severity: 'ok',
               icon: '🟢',
               link: m.url,
@@ -303,7 +303,7 @@ export function startPanelWatch(o: WatchOptions) {
           (await send(
             s,
             'down',
-            { title: `${m.name} erişilemiyor`, text: r.error, severity: 'critical', icon: '🔴', link: m.url },
+            { title: `${m.name} is unreachable`, text: r.error, severity: 'critical', icon: '🔴', link: m.url },
             api,
           ))
         ) {

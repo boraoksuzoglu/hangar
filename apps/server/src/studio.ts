@@ -16,6 +16,9 @@ import { config } from './config.ts';
 import { db, type Project, type User } from './db.ts';
 import { newToken, sha256 } from './auth.ts';
 import { canAccess, projectByDomain } from './projects.ts';
+import { DEFAULT_LOCALE, fixedT, normalizeLocale } from './i18n.ts';
+
+const esc = (s: string) => s.replace(/[&<>"]/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
 export const STUDIO_COOKIE = '__Host-hangar_studio';
 const STUDIO_SESSION_HOURS = 12;
@@ -149,11 +152,14 @@ export async function startStudioReaper() {
   }, 60_000).unref();
 }
 
-export function startingPage(): string {
-  return `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="refresh" content="3"><title>Studio açılıyor…</title>
+/** The page shown while Studio starts, in the visitor's language (the panel's hangar_locale cookie; default English). */
+export function startingPage(cookieLocale?: string): string {
+  const lang = normalizeLocale(cookieLocale) ?? DEFAULT_LOCALE;
+  const tr = fixedT(lang);
+  return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="refresh" content="3"><title>${esc(tr('studio:starting.title'))}</title>
 <style>body{font:16px system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;background:#0f1115;color:#e6e6e6}
 .s{width:28px;height:28px;border:3px solid #333;border-top-color:#3ecf8e;border-radius:50%;animation:r 1s linear infinite;margin:0 auto 16px}
 @keyframes r{to{transform:rotate(360deg)}}</style></head>
-<body><div><div class="s"></div>Studio açılıyor, birkaç saniye sürer…</div></body></html>`;
+<body><div><div class="s"></div>${esc(tr('studio:starting.text'))}</div></body></html>`;
 }

@@ -11,6 +11,7 @@ import { agent } from './agent.ts';
 import { config } from './config.ts';
 import { db } from './db.ts';
 import { esc, notify, wants } from './notify.ts';
+import { notifyLocale, notifyT } from './locale.ts';
 
 // 5xx spike. A spike needs all three: enough errors (no alarm for 3 failed
 // requests on a quiet site), a real share of the traffic, and well above the
@@ -49,12 +50,13 @@ const spikes = new Map<string, Incident>();
 const floods = new Map<string, Incident>();
 const lastTold = new Map<string, number>();
 
-const pct = (x: number) => `%${(x * 100).toFixed(x < 0.1 ? 1 : 0).replace('.', ',')}`;
+const pct = (x: number) =>
+  new Intl.NumberFormat(notifyLocale(), { style: 'percent', maximumFractionDigits: x < 0.1 ? 1 : 0 }).format(x);
 
 async function serverLabel(id: number | null | undefined) {
   if (!id) return '';
   const name = (await import('./nodes.ts')).serverName(id);
-  return name ? ` (sunucu: <b>${esc(name)}</b>)` : '';
+  return name ? notifyT('monitor:onServer', { name: esc(name) }) : '';
 }
 
 /** Opens or closes an incident; returns 'open' / 'close' when a message should go out. */
@@ -128,18 +130,23 @@ export async function checkSpikes() {
     const what = step(spikes, t.key, bad, calm);
     if (!what) continue;
     const link = `${config.panelUrl}/${t.kind === 'app' ? 'apps' : 'projects'}/${t.slug}/stats`;
-    const where = t.kind === 'app' ? 'uygulamasında' : "Supabase projesinin API'sinde";
     if (what === 'open') {
-      const before = r.bn ? `, önceki saat ${pct(r.be / r.bn)}` : '';
-      notify(
-        'app_errors',
-        `🔥 <b>${esc(t.name)}</b> ${where} 5xx hataları arttı${await serverLabel(t.server)}\nSon ${SPIKE.windowMin} dk: <b>${r.we}</b> hata / ${r.wn} istek (${pct(rate)})${before}\n${esc(link)}`,
-        { key: `5xx:${t.key}`, everyMs: 0 },
-      );
+      const before = r.bn ? notifyT('monitor:spikeBefore', { rate: pct(r.be / r.bn) }) : '';
+      const head = notifyT(t.kind === 'app' ? 'monitor:spikeApp' : 'monitor:spikeProject', {
+        name: esc(t.name),
+        server: await serverLabel(t.server),
+      });
+      const window = notifyT('monitor:spikeWindow', {
+        minutes: SPIKE.windowMin,
+        errors: r.we,
+        requests: r.wn,
+        rate: pct(rate),
+      });
+      notify('app_errors', `🔥 ${head}\n${window}${before}\n${esc(link)}`, { key: `5xx:${t.key}`, everyMs: 0 });
     } else
       notify(
         'app_errors',
-        `🟢 <b>${esc(t.name)}</b>: 5xx hataları normale döndü (son ${SPIKE.windowMin} dk: ${pct(rate)}).`,
+        `🟢 ${notifyT('monitor:spikeOver', { name: esc(t.name), minutes: SPIKE.windowMin, rate: pct(rate) })}`,
         { key: `5xx-ok:${t.key}`, everyMs: 0 },
       );
   }
@@ -199,7 +206,7 @@ export async function checkLogs() {
       const what = step(floods, `log:${a.slug}`, lines.length >= LOGS.minLines, lines.length < LOGS.calmLines);
       if (!what) continue;
       if (what === 'close') {
-        notify('app_errors', `🟢 <b>${esc(a.name)}</b>: loglardaki hatalar azaldı.`, {
+        notify('app_errors', `🟢 ${notifyT('monitor:logsCalm', { name: esc(a.name) })}`, {
           key: `log-ok:${a.slug}`,
           everyMs: 0,
         });
@@ -217,7 +224,7 @@ export async function checkLogs() {
       }
       notify(
         'app_errors',
-        `📛 <b>${esc(a.name)}</b> uygulamasının loglarında hata artışı${await serverLabel(a.server_id)}: son ${LOGS.windowMin} dk <b>${lines.length}</b> hata satırı\n${samples
+        `📛 ${notifyT('monitor:logsFlood', { name: esc(a.name), server: await serverLabel(a.server_id), minutes: LOGS.windowMin, count: lines.length })}\n${samples
           .map((s) => `<code>${esc(s)}</code>`)
           .join('\n')}\n${esc(`${config.panelUrl}/apps/${a.slug}/logs`)}`,
         { key: `log:${a.slug}`, everyMs: 0 },
@@ -235,8 +242,10 @@ export async function checkLogs() {
 export function openIncidents() {
   const names = new Map(targets().map((t) => [t.key, t.name]));
   return [
-    ...[...spikes.keys()].map((k) => `${names.get(k) ?? k}: 5xx artışı`),
-    ...[...floods.keys()].map((k) => `${names.get(`app-${k.slice(4)}`) ?? k.slice(4)}: logda hata artışı`),
+    ...[...spikes.keys()].map((k) => notifyT('monitor:incidentSpike', { name: names.get(k) ?? k })),
+    ...[...floods.keys()].map((k) =>
+      notifyT('monitor:incidentLogs', { name: names.get(`app-${k.slice(4)}`) ?? k.slice(4) }),
+    ),
   ];
 }
 

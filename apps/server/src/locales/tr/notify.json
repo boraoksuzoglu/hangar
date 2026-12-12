@@ -1,0 +1,43 @@
+{
+  "groups": {
+    "server": "Sunucu",
+    "deploy": "Deploy",
+    "backup": "Yedek",
+    "security": "Güvenlik",
+    "update": "Güncelleme",
+    "report": "Rapor"
+  },
+  "events": {
+    "servers": "Sunucuya ulaşılamıyor / tekrar bağlandı",
+    "down": "Proje / uygulama çöktü ya da düzeldi",
+    "resources": "Disk %85 / RAM %90 üstünde",
+    "certificate": "Sertifika / adres sorunu",
+    "deploy_failed": "Deploy başarısız",
+    "deploy_ok": "Deploy başarılı",
+    "job_failed": "Zamanlanmış iş başarısız / işçi durdu",
+    "app_errors": "Uygulamada ya da Supabase API'sinde hata artışı (5xx / log)",
+    "backup_failed": "Yedek alınamadı, doğrulanamadı ya da tatbikatta hata",
+    "backup_ok": "Yedek, doğrulama ve tatbikat özeti (başarılı)",
+    "security": "Panelde çok sayıda hatalı giriş",
+    "login_new": "Panele yeni bir cihazdan ya da ağdan giriş",
+    "quota": "Bir üye kotasına ulaştı (kaynak sayısı, bellek, CPU, disk)",
+    "upgrade": "Supabase sürüm güncellemesi",
+    "hangar_update": "Hangar güncellemesi var",
+    "app_updates": "Uygulamaların temel imajında güncelleme (haftalık)",
+    "weekly_report": "Haftalık sağlık raporu (pazartesi sabahı)"
+  },
+  "channelTypes": {
+    "telegram": "Telegram",
+    "email": "E-posta",
+    "discord": "Discord",
+    "slack": "Slack",
+    "ntfy": "ntfy",
+    "webhook": "Webhook"
+  },
+  "openInPanel": "Panelde aç",
+  "test": {
+    "title": "Test mesajı",
+    "text": "Bu kanal ({{name}}) Hangar bildirimlerini alıyor."
+  },
+  "telegramLinked": "✅ <b>Hangar</b> bildirimleri bu sohbete gelecek."
+}

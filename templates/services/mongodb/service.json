@@ -1,7 +1,7 @@
 {
   "name": "MongoDB",
   "category": "database",
-  "description": "Doküman veritabanı.",
+  "description": "Document database.",
   "main": "mongodb",
   "tcp": { "port": 27017 },
   "memory": "512m",

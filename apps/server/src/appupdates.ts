@@ -6,6 +6,7 @@ import { agent } from './agent.ts';
 import { db, kvGet, kvSet } from './db.ts';
 import { config } from './config.ts';
 import { esc, notify } from './notify.ts';
+import { notifyT } from './locale.ts';
 
 export type Outdated = { image: string; built: string; now: string };
 type State = { checkedAt: string | null; apps: Record<string, Outdated[]>; notified: string[] };
@@ -58,7 +59,7 @@ export async function checkAppUpdates() {
       );
       notify(
         'app_updates',
-        `🧩 Uygulamaların temel imajında güncelleme var (genelde güvenlik yaması). Yeniden deploy etmen yeterli:\n${lines.join('\n')}\n${esc(config.panelUrl)}/apps`,
+        `🧩 ${notifyT('apps:baseImageUpdates')}\n${lines.join('\n')}\n${esc(config.panelUrl)}/apps`,
         {
           key: `app_updates:${fresh.join(',')}`,
           everyMs: 0,

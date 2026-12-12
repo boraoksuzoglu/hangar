@@ -17,6 +17,7 @@
 // it (the routes then belong to that app's site).
 
 import { audit, db, type User } from './db.ts';
+import { DEFAULT_LOCALE, t } from './i18n.ts';
 import { HttpError } from './errors.ts';
 import { checkDomain, domainTaken, type ProxySite } from './projects.ts';
 import { canAccessApp, getApp, liveSite, type App } from './apps.ts';
@@ -76,10 +77,10 @@ export function routeState(r: RouteRow, app: App): { state: RouteState; message:
       return {
         state: 'other_server',
         owner: null,
-        message: `${r.domain} başka bir sunucuda sunuluyor; yol yalnızca aynı sunucuda çalışır, devre dışı.`,
+        message: t(DEFAULT_LOCALE, 'apps:routeState.hostOtherServer', { domain: r.domain }),
       };
     if (!servedFromPort(app))
-      return { state: 'app_not_live', owner: null, message: 'Bu uygulama çalışmıyor; bu yol 503 döner.' };
+      return { state: 'app_not_live', owner: null, message: t(DEFAULT_LOCALE, 'apps:routeState.appNotLive') };
     return { state: 'ok', owner: null, message: '' };
   }
   if (!owner || owner.id === app.id) {
@@ -89,29 +90,31 @@ export function routeState(r: RouteRow, app: App): { state: RouteState; message:
     return {
       state: 'owner_missing',
       owner: was?.slug ?? null,
-      message: `${r.domain} artık hiçbir uygulamanın ana alan adı değil${was ? ` ("${was.slug}" adresini değiştirdi)` : ' (sahibi silindi)'}; bu yol devre dışı.`,
+      message: was
+        ? t(DEFAULT_LOCALE, 'apps:routeState.ownerMovedAway', { domain: r.domain, owner: was.slug })
+        : t(DEFAULT_LOCALE, 'apps:routeState.ownerDeleted', { domain: r.domain }),
     };
   }
   if (owner.id !== r.owner_app_id)
     return {
       state: 'owner_changed',
       owner: owner.slug,
-      message: `${r.domain} artık başka bir uygulamanın ("${owner.slug}"); bu yol devre dışı. Yeniden eklemek için kaydet.`,
+      message: t(DEFAULT_LOCALE, 'apps:routeState.ownerChanged', { domain: r.domain, owner: owner.slug }),
     };
   if ((owner.server_id ?? null) !== (app.server_id ?? null))
     return {
       state: 'other_server',
       owner: owner.slug,
-      message: `${r.domain} adresinin sahibi "${owner.slug}" başka bir sunucuda; yol yalnızca aynı sunucuda çalışır, devre dışı.`,
+      message: t(DEFAULT_LOCALE, 'apps:routeState.ownerOtherServer', { domain: r.domain, owner: owner.slug }),
     };
   if (!ownerLive(owner))
     return {
       state: 'owner_not_live',
       owner: owner.slug,
-      message: `${r.domain} adresinin sahibi "${owner.slug}" yayında değil; yol devre dışı.`,
+      message: t(DEFAULT_LOCALE, 'apps:routeState.ownerNotLive', { domain: r.domain, owner: owner.slug }),
     };
   if (!servedFromPort(app))
-    return { state: 'app_not_live', owner: owner.slug, message: 'Bu uygulama çalışmıyor; bu yol 503 döner.' };
+    return { state: 'app_not_live', owner: owner.slug, message: t(DEFAULT_LOCALE, 'apps:routeState.appNotLive') };
   return { state: 'ok', owner: owner.slug, message: '' };
 }
 

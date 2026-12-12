@@ -1,4 +1,4 @@
-// Restore drill ("Geri dönüş tatbikatı"): the pure parts, shared by the
+// Restore drill: the pure parts, shared by the
 // agent (agent/drill.ts) and the core (server/drill.ts). No Docker, no files:
 // throwaway names, the disk space a drill needs, comparisons of what a backup
 // holds with what is live, the recovery time estimate and the monthly slot.
@@ -87,21 +87,21 @@ export function compareCounts(
         const g = Number(restored[t] ?? -1);
         return g < 0 || Math.abs(g - Number(n)) > Math.max(5, Number(n) * 0.01);
       })
-      .map(([t, n]) => `${t}: yedekte ${n}, açılan ${restored[t] ?? 'yok'}`);
+      .map(([t, n]) => `${t}: ${n} in the backup, ${restored[t] ?? 'none'} restored`);
     out.push(
       diffs.length
-        ? { name: 'satır sayıları', level: 'error', detail: `yedekle tutmuyor: ${diffs.slice(0, 6).join('; ')}` }
+        ? { name: 'row counts', level: 'error', detail: `do not match the backup: ${diffs.slice(0, 6).join('; ')}` }
         : {
-            name: 'satır sayıları',
+            name: 'row counts',
             level: 'ok',
-            detail: `${tables} tablo, ${rows} satır; yedek alınırken sayılanla aynı`,
+            detail: `${tables} tables, ${rows} rows; same as counted when the backup was taken`,
           },
     );
   } else
     out.push({
-      name: 'satır sayıları',
+      name: 'row counts',
       level: tables ? 'ok' : 'warn',
-      detail: tables ? `${tables} tablo, ${rows} satır açıldı` : 'açılan veritabanında tablo yok',
+      detail: tables ? `${tables} tables, ${rows} rows restored` : 'the restored database has no tables',
     });
   if (live) {
     const top = Object.entries(live)
@@ -112,23 +112,23 @@ export function compareCounts(
       const l = Number(nLive);
       const r = restored[t];
       if (r === undefined) {
-        if (l > 0) notes.push(`${t}: canlıda ${l}, yedekte tablo yok`);
+        if (l > 0) notes.push(`${t}: ${l} live, table missing from the backup`);
         continue;
       }
       const rr = Number(r);
-      if (l - rr > 100 && rr < l * 0.5) notes.push(`${t}: yedekte ${rr}, canlıda ${l} (yedek eksik kalır)`);
+      if (l - rr > 100 && rr < l * 0.5) notes.push(`${t}: ${rr} in the backup, ${l} live (the backup falls short)`);
       else if (rr - l > 100 && l < rr * 0.5)
-        notes.push(`${t}: yedekte ${rr}, canlıda ${l} (canlıda silinmiş olabilir)`);
+        notes.push(`${t}: ${rr} in the backup, ${l} live (possibly deleted since)`);
     }
     out.push(
       notes.length
-        ? { name: 'canlıyla karşılaştırma', level: 'warn', detail: notes.join('; ') }
+        ? { name: 'compared with live', level: 'warn', detail: notes.join('; ') }
         : {
-            name: 'canlıyla karşılaştırma',
+            name: 'compared with live',
             level: 'ok',
             detail: top.length
-              ? `en büyük ${top.length} tablo yakın (yedekten sonraki değişiklikler kadar fark)`
-              : 'canlıda tablo yok',
+              ? `the ${top.length} largest tables are close (differences match the changes since the backup)`
+              : 'no tables live',
           },
     );
   }
@@ -136,27 +136,26 @@ export function compareCounts(
 }
 
 export function compareKeys(restored: number, live: number | null): DrillCheck {
-  if (live === null)
-    return { name: 'anahtarlar', level: restored > 0 ? 'ok' : 'warn', detail: `${restored} anahtar açıldı` };
+  if (live === null) return { name: 'keys', level: restored > 0 ? 'ok' : 'warn', detail: `${restored} keys restored` };
   if (restored === 0 && live > 0)
     return {
-      name: 'anahtarlar',
+      name: 'keys',
       level: 'warn',
-      detail: `yedek boş, canlıda ${live} anahtar var (yedek alındığında Redis boş muydu?)`,
+      detail: `the backup is empty, ${live} keys live (was Redis empty when the backup was taken?)`,
     };
   if (live - restored > 100 && restored < live * 0.5)
     return {
-      name: 'anahtarlar',
+      name: 'keys',
       level: 'warn',
-      detail: `yedekte ${restored}, canlıda ${live} anahtar (yedek eksik kalır)`,
+      detail: `${restored} keys in the backup, ${live} live (the backup falls short)`,
     };
   if (restored - live > 100 && live < restored * 0.5)
     return {
-      name: 'anahtarlar',
+      name: 'keys',
       level: 'warn',
-      detail: `yedekte ${restored}, canlıda ${live} anahtar (canlıda silinmiş ya da süresi dolmuş olabilir)`,
+      detail: `${restored} keys in the backup, ${live} live (possibly deleted or expired since)`,
     };
-  return { name: 'anahtarlar', level: 'ok', detail: `${restored} anahtar açıldı, canlıda ${live}` };
+  return { name: 'keys', level: 'ok', detail: `${restored} keys restored, ${live} live` };
 }
 
 // "db0:keys=12,expires=0,avg_ttl=0" lines of INFO keyspace -> total keys.
@@ -190,15 +189,15 @@ export type RegistrySummary = {
 };
 
 export const COUNT_LABELS: Record<string, string> = {
-  users: 'kullanıcılar',
-  projects: 'projeler',
-  apps: 'uygulamalar',
-  services: 'servisler',
-  servers: 'sunucular',
-  groups: 'gruplar',
-  addresses: 'adresler',
-  channels: 'bildirim kanalları',
-  secretFiles: 'gizli dosyalar',
+  users: 'users',
+  projects: 'projects',
+  apps: 'apps',
+  services: 'services',
+  servers: 'servers',
+  groups: 'groups',
+  addresses: 'addresses',
+  channels: 'notification channels',
+  secretFiles: 'secret files',
 };
 
 // What a registry (live or from a backup) holds. Older registries lack
@@ -316,9 +315,9 @@ export function registrySummary(db: Db): RegistrySummary {
 
 const hoursSince = (iso: string | null, now: Date) => (iso ? (now.getTime() - Date.parse(iso)) / 3600_000 : null);
 export function ageText(h: number) {
-  if (h < 1) return `${Math.max(1, Math.round(h * 60))} dakika`;
-  if (h < 48) return `${Math.round(h)} saat`;
-  return `${Math.round(h / 24)} gün`;
+  if (h < 1) return `${Math.max(1, Math.round(h * 60))} min`;
+  if (h < 48) return `${Math.round(h)} h`;
+  return `${Math.round(h / 24)} days`;
 }
 
 // The registry from the backup against the live one. A backup older than
@@ -333,23 +332,23 @@ export function compareRegistry(
   const h = hoursSince(backupAt, now);
   out.push(
     h === null
-      ? { name: 'yaş', level: 'warn', detail: 'yedeğin zamanı bilinmiyor' }
-      : { name: 'yaş', level: h > 7 * 24 ? 'error' : h > 36 ? 'warn' : 'ok', detail: `${ageText(h)} önce alınmış` },
+      ? { name: 'age', level: 'warn', detail: 'the time of the backup is unknown' }
+      : { name: 'age', level: h > 7 * 24 ? 'error' : h > 36 ? 'warn' : 'ok', detail: `taken ${ageText(h)} ago` },
   );
   if (backup.schemaVersion > live.schemaVersion)
     out.push({
-      name: 'şema',
+      name: 'schema',
       level: 'error',
-      detail: `yedek v${backup.schemaVersion}, bu Hangar v${live.schemaVersion}: daha yeni bir sürümle alınmış, bu sürüm açamaz`,
+      detail: `backup v${backup.schemaVersion}, this Hangar v${live.schemaVersion}: taken by a newer version, this one cannot open it`,
     });
   else
     out.push({
-      name: 'şema',
+      name: 'schema',
       level: 'ok',
       detail:
         backup.schemaVersion === live.schemaVersion
-          ? `v${backup.schemaVersion}, aynı`
-          : `yedek v${backup.schemaVersion}, açılınca v${live.schemaVersion}'e yükseltilir`,
+          ? `v${backup.schemaVersion}, the same`
+          : `backup v${backup.schemaVersion}, upgraded to v${live.schemaVersion} when restored`,
     });
   const diffs = Object.keys(COUNT_LABELS)
     .filter((k) => (backup.counts[k] ?? 0) !== (live.counts[k] ?? 0))
@@ -361,11 +360,11 @@ export function compareRegistry(
   out.push(
     diffs.length
       ? {
-          name: 'kayıt sayıları',
+          name: 'record counts',
           level: 'warn',
-          detail: `yedekten sonra değişmiş (yedek → şimdi): ${diffs.join('; ')}`,
+          detail: `changed since the backup (backup → now): ${diffs.join('; ')}`,
         }
-      : { name: 'kayıt sayıları', level: 'ok', detail: `canlıyla aynı: ${summary}` },
+      : { name: 'record counts', level: 'ok', detail: `same as live: ${summary}` },
   );
   const names = (s: RegistrySummary) => ({
     project: new Set(s.projects),
@@ -374,7 +373,7 @@ export function compareRegistry(
   });
   const b = names(backup);
   const l = names(live);
-  const label = { project: 'proje', app: 'uygulama', service: 'servis' } as const;
+  const label = { project: 'project', app: 'app', service: 'service' } as const;
   const missing: string[] = [];
   const gone: string[] = [];
   for (const k of ['project', 'app', 'service'] as const) {
@@ -383,15 +382,15 @@ export function compareRegistry(
   }
   if (missing.length)
     out.push({
-      name: 'yedekte olmayanlar',
+      name: 'not in the backup',
       level: 'warn',
-      detail: `yedekten sonra eklenmiş, bu kayıt yedeğiyle geri gelmez: ${missing.join(', ')}`,
+      detail: `added after the backup, not brought back by this registry backup: ${missing.join(', ')}`,
     });
   if (gone.length)
     out.push({
-      name: 'artık olmayanlar',
+      name: 'no longer live',
       level: 'ok',
-      detail: `yedekte var, şimdi yok (geri yüklenirse yeniden görünür): ${gone.join(', ')}`,
+      detail: `in the backup, gone now (they reappear if it is restored): ${gone.join(', ')}`,
     });
   return out;
 }
@@ -474,78 +473,87 @@ export function appChecks(
   if (!app)
     return [
       {
-        name: 'kayıt',
+        name: 'registry',
         level: 'error',
-        detail: 'Hangar yedeğinde yok (yedekten sonra eklenmiş); bir sonraki Hangar yedeğine kadar geri kurulamaz',
+        detail: 'not in the Hangar backup (added after it); it cannot be rebuilt until the next Hangar backup',
       },
     ];
   const out: DrillCheck[] = [];
   if (app.repo) {
     if (app.github && !has.has('data/github-app.json'))
       out.push({
-        name: 'kaynak',
+        name: 'source',
         level: 'error',
-        detail: `Git (${app.branch}) ama GitHub App bilgisi yedekte yok: özel repo çekilemez`,
+        detail: `Git (${app.branch}), but the GitHub App credentials are not in the backup: a private repository cannot be pulled`,
       });
     else
       out.push({
-        name: 'kaynak',
+        name: 'source',
         level: 'ok',
-        detail: `Git deposu, ${app.branch} dalı${app.github ? ' (GitHub App ile)' : ''}`,
+        detail: `Git repository, branch ${app.branch}${app.github ? ' (through the GitHub App)' : ''}`,
       });
   } else if (appSourcePaths(app.slug, app.server).some((p) => has.has(p)))
-    out.push({ name: 'kaynak', level: 'ok', detail: 'yüklenen kod yedekte' });
+    out.push({ name: 'source', level: 'ok', detail: 'the uploaded code is in the backup' });
   else
     out.push({
-      name: 'kaynak',
+      name: 'source',
       level: 'warn',
       detail: app.server
-        ? `yüklenen kod bu yedekte yok (${app.server} yedek sırasında bağlı değil miydi?); o sunucu kaybolursa daha eski bir yedekteki kod kullanılır, o da yoksa kod yeniden yüklenmeli`
-        : 'yüklenen kod yedekte yok; sunucu kaybolursa kod yeniden yüklenmeli',
+        ? `the uploaded code is not in this backup (was ${app.server} disconnected during the backup?); if that server is lost, the code from an older backup is used, and without one the code must be uploaded again`
+        : 'the uploaded code is not in the backup; if the server is lost, the code must be uploaded again',
     });
   out.push(
     appEnvPaths(app.slug, app.server).some((p) => has.has(p))
-      ? { name: 'ortam değişkenleri', level: 'ok', detail: 'env dosyası yedekte' }
+      ? { name: 'environment variables', level: 'ok', detail: 'the env file is in the backup' }
       : liveEnv === false
-        ? { name: 'ortam değişkenleri', level: 'ok', detail: 'ortam değişkeni yok, gerekmiyor' }
+        ? { name: 'environment variables', level: 'ok', detail: 'no environment variables, none needed' }
         : {
-            name: 'ortam değişkenleri',
+            name: 'environment variables',
             level: 'warn',
             detail: app.server
-              ? `env dosyası yedekte yok (${app.server} yedek sırasında bağlı değildi?)`
-              : 'env dosyası yedekte yok',
+              ? `the env file is not in the backup (was ${app.server} disconnected during the backup?)`
+              : 'the env file is not in the backup',
           },
   );
   if (app.secretFiles)
     out.push(
       has.has('data/secret.key')
-        ? { name: 'gizli dosyalar', level: 'ok', detail: `${app.secretFiles} dosya, şifreli; anahtarı yedekte` }
+        ? {
+            name: 'secret files',
+            level: 'ok',
+            detail: `${app.secretFiles} files, encrypted; their key is in the backup`,
+          }
         : {
-            name: 'gizli dosyalar',
+            name: 'secret files',
             level: 'error',
-            detail: `${app.secretFiles} dosya var ama şifre anahtarı (data/secret.key) yedekte yok: açılamaz`,
+            detail: `${app.secretFiles} files, but the encryption key (data/secret.key) is not in the backup: they cannot be opened`,
           },
     );
-  const where = app.domain ? app.domain : app.routes ? `${app.routes} yol` : '';
-  const liveWhere = live ? (live.domain ? live.domain : live.routes ? `${live.routes} yol` : '') : where;
+  const where = app.domain ? app.domain : app.routes ? `${app.routes} paths` : '';
+  const liveWhere = live ? (live.domain ? live.domain : live.routes ? `${live.routes} paths` : '') : where;
   if (live && liveWhere !== where)
     out.push({
-      name: 'adres',
+      name: 'address',
       level: 'warn',
-      detail: `yedekte ${where || 'adres yok'}, şimdi ${liveWhere || 'adres yok'}`,
+      detail: `${where || 'no address'} in the backup, ${liveWhere || 'no address'} now`,
     });
-  else out.push({ name: 'adres', level: 'ok', detail: where || 'adresi yok' });
+  else out.push({ name: 'address', level: 'ok', detail: where || 'no address' });
   return out;
 }
 
 export function serviceEnvCheck(slug: string, server: string | null, files: string[]): DrillCheck {
   const ok = serviceEnvPaths(slug, server).some((p) => files.includes(p));
   return ok
-    ? { name: 'şifreler', level: 'ok', detail: 'servisin .env dosyası kayıt yedeğinde (eski şifrelerle kurulur)' }
+    ? {
+        name: 'passwords',
+        level: 'ok',
+        detail: "the service's .env file is in the registry backup (rebuilt with the old passwords)",
+      }
     : {
-        name: 'şifreler',
+        name: 'passwords',
         level: 'warn',
-        detail: 'servisin .env dosyası kayıt yedeğinde yok: yeni şifrelerle kurulur, bağlı uygulamalar güncellenmeli',
+        detail:
+          "the service's .env file is not in the registry backup: it is rebuilt with new passwords, and the linked apps must be updated",
       };
 }
 
@@ -588,9 +596,9 @@ export function estimateRecovery(servers: EstimateServer[]) {
 
 export function durText(ms: number) {
   const m = Math.round(ms / 60_000);
-  if (ms < 60_000) return `${Math.max(1, Math.round(ms / 1000))} sn`;
-  if (m < 60) return `${m} dk`;
-  return `${Math.floor(m / 60)} sa${m % 60 ? ` ${m % 60} dk` : ''}`;
+  if (ms < 60_000) return `${Math.max(1, Math.round(ms / 1000))} s`;
+  if (m < 60) return `${m} min`;
+  return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;
 }
 
 // ---------------- monthly schedule ----------------

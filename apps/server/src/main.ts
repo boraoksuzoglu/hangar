@@ -14,7 +14,7 @@ import { HSTS, panelCsp } from './security-headers.ts';
 import { audit, db, type User } from './db.ts';
 import { HttpError, errorBody, toErrorResponse, type ErrorCode, type ErrorParams } from './errors.ts';
 import { SUPPORTED_LOCALES, normalizeLocale } from './i18n.ts';
-import { notifyLocale, savedUserLocale, setNotifyLocale, setUserLocale } from './locale.ts';
+import { notifyLocale, notifyT, savedUserLocale, setNotifyLocale, setUserLocale } from './locale.ts';
 import { startUpgrade, upgradePlan, upgradesAvailable } from './upgrades.ts';
 import * as svc from './services.ts';
 import * as maint from './maintenance.ts';
@@ -221,7 +221,7 @@ app.get('/__hangar/studio-login', async (c) => {
   }
   if (studioRunning(p) === 'running') return c.redirect('/project/default', 302);
   ensureStudio(p).catch((e) => console.error(`studio start failed for ${p.slug}: ${e.message}`));
-  return c.html(startingPage());
+  return c.html(startingPage(getCookie(c, 'hangar_locale')));
 });
 
 // Everything else under /__hangar on a project domain does not exist.
@@ -365,8 +365,8 @@ api.post('/login', async (c) => {
     notifier.notify(
       'security',
       {
-        title: 'Panelde çok sayıda hatalı giriş denemesi',
-        text: 'Giriş 15 dakika engellendi.',
+        title: notifyT('auth:loginBlocked.title'),
+        text: notifyT('auth:loginBlocked.text'),
         severity: 'warn',
         icon: '🔐',
         link: `${config.panelUrl}/settings/audit`,
@@ -456,7 +456,7 @@ api.post('/invites/accept', async (c) => {
     .prepare('INSERT INTO users (email, password_hash, role) VALUES (?, ?, ?)')
     .run(inv.email, await hashPassword(b.password), inv.role);
   deleteInvite(b.token);
-  // A new member starts with the default quota (Ayarlar → Kullanıcılar).
+  // A new member starts with the default quota (Settings → Users).
   quota.applyDefaults(Number(res.lastInsertRowid));
   audit(Number(res.lastInsertRowid), 'invite.accepted', inv.email);
   startSession(c, Number(res.lastInsertRowid));
@@ -1899,7 +1899,7 @@ api.delete('/notifications/channels/:id', adminOnly, (c) => {
 api.post('/notifications/channels/:id/test', adminOnly, async (c) =>
   c.json({ channel: await notifier.testChannel(c.get('user'), Number(c.req.param('id'))) }),
 );
-// "Test gönder" in the form, before saving.
+// "Send test" in the form, before saving.
 api.post('/notifications/test', adminOnly, async (c) => c.json(await notifier.testDraft(c.get('user'), await body(c))));
 api.post('/notifications/telegram/bot', adminOnly, async (c) =>
   c.json(await notifier.telegramBot((await body(c)).token)),
@@ -2239,7 +2239,7 @@ api.post('/backup-target/test', adminOnly, async (c) => {
   const main = await agent<{ ok: boolean; entries: number }>('POST', '/backup/target/test', b, 120_000);
   const others = await Promise.all(
     nodes.listServers().map(async (s) => {
-      if (!s.online) return { name: s.name, ok: false, error: 'bağlı değil' };
+      if (!s.online) return { name: s.name, ok: false, error: 'not connected' };
       return nodes.agentOn<{ entries: number }>(s.id, 'POST', '/backup/target/test', b, 120_000).then(
         (r) => ({ name: s.name, ok: true, entries: r.entries }),
         (e: Error) => ({ name: s.name, ok: false, error: e.message }),

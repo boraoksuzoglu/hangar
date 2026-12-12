@@ -156,15 +156,15 @@ test('every channel type gets the outage; a failing channel does not stop the ot
   assert.equal(sent.length, 1);
   const by = (p: string) => hooks.find((h) => h.path.startsWith(p))!;
   const discord = by('/hooks/discord').body;
-  assert.equal(discord.embeds[0].title, '🔴 Ana sunucuya ulaşılamıyor');
+  assert.equal(discord.embeds[0].title, '🔴 The main server is unreachable');
   assert.equal(discord.embeds[0].color, 0xe5484d);
   assert.match(discord.embeds[0].description, /panel\.example\.com/);
   assert.match(discord.embeds[0].footer.text, /node-2/);
   assert.deepEqual(discord.allowed_mentions, { parse: [] });
   const slack = by('/hooks/slack').body;
-  assert.match(slack.text, /Ana sunucuya ulaşılamıyor/);
+  assert.match(slack.text, /The main server is unreachable/);
   assert.equal(slack.attachments[0].color, '#e5484d');
-  assert.match(slack.attachments[0].blocks[0].text.text, /^\*🔴 Ana sunucuya ulaşılamıyor\*/);
+  assert.match(slack.attachments[0].blocks[0].text.text, /^\*🔴 The main server is unreachable\*/);
   const ntfy = by('/hooks/ntfy');
   assert.equal(ntfy.path, '/hooks/ntfy/');
   assert.equal(ntfy.headers.authorization, 'Bearer tk_abc');
@@ -175,7 +175,7 @@ test('every channel type gets the outage; a failing channel does not stop the ot
   assert.equal(hook.body.event, 'servers');
   assert.equal(hook.body.severity, 'critical');
   assert.equal(hook.body.server, 'node-2');
-  assert.match(hook.body.text, /Ana sunucuya ulaşılamıyor/);
+  assert.match(hook.body.text, /The main server is unreachable/);
   const ts = String(hook.headers['x-hangar-timestamp']);
   const sig = crypto
     .createHmac('sha256', 'sign-me-please')
@@ -193,9 +193,9 @@ test('every channel type gets the outage; a failing channel does not stop the ot
   assert.equal(sent.length, 1);
   panelUp = true;
   await w.tick();
-  assert.match(by('/hooks/discord').body.embeds[0].title, /Ana sunucuya/);
+  assert.match(by('/hooks/discord').body.embeds[0].title, /The main server/);
   assert.equal(hooks.filter((h) => h.path.startsWith('/hooks/discord')).length, 2);
-  assert.match(hooks.filter((h) => h.path.startsWith('/hooks/discord'))[1].body.embeds[0].title, /tekrar erişilebilir/);
+  assert.match(hooks.filter((h) => h.path.startsWith('/hooks/discord'))[1].body.embeds[0].title, /reachable again/);
   w.stop();
 });
 
@@ -242,7 +242,7 @@ test('one alert per outage, survives a restart, one message when back', async ()
   await w.tick();
   assert.equal(sent.length, 1);
   assert.equal(sent[0].chat_id, '4242');
-  assert.match(sent[0].text, /Ana sunucuya ulaşılamıyor/);
+  assert.match(sent[0].text, /The main server is unreachable/);
   assert.match(sent[0].text, /panel\.example\.com/);
   assert.match(sent[0].text, /node-2/);
   await w.tick();
@@ -261,8 +261,8 @@ test('one alert per outage, survives a restart, one message when back', async ()
   panelUp = true;
   await w.tick();
   assert.equal(sent.length, 2);
-  assert.match(sent[1].text, /tekrar erişilebilir/);
-  assert.match(sent[1].text, /kesinti yaklaşık 1 dk/);
+  assert.match(sent[1].text, /reachable again/);
+  assert.match(sent[1].text, /the outage lasted about 1 min/);
   await w.tick();
   assert.equal(sent.length, 2);
   assert.equal(fs.existsSync(path.join(dir, 'alerts-state.json')), false);
@@ -308,7 +308,7 @@ test('a reminder after remindMs; a failed send is retried; disabled sends nothin
   await sleep(150);
   await w.tick();
   assert.equal(sent.length, 2);
-  assert.match(sent[1].text, /hâlâ ulaşılamıyor/);
+  assert.match(sent[1].text, /still unreachable/);
   w.stop();
 
   dir = await setup({ enabled: false });
@@ -329,8 +329,8 @@ test('a reminder after remindMs; a failed send is retried; disabled sends nothin
 });
 
 test('duration', () => {
-  assert.equal(duration(30_000), '1 dk');
-  assert.equal(duration(14 * 60_000), '14 dk');
-  assert.equal(duration(125 * 60_000), '2 sa 5 dk');
-  assert.equal(duration(72 * 3600_000), '3 gün');
+  assert.equal(duration(30_000), '1 min');
+  assert.equal(duration(14 * 60_000), '14 min');
+  assert.equal(duration(125 * 60_000), '2 h 5 min');
+  assert.equal(duration(72 * 3600_000), '3 days');
 });

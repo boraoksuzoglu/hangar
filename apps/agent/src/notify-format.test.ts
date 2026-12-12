@@ -18,20 +18,20 @@ import {
   type Message,
 } from './notify-format.ts';
 
-const legacy = `❌ <b>Shop &amp; Co</b> deploy #12 başarısız\nnpm ERR! &lt;script&gt; missing\n<code>a_b*c</code>\nhttps://panel.example.com/apps/shop`;
+const legacy = `❌ <b>Shop &amp; Co</b> deploy #12 failed\nnpm ERR! &lt;script&gt; missing\n<code>a_b*c</code>\nhttps://panel.example.com/apps/shop`;
 
 test('fromHtml: title, severity, link and body from the older Telegram HTML', () => {
   const m = fromHtml(legacy, { event: 'deploy_failed' });
-  assert.equal(m.title, 'Shop & Co deploy #12 başarısız');
+  assert.equal(m.title, 'Shop & Co deploy #12 failed');
   assert.equal(m.icon, '❌');
   assert.equal(m.severity, 'critical');
   assert.equal(m.link, 'https://panel.example.com/apps/shop');
   assert.equal(m.text, 'npm ERR! <script> missing\na_b*c');
   // Telegram gets the original as it is.
   assert.equal(telegramHtml(m), legacy);
-  assert.equal(fromHtml('🟢 <b>x</b> düzeldi').severity, 'ok');
+  assert.equal(fromHtml('🟢 <b>x</b> recovered').severity, 'ok');
   assert.equal(fromHtml('⚠️ Disk dolu').severity, 'warn');
-  assert.equal(fromHtml('📋 <b>Haftalık rapor</b>').severity, 'info');
+  assert.equal(fromHtml('📋 <b>Weekly report</b>').severity, 'info');
   assert.equal(fromHtml('just text').title, 'just text');
 });
 
@@ -49,7 +49,7 @@ test('markdown: Discord escapes markdown, Slack escapes <>&, code stays code', (
 });
 
 const structured: Message = {
-  title: 'Sunucuya ulaşılamıyor: node-2 <b>',
+  title: 'Server unreachable: node-2 <b>',
   text: 'Line 1\nLine 2 & more',
   severity: 'critical',
   link: 'https://panel.example.com/settings/servers',
@@ -61,17 +61,17 @@ test('per type rendering of a structured message', () => {
   const tg = telegramHtml(structured);
   assert.equal(
     tg,
-    '🔴 <b>Sunucuya ulaşılamıyor: node-2 &lt;b&gt;</b>\nLine 1\nLine 2 &amp; more\nIP: <b>198.51.100.9</b>\nhttps://panel.example.com/settings/servers',
+    '🔴 <b>Server unreachable: node-2 &lt;b&gt;</b>\nLine 1\nLine 2 &amp; more\nIP: <b>198.51.100.9</b>\nhttps://panel.example.com/settings/servers',
   );
   const d = discordPayload(structured, 'panel.example.com').embeds[0];
-  assert.equal(d.title, '🔴 Sunucuya ulaşılamıyor: node-2 <b>');
+  assert.equal(d.title, '🔴 Server unreachable: node-2 <b>');
   assert.equal(d.url, structured.link);
   assert.deepEqual(d.fields, [{ name: 'IP', value: '198.51.100.9', inline: true }]);
   const s = slackPayload(structured, 'panel.example.com');
   assert.match((s.attachments[0].blocks[0] as any).text.text, /node-2 &lt;b&gt;/);
   assert.match(
     JSON.stringify(s.attachments[0].blocks.at(-1)),
-    /<https:\/\/panel\.example\.com\/settings\/servers\|Panelde aç>/,
+    /<https:\/\/panel\.example\.com\/settings\/servers\|Open in panel>/,
   );
   const n = ntfyPayload({ ...structured, severity: 'warn' }, 'alerts');
   assert.equal(n.priority, 4);
@@ -83,7 +83,7 @@ test('per type rendering of a structured message', () => {
   assert.equal(w.body, 'Line 1\nLine 2 & more\nIP: 198.51.100.9');
   assert.equal(w.text, plainText(structured));
   const e = emailContent(structured, 'https://panel.example.com');
-  assert.equal(e.subject, 'Hangar: Sunucuya ulaşılamıyor: node-2 <b>');
+  assert.equal(e.subject, 'Hangar: Server unreachable: node-2 <b>');
   assert.match(e.html, /node-2 &lt;b&gt;/);
   assert.match(e.html, /Line 1<br>Line 2 &amp; more/);
   assert.match(e.text, /IP: 198\.51\.100\.9/);
@@ -125,5 +125,8 @@ test('addresses: https only, no local or private targets unless allowed', async 
   assert.equal(privateIp('8.8.8.8'), false);
   assert.equal(privateIp('::ffff:127.0.0.1'), true);
   // A name that resolves to a private address.
-  assert.match((await resolveProblem('https://localhost.localdomain.invalid/', none)) ?? '', /çözümlenemedi|özel/);
+  assert.match(
+    (await resolveProblem('https://localhost.localdomain.invalid/', none)) ?? '',
+    /could not be resolved|private/,
+  );
 });

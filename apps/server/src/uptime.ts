@@ -11,6 +11,7 @@ import * as nodes from './nodes.ts';
 import { audit, db, type User, kvGet, kvSet } from './db.ts';
 import { HttpError } from './errors.ts';
 import { notify } from './notify.ts';
+import { notifyT } from './locale.ts';
 import { config } from './config.ts';
 import { BlockedUrlError, checkUrl } from '../../agent/src/net-guard.ts';
 import { probe as agentProbe, uptimeAllow } from '../../agent/src/uptime.ts';
@@ -268,16 +269,20 @@ async function check(m: Monitor) {
     if (m.state === 'down')
       notify(
         'down',
-        `🟢 <b>${esc(m.name)}</b> yeniden çalışıyor (${Math.round((now - (m.since ?? now)) / 60)} dk kesinti)\n${esc(m.url)}`,
+        `🟢 ${notifyT('monitor:uptimeUp', { name: esc(m.name), minutes: Math.round((now - (m.since ?? now)) / 60) })}\n${esc(m.url)}`,
         { key: `uptime:${m.id}:up`, everyMs: 0 },
       );
     else if (next === 'partial' && m.state !== 'partial')
-      notify('down', `🟠 <b>${esc(m.name)}</b> bazı sunuculardan erişilemiyor\n${esc(where(all))}\n${esc(m.url)}`, {
-        key: `uptime:${m.id}:partial`,
-        everyMs: 0,
-      });
+      notify(
+        'down',
+        `🟠 ${notifyT('monitor:uptimePartial', { name: esc(m.name) })}\n${esc(where(all))}\n${esc(m.url)}`,
+        {
+          key: `uptime:${m.id}:partial`,
+          everyMs: 0,
+        },
+      );
     else if (next === 'up' && m.state === 'partial')
-      notify('down', `🟢 <b>${esc(m.name)}</b> yine bütün sunuculardan erişiliyor\n${esc(m.url)}`, {
+      notify('down', `🟢 ${notifyT('monitor:uptimeWhole', { name: esc(m.name) })}\n${esc(m.url)}`, {
         key: `uptime:${m.id}:whole`,
         everyMs: 0,
       });
@@ -287,7 +292,7 @@ async function check(m: Monitor) {
     partialRuns.delete(m.id);
     notify(
       'down',
-      `🔴 <b>${esc(m.name)}</b> erişilemiyor${many ? ' (hiçbir sunucudan)' : ''}: ${esc(many ? where(all) : all[0].error)}\n${esc(m.url)}`,
+      `🔴 ${notifyT(many ? 'monitor:uptimeDownEverywhere' : 'monitor:uptimeDown', { name: esc(m.name), error: esc(many ? where(all) : all[0].error) })}\n${esc(m.url)}`,
       { key: `uptime:${m.id}`, everyMs: 0 },
     );
     state = 'down';

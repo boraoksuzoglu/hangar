@@ -1,0 +1,67 @@
+{
+  "labels": {
+    "small": "Küçük",
+    "medium": "Orta",
+    "large": "Büyük",
+    "unlimited": "Sınırsız"
+  },
+  "hints": {
+    "unlimited": "Bellek sınırı yok; sunucunun boş belleğini kullanabilir.",
+    "postgres": {
+      "small": "Kişisel projeler",
+      "medium": "Ekipler",
+      "large": "Üretim"
+    },
+    "mongodb": {
+      "small": "Kişisel projeler",
+      "medium": "Ekipler",
+      "large": "Üretim"
+    },
+    "redis": {
+      "small": "Oturumlar, küçük kuyruklar",
+      "medium": "Ekipler",
+      "large": "Büyük önbellek, yoğun kuyruk"
+    },
+    "umami": {
+      "small": "Birkaç site",
+      "medium": "Birçok site",
+      "large": "Yoğun trafik"
+    },
+    "plausible": {
+      "small": "Kişisel siteler",
+      "medium": "Birçok site",
+      "large": "Yoğun trafik"
+    },
+    "uptime-kuma": {
+      "small": "25 izlemeye kadar",
+      "medium": "100 izlemeye kadar",
+      "large": "Yüzlerce izleme"
+    }
+  },
+  "modes": {
+    "redis": {
+      "data": {
+        "label": "Kalıcı veri / kuyruk",
+        "hint": "Kuyruk, oturum ve sayaçlar için. Veri diske yazılır, hiçbir anahtar silinmez."
+      },
+      "cache": {
+        "label": "Önbellek",
+        "hint": "Yeniden üretilebilen veri için. Dolunca en az kullanılan anahtarlar silinir."
+      }
+    }
+  },
+  "tuning": {
+    "postgres": [
+      "Önbellek, sorgu belleği, bağlantı sayısı ve autovacuum boyuta göre ayarlanır.",
+      "JIT yalnızca Büyük boyutta açık."
+    ],
+    "mongodb": ["Önbellek ve bağlantı sınırı boyuta göre ayarlanır.", "Teşhis verisi toplama ve telemetri kapalı."],
+    "redis": ["Veri sınırı belleğin yaklaşık %60'ı; kalanı diske kaydetme için ayrılır."],
+    "umami": ["Uygulama ve veritabanı belleği boyuta göre ayarlanır."],
+    "plausible": [
+      "ClickHouse önbellekleri ve eş zamanlı işler boyuta göre ayarlanır.",
+      "ClickHouse sistem log tabloları kapalı."
+    ],
+    "uptime-kuma": ["Uygulama belleği boyuta göre ayarlanır.", "Veritabanı olarak SQLite kullanılır."]
+  }
+}

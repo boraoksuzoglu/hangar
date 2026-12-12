@@ -7,7 +7,8 @@ import { agent } from './agent.ts';
 import { audit, db, kvGet, kvSet, type User } from './db.ts';
 import { decrypt, encrypt } from './security.ts';
 import { HttpError } from './errors.ts';
-import { notify } from './notify.ts';
+import { esc, notify } from './notify.ts';
+import { notifyT } from './locale.ts';
 import { drillRunning } from './drill.ts';
 
 type Check = { name: string; ok: boolean; detail: string };
@@ -96,7 +97,7 @@ export function startVerification(user: User | null, identity?: unknown, only?: 
   const list = targets().filter((t) => !only || t.key === only);
   if (!list.length) throw new HttpError(400, 'VERIFY_NOTHING_TO_VERIFY');
   running = { started: new Date().toISOString(), done: 0, total: list.length };
-  audit(user?.id ?? null, 'backup.verify', only ?? '', `${list.length} yedek`);
+  audit(user?.id ?? null, 'backup.verify', only ?? '', `${list.length} backups`);
   void (async () => {
     const failed: string[] = [];
     try {
@@ -113,7 +114,7 @@ export function startVerification(user: User | null, identity?: unknown, only?: 
           r = {
             source: t.source,
             ok: false,
-            checks: [{ name: 'doğrulama', ok: false, detail: (e as Error).message.slice(0, 300) }],
+            checks: [{ name: 'verification', ok: false, detail: (e as Error).message.slice(0, 300) }],
             durationMs: 0,
             backupAt: null,
           };
@@ -141,11 +142,11 @@ export function startVerification(user: User | null, identity?: unknown, only?: 
       if (failed.length)
         notify(
           'backup_failed',
-          `⚠️ <b>Yedek doğrulaması başarısız</b>\n${failed.map((f) => f.replace(/</g, '&lt;')).join('\n')}`,
+          `⚠️ <b>${esc(notifyT('backups:verify.failed.title'))}</b>\n${failed.map((f) => f.replace(/</g, '&lt;')).join('\n')}`,
           { key: 'verify' },
         );
       else
-        notify('backup_ok', `✅ Yedek doğrulaması: ${list.length} yedek açıldı, sayılar tutuyor.`, { key: 'verify' });
+        notify('backup_ok', `✅ ${esc(notifyT('backups:verify.ok.text', { count: list.length }))}`, { key: 'verify' });
     }
   })();
   return verifyView();

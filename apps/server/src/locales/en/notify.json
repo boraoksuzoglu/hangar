@@ -1,0 +1,43 @@
+{
+  "groups": {
+    "server": "Server",
+    "deploy": "Deploy",
+    "backup": "Backup",
+    "security": "Security",
+    "update": "Updates",
+    "report": "Report"
+  },
+  "events": {
+    "servers": "Server unreachable / reconnected",
+    "down": "Project / app down or recovered",
+    "resources": "Disk above 85% / RAM above 90%",
+    "certificate": "Certificate / address problem",
+    "deploy_failed": "Deploy failed",
+    "deploy_ok": "Deploy succeeded",
+    "job_failed": "Scheduled job failed / worker stopped",
+    "app_errors": "Error spike in an app or a Supabase API (5xx / logs)",
+    "backup_failed": "Backup, verification or restore drill failed",
+    "backup_ok": "Backup, verification and drill summary (successful)",
+    "security": "Many failed sign-ins to the panel",
+    "login_new": "Sign-in to the panel from a new device or network",
+    "quota": "A member reached their quota (resource count, memory, CPU, disk)",
+    "upgrade": "Supabase version upgrade",
+    "hangar_update": "Hangar update available",
+    "app_updates": "Updates to apps' base images (weekly)",
+    "weekly_report": "Weekly health report (Monday morning)"
+  },
+  "channelTypes": {
+    "telegram": "Telegram",
+    "email": "Email",
+    "discord": "Discord",
+    "slack": "Slack",
+    "ntfy": "ntfy",
+    "webhook": "Webhook"
+  },
+  "openInPanel": "Open in panel",
+  "test": {
+    "title": "Test message",
+    "text": "This channel ({{name}}) receives Hangar notifications."
+  },
+  "telegramLinked": "✅ <b>Hangar</b> notifications will come to this chat."
+}

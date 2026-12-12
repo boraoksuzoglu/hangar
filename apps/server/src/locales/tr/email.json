@@ -1,0 +1,6 @@
+{
+  "smtpTest": {
+    "subject": "Hangar: SMTP testi",
+    "text": "Bu e-postayı aldıysan Hangar SMTP ayarı çalışıyor."
+  }
+}

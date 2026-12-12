@@ -11,6 +11,7 @@ import { registrySummary } from '../../agent/src/drill-plan.ts';
 import { config } from './config.ts';
 import { audit, db, kvGet, kvSet, type Project, type User } from './db.ts';
 import { notify } from './notify.ts';
+import { notifyT } from './locale.ts';
 import { HttpError } from './errors.ts';
 import {
   allocatePort,
@@ -73,12 +74,12 @@ export async function backupProject(
       notify(
         'backup_failed',
         {
-          title: `${slug} yedeği alınamadı`,
+          title: notifyT('backups:backup.failed.title', { slug }),
           text: (e as Error).message.slice(0, 300),
           severity: 'critical',
           icon: '❌',
           link: `${config.panelUrl}/projects/${slug}/backups`,
-          fields: [{ name: 'Proje', value: slug }],
+          fields: [{ name: notifyT('backups:fields.project'), value: slug }],
         },
         { key: `${slug}:${id}`, everyMs: 0 },
       );
@@ -172,7 +173,7 @@ export function setBackupSettings(
   }
   if (input.hangar !== undefined) next.hangar = input.hangar !== false;
   kvSet('backup_settings', JSON.stringify(next));
-  audit(user.id, 'backup.settings', '', `${next.time} ${next.frequency} ${Object.keys(next.items).length} özel`);
+  audit(user.id, 'backup.settings', '', `${next.time} ${next.frequency} ${Object.keys(next.items).length} custom`);
   return next;
 }
 
@@ -225,12 +226,12 @@ async function collectServerEnv(
     const services = slugs('services');
     const uploads = slugs('apps', ` AND repo_url = ''`);
     if (!apps.length && !services.length) continue;
-    const what = [apps.length && `${apps.length} uygulamanın`, services.length && `${services.length} servisin`]
+    const what = [apps.length && `${apps.length} apps`, services.length && `${services.length} services`]
       .filter(Boolean)
-      .join(' ve ');
+      .join(' and ');
     if (!s.online) {
       warnings.push(
-        `${s.name} sunucusu bağlı değil: oradaki ${what} env dosyaları${uploads.length ? ` ile ${uploads.length} uygulamanın yüklenen kodu` : ''} bu yedekte yok`,
+        `server ${s.name} is not connected: the env files of its ${what}${uploads.length ? ` and the uploaded code of ${uploads.length} apps` : ''} are not in this backup`,
       );
       continue;
     }
@@ -248,7 +249,7 @@ async function collectServerEnv(
       servers.push({ name: s.name, apps: pick(r.apps, apps), services: pick(r.services, services) });
     } catch (e) {
       warnings.push(
-        `${s.name} sunucusundan env dosyaları alınamadı (${(e as Error).message.slice(0, 200)}): oradaki ${what} env dosyaları bu yedekte yok`,
+        `could not get the env files from server ${s.name} (${(e as Error).message.slice(0, 200)}): the env files of its ${what} are not in this backup`,
       );
     }
     if (!uploads.length) continue;
@@ -264,13 +265,15 @@ async function collectServerEnv(
       const mb = (b: number) => Math.round(b / 1e6);
       for (const [slug, bytes] of Object.entries(r.skipped ?? {}))
         warnings.push(
-          `${s.name}: ${slug} uygulamasının yüklenen kodu ${mb(bytes)} MB (sınır ${mb(r.limit ?? 0)} MB): bu yedekte yok`,
+          `${s.name}: the uploaded code of app ${slug} is ${mb(bytes)} MB (limit ${mb(r.limit ?? 0)} MB): not in this backup`,
         );
       for (const [slug, msg] of Object.entries(r.failed ?? {}))
-        warnings.push(`${s.name}: ${slug} uygulamasının yüklenen kodu yedeklenemedi (${String(msg).slice(0, 200)})`);
+        warnings.push(
+          `${s.name}: the uploaded code of app ${slug} could not be backed up (${String(msg).slice(0, 200)})`,
+        );
     } catch (e) {
       warnings.push(
-        `${s.name} sunucusundan yüklenen kod yedeklenemedi (${(e as Error).message.slice(0, 200)}): oradaki ${uploads.length} uygulamanın kodu bu yedekte yok`,
+        `could not back up the uploaded code from server ${s.name} (${(e as Error).message.slice(0, 200)}): the code of its ${uploads.length} apps is not in this backup`,
       );
     }
   }
@@ -404,7 +407,7 @@ export async function runDue(all = false) {
       ran++;
       services++;
       const r = await backupService(slug, 'nightly').catch((e) => ({ status: 'error', message: (e as Error).message }));
-      if (r.status !== 'ok') failures.push(`servis ${slug}: ${r.message}`);
+      if (r.status !== 'ok') failures.push(`service ${slug}: ${r.message}`);
     }
     // Taken, but incomplete (a joined server was not reachable).
     const warnings: string[] = [];
@@ -417,8 +420,8 @@ export async function runDue(all = false) {
         registryChanged())
     ) {
       const r = await backupRegistry();
-      if (r.status !== 'ok') failures.push(`Hangar kaydı: ${r.message}`);
-      else if (r.message) warnings.push(...r.message.split('\n').map((w) => `Hangar kaydı eksik: ${w}`));
+      if (r.status !== 'ok') failures.push(`Hangar registry: ${r.message}`);
+      else if (r.message) warnings.push(...r.message.split('\n').map((w) => `Hangar registry incomplete: ${w}`));
     }
     if (ran || failures.length || warnings.length) {
       console.log(`backups: ${ran} run, ${failures.length} failures, ${warnings.length} warnings`);
@@ -429,14 +432,14 @@ export async function runDue(all = false) {
         notify(
           'backup_failed',
           {
-            title: `Yedek: ${failures.length} hata`,
+            title: notifyT('backups:nightly.failed.title', { count: failures.length }),
             text: `${failures.join('\n').slice(0, 1500)}${warnText ? `\n\n${warnText}` : ''}`,
             severity: 'critical',
             icon: '❌',
             link,
             fields: [
-              { name: 'Alınan', value: String(ran - failures.length) },
-              { name: 'Hata', value: String(failures.length) },
+              { name: notifyT('backups:fields.taken'), value: String(ran - failures.length) },
+              { name: notifyT('backups:fields.errors'), value: String(failures.length) },
             ],
           },
           { key: 'scheduled', everyMs: 3600_000 },
@@ -444,14 +447,22 @@ export async function runDue(all = false) {
       else if (warnings.length)
         notify(
           'backup_failed',
-          { title: 'Yedek alındı ama eksik', text: warnText, severity: 'warn', icon: '⚠️', link },
+          { title: notifyT('backups:nightly.incomplete.title'), text: warnText, severity: 'warn', icon: '⚠️', link },
           { key: 'scheduled', everyMs: 3600_000 },
         );
       else
         notify(
           'backup_ok',
           {
-            title: `Yedekler tamam: ${ran - services} proje${services ? `, ${services} servis` : ''}${s.hangar ? ' + Hangar kaydı' : ''}`,
+            title: notifyT('backups:nightly.ok.title', {
+              list:
+                [
+                  notifyT('backups:parts.projects', { count: ran - services }),
+                  services ? notifyT('backups:parts.services', { count: services }) : '',
+                ]
+                  .filter(Boolean)
+                  .join(', ') + (s.hangar ? ` + ${notifyT('backups:parts.registry')}` : ''),
+            }),
             severity: 'ok',
             icon: '💾',
             link,
@@ -466,7 +477,7 @@ export async function runDue(all = false) {
   }
 }
 
-// Everything now (CLI `backup nightly`, panel "Şimdi hepsini yedekle").
+// Everything now (CLI `backup nightly`, the panel's "Back up everything now").
 export const runNightly = () => runDue(true);
 
 // After `./hangar restore-all`, the joined servers' env files from the
@@ -530,11 +541,11 @@ export async function putBackServerEnv(serverId: number) {
         set(
           s.id,
           'running',
-          "Felaket kurtarma: servis bu sunucuda yoktu, eski şifreleriyle boş kuruldu. Veriyi Yedekler'den geri yükle.",
+          'Disaster recovery: the service was not on this server, so it was created empty with its old passwords. Restore its data from Backups.',
         );
         created++;
       } catch (e) {
-        set(s.id, 'error', `Felaket kurtarma: yeniden kurulamadı: ${(e as Error).message.slice(0, 500)}`);
+        set(s.id, 'error', `Disaster recovery: could not be created again: ${(e as Error).message.slice(0, 500)}`);
       }
     }
     await agent(
@@ -548,7 +559,7 @@ export async function putBackServerEnv(serverId: number) {
       null,
       'hangar.restore_env',
       nodes.serverName(serverId) ?? String(serverId),
-      `${written} uygulama env dosyası geri kondu, ${created} servis yeniden kuruldu`,
+      `${written} app env files put back, ${created} services created again`,
     );
     console.log(`server ${serverId}: ${written} app env file(s) put back, ${created} service(s) created again`);
     if (created) await syncProxy().catch((e) => console.error(`proxy sync failed: ${(e as Error).message}`));
@@ -629,7 +640,7 @@ export async function restoreFromBackup(
           { source, identity, gwPort: port, publicUrl: publicUrl({ domain: v.domain, gw_port: port }), keepKeys },
           6 * 3600_000,
         );
-        setStatus(id, 'running', `Yedekten geri yüklendi (${source}): ${r.report.join('; ')}`);
+        setStatus(id, 'running', `Restored from a backup (${source}): ${r.report.join('; ')}`);
         // The owner's CPU cap (the backup's .env may carry another one).
         if (cpus)
           await agent('PUT', `/projects/${v.slug}/limits`, { cpus: String(cpus) }, 15 * 60_000).catch((e) =>
@@ -638,7 +649,7 @@ export async function restoreFromBackup(
         await syncProxy().catch((e) => console.error(`proxy sync failed: ${e.message}`));
       } catch (e) {
         // Keep the row so the panel shows why; deleting it cleans up.
-        setStatus(id, 'error', `Geri yükleme başarısız: ${(e as Error).message}`);
+        setStatus(id, 'error', `Restore failed: ${(e as Error).message}`);
         audit(user.id, 'project.restore.failed', v.slug, (e as Error).message.slice(0, 500));
       }
     })(),

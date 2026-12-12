@@ -7,6 +7,8 @@ import { audit, db, kvGet, kvSet, type Project, type User } from './db.ts';
 import { decrypt, encrypt } from './security.ts';
 import { getProject, writeSettings } from './projects.ts';
 import { HttpError } from './errors.ts';
+import { t } from './i18n.ts';
+import { localeForEmail } from './locale.ts';
 
 type Stored = {
   host: string;
@@ -94,8 +96,8 @@ export async function testSmtp(user: User, input: Record<string, unknown>, to: s
     await transport(s).sendMail({
       from: { name: s.senderName, address: s.from },
       to,
-      subject: 'Hangar: SMTP testi',
-      text: 'Bu e-postayı aldıysan Hangar SMTP ayarı çalışıyor.',
+      subject: t(localeForEmail(to), 'email:smtpTest.subject'),
+      text: t(localeForEmail(to), 'email:smtpTest.text'),
     });
   } catch (e) {
     throw new HttpError(400, 'SEND_FAILED', { detail: (e as Error).message });

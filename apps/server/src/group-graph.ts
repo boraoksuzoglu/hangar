@@ -3,7 +3,7 @@
 // worker / cron job of a member app, and edges for how they depend on each
 // other, always from the consumer to what it uses:
 //
-//   app -> service           the app is linked to the service ("kullanır")
+//   app -> service           the app is linked to the service ("uses")
 //   app -> Supabase project  the app's Supabase project
 //   app -> app               path route: the domain's owner sends a prefix
 //                            (e.g. /api/) to the route app
@@ -275,7 +275,7 @@ export async function groupGraph(user: User, ref: unknown, opts: { live?: boolea
 
   // Edges.
   for (const a of apps) {
-    for (const s of linkedServices(a)) edge(`app:${a.slug}`, `service:${s}`, 'service', 'kullanır');
+    for (const s of linkedServices(a)) edge(`app:${a.slug}`, `service:${s}`, 'service', 'uses');
     if (a.supabase_project) edge(`app:${a.slug}`, `project:${a.supabase_project}`, 'supabase', 'Supabase');
   }
   if (apps.length) {

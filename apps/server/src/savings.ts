@@ -7,7 +7,7 @@
 //   - only for projects with real traffic in the window (MIN_REQUESTS): an
 //     idle project is not a reason to turn things off;
 //   - a component counts as unused only with zero requests in the window;
-//   - "Önerme" hides a suggestion for good.
+//   - "Don't suggest" hides a suggestion for good.
 // Nothing is ever turned off automatically.
 
 import { db, kvGet, kvSet, type Project, type User, audit } from './db.ts';
@@ -34,11 +34,15 @@ const API_OF: Record<keyof Components, string> = {
   imgproxy: 'render',
   realtime: 'realtime',
 };
+
+// English labels and message for the API; the panel translates them by
+// component id (locales/<lng>/projects.json: savings.components.<id>,
+// savings.message).
 const LABEL: Record<keyof Components, string> = {
   auth: 'Auth',
   rest: 'Data API',
   storage: 'Storage',
-  imgproxy: 'Görsel dönüştürme',
+  imgproxy: 'Image transformation',
   realtime: 'Realtime',
 };
 
@@ -96,7 +100,7 @@ export function savingsFor(p: Project): Saving[] {
       mb: COMPONENT_MB[k],
       days,
       requests: total,
-      message: `Son ${days} günde ${total.toLocaleString('tr-TR')} istek geldi, hiçbiri ${LABEL[k]} kullanmadı. Kapatınca ~${COMPONENT_MB[k]} MB bellek boşalır; veriler silinmez.`,
+      message: `${total.toLocaleString('en')} requests in the last ${days} days, none of them used ${LABEL[k]}. Turning it off frees ~${COMPONENT_MB[k]} MB of memory; no data is deleted.`,
     });
   }
   return out;

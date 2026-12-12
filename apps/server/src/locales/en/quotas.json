@@ -1,0 +1,25 @@
+{
+  "notify": {
+    "title": "{{email}} reached their quota",
+    "user": "User"
+  },
+  "reason": {
+    "QUOTA_SERVER_NOT_ALLOWED": "the server {{server}} is not allowed. Allowed servers: {{allowed}}.",
+    "QUOTA_DOMAIN_NOT_ALLOWED": "the domain {{domain}} is not allowed. Allowed: {{allowed}}.",
+    "QUOTA_PROJECTS_LIMIT": "at most {{max}} Supabase projects.",
+    "QUOTA_APPS_LIMIT": "at most {{max}} apps.",
+    "QUOTA_SERVICES_LIMIT": "at most {{max}} services.",
+    "QUOTA_MEMORY_LIMIT": "total memory is at most {{limit}}. {{used}} is in use and this needs {{requested}}.",
+    "QUOTA_CPU_EXHAUSTED": "total CPU is at most {{total}} cores and all of it is in use.",
+    "QUOTA_CPU_LIMIT_REQUIRED": "the CPU limit cannot be empty (at most {{max}} cores per resource).",
+    "QUOTA_CPU_PER_RESOURCE": "at most {{max}} CPU cores per resource.",
+    "QUOTA_CPU_TOTAL_LIMIT": "total CPU is at most {{total}} cores. {{used}} are in use and this needs {{requested}}.",
+    "QUOTA_DISK_LIMIT": "{{used}} GB of {{limit}} GB disk in use. Free up space (old data, files) for new resources and deploys, or contact your administrator."
+  },
+  "presets": {
+    "small": "Small",
+    "medium": "Medium",
+    "large": "Large",
+    "custom": "Custom"
+  }
+}

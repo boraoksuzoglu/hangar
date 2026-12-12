@@ -280,36 +280,45 @@ export async function checkDns(raw: unknown, server?: unknown): Promise<DnsCheck
     managed: !!z,
   };
   const mine = (ips.v4 && found.a.includes(ips.v4)) || (ips.v6 && found.aaaa.includes(ips.v6));
-  if (mine) return { ...base, state: 'ok', message: 'Bu sunucuyu gösteriyor.' };
+  if (mine) return { ...base, state: 'ok', message: 'Points to this server.' };
   const all = [...found.a, ...found.aaaa];
   if (all.length && all.every(isCloudflareIp)) {
     if (z) {
       const target = await cloudflareTarget(z, domain);
       if (target && (target === ips.v4 || target === ips.v6))
-        return { ...base, state: 'ok', message: "Cloudflare proxy'si üzerinden bu sunucuyu gösteriyor." };
+        return { ...base, state: 'ok', message: 'Points to this server through the Cloudflare proxy.' };
       if (target)
-        return { ...base, state: 'wrong', message: `Cloudflare'deki kayıt başka bir yeri gösteriyor (${target}).` };
+        return { ...base, state: 'wrong', message: `The Cloudflare record points somewhere else (${target}).` };
     }
     return {
       ...base,
       state: 'proxied',
-      message: `Cloudflare proxy'si arkasında. Cloudflare'deki kaydın ${ips.v4 ?? ips.v6 ?? 'bu sunucunun IP'}${id ? ` (${nodes.serverName(id)})` : ''} adresini gösterdiğinden emin ol. Joker (*) kayıt ana sunucuyu gösteriyorsa bu alan adı için ayrı kayıt ekle.`,
+      message: `Behind the Cloudflare proxy. Make sure the Cloudflare record points to ${ips.v4 ?? ips.v6 ?? "this server's IP"}${id ? ` (${nodes.serverName(id)})` : ''}. If a wildcard (*) record points to the main server, add a separate record for this domain.`,
     };
   }
   if (all.length || found.cname.length) {
-    if (z && (await hangarOwns(domain))) return { ...base, state: 'auto', message: 'Kayıt otomatik güncellenecek.' };
-    return { ...base, state: 'wrong', message: `Başka bir yeri gösteriyor (${base.found.join(', ')}).` };
+    if (z && (await hangarOwns(domain)))
+      return { ...base, state: 'auto', message: 'The record will be updated automatically.' };
+    return { ...base, state: 'wrong', message: `Points somewhere else (${base.found.join(', ')}).` };
   }
   if (z) {
     // Not visible publicly yet; Cloudflare itself knows.
     const target = await cloudflareTarget(z, domain);
     if (target && (target === ips.v4 || target === ips.v6))
-      return { ...base, state: 'ok', message: 'Cloudflare kaydı bu sunucuyu gösteriyor; değişiklik yayılıyor.' };
+      return {
+        ...base,
+        state: 'ok',
+        message: 'The Cloudflare record points to this server; the change is propagating.',
+      };
     if (target && !(await hangarOwns(domain)))
-      return { ...base, state: 'wrong', message: `Cloudflare'deki kayıt başka bir yeri gösteriyor (${target}).` };
-    return { ...base, state: 'auto', message: `Kayıt yok; Cloudflare'de ${z.name} altında otomatik açılacak.` };
+      return { ...base, state: 'wrong', message: `The Cloudflare record points somewhere else (${target}).` };
+    return {
+      ...base,
+      state: 'auto',
+      message: `No record yet; it will be created automatically in Cloudflare under ${z.name}.`,
+    };
   }
-  return { ...base, state: 'missing', message: 'DNS kaydı yok.' };
+  return { ...base, state: 'missing', message: 'No DNS record.' };
 }
 
 // What the name points at inside Cloudflare (exact record, else wildcard).
@@ -368,7 +377,7 @@ export async function syncDns(
       if (recs.length && !recs.every((r) => mineIds.has(r.id))) {
         // The user's own record: leave it alone.
         verified.set(domain, Date.now());
-        status.set(domain, { state: 'ok', message: 'kendi kaydın var', at: new Date().toISOString() });
+        status.set(domain, { state: 'ok', message: 'you have your own record', at: new Date().toISOString() });
         continue;
       }
       if (!recs.length && !own[domain]) {
@@ -400,7 +409,11 @@ export async function syncDns(
       own[domain] = { zoneId: z.id, ids };
       saveOwned(own);
       verified.set(domain, Date.now());
-      status.set(domain, { state: 'ok', message: 'Cloudflare kaydı otomatik açıldı', at: new Date().toISOString() });
+      status.set(domain, {
+        state: 'ok',
+        message: 'Cloudflare record created automatically',
+        at: new Date().toISOString(),
+      });
     } catch (e) {
       status.set(domain, { state: 'error', message: (e as Error).message, at: new Date().toISOString() });
     }

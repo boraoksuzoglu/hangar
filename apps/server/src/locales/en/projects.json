@@ -1,0 +1,20 @@
+{
+  "upgrade": {
+    "done": "Supabase upgraded: {{version}}",
+    "incomplete": "Supabase upgrade was left incomplete",
+    "failed": "Supabase upgrade failed (the old version is still running)"
+  },
+  "savings": {
+    "components": {
+      "auth": "Auth",
+      "rest": "Data API",
+      "storage": "Storage",
+      "imgproxy": "Image transformation",
+      "realtime": "Realtime"
+    },
+    "message": "{{requests}} requests in the last {{days}} days, none of them used {{component}}. Turning it off frees ~{{mb}} MB of memory; no data is deleted."
+  },
+  "group_graph": {
+    "uses": "uses"
+  }
+}

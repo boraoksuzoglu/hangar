@@ -5,6 +5,7 @@
 import { config } from './config.ts';
 import { db } from './db.ts';
 import { esc, notify } from './notify.ts';
+import { notifyLocale, notifyT } from './locale.ts';
 import { proxyStatus } from './projects.ts';
 import { templates } from './services.ts';
 
@@ -32,6 +33,9 @@ const down = new Map<string, { since: number; reason: string; notified: boolean 
 const highFor = new Map<number, { mem: number; disk: number }>(); // per server (0 = main)
 
 const gb = (b: number) => `${(b / 1024 ** 3).toFixed(1)} GB`;
+// "45%" / "%45": percent signs follow the notification language.
+const pctText = (x: number) =>
+  new Intl.NumberFormat(notifyLocale(), { style: 'percent', maximumFractionDigits: 0 }).format(x / 100);
 
 /** CPU/RAM/disk over time; `server` 0 = the main one. */
 export function history(hours: number, buckets: number, server = 0) {
@@ -75,14 +79,15 @@ async function sample() {
     if (hi.mem >= 5)
       notify(
         'resources',
-        `⚠️ <b>RAM %${memPct.toFixed(0)}</b>${name} (${gb(h.memUsed)} / ${gb(h.memTotal)}) — 5 dakikadır yüksek.`,
+        `⚠️ <b>${notifyT('monitor:ramHigh', { pct: pctText(memPct) })}</b>${name} ${notifyT('monitor:ramHighText', { used: gb(h.memUsed), total: gb(h.memTotal) })}`,
         { key: `mem:${id}`, everyMs: 6 * 3600_000 },
       );
     if (hi.disk >= 5)
-      notify('resources', `⚠️ <b>Disk %${diskPct.toFixed(0)}</b> dolu${name} (boş: ${gb(h.diskFree)}).`, {
-        key: `disk:${id}`,
-        everyMs: 12 * 3600_000,
-      });
+      notify(
+        'resources',
+        `⚠️ <b>${notifyT('monitor:diskFull', { pct: pctText(diskPct) })}</b> ${notifyT('monitor:diskFullText', { where: name, free: gb(h.diskFree) })}`,
+        { key: `disk:${id}`, everyMs: 12 * 3600_000 },
+      );
   }
   db.prepare('DELETE FROM metrics WHERE ts < ?').run(now - 7 * 86400);
   db.prepare('DELETE FROM server_metrics WHERE ts < ?').run(now - 7 * 86400);
@@ -112,7 +117,7 @@ async function watch() {
   const problems = new Map<string, string>();
   for (const s of (await import('./nodes.ts')).listServers()) {
     if (s.lastSeen && !reached.has(s.id))
-      problems.set(`server:${s.id}`, `Sunucu <b>${esc(s.name)}</b> panele bağlı değil`);
+      problems.set(`server:${s.id}`, notifyT('monitor:serverNotConnected', { name: esc(s.name) }));
   }
 
   const projects = db.prepare(`SELECT slug, name, server_id FROM projects WHERE status = 'running'`).all() as {
@@ -126,13 +131,17 @@ async function watch() {
     const bad = [...CORE_SERVICES, ...OPTIONAL_SERVICES.filter((svc) => mine.some((x) => x.service === svc))]
       .map((svc) => {
         const c = mine.find((x) => x.service === svc);
-        if (!c) return `${svc}: yok`;
+        if (!c) return `${svc}: ${notifyT('monitor:missing')}`;
         if (c.state !== 'running') return `${svc}: ${c.state}`;
-        if (c.health === 'unhealthy') return `${svc}: sağlıksız`;
+        if (c.health === 'unhealthy') return `${svc}: ${notifyT('monitor:unhealthy')}`;
         return null;
       })
       .filter(Boolean);
-    if (bad.length) problems.set(`project:${p.slug}`, `Supabase projesi <b>${esc(p.name)}</b>: ${esc(bad.join(', '))}`);
+    if (bad.length)
+      problems.set(
+        `project:${p.slug}`,
+        notifyT('monitor:project', { name: esc(p.name), problems: esc(bad.join(', ')) }),
+      );
   }
 
   const apps = db
@@ -144,7 +153,10 @@ async function watch() {
     if (away((a as { server_id?: number | null }).server_id ?? null)) continue;
     const c = containers.find((x) => x.name === a.container);
     if (!c || c.state !== 'running')
-      problems.set(`app:${a.slug}`, `Uygulama <b>${esc(a.name)}</b>: ${c ? esc(c.state) : 'container yok'}`);
+      problems.set(
+        `app:${a.slug}`,
+        notifyT('monitor:app', { name: esc(a.name), problems: c ? esc(c.state) : notifyT('monitor:noContainer') }),
+      );
   }
 
   const services = db
@@ -157,10 +169,11 @@ async function watch() {
     const mine = containers.filter((c) => c.svc === sv.slug);
     const bad = mine
       .filter((c) => c.state !== 'running' || c.health === 'unhealthy')
-      .map((c) => `${c.service}: ${c.state !== 'running' ? c.state : 'sağlıksız'}`);
-    if (!mine.length) bad.push('container yok');
-    const what = tpls.find((t) => t.id === sv.template)?.category === 'app' ? 'Uygulama' : 'Servis';
-    if (bad.length) problems.set(`service:${sv.slug}`, `${what} <b>${esc(sv.name)}</b>: ${esc(bad.join(', '))}`);
+      .map((c) => `${c.service}: ${c.state !== 'running' ? c.state : notifyT('monitor:unhealthy')}`);
+    if (!mine.length) bad.push(notifyT('monitor:noContainer'));
+    const what = tpls.find((t) => t.id === sv.template)?.category === 'app' ? 'monitor:app' : 'monitor:service';
+    if (bad.length)
+      problems.set(`service:${sv.slug}`, notifyT(what, { name: esc(sv.name), problems: esc(bad.join(', ')) }));
   }
 
   // Two checks in a row before telling anyone (restarts during deploys).
@@ -178,7 +191,10 @@ async function watch() {
     if (problems.has(key)) continue;
     down.delete(key);
     if (d.notified && !key.startsWith('server:'))
-      notify('down', `🟢 Düzeldi: ${d.reason.split(':')[0]}`, { key: `${key}:up`, everyMs: 0 });
+      notify('down', `🟢 ${notifyT('monitor:recovered', { what: d.reason.split(':')[0] })}`, {
+        key: `${key}:up`,
+        everyMs: 0,
+      });
   }
 
   // Certificates / addresses.
@@ -188,12 +204,12 @@ async function watch() {
       notify(
         'certificate',
         {
-          title: `Adres sorunu: ${domain}`,
+          title: notifyT('domains:problem', { domain }),
           text: st.message.slice(0, 300),
           severity: 'warn',
           icon: '⚠️',
           link: `${config.panelUrl}/domains`,
-          fields: [{ name: 'Adres', value: domain }],
+          fields: [{ name: notifyT('domains:address'), value: domain }],
         },
         { key: domain, everyMs: 12 * 3600_000 },
       );

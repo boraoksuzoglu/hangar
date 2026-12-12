@@ -1,0 +1,20 @@
+{
+  "upgrade": {
+    "done": "Supabase güncellendi: {{version}}",
+    "incomplete": "Supabase güncellemesi yarım kaldı",
+    "failed": "Supabase güncellemesi yapılamadı (eski sürüm çalışıyor)"
+  },
+  "savings": {
+    "components": {
+      "auth": "Auth",
+      "rest": "Data API",
+      "storage": "Storage",
+      "imgproxy": "Görsel dönüştürme",
+      "realtime": "Realtime"
+    },
+    "message": "Son {{days}} günde {{requests}} istek geldi, hiçbiri {{component}} kullanmadı. Kapatınca ~{{mb}} MB bellek boşalır; veriler silinmez."
+  },
+  "group_graph": {
+    "uses": "kullanır"
+  }
+}

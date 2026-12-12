@@ -9,6 +9,7 @@ import type { Context } from 'hono';
 import { audit, db } from './db.ts';
 import { config } from './config.ts';
 import { notify } from './notify.ts';
+import { notifyT } from './locale.ts';
 
 // Not the "remember this device" cookie (that one skips 2-step login).
 const COOKIE = config.secureCookies ? '__Host-hangar_seen' : 'hangar_seen';
@@ -32,7 +33,7 @@ export function describeAgent(ua: string) {
           ? 'Chrome'
           : /Safari\//.test(ua)
             ? 'Safari'
-            : 'bilinmeyen tarayıcı';
+            : 'unknown browser';
   const os = /iPhone|iPad/.test(ua)
     ? 'iOS'
     : /Android/.test(ua)
@@ -43,7 +44,7 @@ export function describeAgent(ua: string) {
           ? 'Windows'
           : /Linux/.test(ua)
             ? 'Linux'
-            : 'bilinmeyen sistem';
+            : 'unknown system';
   return `${browser} / ${os}`;
 }
 
@@ -80,18 +81,18 @@ export function onLogin(c: Context, user: { id: number; email: string }, ip: str
 
   if (first || (!newDevice && !newNet)) return;
   const agent = describeAgent(c.req.header('user-agent') ?? '');
-  const what = newDevice && newNet ? 'yeni bir cihazdan ve ağdan' : newDevice ? 'yeni bir cihazdan' : 'yeni bir ağdan';
+  const what = newDevice && newNet ? 'deviceAndNetwork' : newDevice ? 'device' : 'network';
   audit(user.id, 'login.new', user.email, `${agent} · ${ip}`);
   notify(
     'login_new',
     {
-      title: `${user.email} panele ${what} giriş yaptı`,
-      text: 'Sen değilsen: panel → Hesabım → “Bütün cihazları unut ve diğer oturumları kapat”, sonra şifreni değiştir.',
+      title: notifyT(`auth:loginNew.title.${what}`, { email: user.email }),
+      text: notifyT('auth:loginNew.text'),
       severity: 'warn',
       icon: '🔑',
       link: config.panelUrl,
       fields: [
-        { name: 'Cihaz', value: agent },
+        { name: notifyT('auth:loginNew.device'), value: agent },
         { name: 'IP', value: ip },
       ],
     },

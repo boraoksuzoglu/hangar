@@ -154,6 +154,11 @@
       "project": "The addresses this project is served on, and their certificates.",
       "service": "The addresses this service is served on, and their certificates."
     },
+    "descOwn": {
+      "app": "The addresses this app is served on. Your own proxy serves them and handles TLS.",
+      "project": "The addresses this project is served on. Your own proxy serves them and handles TLS.",
+      "service": "The addresses this service is served on. Your own proxy serves them and handles TLS."
+    },
     "manage": "Manage in Domains →",
     "emptyTitle": "No addresses",
     "emptyDesc": "You can add one on the Domains page.",
@@ -165,7 +170,8 @@
     "localHintOn": "Proxy mode none: point your own reverse proxy on {{server}} at this address for the addresses below.",
     "localBoth": "Proxy mode none: your own reverse proxy serves the addresses below. Deploys switch between {{a}} and {{b}}, so give it both (the installation guide has an example).",
     "localBothOn": "Proxy mode none: your own reverse proxy on {{server}} serves the addresses below. Deploys switch between {{a}} and {{b}}, so give it both (the installation guide has an example).",
-    "localNotLive": "Not deployed yet."
+    "localNotLive": "Not deployed yet.",
+    "tlsByProxy": "TLS handled by your proxy"
   },
   "dns": {
     "serverIps": "Server IPs",

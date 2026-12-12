@@ -1228,7 +1228,7 @@ export function AddressesSection({
     <SettingsSection
       id={id}
       title={t('section.title')}
-      desc={t(`section.desc.${kind}`)}
+      desc={t(own ? `section.descOwn.${kind}` : `section.desc.${kind}`)}
       aside={
         <Link
           to={domainsLink(kind, slug)}
@@ -1270,8 +1270,9 @@ export function AddressesSection({
                   : r.tls?.state === 'error'
                     ? 'var(--bad)'
                     : 'var(--idle)';
-            const tlsText =
-              r.tls?.state === 'ok'
+            const tlsText = own
+              ? t('section.tlsByProxy')
+              : r.tls?.state === 'ok'
                 ? t('section.certOk')
                 : r.tls?.state === 'error'
                   ? t('section.certFailed')
@@ -1297,7 +1298,7 @@ export function AddressesSection({
                   </span>
                 )}
                 <span
-                  className={`ml-auto shrink-0 text-xs ${r.tls?.state === 'error' ? 'text-[var(--bad-text)]' : 'text-muted'}`}
+                  className={`ml-auto shrink-0 text-xs ${!own && r.tls?.state === 'error' ? 'text-[var(--bad-text)]' : 'text-muted'}`}
                 >
                   {tlsText}
                 </span>

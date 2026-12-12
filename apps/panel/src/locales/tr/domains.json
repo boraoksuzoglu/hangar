@@ -154,6 +154,11 @@
       "project": "Projenin yayınlandığı adresler ve sertifika durumu.",
       "service": "Servisin yayınlandığı adresler ve sertifika durumu."
     },
+    "descOwn": {
+      "app": "Bu uygulamanın sunulduğu adresler. Onları senin proxy'n sunar, TLS'i de o yönetir.",
+      "project": "Bu projenin sunulduğu adresler. Onları senin proxy'n sunar, TLS'i de o yönetir.",
+      "service": "Bu servisin sunulduğu adresler. Onları senin proxy'n sunar, TLS'i de o yönetir."
+    },
     "manage": "Alan adlarında yönet →",
     "emptyTitle": "Adres yok",
     "emptyDesc": "Alan adları sayfasından bir adres ekleyebilirsin.",
@@ -165,7 +170,8 @@
     "localHintOn": "Proxy modu none: aşağıdaki adresler için {{server}} üzerindeki kendi ters proxy'ni bu adrese yönlendir.",
     "localBoth": "Proxy modu none: aşağıdaki adresleri kendi ters proxy'n sunar. Dağıtımlar {{a}} ile {{b}} arasında geçiş yapar; proxy'ne ikisini de ver (kurulum rehberinde bir örnek var).",
     "localBothOn": "Proxy modu none: aşağıdaki adresleri {{server}} üzerindeki kendi ters proxy'n sunar. Dağıtımlar {{a}} ile {{b}} arasında geçiş yapar; proxy'ne ikisini de ver (kurulum rehberinde bir örnek var).",
-    "localNotLive": "Henüz dağıtılmadı."
+    "localNotLive": "Henüz dağıtılmadı.",
+    "tlsByProxy": "TLS'i senin proxy'n yönetir"
   },
   "dns": {
     "serverIps": "Sunucu IP'leri",

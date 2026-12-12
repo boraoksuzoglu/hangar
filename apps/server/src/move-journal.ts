@@ -73,6 +73,9 @@ export type MoveRecord = {
   startedAt: string;
   finishedAt?: string;
   message?: string;
+  // Bumped on every write (writeMove): a writer that read the record before
+  // an await saves its change only if nobody wrote it since (patchMove).
+  rev?: number;
 };
 
 const KEY = 'moves';
@@ -121,9 +124,27 @@ export function appInRunningMove(db: DatabaseSync, slug: string, services: strin
   );
 }
 
-/** Saves (inserts or replaces) one record. */
+/** Saves (inserts or replaces) one record; its `rev` goes past the stored one's. */
 export function writeMove(db: DatabaseSync, r: MoveRecord) {
-  writeAll(db, [r, ...readMoves(db).filter((x) => x.id !== r.id)]);
+  const all = readMoves(db);
+  r.rev = (all.find((x) => x.id === r.id)?.rev ?? 0) + 1;
+  writeAll(db, [r, ...all.filter((x) => x.id !== r.id)]);
+}
+
+/**
+ * Compare-and-set: applies `patch` to the stored record only if it is still
+ * at `rev` (nobody wrote it since the caller read it). Returns the saved
+ * record, or null when it changed or is gone; the caller then reads it again
+ * rather than writing back what it saw before its await (a "start the
+ * original again" may have finished meanwhile). Synchronous: nothing else in
+ * the core runs between the read and the write.
+ */
+export function patchMove(db: DatabaseSync, id: string, rev: number | undefined, patch: Partial<MoveRecord>) {
+  const cur = readMoves(db).find((x) => x.id === id);
+  if (!cur || (cur.rev ?? 0) !== (rev ?? 0)) return null;
+  const next = { ...cur, ...patch };
+  writeMove(db, next);
+  return next;
 }
 
 /**

@@ -391,3 +391,43 @@ test('interrupted moves: the registry placement decides whether it switched (jou
   assert.match(moves.s2.message ?? '', /It is still on main\./);
   assert.equal(keptOn(db, 'service', 'behind', null), undefined);
 });
+
+test('a stale settling never overwrites a newer record: compare-and-set on its revision', async () => {
+  const { writeMove, readMoves, patchMove, keptCopy } = await import('./move-journal.ts');
+  const db = new DatabaseSync(':memory:');
+  db.exec(`CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)`);
+  writeMove(db, {
+    id: 'm1',
+    kind: 'service',
+    slug: 'db',
+    from: null,
+    to: 7,
+    fromName: 'main',
+    toName: 'eu-2',
+    phase: 'cleanup',
+    status: 'failed',
+    created: true,
+    switched: true,
+    sourceStopped: true,
+    sourceDeleted: false,
+    stoppedApps: [],
+    marked: true,
+    waitingProxy: true,
+    startedAt: '2026-12-01T00:00:00Z',
+  });
+  // A settling reads the record, then waits for the proxy...
+  const seen = readMoves(db)[0];
+  assert.equal(seen.rev, 1);
+  // ...meanwhile "start the original again" switches back.
+  writeMove(db, { ...seen, switched: false, reverted: true, status: 'done', phase: 'done' });
+  // Its late answer is not written over that.
+  assert.equal(patchMove(db, 'm1', seen.rev, { waitingProxy: false }), null);
+  const now = readMoves(db)[0];
+  assert.equal(now.rev, 2);
+  assert.equal(now.reverted, true);
+  assert.equal(now.switched, false);
+  assert.equal(keptCopy(now)?.role, 'copy', 'the moved copy is kept, not the original');
+  // On the record as it is now, it applies.
+  assert.equal(patchMove(db, 'm1', now.rev, { waitingProxy: false })?.rev, 3);
+  assert.equal(patchMove(db, 'gone', 1, { waitingProxy: false }), null);
+});

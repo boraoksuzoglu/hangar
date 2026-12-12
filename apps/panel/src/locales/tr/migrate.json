@@ -1,1 +1,50 @@
-{}
+{
+  "title": "Taşıma",
+  "desc": "Projeleri supabase.com ile Hangar arasında taşı: veritabanı, kullanıcılar, dosyalar, Edge Functions ve Auth ayarları.",
+  "tabs": {
+    "import": "supabase.com → Hangar",
+    "export": "Hangar → supabase.com"
+  },
+  "running": "Bir taşıma sürüyor. Bitince yenisini başlatabilirsin.",
+  "start": "Taşımayı başlat",
+  "password": "Veritabanı şifresi",
+  "cloudProject": "supabase.com projesi",
+  "cloudOption": "{{name}} · {{region}} · Postgres {{version}}",
+  "token": {
+    "title": "supabase.com hesabını bağla",
+    "desc": "<tokens>supabase.com → Account → Access Tokens</tokens> sayfasında bir anahtar oluştur ve buraya yapıştır. Şifreli saklanır.",
+    "connected_one": "supabase.com hesabı bağlı · <num>{{count}}</num> proje",
+    "connected_other": "supabase.com hesabı bağlı · <num>{{count}}</num> proje",
+    "disconnect": "Bağlantıyı kaldır"
+  },
+  "ai": "<b>Yapay zekâyla taşı:</b> <mcp>MCP ile bağlı</mcp> bir asistanda “move_from_supabase” ya da “move_to_supabase” komutunu kullan. Asistan taşımayı başlatır, sonucu doğrular ve eksik ayarları seninle tamamlar.",
+  "import": {
+    "title": "supabase.com projesini Hangar'a al",
+    "desc": "Yeni bir proje oluşturulur. supabase.com projesi yalnızca okunur, değişmez.",
+    "passwordHint": "supabase.com → Project Settings → Database. Unuttuysan orada sıfırlayabilirsin.",
+    "name": "Proje adı",
+    "slugExample": "kisa-ad",
+    "serverHint": "Yeni proje bu sunucuda oluşturulur.",
+    "notice": "Edge Function sırları, OAuth ve SMTP şifreleri, loglar ve yedekler aktarılmaz; sırlar için sonunda bir liste gösterilir. Kullanıcılar bir kez yeniden giriş yapar, şifreleri değişmez."
+  },
+  "export": {
+    "title": "Hangar projesini supabase.com'a gönder",
+    "desc": "Önce supabase.com'da aynı ya da daha yeni Postgres sürümüyle boş bir proje oluştur. Kaynak proje değişmez.",
+    "project": "Hangar projesi",
+    "target": "Hedef supabase.com projesi",
+    "passwordHint": "Hedef projeyi oluştururken belirlediğin şifre.",
+    "notice": "Sırlar ve şifreler dahil her şey aktarılır. Hedef proje boş değilse taşıma başlamaz."
+  },
+  "jobs": {
+    "title": "Taşımalar",
+    "status": {
+      "running": "sürüyor",
+      "done": "bitti",
+      "failed": "hata"
+    },
+    "importTitle": "supabase.com ({{ref}}) → Hangar “{{project}}”",
+    "exportTitle": "Hangar “{{project}}” → supabase.com ({{ref}})",
+    "todo": "Yapılacaklar",
+    "openProject": "Projeye git →"
+  }
+}

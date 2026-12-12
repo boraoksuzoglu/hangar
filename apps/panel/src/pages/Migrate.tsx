@@ -1,7 +1,8 @@
-// i18n-pending: migrate — strings here are not translated yet; translate them, then delete this line.
 import { useState, type FormEvent, type ReactNode } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { api, type Project } from '../api.ts';
+import { api, errorText, type Project } from '../api.ts';
+import { formatDate } from '../i18n/format.ts';
 import { useAppState } from '../App.tsx';
 import { BrandLogo } from '../brands.tsx';
 import {
@@ -46,6 +47,7 @@ function Section({ title, desc, children }: { title: string; desc?: ReactNode; c
 }
 
 export function MigratePage() {
+  const { t } = useTranslation('migrate');
   const { data, error, reload } = usePoll(() => api<State>('/migrate'), 0);
   const [mode, setMode] = useState<'import' | 'export'>('import');
   const running = data?.jobs.find((j) => j.status === 'running');
@@ -53,12 +55,9 @@ export function MigratePage() {
     <div className="space-y-6">
       <div>
         <h1 className="flex items-center gap-3 text-4xl font-light tracking-tight">
-          <BrandLogo id="supabase" size={30} /> Taşıma
+          <BrandLogo id="supabase" size={30} /> {t('title')}
         </h1>
-        <p className="text-sm text-muted">
-          Projeleri supabase.com ile Hangar arasında taşı: veritabanı, kullanıcılar, dosyalar, Edge Functions ve Auth
-          ayarları.
-        </p>
+        <p className="text-sm text-muted">{t('desc')}</p>
       </div>
       {data ? <ErrorBox error={error} /> : <LoadGate error={error} onRetry={reload} />}
       {data && (
@@ -73,19 +72,19 @@ export function MigratePage() {
                   className={tabClass({ isActive: mode === 'import' })}
                   onClick={() => setMode('import')}
                 >
-                  supabase.com → Hangar
+                  {t('tabs.import')}
                 </button>
                 <button
                   type="button"
                   className={tabClass({ isActive: mode === 'export' })}
                   onClick={() => setMode('export')}
                 >
-                  Hangar → supabase.com
+                  {t('tabs.export')}
                 </button>
               </Tabs>
               {data.error && <ErrorBox error={data.error} />}
               {running ? (
-                <Notice tone="warn">Bir taşıma sürüyor. Bitince yenisini başlatabilirsin.</Notice>
+                <Notice tone="warn">{t('running')}</Notice>
               ) : mode === 'import' ? (
                 <ImportForm cloud={data.projects} onStarted={reload} />
               ) : (
@@ -101,6 +100,7 @@ export function MigratePage() {
 }
 
 function TokenSection({ s, onChange }: { s: State; onChange: () => void }) {
+  const { t } = useTranslation(['migrate', 'common']);
   const [tok, setTok] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -113,7 +113,7 @@ function TokenSection({ s, onChange }: { s: State; onChange: () => void }) {
       setTok('');
       onChange();
     } catch (e2) {
-      setErr((e2 as Error).message);
+      setErr(errorText(e2));
     } finally {
       setBusy(false);
     }
@@ -122,7 +122,13 @@ function TokenSection({ s, onChange }: { s: State; onChange: () => void }) {
     return (
       <Card className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm">
         <span>
-          supabase.com hesabı bağlı · <span className="num">{s.projects.length}</span> proje
+          <Trans
+            t={t}
+            i18nKey="token.connected"
+            count={s.projects.length}
+            values={{ count: s.projects.length }}
+            components={{ num: <span className="num" /> }}
+          />
         </span>
         <Button
           variant="ghost"
@@ -131,31 +137,34 @@ function TokenSection({ s, onChange }: { s: State; onChange: () => void }) {
             onChange();
           }}
         >
-          Bağlantıyı kaldır
+          {t('token.disconnect')}
         </Button>
       </Card>
     );
   return (
     <Section
-      title="supabase.com hesabını bağla"
+      title={t('token.title')}
       desc={
-        <>
-          <a
-            className="underline"
-            href="https://supabase.com/dashboard/account/tokens"
-            target="_blank"
-            rel="noreferrer"
-          >
-            supabase.com → Account → Access Tokens
-          </a>{' '}
-          sayfasında bir anahtar oluştur ve buraya yapıştır. Şifreli saklanır.
-        </>
+        <Trans
+          t={t}
+          i18nKey="token.desc"
+          components={{
+            tokens: (
+              <a
+                className="underline"
+                href="https://supabase.com/dashboard/account/tokens"
+                target="_blank"
+                rel="noreferrer"
+              />
+            ),
+          }}
+        />
       }
     >
       <form className="flex flex-wrap gap-2" onSubmit={save}>
         <SecretInput className="min-w-0 flex-1" value={tok} onChange={(v) => setTok(v.trim())} placeholder="sbp_…" />
         <Button variant="primary" type="submit" loading={busy} disabled={!tok}>
-          Kaydet
+          {t('common:actions.save')}
         </Button>
       </form>
       <ErrorBox error={err} />
@@ -164,27 +173,25 @@ function TokenSection({ s, onChange }: { s: State; onChange: () => void }) {
 }
 
 function AiHint() {
+  const { t } = useTranslation('migrate');
   return (
     <Notice>
-      <b>Yapay zekâyla taşı:</b>{' '}
-      <Link to="/settings/ai" className="underline">
-        MCP ile bağlı
-      </Link>{' '}
-      bir asistanda “move_from_supabase” ya da “move_to_supabase” komutunu kullan. Asistan taşımayı başlatır, sonucu
-      doğrular ve eksik ayarları seninle tamamlar.
+      <Trans t={t} i18nKey="ai" components={{ b: <b />, mcp: <Link to="/settings/ai" className="underline" /> }} />
     </Notice>
   );
 }
 
 function Password({ value, onChange, hint }: { value: string; onChange: (v: string) => void; hint: string }) {
+  const { t } = useTranslation('migrate');
   return (
-    <Field label="Veritabanı şifresi" hint={hint}>
+    <Field label={t('password')} hint={hint}>
       <SecretInput value={value} onChange={onChange} />
     </Field>
   );
 }
 
 function ImportForm({ cloud, onStarted }: { cloud: CloudProject[]; onStarted: () => void }) {
+  const { t } = useTranslation(['migrate', 'common']);
   const { state } = useAppState();
   const [ref, setRef] = useState('');
   const [pw, setPw] = useState('');
@@ -208,10 +215,7 @@ function ImportForm({ cloud, onStarted }: { cloud: CloudProject[]; onStarted: ()
     }
   };
   return (
-    <Section
-      title="supabase.com projesini Hangar'a al"
-      desc="Yeni bir proje oluşturulur. supabase.com projesi yalnızca okunur, değişmez."
-    >
+    <Section title={t('import.title')} desc={t('import.desc')}>
       <form
         className="space-y-4"
         onSubmit={async (e) => {
@@ -223,35 +227,31 @@ function ImportForm({ cloud, onStarted }: { cloud: CloudProject[]; onStarted: ()
             setPw('');
             onStarted();
           } catch (e2) {
-            setErr((e2 as Error).message);
+            setErr(errorText(e2));
           } finally {
             setBusy(false);
           }
         }}
       >
         <CloudPicker cloud={cloud} value={ref} onChange={pick} />
-        <Password
-          value={pw}
-          onChange={setPw}
-          hint="supabase.com → Project Settings → Database. Unuttuysan orada sıfırlayabilirsin."
-        />
+        <Password value={pw} onChange={setPw} hint={t('import.passwordHint')} />
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Proje adı">
+          <Field label={t('import.name')}>
             <input value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
-          <Field label="Kısa ad" hint={state.domainSuffix ? `${slug || 'kisa-ad'}.${state.domainSuffix}` : undefined}>
+          <Field
+            label={t('common:fields.shortName')}
+            hint={state.domainSuffix ? `${slug || t('import.slugExample')}.${state.domainSuffix}` : undefined}
+          >
             <input value={slug} onChange={(e) => setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))} />
           </Field>
         </div>
-        <ServerPicker value={server} onChange={setServer} hint="Yeni proje bu sunucuda oluşturulur." />
-        <Notice>
-          Edge Function sırları, OAuth ve SMTP şifreleri, loglar ve yedekler aktarılmaz; sırlar için sonunda bir liste
-          gösterilir. Kullanıcılar bir kez yeniden giriş yapar, şifreleri değişmez.
-        </Notice>
+        <ServerPicker value={server} onChange={setServer} hint={t('import.serverHint')} />
+        <Notice>{t('import.notice')}</Notice>
         <ErrorBox error={err} />
         <div className="flex justify-end">
           <Button variant="primary" type="submit" loading={busy} disabled={!ref || !pw || !slug}>
-            Taşımayı başlat
+            {t('start')}
           </Button>
         </div>
       </form>
@@ -260,6 +260,7 @@ function ImportForm({ cloud, onStarted }: { cloud: CloudProject[]; onStarted: ()
 }
 
 function ExportForm({ cloud, onStarted }: { cloud: CloudProject[]; onStarted: () => void }) {
+  const { t } = useTranslation(['migrate', 'common']);
   const { data } = usePoll(() => api<{ projects: Project[] }>('/projects'), 0);
   const [project, setProject] = useState('');
   const [ref, setRef] = useState('');
@@ -268,10 +269,7 @@ function ExportForm({ cloud, onStarted }: { cloud: CloudProject[]; onStarted: ()
   const [err, setErr] = useState<string | null>(null);
   const running = (data?.projects ?? []).filter((p) => p.status === 'running');
   return (
-    <Section
-      title="Hangar projesini supabase.com'a gönder"
-      desc="Önce supabase.com'da aynı ya da daha yeni Postgres sürümüyle boş bir proje oluştur. Kaynak proje değişmez."
-    >
+    <Section title={t('export.title')} desc={t('export.desc')}>
       <form
         className="space-y-4"
         onSubmit={async (e) => {
@@ -283,15 +281,15 @@ function ExportForm({ cloud, onStarted }: { cloud: CloudProject[]; onStarted: ()
             setPw('');
             onStarted();
           } catch (e2) {
-            setErr((e2 as Error).message);
+            setErr(errorText(e2));
           } finally {
             setBusy(false);
           }
         }}
       >
-        <Field label="Hangar projesi">
+        <Field label={t('export.project')}>
           <select value={project} onChange={(e) => setProject(e.target.value)}>
-            <option value="">Seç…</option>
+            <option value="">{t('common:actions.select')}</option>
             {running.map((p) => (
               <option key={p.slug} value={p.slug}>
                 {p.name} ({p.slug})
@@ -299,13 +297,13 @@ function ExportForm({ cloud, onStarted }: { cloud: CloudProject[]; onStarted: ()
             ))}
           </select>
         </Field>
-        <CloudPicker cloud={cloud} value={ref} onChange={setRef} label="Hedef supabase.com projesi" />
-        <Password value={pw} onChange={setPw} hint="Hedef projeyi oluştururken belirlediğin şifre." />
-        <Notice>Sırlar ve şifreler dahil her şey aktarılır. Hedef proje boş değilse taşıma başlamaz.</Notice>
+        <CloudPicker cloud={cloud} value={ref} onChange={setRef} label={t('export.target')} />
+        <Password value={pw} onChange={setPw} hint={t('export.passwordHint')} />
+        <Notice>{t('export.notice')}</Notice>
         <ErrorBox error={err} />
         <div className="flex justify-end">
           <Button variant="primary" type="submit" loading={busy} disabled={!project || !ref || !pw}>
-            Taşımayı başlat
+            {t('start')}
           </Button>
         </div>
       </form>
@@ -317,20 +315,21 @@ function CloudPicker({
   cloud,
   value,
   onChange,
-  label = 'supabase.com projesi',
+  label,
 }: {
   cloud: CloudProject[];
   value: string;
   onChange: (v: string) => void;
   label?: string;
 }) {
+  const { t } = useTranslation(['migrate', 'common']);
   return (
-    <Field label={label}>
+    <Field label={label ?? t('cloudProject')}>
       <select value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="">Seç…</option>
+        <option value="">{t('common:actions.select')}</option>
         {cloud.map((p) => (
           <option key={p.ref} value={p.ref} disabled={p.status !== 'ACTIVE_HEALTHY'}>
-            {p.name} · {p.region} · Postgres {p.postgres.split('.')[0] || '?'}
+            {t('cloudOption', { name: p.name, region: p.region, version: p.postgres.split('.')[0] || '?' })}
             {p.status !== 'ACTIVE_HEALTHY' ? ` (${p.status})` : ''}
           </option>
         ))}
@@ -346,9 +345,10 @@ const TONE: Record<string, string> = {
 };
 
 function Jobs({ jobs, onDone }: { jobs: Job[]; onDone: () => void }) {
+  const { t } = useTranslation('migrate');
   const [open, setOpen] = useState<string | null>(jobs[0]?.id ?? null);
   return (
-    <Section title="Taşımalar">
+    <Section title={t('jobs.title')}>
       <div className="space-y-2">
         {jobs.map((j) => (
           <JobRow
@@ -375,6 +375,7 @@ function JobRow({
   onToggle: () => void;
   onDone: () => void;
 }) {
+  const { t } = useTranslation('migrate');
   const { data } = usePoll(
     async () => {
       const j = (await api<{ job: Job }>(`/migrate/jobs/${job.id}`)).job;
@@ -385,7 +386,7 @@ function JobRow({
     [job.id, job.status],
   );
   const j = data ?? job;
-  const badge = j.status === 'running' ? 'sürüyor' : j.status === 'done' ? 'bitti' : 'hata';
+  const badge = t(`jobs.status.${j.status}`);
   return (
     <div className="rounded-inner border border-line">
       <button
@@ -395,12 +396,10 @@ function JobRow({
       >
         <span className="flex items-center gap-2">
           {j.status === 'running' && <Spinner />}
-          {j.kind === 'import'
-            ? `supabase.com (${j.ref}) → Hangar “${j.project}”`
-            : `Hangar “${j.project}” → supabase.com (${j.ref})`}
+          {t(j.kind === 'import' ? 'jobs.importTitle' : 'jobs.exportTitle', { ref: j.ref, project: j.project })}
         </span>
         <span className="text-xs text-muted">
-          {badge} · {new Date(j.startedAt).toLocaleString('tr-TR')}
+          {badge} · {formatDate(j.startedAt)}
         </span>
       </button>
       {open && (
@@ -408,14 +407,14 @@ function JobRow({
           <ol className="space-y-1 font-mono text-xs">
             {j.steps.map((s, i) => (
               <li key={i} className={s.tone ? TONE[s.tone] : 'text-muted'}>
-                <span className="mr-2 opacity-50">{new Date(s.at).toLocaleTimeString('tr-TR')}</span>
+                <span className="mr-2 opacity-50">{formatDate(s.at, 'time')}</span>
                 {s.text}
               </li>
             ))}
           </ol>
           {j.todo.length > 0 && j.status !== 'running' && (
             <Notice tone="warn">
-              <div className="mb-1 font-medium">Yapılacaklar</div>
+              <div className="mb-1 font-medium">{t('jobs.todo')}</div>
               <ul className="list-disc space-y-1 pl-5">
                 {j.todo.map((t, i) => (
                   <li key={i}>{t}</li>
@@ -425,7 +424,7 @@ function JobRow({
           )}
           {j.kind === 'import' && j.status !== 'running' && (
             <Link to={`/projects/${j.project}`} className="text-sm underline">
-              Projeye git →
+              {t('jobs.openProject')}
             </Link>
           )}
         </div>

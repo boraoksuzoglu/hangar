@@ -1,1 +1,50 @@
-{}
+{
+  "title": "Migration",
+  "desc": "Move projects between supabase.com and Hangar: the database, users, files, Edge Functions and Auth settings.",
+  "tabs": {
+    "import": "supabase.com → Hangar",
+    "export": "Hangar → supabase.com"
+  },
+  "running": "A migration is in progress. You can start a new one when it finishes.",
+  "start": "Start migration",
+  "password": "Database password",
+  "cloudProject": "supabase.com project",
+  "cloudOption": "{{name}} · {{region}} · Postgres {{version}}",
+  "token": {
+    "title": "Connect your supabase.com account",
+    "desc": "Create a token at <tokens>supabase.com → Account → Access Tokens</tokens> and paste it here. Hangar stores it encrypted.",
+    "connected_one": "supabase.com account connected · <num>{{count}}</num> project",
+    "connected_other": "supabase.com account connected · <num>{{count}}</num> projects",
+    "disconnect": "Disconnect"
+  },
+  "ai": "<b>Migrate with AI:</b> in an assistant <mcp>connected over MCP</mcp>, use the “move_from_supabase” or “move_to_supabase” command. The assistant starts the migration, checks the result and fills in the missing settings with you.",
+  "import": {
+    "title": "Bring a supabase.com project to Hangar",
+    "desc": "Hangar creates a new project. The supabase.com project is only read; it doesn't change.",
+    "passwordHint": "supabase.com → Project Settings → Database. If you forgot it, you can reset it there.",
+    "name": "Project name",
+    "slugExample": "short-name",
+    "serverHint": "Hangar creates the new project on this server.",
+    "notice": "Edge Function secrets, OAuth and SMTP passwords, logs and backups aren't moved; at the end you get a list of the secrets to set. Users sign in again once; their passwords don't change."
+  },
+  "export": {
+    "title": "Send a Hangar project to supabase.com",
+    "desc": "First create an empty project on supabase.com with the same or a newer Postgres version. The source project doesn't change.",
+    "project": "Hangar project",
+    "target": "Target supabase.com project",
+    "passwordHint": "The password you set when you created the target project.",
+    "notice": "Everything is moved, secrets and passwords included. If the target project isn't empty, the migration doesn't start."
+  },
+  "jobs": {
+    "title": "Migrations",
+    "status": {
+      "running": "in progress",
+      "done": "done",
+      "failed": "failed"
+    },
+    "importTitle": "supabase.com ({{ref}}) → Hangar “{{project}}”",
+    "exportTitle": "Hangar “{{project}}” → supabase.com ({{ref}})",
+    "todo": "To do",
+    "openProject": "Go to project →"
+  }
+}

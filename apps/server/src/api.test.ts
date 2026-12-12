@@ -3104,6 +3104,42 @@ test('restore-all: the core restart between install and dr apply keeps what is t
   }
 });
 
+test('restore-all --rehearsal: restored apps are held, not built or started', async () => {
+  assert.equal(
+    (
+      await call('/api/apps', {
+        method: 'POST',
+        cookie: admin,
+        body: { name: 'DR held', slug: 'drheld', repoUrl: 'acme/web', domain: 'drheld.example.com' },
+      })
+    ).status,
+    201,
+  );
+  await waitApp('drheld', admin, (j) => j.app.status === 'live');
+  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'));
+  rdb
+    .prepare(
+      `UPDATE apps SET status = 'restoring', live_deployment_id = NULL, active_port = NULL WHERE slug = 'drheld'`,
+    )
+    .run();
+  rdb
+    .prepare(`INSERT INTO kv (key, value) VALUES ('rehearsal', ?)`)
+    .run(JSON.stringify({ since: new Date().toISOString() }));
+  try {
+    const deploys = appDeploys.length;
+    const r = await cli(['dr', 'apply'], 'AGE-SECRET-KEY-1DRTEST\n');
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /app drheld: held \(rehearsal mode\)/);
+    assert.match(r.out, /apps 0\/1 \(1 held until rehearsal mode is ended\)/);
+    assert.equal(appDeploys.length, deploys, 'nothing was built');
+    assert.equal((await call('/api/apps/drheld', { cookie: admin })).json.app.status, 'restoring');
+  } finally {
+    rdb.prepare(`DELETE FROM kv WHERE key = 'rehearsal'`).run();
+    rdb.close();
+    await call('/api/apps/drheld', { method: 'DELETE', cookie: admin, body: { confirm: 'drheld' } });
+  }
+});
+
 test('restore-all --at: every service from its backup at or before that moment; apps from the commit that was live', async () => {
   const LIVE = 'c'.repeat(40);
   const GONE = 'd'.repeat(40);
@@ -4094,9 +4130,12 @@ test('rehearsal mode: shown, no notifications go out, ended by an admin only', a
       since: '2026-12-11T10:00:00.000Z',
     });
     assert.equal((await call('/api/state')).json.rehearsal, undefined, 'not for visitors');
-    // A failed deploy would notify every channel: in rehearsal, none.
+    // No app is built or started in a rehearsal copy (its env holds
+    // production credentials): a deploy is cancelled and says why, and
+    // nothing is sent about it.
     hookCalls.length = 0;
     const tg = tgMessages.length;
+    const deploys = appDeploys.length;
     await call('/api/apps', {
       method: 'POST',
       cookie: admin,
@@ -4107,14 +4146,33 @@ test('rehearsal mode: shown, no notifications go out, ended by an admin only', a
         domain: 'rehb.example.com',
       },
     });
-    await waitApp('reh-broken', admin, (j) => j.deployments[0]?.status === 'failed');
+    const held = await waitApp('reh-broken', admin, (j) => j.deployments[0]?.status === 'cancelled');
+    assert.match(held.deployments[0].error, /^Rehearsal mode: apps are built once rehearsal mode is ended/);
+    assert.equal(appDeploys.length, deploys, 'nothing reached the agent');
     await new Promise((r) => setTimeout(r, 1500));
     assert.deepEqual(toChannel(), []);
     assert.equal(tgMessages.length, tg);
+    // An app restored by restore-all waits ("restoring") for the end of the rehearsal.
+    assert.equal(
+      (
+        await call('/api/apps', {
+          method: 'POST',
+          cookie: admin,
+          body: { name: 'RehHeld', slug: 'reh-held', repoUrl: 'acme/web', domain: 'rehheld.example.com' },
+        })
+      ).status,
+      201,
+    );
+    await waitApp('reh-held', admin, (j) => j.deployments[0]?.status === 'cancelled');
+    const hdb = new DatabaseSync(path.join(dir, 'hangar.db'));
+    hdb.prepare(`UPDATE apps SET status = 'restoring' WHERE slug = 'reh-held'`).run();
+    hdb.close();
 
     assert.equal((await call('/api/rehearsal/end', { method: 'POST', cookie: member })).status, 403);
     const end = await call('/api/rehearsal/end', { method: 'POST', cookie: admin });
-    assert.deepEqual(end.json, { ended: true });
+    assert.deepEqual(end.json, { ended: true, apps: 1 });
+    // Ending it builds and starts the held app.
+    await waitApp('reh-held', admin, (j) => j.app.status === 'live');
     assert.equal((await call('/api/state', { cookie: admin })).json.rehearsal, null);
     const audit = (await call('/api/audit?limit=20', { cookie: admin })).json.entries as { action: string }[];
     assert.ok(audit.some((a) => a.action === 'hangar.rehearsal_end'));
@@ -4137,7 +4195,7 @@ test('rehearsal mode: shown, no notifications go out, ended by an admin only', a
     w.prepare(`DELETE FROM kv WHERE key = 'rehearsal'`).run();
     w.close();
     await call(`/api/notifications/channels/${ch.json.channel.id}`, { method: 'DELETE', cookie: admin });
-    for (const slug of ['reh-broken', 'reh-broken2'])
+    for (const slug of ['reh-broken', 'reh-broken2', 'reh-held'])
       await call(`/api/apps/${slug}`, { method: 'DELETE', cookie: admin, body: { confirm: slug } });
   }
 });

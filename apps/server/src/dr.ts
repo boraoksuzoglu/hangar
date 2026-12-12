@@ -12,6 +12,7 @@ import { HttpError } from './errors.ts';
 import { extraDomains, getProject, publicUrl, setStatus, syncProxy } from './projects.ts';
 import { enqueueDeploy, getApp, type App } from './apps.ts';
 import { getService, type Service } from './services.ts';
+import { inRehearsal } from './rehearsal.ts';
 import { log as logger } from '../../agent/src/log.ts';
 
 type Log = (line: string) => void;
@@ -254,8 +255,21 @@ function unrestoredDeps(a: App): string[] {
 // branch's latest is built instead and the log says so; not with --at (a
 // newer commit than the point in time): the app is left failed. An app
 // whose project or services did not come back is not started.
+//
+// Rehearsal mode: no app is built or started. A restored app would run with
+// the production credentials in its env (payments, mail, queues) and act on
+// the world from the rehearsal copy. Apps stay "restoring" (held); ending
+// rehearsal mode deploys them (deployHeldApps), with the same checks.
+const HELD_AT = 'dr_held_at';
 async function redeployApps(log: Log, server: number | undefined, o: Opts) {
   const rows = db.prepare(`SELECT * FROM apps WHERE status = 'restoring'${on(server)} ORDER BY id`).all() as App[];
+  if (inRehearsal()) {
+    for (const a of rows)
+      log(`app ${a.slug}: held (rehearsal mode): built and started when rehearsal mode is ended in the panel`);
+    // The point in time they are to be built at, for later.
+    if (rows.length && o.at) kvSet(HELD_AT, o.at);
+    return { ok: 0, total: rows.length, held: rows.length };
+  }
   let ok = 0;
   const wait = async (id: number) => {
     for (let i = 0; i < 3600; i++) {
@@ -321,7 +335,24 @@ async function redeployApps(log: Log, server: number | undefined, o: Opts) {
       log(`app ${a.slug}: FAILED ${errText(e)}`);
     }
   }
-  return { ok, total: rows.length };
+  return { ok, total: rows.length, held: 0 };
+}
+
+/**
+ * Rehearsal mode ended (this copy takes over): the apps it held are built
+ * and started now, from the commit that was live, in the background.
+ */
+export function deployHeldApps(): number {
+  const n = (db.prepare(`SELECT count(*) AS n FROM apps WHERE status = 'restoring'`).get() as { n: number }).n;
+  if (!n) return 0;
+  const log: Log = (l) => logger.info('dr', `[rehearsal ended] ${l}`);
+  const at = kvGet(HELD_AT);
+  kvDelete(HELD_AT);
+  void redeployApps(log, undefined, at ? { at } : {}).then(
+    (r) => log(`apps ${r.ok}/${r.total} live`),
+    (e) => logger.error('dr', `[rehearsal ended] apps: ${(e as Error).message}`),
+  );
+  return n;
 }
 
 export async function restoreAll(identity: string, log: Log, opts: { at?: string } = {}) {
@@ -362,14 +393,14 @@ export async function restoreAll(identity: string, log: Log, opts: { at?: string
     kvDelete(RESTORE_ALL_KEY);
   }
   await syncProxy().catch((e) => log(`proxy sync: ${(e as Error).message}`));
-  const summary = `projects ${projects.ok}/${projects.total}, services ${services.ok}/${services.total}${services.empty ? ` (${services.empty} without a backup, created empty)` : ''}, apps ${apps.ok}/${apps.total} in ${Math.round((Date.now() - t) / 60_000)} min`;
+  const summary = `projects ${projects.ok}/${projects.total}, services ${services.ok}/${services.total}${services.empty ? ` (${services.empty} without a backup, created empty)` : ''}, apps ${apps.ok}/${apps.total}${apps.held ? ` (${apps.held} held until rehearsal mode is ended)` : ''} in ${Math.round((Date.now() - t) / 60_000)} min`;
   audit(null, 'hangar.restore_all', '', summary);
   log(`done: ${summary}`);
   return {
     projects,
     services,
     apps,
-    failed: projects.ok < projects.total || services.ok < services.total || apps.ok < apps.total,
+    failed: projects.ok < projects.total || services.ok < services.total || apps.ok + apps.held < apps.total,
   };
 }
 
@@ -521,8 +552,8 @@ export async function startRebuild(user: User, serverId: number, identity: unkno
       const s = await restoreServices(identity, log, serverId, o);
       const a = await redeployApps(log, serverId, o);
       await syncProxy().catch((e) => log(`proxy sync: ${(e as Error).message}`));
-      state.failed = p.ok < p.total || s.ok < s.total || a.ok < a.total;
-      const summary = `projects ${p.ok}/${p.total}, services ${s.ok}/${s.total}${s.empty ? ` (${s.empty} without a backup, created empty)` : ''}, apps ${a.ok}/${a.total} in ${Math.round((Date.now() - t) / 60_000)} min`;
+      state.failed = p.ok < p.total || s.ok < s.total || a.ok + a.held < a.total;
+      const summary = `projects ${p.ok}/${p.total}, services ${s.ok}/${s.total}${s.empty ? ` (${s.empty} without a backup, created empty)` : ''}, apps ${a.ok}/${a.total}${a.held ? ` (${a.held} held until rehearsal mode is ended)` : ''} in ${Math.round((Date.now() - t) / 60_000)} min`;
       log(`done: ${summary}`);
       audit(user.id, 'server.rebuild', name, summary);
     } catch (e) {

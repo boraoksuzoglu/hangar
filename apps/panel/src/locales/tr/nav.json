@@ -46,10 +46,10 @@
   },
   "rehearsal": {
     "title": "Tatbikat modu",
-    "body": "Bu, pratik için geri yüklenmiş bir kopya: bildirim göndermez, zamanlanmış yedek almaz, DNS değiştirmez; uptime kontrolleri, uygulama cron işleri ve güncelleme kontrolleri çalışmaz.",
+    "body": "Bu, pratik için geri yüklenmiş bir kopya: bildirim göndermez, zamanlanmış yedek almaz, DNS değiştirmez; uptime kontrolleri, uygulama cron işleri ve güncelleme kontrolleri çalışmaz. Geri yüklenen uygulamalar derlenmez ve başlatılmaz (canlı ortamın kimlik bilgilerini kullanırlardı); tatbikat modu bitene kadar \"Geri yükleniyor\" durumunda kalırlar. Supabase projeleri ve servisler çalışır: bu makinenin dışarıya giden trafiğini kapalı tut.",
     "end": "Tatbikat modunu bitir",
     "endTitle": "Bu sunucu devralsın mı?",
-    "endBody": "Bildirimler, kovaya zamanlanmış yedekler, Cloudflare DNS değişiklikleri, uptime kontrolleri, uygulama cron işleri ve güncelleme kontrolleri hemen başlar. Bunu yalnızca canlı sunucunun yerine geçecek sunucuda yap."
+    "endBody": "Bildirimler, kovaya zamanlanmış yedekler, Cloudflare DNS değişiklikleri, uptime kontrolleri, uygulama cron işleri ve güncelleme kontrolleri hemen başlar; geri yüklenen uygulamalar derlenip başlatılır. Bunu yalnızca canlı sunucunun yerine geçecek sunucuda yap."
   },
   "setupMissing": {
     "title": "Kurulum tamamlanmadı",

@@ -249,6 +249,7 @@ export async function runJobNow(user: User | null, a: App, id: number) {
   if (runningJobs.has(j.id)) throw new HttpError(409, 'JOB_RUNNING');
   // A move's write freeze: nothing of the app runs until it is over.
   if (heldForMove(a.id)) throw new HttpError(409, 'APP_MOVING');
+  if (inRehearsal()) throw new HttpError(409, 'REHEARSAL_APPS_HELD');
   const ctx = await liveContext(a);
   if (!ctx) throw new HttpError(409, 'APP_NOT_LIVE');
   if (user) audit(user.id, 'app.job.run', a.slug, j.name);
@@ -293,7 +294,8 @@ export async function syncWorkers(a: App) {
   const workers = db
     .prepare(`SELECT name, command, memory FROM app_jobs WHERE app_id = ? AND kind = 'worker' AND enabled = 1`)
     .all(a.id) as { name: string; command: string; memory: string }[];
-  const ctx = fresh.status === 'stopped' ? null : await liveContext(fresh);
+  // A rehearsal copy runs no workers (they would act on the world).
+  const ctx = fresh.status === 'stopped' || inRehearsal() ? null : await liveContext(fresh);
   return agent('PUT', `/apps/${a.slug}/workers`, ctx ? { ...ctx, workers } : { workers: [] }, 10 * 60_000);
 }
 

@@ -8,7 +8,8 @@
     "building": "Deploying",
     "live": "Live",
     "failed": "Failed",
-    "stopped": "Stopped"
+    "stopped": "Stopped",
+    "restoring": "Restoring"
   },
   "instant": {
     "applies": "applies at once",

@@ -705,7 +705,7 @@ api.post('/users/:id/reset-2fa', adminOnly, (c) => {
 // Audit log: newest first, paged by id. `kind` is an action prefix such as
 // "login" or "app"; `q` searches the action, target, detail and e-mail.
 // Rehearsal mode (rehearsal.ts): an admin ends it when this copy takes over.
-api.post('/rehearsal/end', adminOnly, (c) => c.json(endRehearsal(c.get('user'))));
+api.post('/rehearsal/end', adminOnly, async (c) => c.json(await endRehearsal(c.get('user'))));
 
 api.get('/audit', adminOnly, (c) => {
   const where: string[] = [];

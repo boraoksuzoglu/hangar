@@ -7,11 +7,19 @@
 //   - no scheduled backups into the shared bucket (backups.ts),
 //   - no Cloudflare DNS changes (dns.ts),
 //   - no uptime checks of the live addresses and no app cron jobs (uptime.ts, jobs.ts),
-//   - no update checks (maintenance.ts, appupdates.ts).
+//   - no update checks (maintenance.ts, appupdates.ts),
+//   - no scheduled backup verification or restore drills (verify.ts, drill.ts),
+//   - no app is built or started, no worker runs: restored apps are held
+//     (dr.ts) and deploys, starts and job runs are refused (apps.ts, jobs.ts);
+//     ending rehearsal mode deploys the held apps.
+// Restored Supabase projects and services do run; what they do on their own
+// (scheduled SQL, Edge Functions, auth mail) is not held back: the docs say
+// to rehearse on a machine whose outbound traffic is blocked.
 // Kept in the registry (kv "rehearsal"), so it survives restarts.
 
 import { audit, kvDelete, kvGet, type User } from './db.ts';
 import { log } from '../../agent/src/log.ts';
+import { HttpError } from './errors.ts';
 
 export type Rehearsal = { since: string | null };
 
@@ -42,12 +50,19 @@ export function heldBack(kind: string) {
   log.info('rehearsal', `rehearsal mode: ${kind} stay off until rehearsal mode is ended in the panel`);
 }
 
-export function endRehearsal(user: User) {
+export async function endRehearsal(user: User) {
   const r = rehearsal();
   if (!r) return { ended: false };
   kvDelete('rehearsal');
   told.clear();
   audit(user.id, 'hangar.rehearsal_end', '', r.since ? `since ${r.since}` : '');
   log.info('rehearsal', 'rehearsal mode ended: notifications, scheduled backups, DNS changes and checks are on');
-  return { ended: true };
+  // The apps it held are built and started now.
+  const apps = await (await import('./dr.ts')).deployHeldApps();
+  return { ended: true, apps };
+}
+
+/** Refuses to build or start an app in rehearsal mode. */
+export function noAppsInRehearsal() {
+  if (inRehearsal()) throw new HttpError(409, 'REHEARSAL_APPS_HELD');
 }

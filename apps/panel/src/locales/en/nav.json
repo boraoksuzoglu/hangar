@@ -46,10 +46,10 @@
   },
   "rehearsal": {
     "title": "Rehearsal mode",
-    "body": "This is a restored copy for practice: it sends no notifications, takes no scheduled backups, changes no DNS and runs no uptime checks, app cron jobs or update checks.",
+    "body": "This is a restored copy for practice: it sends no notifications, takes no scheduled backups, changes no DNS and runs no uptime checks, app cron jobs or update checks. Restored apps are not built or started (they would use production credentials); they stay \"Restoring\" until rehearsal mode is ended. Supabase projects and services do run: keep this machine's outbound traffic blocked.",
     "end": "End rehearsal mode",
     "endTitle": "Should this server take over?",
-    "endBody": "Notifications, scheduled backups into the bucket, Cloudflare DNS changes, uptime checks, app cron jobs and update checks start at once. Only do this on the server that replaces the live one."
+    "endBody": "Notifications, scheduled backups into the bucket, Cloudflare DNS changes, uptime checks, app cron jobs and update checks start at once, and the restored apps are built and started. Only do this on the server that replaces the live one."
   },
   "setupMissing": {
     "title": "Setup isn't finished",

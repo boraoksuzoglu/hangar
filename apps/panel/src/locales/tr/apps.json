@@ -8,7 +8,8 @@
     "building": "Deploy ediliyor",
     "live": "Yayında",
     "failed": "Hata",
-    "stopped": "Durdu"
+    "stopped": "Durdu",
+    "restoring": "Geri yükleniyor"
   },
   "instant": {
     "applies": "hemen uygulanır",

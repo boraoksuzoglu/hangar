@@ -15,8 +15,9 @@
 #                          new server after a disaster: everything back from
 #                          the backup bucket (asks for the bucket and the key);
 #                          --rehearsal (or HANGAR_REHEARSAL=1): a practice copy
-#                          that sends nothing, backs up nothing and changes no
-#                          DNS until rehearsal mode is ended in the panel
+#                          that sends nothing, backs up nothing, changes no
+#                          DNS and builds or starts no app until rehearsal
+#                          mode is ended in the panel
 #   ./hangar restore-all --resume | --rollback
 #                          one that stopped while installing the registry:
 #                          finish it, or put back what it replaced
@@ -260,7 +261,7 @@ case "${1:-}" in
       wait_core >/dev/null || { echo "Hangar is not running; start it first: ./hangar up" >&2; exit 1; }
       if [ -n "$at" ]; then echo "Reading the Hangar backup taken at $at…"; else echo "Reading the newest Hangar backup…"; fi
       agent_dr stage "$@"
-      [ "$rehearsal" = 1 ] && echo "REHEARSAL: the restored Hangar will send no notifications, take no scheduled backups, change no DNS and run no uptime or update checks until you end rehearsal mode in the panel."
+      [ "$rehearsal" = 1 ] && echo "REHEARSAL: the restored Hangar will send no notifications, take no scheduled backups, change no DNS, run no uptime or update checks and build or start no app until you end rehearsal mode in the panel. Its Supabase projects and services do run: keep this machine's outbound traffic blocked (except the backup bucket)."
       if [ "${HANGAR_YES:-}" != 1 ]; then
         printf 'Bring all of this back on this server now? [y/N] '; read -r yn
         case "$yn" in y|Y|e|E) ;; *) echo "Stopped; nothing changed on this server."; exit 1 ;; esac

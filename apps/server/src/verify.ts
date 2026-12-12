@@ -12,6 +12,7 @@ import { notifyT } from './locale.ts';
 import { drillRunning } from './drill.ts';
 import { backupsConfigured } from './backups.ts';
 import { log } from '../../agent/src/log.ts';
+import { heldBack, inRehearsal } from './rehearsal.ts';
 
 type Check = { name: string; ok: boolean; detail: string };
 export type VerifyResult = {
@@ -162,6 +163,7 @@ export function startVerifyScheduler() {
   const tick = () => {
     const s = load();
     if (!s.weekly || !s.keyEnc || running || drillRunning()) return;
+    if (inRehearsal()) return heldBack('scheduled backup verification');
     const now = new Date();
     if (now.getUTCDay() !== 6 || now.getUTCHours() * 60 + now.getUTCMinutes() < 210) return;
     if (s.lastRun && now.getTime() - new Date(s.lastRun).getTime() < 5 * 86400_000) return;

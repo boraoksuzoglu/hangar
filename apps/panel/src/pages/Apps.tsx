@@ -84,13 +84,15 @@ export type AppItem = {
   cpus?: number | null;
 };
 
-type KnownStatus = 'new' | 'building' | 'live' | 'failed' | 'stopped';
+// restoring: brought back by disaster recovery and not built yet (held in rehearsal mode).
+type KnownStatus = 'new' | 'building' | 'live' | 'failed' | 'stopped' | 'restoring';
 const STATUS: Record<KnownStatus, { color: string; pulse?: boolean }> = {
   new: { color: 'var(--idle)' },
   building: { color: 'var(--warn)', pulse: true },
   live: { color: 'var(--ok)' },
   failed: { color: 'var(--bad)' },
   stopped: { color: 'var(--idle)' },
+  restoring: { color: 'var(--warn)' },
 };
 const isKnownStatus = (s: string): s is KnownStatus => Object.hasOwn(STATUS, s);
 export function AppStatus({ status }: { status: string }) {

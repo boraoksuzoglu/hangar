@@ -305,6 +305,7 @@
   "REDIRECT_TO_SELF": "Adres kendisine yönlendirilemez.",
   "REDIRECT_WHOLE_DOMAIN_ONLY": "Yönlendirme yalnızca alan adının tamamı için olur; yol eklenemez.",
   "REHEARSAL_ACTIVE": "Bu Hangar tatbikat modunda: bir yönetici tatbikat modunu bitirene kadar bildirim göndermez ve DNS değiştirmez.",
+  "REHEARSAL_APPS_HELD": "Bu Hangar tatbikat modunda: bir yönetici tatbikat modunu bitirene kadar uygulamalar derlenmez ve başlatılmaz (canlı ortamın kimlik bilgileriyle çalışırlardı).",
   "REPORT_NOT_FOUND": "Rapor bulunamadı.",
   "REQUEST_INVALID": "Geçersiz istek.",
   "REQUEST_JSON_INVALID": "İstek gövdesi geçerli bir JSON değil.",

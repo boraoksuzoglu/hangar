@@ -32,6 +32,7 @@ import { backupSettings, backupStatus, freqOf } from './backups.ts';
 import * as nodes from './nodes.ts';
 import * as P from '../../agent/src/drill-plan.ts';
 import { log } from '../../agent/src/log.ts';
+import { heldBack, inRehearsal } from './rehearsal.ts';
 
 type Trigger = 'manual' | 'monthly' | 'mcp';
 export type DrillItem = {
@@ -628,6 +629,7 @@ export function startDrillScheduler() {
   const tick = () => {
     const s = load();
     if (!s.monthly || running || verifyRunning() || storedIdentity() === null) return;
+    if (inRehearsal()) return heldBack('monthly restore drills');
     if (!P.monthlyDue(new Date(), s.reports[0]?.startedAt ?? null)) return;
     // A start that failed (disk, a server busy) is tried again after 6 hours.
     if (s.lastAttempt && Date.now() - Date.parse(s.lastAttempt) < 6 * 3600_000) return;

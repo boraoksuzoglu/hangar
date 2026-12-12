@@ -17,6 +17,7 @@ import { esc, notify } from './notify.ts';
 import { notifyT } from './locale.ts';
 import { serviceEnvFor, validateLinks } from './services.ts';
 import { HttpError } from './errors.ts';
+import { inRehearsal, noAppsInRehearsal } from './rehearsal.ts';
 import {
   allocatePort,
   canAccess,
@@ -853,6 +854,10 @@ async function runDeployment(d: Deployment) {
     return finish(d.id, 'cancelled', {
       error: 'The app is moving to another server; deploy it again once the move is over.',
     });
+  // A rehearsal copy builds and starts no app (production credentials): the
+  // deploy is cancelled and says why; ending rehearsal mode deploys them.
+  if (inRehearsal())
+    return finish(d.id, 'cancelled', { error: 'Rehearsal mode: apps are built once rehearsal mode is ended.' });
   db.prepare(`UPDATE deployments SET status = 'building', started_at = datetime('now') WHERE id = ?`).run(d.id);
   db.prepare(`UPDATE apps SET status = 'building' WHERE id = ?`).run(a.id);
   const hostPort = a.active_port === a.port_a ? a.port_b : a.port_a;
@@ -1140,6 +1145,7 @@ export function recoverDeployments() {
 export async function appAction(user: User, a: App, act: 'stop' | 'start' | 'restart', opts: { move?: boolean } = {}) {
   // During a move only the move starts and stops it.
   if (!opts.move && moveHolds.has(a.id)) throw new HttpError(409, 'APP_MOVING');
+  if (act !== 'stop') noAppsInRehearsal();
   // A static site has nothing running: stopping it makes the proxy answer 503.
   if (liveSite(a).static) {
     if (act !== 'restart') {

@@ -7595,6 +7595,7 @@ test('quotas: counts, memory, CPU ceiling, allowed servers and domains, soft dis
   await welcome;
   assert.deepEqual((await call('/api/servers/choices', { cookie: friend })).json, {
     main: 'Main server',
+    mainNamed: false,
     mainAllowed: true,
     servers: [{ name: 'qnode', online: true, arch: 'arm64' }],
   });
@@ -8793,11 +8794,11 @@ test('versions: semver order, stable tags, changelog sections, commit groups', (
     3,
   );
   assert.deepEqual(
-    g.groups.map((x) => [x.title, x.commits.map((y) => y.subject)]),
+    g.groups.map((x) => [x.id, x.title, x.commits.map((y) => y.subject)]),
     [
-      ['Panel', ['Panel: a']],
-      ['Apps', ['Apps: c']],
-      ['Other', ['Fix b']],
+      ['panel', 'Panel', ['Panel: a']],
+      ['apps', 'Apps', ['Apps: c']],
+      ['other', 'Other', ['Fix b']],
     ],
   );
   assert.deepEqual([g.total, g.shown], [4, 3], 'merges left out, at most max');

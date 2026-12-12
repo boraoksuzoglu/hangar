@@ -124,6 +124,10 @@ export type Project = {
   localAddress?: string;
   status: string;
   statusMessage: string;
+  /** 'warn': the status text reports a warning or a failed job. */
+  statusTone?: 'warn' | 'info';
+  /** The status text is the notice after a primary-domain change. */
+  primaryDomainChanged?: boolean;
   busy: boolean;
   ownerEmail: string | null;
   createdAt: string;

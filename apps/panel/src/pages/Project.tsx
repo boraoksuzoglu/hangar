@@ -117,9 +117,9 @@ export function ProjectPage() {
 
       {p.status === 'error' && <ErrorBox error={t('detail.lastFailed', { message: p.statusMessage })} />}
       {p.status === 'restoring' && <Notice>{t('detail.restoring')}</Notice>}
-      {/* statusMessage is the server's own text (still Turkish there): a failure is shown as a warning. */}
-      {p.status === 'running' && p.statusMessage && (
-        <Notice tone={/başarısız|failed/i.test(p.statusMessage) ? 'warn' : 'ok'}>{p.statusMessage}</Notice>
+      {/* statusMessage is the server's own (English) text; statusTone says whether it is a warning. */}
+      {p.status === 'running' && p.statusMessage && !p.primaryDomainChanged && (
+        <Notice tone={p.statusTone === 'warn' ? 'warn' : 'ok'}>{p.statusMessage}</Notice>
       )}
       {p.status === 'upgrading' && <Notice>{t('detail.upgrading', { message: p.statusMessage })}</Notice>}
       {p.upgradeAvailable && p.status === 'running' && (

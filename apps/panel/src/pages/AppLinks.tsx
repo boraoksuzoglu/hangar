@@ -118,7 +118,7 @@ export function LinksSection({
   const projects = usePoll(() => api<{ projects: Project[] }>('/projects'), 0);
   const services = usePoll(() => api<{ services: LinkService[] }>('/services'), 0);
   const choices = usePoll(
-    () => api<{ main: string; servers: { name: string }[] }>('/servers/choices').catch(() => null),
+    () => api<{ main: string; mainNamed?: boolean; servers: { name: string }[] }>('/servers/choices').catch(() => null),
     0,
   );
   const [picking, setPicking] = useState(false);
@@ -129,7 +129,7 @@ export function LinksSection({
   const [deploying, setDeploying] = useState(false);
   const multi = !!choices.data?.servers.length;
   const serverLabel = (id: number | null | undefined, name: string | null | undefined) =>
-    id ? (name ?? t('links.otherServer')) : (choices.data?.main ?? t('links.mainServer'));
+    id ? (name ?? t('links.otherServer')) : choices.data?.mainNamed ? choices.data.main : t('links.mainServer');
   // Linkable: services with connection variables (not ready-made web apps).
   const dbs = (services.data?.services ?? []).filter((s) => s.env.length > 0 && !isReadyApp(s));
   const linkedDbs = (services.data?.services ?? []).filter((s) => value.services.includes(s.slug));

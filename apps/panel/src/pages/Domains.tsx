@@ -156,9 +156,10 @@ export function DomainsSection({ p, id }: { p: Project; id?: string }) {
         </Button>
       </form>
       <ErrorBox error={err} />
-      {/* The server's status text after a primary-domain change (still in Turkish). */}
-      {p.statusMessage && /^Ana (adres|alan adı)/.test(p.statusMessage) && (
-        <Notice tone="warn">{p.statusMessage}</Notice>
+      {p.primaryDomainChanged && p.domain && (
+        <Notice tone="warn">
+          {t('domains.primaryChanged', { domain: p.domain, url: `https://${p.domain}/auth/v1/callback` })}
+        </Notice>
       )}
     </SettingsSection>
   );

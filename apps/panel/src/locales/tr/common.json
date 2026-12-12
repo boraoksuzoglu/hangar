@@ -140,6 +140,7 @@
     "title": "Hazır uygulama: tek tıkla kurulur, Hangar günceller ve yedekler."
   },
   "serverPicker": {
-    "label": "Sunucu"
+    "label": "Sunucu",
+    "main": "Ana sunucu"
   }
 }

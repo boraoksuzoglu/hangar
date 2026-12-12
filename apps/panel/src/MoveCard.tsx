@@ -25,9 +25,9 @@ export function MoveCard({
   readyApp?: boolean;
   id?: string;
 }) {
-  const { t } = useTranslation('components');
+  const { t } = useTranslation(['components', 'common']);
   const { data } = usePoll(
-    () => api<{ main: string; servers: { name: string; online: boolean }[] }>('/servers/choices'),
+    () => api<{ main: string; mainNamed?: boolean; servers: { name: string; online: boolean }[] }>('/servers/choices'),
     0,
   );
   const [to, setTo] = useState('');
@@ -36,11 +36,14 @@ export function MoveCard({
   const [err, setErr] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   if (!data?.servers.length) return null;
-  const here = current ?? data.main;
+  // `current` is the server's name as the API gives it (for the main server: data.main).
+  const mainLabel = data.mainNamed === false ? t('common:serverPicker.main') : data.main;
+  const atMain = current == null || current === data.main;
+  const here = atMain ? mainLabel : current;
   const options = [
-    { name: 'main', label: data.main, online: true },
+    { name: 'main', label: mainLabel, online: true },
     ...data.servers.map((s) => ({ name: s.name, label: s.name, online: s.online })),
-  ].filter((o) => o.label !== here);
+  ].filter((o) => (atMain ? o.name !== 'main' : o.name !== current));
   const keyed = kind !== 'app';
   // A ready-made app is a template service, but people know it as an app.
   const what = readyApp ? 'app' : kind;

@@ -234,6 +234,7 @@
     "makePrimary": "Make primary",
     "makePrimaryTitle": "Make {{domain}} the primary domain?",
     "makePrimaryBody": "Auth and Storage restart. You'll need to update the callback URL at your OAuth providers. The old domain stays as an extra one.",
+    "primaryChanged": "The primary domain is now {{domain}}. Update the callback URL at your OAuth providers: {{url}}",
     "removeBody": "Apps that use this domain can't connect.",
     "add": "Add domain",
     "addPlaceholder": "new-name or api.example.com"

@@ -87,6 +87,8 @@ import {
   removeDomain,
   setPrimaryDomain,
   setLimits,
+  statusTone,
+  PRIMARY_DOMAIN_TEXT,
 } from './projects.ts';
 import {
   STUDIO_COOKIE,
@@ -850,6 +852,8 @@ function projectView(
     localAddress: localAddress(p),
     status: p.status,
     statusMessage: p.status_message,
+    statusTone: statusTone(p.status_message),
+    primaryDomainChanged: !!p.status_message?.startsWith(PRIMARY_DOMAIN_TEXT),
     busy: isBusy(p.slug),
     ownerEmail: p.owner_email ?? null,
     createdAt: p.created_at,
@@ -1526,6 +1530,7 @@ async function serviceView(s: svc.Service & { owner_email?: string | null }, liv
     public: s.public === 1,
     status: s.status,
     statusMessage: s.status_message,
+    statusTone: statusTone(s.status_message),
     busy: svc.serviceBusy(s.slug),
     ownerEmail: s.owner_email ?? null,
     createdAt: s.created_at,
@@ -1691,6 +1696,7 @@ api.get('/servers/choices', (c) => {
   const allowed = quota.allowedServers(c.get('user').id);
   return c.json({
     main: nodes.mainLabel(),
+    mainNamed: !!nodes.mainName(),
     mainAllowed: !allowed || allowed.includes(0),
     servers: nodes
       .listServers()
@@ -1778,7 +1784,7 @@ api.get('/system', adminOnly, async (c) => {
     update: maint.lastCheck(),
     disk,
     cleanup: maint.lastCleanup(),
-    mainName: nodes.mainLabel(),
+    mainName: nodes.mainName() || null, // null: not named (the panel says "Main server")
     servers,
   });
 });
@@ -1859,7 +1865,7 @@ api.get('/overview', adminOnly, async (c) => {
     }),
   );
   return c.json({
-    mainName: nodes.mainLabel(),
+    mainName: nodes.mainName() || null, // null: not named (the panel says "Main server")
     servers,
     host: sys.host,
     groups: sys.groups.map((g) => ({ ...g, label: label(g), ...extra(g) })),

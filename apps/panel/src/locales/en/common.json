@@ -140,6 +140,7 @@
     "title": "Ready-made app: installs in one click; Hangar keeps it updated and backed up."
   },
   "serverPicker": {
-    "label": "Server"
+    "label": "Server",
+    "main": "Main server"
   }
 }

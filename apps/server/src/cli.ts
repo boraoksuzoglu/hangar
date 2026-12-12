@@ -149,8 +149,8 @@ async function main() {
     await waitForJob(p.slug);
     const after = getProject(p.slug);
     console.log(`project ${p.slug}: ${after?.status} ${after?.status_message ?? ''}`);
-    // The success text of upgrades.ts (English since 0.x; older Turkish rows too).
-    if (!/güncellendi|updated|upgraded/i.test(after?.status_message ?? '')) process.exitCode = 1;
+    // The success text of upgrades.ts ("Supabase upgraded: …").
+    if (!/upgraded/i.test(after?.status_message ?? '')) process.exitCode = 1;
   } else if (group === 'project' && cmd === 'upgrade-check') {
     for (const p of db.prepare('SELECT * FROM projects ORDER BY slug').all() as any[]) {
       const u = await upgradePlan(p).catch((e) => ({ error: (e as Error).message }) as any);

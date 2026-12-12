@@ -40,7 +40,8 @@ type Check = Version & {
   ahead: number;
   dirty: string[];
   notes?: ReleaseNote[];
-  groups?: { title: string; commits: Commit[] }[];
+  // id 'other': the commits without an area (named here in the panel's language).
+  groups?: { id?: string; title: string; commits: Commit[] }[];
   totalCommits?: number;
   compareUrl?: string | null;
   checkedAt: string;
@@ -73,7 +74,7 @@ type System = {
   update: Check | null;
   disk: Disk | null;
   cleanup: Cleanup | null;
-  mainName?: string;
+  mainName?: string | null; // null: the main server has no name of its own
   servers?: JoinedServer[];
 };
 
@@ -98,10 +99,6 @@ const TYPES: Record<string, DockerType> = {
   'Local Volumes': 'volumes',
   'Build Cache': 'buildCache',
 };
-// Labels the server sends in Turkish: the group of commits without an area
-// prefix, and the main server's name while it has none of its own.
-const OTHER_GROUP = 'Diğer'; // i18n-ignore
-const UNNAMED_MAIN = 'Ana sunucu'; // i18n-ignore
 
 function Section({
   title,
@@ -237,13 +234,7 @@ export function SystemPage() {
         <ServersVersions servers={data.servers} main={data.version} info={data.hangar ?? null} reload={reload} />
       )}
       <DiskSection
-        name={
-          data.servers?.length
-            ? !data.mainName || data.mainName === UNNAMED_MAIN
-              ? t('disk.mainServer')
-              : data.mainName
-            : null
-        }
+        name={data.servers?.length ? (data.mainName ?? t('disk.mainServer')) : null}
         server={0}
         disk={data.disk}
         cleanup={data.cleanup}
@@ -594,7 +585,7 @@ function WhatsNew({ check, stable }: { check: Check; stable: boolean }) {
         groups.map((g) => (
           <div key={g.title} className="space-y-1">
             <div className="eyebrow">
-              {!g.title ? t('whatsNew.changes') : g.title === OTHER_GROUP ? t('whatsNew.other') : g.title}
+              {g.id === 'other' ? t('whatsNew.other') : !g.title ? t('whatsNew.changes') : g.title}
             </div>
             {g.commits.map((c) => (
               <div

@@ -234,6 +234,7 @@
     "makePrimary": "Ana yap",
     "makePrimaryTitle": "{{domain}} ana alan adı yapılsın mı?",
     "makePrimaryBody": "Auth ve Storage yeniden başlar. OAuth sağlayıcılarındaki geri dönüş adresini güncellemen gerekir. Eskisi ek alan adı olarak kalır.",
+    "primaryChanged": "Ana alan adı artık {{domain}}. OAuth sağlayıcılarınızdaki callback URL'sini güncelleyin: {{url}}",
     "removeBody": "Bu alan adını kullanan uygulamalar bağlanamaz.",
     "add": "Alan adı ekle",
     "addPlaceholder": "yeni-ad ya da api.example.com"

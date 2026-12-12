@@ -57,6 +57,20 @@ export function publicUrl(p: Pick<Project, 'domain' | 'gw_port'>) {
 /** Where the project's API gateway listens on its server: what a proxy of your own forwards to. */
 export const localAddress = (p: Pick<Project, 'gw_port'>) => `127.0.0.1:${p.gw_port}`;
 
+// The status text after a primary-domain change starts with this; the panel
+// shows its own (translated) notice for it.
+export const PRIMARY_DOMAIN_TEXT = 'The main domain is now ';
+
+/**
+ * How the panel shows a status text. The texts are English sentences, stored
+ * once (i18n.ts); the panel gets this tone instead of matching their words:
+ * 'warn' when a running resource reports a warning or a failed job (a move
+ * or an upgrade that failed and left it as it was, a service started with
+ * warnings), else 'info'.
+ */
+export const statusTone = (message: string | null | undefined): 'warn' | 'info' =>
+  message && /^Warning: |\bfailed\b|\bincomplete\b/i.test(message) ? 'warn' : 'info';
+
 export function setStatus(id: number, status: string, message = '') {
   db.prepare('UPDATE projects SET status = ?, status_message = ? WHERE id = ?').run(status, message.slice(0, 2000), id);
 }
@@ -812,7 +826,7 @@ export async function setPrimaryDomain(user: User, p: Project, raw: unknown, kee
   setStatus(
     p.id,
     p.status,
-    `The main domain is now ${domain}. Update the callback URL at your OAuth providers: https://${domain}/auth/v1/callback`,
+    `${PRIMARY_DOMAIN_TEXT}${domain}. Update the callback URL at your OAuth providers: https://${domain}/auth/v1/callback`,
   );
   await applyDomains(p);
 }

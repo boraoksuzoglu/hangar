@@ -115,7 +115,10 @@ export function sectionsBetween(sections: ChangelogSection[], from: string, to: 
 // ---------------- commits (the main channel) ----------------
 
 type CommitLike = { commit: string; subject: string; date?: string; author?: string };
-export type CommitGroup<C extends CommitLike = CommitLike> = { title: string; commits: C[] };
+// id: the area in lower case, or OTHER_GROUP for commits without one (the
+// panel names that group in its own language; title is the English name).
+export type CommitGroup<C extends CommitLike = CommitLike> = { id: string; title: string; commits: C[] };
+export const OTHER_GROUP = 'other';
 
 /**
  * Commits grouped by their "Area: …" prefix (Panel, Apps, MCP …), in the
@@ -131,11 +134,13 @@ export function groupCommits<C extends CommitLike>(
   for (const c of real.slice(0, max)) {
     const m = /^([A-Za-zÇĞİÖŞÜçğıöşü][\w ./+-]{0,30}?):\s+\S/.exec(c.subject);
     const title = m ? m[1].trim() : 'Other';
-    const g = groups.find((x) => x.title.toLowerCase() === title.toLowerCase());
+    const id = m ? title.toLowerCase() : OTHER_GROUP;
+    const g = groups.find((x) => x.id === id);
     if (g) g.commits.push(c);
-    else groups.push({ title, commits: [c] });
+    else groups.push({ id, title, commits: [c] });
   }
   // "Other" (no area) last.
-  groups.sort((a, b) => (a.title === 'Other' ? 1 : 0) - (b.title === 'Other' ? 1 : 0));
+  const last = (g: CommitGroup<C>) => (g.id === OTHER_GROUP ? 1 : 0);
+  groups.sort((a, b) => last(a) - last(b));
   return { groups, total: real.length, shown: Math.min(real.length, max) };
 }

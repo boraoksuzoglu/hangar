@@ -85,6 +85,7 @@ type Settings = {
   channels: Channel[];
   events: EventDef[];
   groups: string[];
+  groupLabels?: Record<string, string>;
   defaults: Record<ChannelType, string[]>;
   smtp: { configured: boolean };
   weeklyReport?: { tz: string; hour: number; lastSent: string | null };
@@ -92,39 +93,40 @@ type Settings = {
 
 const TYPES: ChannelType[] = ['telegram', 'email', 'discord', 'slack', 'ntfy', 'webhook'];
 
-// The server sends Turkish event and group labels; the panel names them by
-// event key. A group is named after the events in it.
-const EVENT_GROUP = {
-  servers: 'server',
-  down: 'server',
-  resources: 'server',
-  certificate: 'server',
-  deploy_failed: 'deploy',
-  deploy_ok: 'deploy',
-  job_failed: 'deploy',
-  app_errors: 'deploy',
-  backup_failed: 'backup',
-  backup_ok: 'backup',
-  security: 'security',
-  login_new: 'security',
-  quota: 'security',
-  upgrade: 'update',
-  hangar_update: 'update',
-  app_updates: 'update',
-  weekly_report: 'report',
-} as const;
-type EventKey = keyof typeof EVENT_GROUP;
-const isEventKey = (k: string): k is EventKey => Object.hasOwn(EVENT_GROUP, k);
+// The server sends stable event keys and group ids with English labels; the
+// panel names them in its own language and falls back to the server's label
+// for a key it does not know yet (a newer server).
+const EVENT_KEYS = [
+  'servers',
+  'down',
+  'resources',
+  'certificate',
+  'deploy_failed',
+  'deploy_ok',
+  'job_failed',
+  'app_errors',
+  'backup_failed',
+  'backup_ok',
+  'security',
+  'login_new',
+  'quota',
+  'upgrade',
+  'hangar_update',
+  'app_updates',
+  'weekly_report',
+] as const;
+const GROUP_IDS = ['server', 'deploy', 'backup', 'security', 'update', 'report'] as const;
+type EventKey = (typeof EVENT_KEYS)[number];
+type GroupId = (typeof GROUP_IDS)[number];
+const isEventKey = (k: string): k is EventKey => (EVENT_KEYS as readonly string[]).includes(k);
+const isGroupId = (g: string): g is GroupId => (GROUP_IDS as readonly string[]).includes(g);
 
 function useLabels() {
   const { t } = useTranslation('settings-notifications');
   return {
     type: (type: ChannelType) => t(`types.${type}.label`),
     event: (e: EventDef) => (isEventKey(e.key) ? t(`events.${e.key}`) : e.label),
-    group: (s: Settings, g: string) => {
-      const k = s.events.find((e) => e.group === g && isEventKey(e.key))?.key as EventKey | undefined;
-      return k ? t(`groups.${EVENT_GROUP[k]}`) : g;
-    },
+    group: (s: Settings, g: string) => (isGroupId(g) ? t(`groups.${g}`) : (s.groupLabels?.[g] ?? g)),
   };
 }
 

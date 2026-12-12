@@ -1703,9 +1703,12 @@ export function ServerPicker({
   const { t } = useTranslation('common');
   const { data } = usePoll(
     () =>
-      api<{ main: string; mainAllowed?: boolean; servers: { name: string; online: boolean; arch: string | null }[] }>(
-        '/servers/choices',
-      ),
+      api<{
+        main: string;
+        mainNamed?: boolean;
+        mainAllowed?: boolean;
+        servers: { name: string; online: boolean; arch: string | null }[];
+      }>('/servers/choices'),
     0,
   );
   const mainAllowed = data?.mainAllowed !== false;
@@ -1715,7 +1718,9 @@ export function ServerPicker({
   }, [data, mainAllowed, value, onChange]);
   if (!data?.servers.length || (!mainAllowed && data.servers.length < 2)) return null;
   const opts = [
-    ...(mainAllowed ? [{ name: '', label: data.main, online: true }] : []),
+    ...(mainAllowed
+      ? [{ name: '', label: data.mainNamed === false ? t('serverPicker.main') : data.main, online: true }]
+      : []),
     ...data.servers.map((s) => ({
       name: s.name,
       label: `${s.name}${s.arch ? ` · ${s.arch === 'arm64' ? 'ARM' : s.arch === 'x64' ? 'x86' : s.arch}` : ''}`,

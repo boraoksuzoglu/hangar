@@ -1406,12 +1406,13 @@ export function OverviewPage() {
             ))}
             <div className="flex-1 bg-surface-2" />
           </div>
-          <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11.5px]">
+          {/* As many columns as fit whole: a label and its value never wrap or cut. */}
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(10.5rem,1fr))] gap-x-3 gap-y-1.5 text-[11.5px]">
             {comp.map((c) => (
-              <div key={c.k} className="flex items-center gap-1.5">
+              <div key={c.k} className="flex min-w-0 items-center gap-1.5">
                 <span className="h-2 w-2 shrink-0 rounded-[3px]" style={{ background: KIND[c.k].color }} />
                 <span className="truncate text-muted">{t(`kinds.${c.k}`)}</span>
-                <span className="ml-auto tabular-nums">{fmtMem(c.bytes)}</span>
+                <span className="ml-auto shrink-0 whitespace-nowrap tabular-nums">{fmtMem(c.bytes)}</span>
               </div>
             ))}
           </div>

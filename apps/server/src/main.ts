@@ -146,6 +146,8 @@ import {
   startBackupScheduler,
 } from './backups.ts';
 import { log } from '../../agent/src/log.ts';
+import { every } from './schedule.ts';
+import { reconcileOnBoot } from './recover.ts';
 
 type Env = { Variables: { user: User } };
 const app = new Hono<Env>();
@@ -2341,6 +2343,13 @@ nodes.onNodeHello(async (id, info) => {
     .agentOn(id, 'POST', '/hangar/node-update', {}, 120_000)
     .catch((e) => log.error('core', `server ${id} update: ${e.message}`));
 });
+// Work a restart left half-done (before the schedulers look at it).
+const recovered = reconcileOnBoot(db);
+if (recovered.projects.length + recovered.services.length + recovered.backups)
+  log.warn(
+    'core',
+    `interrupted by the restart: projects [${recovered.projects.join(', ')}], services [${recovered.services.join(', ')}], ${recovered.backups} backups; marked as errors`,
+  );
 startStudioReaper().catch((e) => log.error('core', `studio reaper: ${e.message}`));
 startBackupScheduler();
 verify.startVerifyScheduler();
@@ -2359,16 +2368,29 @@ report.startWeeklyReport();
 quota.startDiskWatch();
 syncProxy().catch((e) => log.error('core', `proxy sync failed: ${e.message}`));
 // Retry domains that are not ready yet (DNS not set, certificate failed).
-setInterval(async () => {
-  try {
-    const st = await proxyStatus();
-    // Errors (e.g. a failed certificate) are retried at most every 20 minutes:
-    // Let's Encrypt allows only a few failed validations per hour.
-    const due = Object.values(st).some(
-      (s) => s.state === 'pending' || (s.state === 'error' && Date.now() - Date.parse(s.at) > 20 * 60_000),
-    );
-    if (due) await syncProxy();
-  } catch (e) {
-    log.error('core', `proxy retry failed: ${(e as Error).message}`);
-  }
-}, 3 * 60_000).unref();
+every('proxy-retry', 3 * 60_000, async () => {
+  const st = await proxyStatus();
+  // Errors (e.g. a failed certificate) are retried at most every 20 minutes:
+  // Let's Encrypt allows only a few failed validations per hour.
+  const due = Object.values(st).some(
+    (s) => s.state === 'pending' || (s.state === 'error' && Date.now() - Date.parse(s.at) > 20 * 60_000),
+  );
+  if (due) await syncProxy();
+});
+
+// A promise nobody awaited must not take the core down with it (Node's
+// default is to exit): log it and keep serving.
+process.on('unhandledRejection', (reason) => log.error('core', 'unhandled rejection:', reason));
+
+// docker stop / compose down: stop taking requests, let the ones in flight
+// finish (at most 10 s), then exit.
+let stopping = false;
+for (const sig of ['SIGTERM', 'SIGINT'] as const)
+  process.on(sig, () => {
+    if (stopping) return;
+    stopping = true;
+    log.info('core', `${sig}: shutting down`);
+    setTimeout(() => process.exit(0), 10_000).unref();
+    httpServer.close(() => process.exit(0));
+    (httpServer as import('node:http').Server).closeIdleConnections?.();
+  });

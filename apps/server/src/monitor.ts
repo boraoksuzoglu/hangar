@@ -9,6 +9,7 @@ import { notifyLocale, notifyT } from './locale.ts';
 import { proxyStatus } from './projects.ts';
 import { templates } from './services.ts';
 import { log } from '../../agent/src/log.ts';
+import { every } from './schedule.ts';
 
 export type Host = {
   cpuPercent: number;
@@ -229,6 +230,5 @@ export function startMonitor() {
     await sample().catch((e) => log.error('metrics', `${(e as Error).message}`));
     await watch().catch((e) => log.error('watch', `${(e as Error).message}`));
   };
-  setTimeout(tick, 5_000).unref();
-  setInterval(tick, 60_000).unref();
+  every('monitor', 60_000, tick, { firstAfter: 5_000 });
 }

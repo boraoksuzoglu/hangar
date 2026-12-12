@@ -6,6 +6,7 @@ import { agent } from './agent.ts';
 import { db, type Project } from './db.ts';
 import { config } from './config.ts';
 import { log } from '../../agent/src/log.ts';
+import { every } from './schedule.ts';
 
 type Bucket = {
   key: string;
@@ -56,7 +57,8 @@ async function sizes() {
 
 export function startStats() {
   let lastSizes = 0;
-  setInterval(async () => {
+  // Sizes may take minutes per project: a tick never overlaps the previous one.
+  every('stats', config.statsIntervalMs, async () => {
     await collect().catch((e) => log.error('stats', `${(e as Error).message}`));
     if (Date.now() - lastSizes > 3600_000) {
       lastSizes = Date.now();
@@ -65,11 +67,11 @@ export function startStats() {
     const old = Math.floor(Date.now() / 1000) - 30 * 86400;
     db.prepare('DELETE FROM request_stats WHERE ts < ?').run(old);
     db.prepare('DELETE FROM size_stats WHERE ts < ?').run(old);
-  }, config.statsIntervalMs).unref();
+  });
   // First sizes soon after start.
   setTimeout(() => {
     lastSizes = Date.now();
-    void sizes();
+    sizes().catch((e) => log.error('stats', `sizes: ${(e as Error).message}`));
   }, 30_000).unref();
 }
 

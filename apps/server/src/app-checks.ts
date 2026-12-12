@@ -28,6 +28,7 @@ import { HttpError } from './errors.ts';
 import { releaseWaiting, type App, type Deployment } from './apps.ts';
 import { githubApi, githubAppId } from './github.ts';
 import { log } from '../../agent/src/log.ts';
+import { every } from './schedule.ts';
 
 export const MAX_REQUIRED_CHECKS = 20;
 const POLL_MS = config.checksPollMs;
@@ -360,6 +361,5 @@ export function startChecks() {
     const ids = db.prepare(`SELECT id FROM deployments WHERE status = 'waiting' ORDER BY id`).all() as { id: number }[];
     for (const { id } of ids) await checkDeployment(id);
   };
-  setTimeout(() => void tick(), 5_000).unref();
-  setInterval(() => void tick(), POLL_MS).unref();
+  every('app-checks', POLL_MS, tick, { firstAfter: 5_000 });
 }

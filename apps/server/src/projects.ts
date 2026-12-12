@@ -5,6 +5,7 @@ import { config } from './config.ts';
 import { portsInRows, pruneReservations, releasePort, reservePort } from './port-reservations.ts';
 import { HttpError } from './errors.ts';
 import { audit, db, type Project, type User } from './db.ts';
+import { runningMove } from './move-journal.ts';
 import * as quota from './quotas.ts';
 import { log, publicDetail } from '../../agent/src/log.ts';
 import { DOMAIN_RE, SLUG_RE } from '../../agent/src/patterns.ts';
@@ -352,6 +353,15 @@ export function validateNew(input: { name?: unknown; slug?: unknown; domain?: un
 
 const jobs = new Map<string, Promise<void>>();
 
+/**
+ * A job of the project runs in this process, or a move of it runs (in any
+ * process: the move journal is the fence). Nothing else may start, stop,
+ * change or delete it meanwhile.
+ */
+function busy(slug: string) {
+  return jobs.has(slug) || !!runningMove(db, 'project', slug);
+}
+
 export function trackJob(slug: string, job: Promise<void>) {
   const safe = job.catch((e) => log.error('projects', `job ${slug}: ${(e as Error).message}`));
   jobs.set(slug, safe);
@@ -405,6 +415,8 @@ export function parseComponents(input: unknown, base: Components = DEFAULT_COMPO
 }
 
 export async function setComponents(user: User, p: Project, input: unknown) {
+  // Recreating its containers starts them: not while it moves.
+  if (busy(p.slug)) throw new HttpError(409, 'PROJECT_BUSY');
   const want = parseComponents(input, componentsOf(p));
   // More components, more memory (the owner's quota).
   if (p.status !== 'stopped')
@@ -484,7 +496,7 @@ export async function cloneProject(
   src: Project,
   input: { name?: unknown; slug?: unknown; domain?: unknown },
 ) {
-  if (jobs.has(src.slug)) throw new HttpError(409, 'PROJECT_CLONE_SOURCE_BUSY');
+  if (busy(src.slug)) throw new HttpError(409, 'PROJECT_CLONE_SOURCE_BUSY');
   if (!['running', 'stopped'].includes(src.status)) throw new HttpError(409, 'PROJECT_CLONE_SOURCE_STATE');
   const v = validateNew(input);
   // The copy is made next to the original, on the same server.
@@ -545,6 +557,7 @@ export async function cloneProject(
 // Memory per service and a CPU cap (admins). A member's project keeps its
 // CPU cap within the owner's quota.
 export async function setLimits(user: User, p: Project, input: { memory?: unknown; cpus?: unknown }) {
+  if (busy(p.slug)) throw new HttpError(409, 'PROJECT_BUSY');
   const cpus = input.cpus === undefined ? undefined : quota.parseCpus(input.cpus);
   if (cpus !== undefined) await quota.enforce(user, p.owner_id, { kind: 'project', slug: p.slug, cpus });
   const r = await agent(
@@ -560,7 +573,7 @@ export async function setLimits(user: User, p: Project, input: { memory?: unknow
 
 export async function projectAction(user: User, p: Project, act: string) {
   if (!['start', 'stop', 'restart'].includes(act)) throw new HttpError(400, 'UNKNOWN_ACTION');
-  if (jobs.has(p.slug)) throw new HttpError(409, 'PROJECT_BUSY');
+  if (busy(p.slug)) throw new HttpError(409, 'PROJECT_BUSY');
   // Starting a stopped project takes memory again (the owner's quota).
   if (act === 'start' && p.status === 'stopped')
     await quota.enforce(user, p.owner_id, {
@@ -585,7 +598,7 @@ export async function projectAction(user: User, p: Project, act: string) {
 
 export async function deleteProject(user: User, p: Project, confirm: unknown, options: { skipBackup?: boolean } = {}) {
   if (confirm !== p.slug) throw new HttpError(400, 'CONFIRM_SLUG_MISMATCH');
-  if (jobs.has(p.slug)) throw new HttpError(409, 'PROJECT_BUSY');
+  if (busy(p.slug)) throw new HttpError(409, 'PROJECT_BUSY');
   audit(user.id, 'project.delete', p.slug, options.skipBackup ? 'without a last backup' : '');
   setStatus(p.id, 'deleting');
   const job = (async () => {
@@ -619,7 +632,7 @@ export async function deleteProject(user: User, p: Project, confirm: unknown, op
 }
 
 export function jobRunning(slug: string) {
-  return jobs.has(slug);
+  return busy(slug);
 }
 
 export async function waitForJob(slug: string) {
@@ -627,7 +640,7 @@ export async function waitForJob(slug: string) {
 }
 
 export function isBusy(slug: string) {
-  return jobs.has(slug);
+  return busy(slug);
 }
 
 const PUBLIC_KEYS = ['SUPABASE_PUBLISHABLE_KEY', 'ANON_KEY'];
@@ -705,7 +718,7 @@ export async function writeSettings(user: User, p: Project, input: Record<string
   }
   if (!Object.keys(values).length) return readSettings(p);
   audit(user.id, 'project.settings', p.slug, Object.keys(values).join(','));
-  if (jobs.has(p.slug)) throw new HttpError(409, 'PROJECT_BUSY');
+  if (busy(p.slug)) throw new HttpError(409, 'PROJECT_BUSY');
   const job = agent('PATCH', `/projects/${p.slug}/settings`, { values }).then(() => {});
   jobs.set(p.slug, job);
   try {
@@ -782,7 +795,7 @@ async function applyDomains(p: Project) {
 }
 
 function guard(p: Project) {
-  if (jobs.has(p.slug)) throw new HttpError(409, 'PROJECT_BUSY');
+  if (busy(p.slug)) throw new HttpError(409, 'PROJECT_BUSY');
   if (p.status !== 'running' && p.status !== 'stopped') throw new HttpError(409, 'PROJECT_NOT_READY');
 }
 

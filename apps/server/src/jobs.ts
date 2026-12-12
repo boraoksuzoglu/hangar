@@ -248,10 +248,15 @@ export async function runJobNow(user: User | null, a: App, id: number) {
   noStatic(a);
   if (runningJobs.has(j.id)) throw new HttpError(409, 'JOB_RUNNING');
   // A move's write freeze: nothing of the app runs until it is over.
-  if (heldForMove(a.id)) throw new HttpError(409, 'APP_MOVING');
+  if (heldForMove(a)) throw new HttpError(409, 'APP_MOVING');
   if (inRehearsal()) throw new HttpError(409, 'REHEARSAL_APPS_HELD');
   const ctx = await liveContext(a);
   if (!ctx) throw new HttpError(409, 'APP_NOT_LIVE');
+  // Asked again after the await, right before the job counts as running: a
+  // move that began meanwhile (it looked at runningJobs) must not see one
+  // start behind its back.
+  if (runningJobs.has(j.id)) throw new HttpError(409, 'JOB_RUNNING');
+  if (heldForMove(a)) throw new HttpError(409, 'APP_MOVING');
   if (user) audit(user.id, 'app.job.run', a.slug, j.name);
   runningJobs.add(j.id);
   db.prepare(`UPDATE app_jobs SET last_run = datetime('now'), last_status = 'running' WHERE id = ?`).run(j.id);

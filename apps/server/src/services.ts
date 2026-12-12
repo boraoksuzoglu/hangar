@@ -4,6 +4,7 @@
 import { agent } from './agent.ts';
 import { config } from './config.ts';
 import { audit, db, type User } from './db.ts';
+import { runningMove } from './move-journal.ts';
 import { notify } from './notify.ts';
 import { notifyT } from './locale.ts';
 import { allocatePort, checkDomain, slugTaken, syncProxy, SLUG_RE } from './projects.ts';
@@ -145,7 +146,13 @@ function track(slug: string, job: Promise<void>) {
     if (jobs.get(slug) === safe) jobs.delete(slug);
   });
 }
-export const serviceBusy = (slug: string) => jobs.has(slug);
+/**
+ * A job of the service runs in this process, or a move of it runs (in any
+ * process: the move journal is the fence). Nothing else may start, stop,
+ * change or delete it meanwhile.
+ */
+const busy = (slug: string) => jobs.has(slug) || !!runningMove(db, 'service', slug);
+export const serviceBusy = busy;
 export async function waitForService(slug: string) {
   await jobs.get(slug);
 }
@@ -258,7 +265,7 @@ export async function createService(
 
 export async function serviceAction(user: User, s: Service, act: string) {
   if (!['start', 'stop', 'restart'].includes(act)) throw new HttpError(400, 'UNKNOWN_ACTION');
-  if (jobs.has(s.slug)) throw new HttpError(409, 'SERVICE_BUSY');
+  if (busy(s.slug)) throw new HttpError(409, 'SERVICE_BUSY');
   // Starting a stopped service takes memory again (the owner's quota).
   if (act === 'start' && s.status === 'stopped')
     await quota.enforce(user, s.owner_id, {
@@ -283,6 +290,7 @@ export async function serviceAction(user: User, s: Service, act: string) {
 }
 
 export async function updateService(user: User, s: Service, input: { name?: unknown; domain?: unknown }) {
+  if (busy(s.slug)) throw new HttpError(409, 'SERVICE_BUSY');
   const t = (await templates()).find((x) => x.id === s.template);
   if (input.name !== undefined) {
     const name = str(input.name);
@@ -312,7 +320,7 @@ export async function setSize(user: User, s: Service, input: { size?: unknown; m
   const t = (await templates()).find((x) => x.id === s.template);
   if (!t?.sizes) throw new HttpError(400, 'SERVICE_SIZE_NOT_CHANGEABLE');
   const { size, mode } = pickSize(t, input, true);
-  if (jobs.has(s.slug)) throw new HttpError(409, 'SERVICE_BUSY');
+  if (busy(s.slug)) throw new HttpError(409, 'SERVICE_BUSY');
   // error too: a failed size change can be retried (or undone).
   if (!['running', 'stopped', 'error'].includes(s.status)) throw new HttpError(409, 'SERVICE_BUSY');
   // The owner's quota: memory of the new size, the CPU limit.
@@ -359,7 +367,7 @@ export async function setSize(user: User, s: Service, input: { size?: unknown; m
 export async function setPublic(user: User, s: Service, open: boolean) {
   const t = (await templates()).find((x) => x.id === s.template);
   if (!t?.tcp) throw new HttpError(400, 'SERVICE_EXPOSE_DATABASES_ONLY');
-  if (jobs.has(s.slug)) throw new HttpError(409, 'SERVICE_BUSY');
+  if (busy(s.slug)) throw new HttpError(409, 'SERVICE_BUSY');
   await agent('PUT', `/services/${s.slug}/public`, { public: open }, 20 * 60_000);
   db.prepare('UPDATE services SET public = ? WHERE id = ?').run(open ? 1 : 0, s.id);
   audit(user.id, 'service.update', s.slug, open ? 'public' : 'private');
@@ -368,7 +376,7 @@ export async function setPublic(user: User, s: Service, open: boolean) {
 
 export async function deleteService(user: User, s: Service, confirm: unknown, options: { skipBackup?: boolean } = {}) {
   if (confirm !== s.slug) throw new HttpError(400, 'SERVICE_CONFIRM_SLUG_MISMATCH');
-  if (jobs.has(s.slug)) throw new HttpError(409, 'SERVICE_BUSY');
+  if (busy(s.slug)) throw new HttpError(409, 'SERVICE_BUSY');
   const apps = linkedApps(s.slug);
   if (apps.length) throw new HttpError(409, 'SERVICE_LINKED_TO_APPS', { apps: apps.map((a) => a.name).join(', ') });
   audit(user.id, 'service.delete', s.slug, options.skipBackup ? 'without a last backup' : '');
@@ -564,7 +572,7 @@ export async function restoreService(user: User, s: Service, input: { source?: u
   if (user.role !== 'admin' && !(owner && canAccessService(user, owner))) throw new HttpError(404, 'BACKUP_NOT_FOUND');
   if (typeof input.identity !== 'string' || !input.identity.includes('AGE-SECRET-KEY-1'))
     throw new HttpError(400, 'BACKUP_KEY_REQUIRED');
-  if (jobs.has(s.slug)) throw new HttpError(409, 'SERVICE_BUSY');
+  if (busy(s.slug)) throw new HttpError(409, 'SERVICE_BUSY');
   audit(user.id, 'service.restore', s.slug, source);
   setStatus(s.id, 'restoring', `Restoring: ${source}`);
   const identity = input.identity;

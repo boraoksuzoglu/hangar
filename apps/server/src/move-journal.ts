@@ -76,6 +76,25 @@ function writeAll(db: DatabaseSync, all: MoveRecord[]) {
   );
 }
 
+/**
+ * The move of this resource that is running, if any: the operation fence.
+ * The journal is in the registry, so a `./hangar` CLI process sees it too
+ * (the move's own in-memory holds are only the core's). While it runs,
+ * nothing else may start, stop, change or delete the resource.
+ */
+export function runningMove(db: DatabaseSync, kind: MoveKind, slug: string): MoveRecord | undefined {
+  return readMoves(db).find((r) => r.status === 'running' && r.kind === kind && r.slug === slug);
+}
+
+/** An app is held by its own running move or by that of a service it uses. */
+export function appInRunningMove(db: DatabaseSync, slug: string, services: string[]): boolean {
+  return readMoves(db).some(
+    (r) =>
+      r.status === 'running' &&
+      ((r.kind === 'app' && r.slug === slug) || (r.kind === 'service' && services.includes(r.slug))),
+  );
+}
+
 /** Saves (inserts or replaces) one record. */
 export function writeMove(db: DatabaseSync, r: MoveRecord) {
   writeAll(db, [r, ...readMoves(db).filter((x) => x.id !== r.id)]);

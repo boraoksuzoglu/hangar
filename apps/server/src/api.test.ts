@@ -9708,6 +9708,101 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   backupConfigured = false;
 });
 
+test('moves: a move recorded as running fences its resource for every other operation (any process)', async () => {
+  const reg = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
+  const before = (reg.prepare(`SELECT value FROM kv WHERE key = 'moves'`).get() as { value: string } | undefined)
+    ?.value;
+  let r = await call('/api/services', {
+    method: 'POST',
+    cookie: admin,
+    body: { template: 'postgres', slug: 'fencedb' },
+  });
+  assert.equal(r.status, 201, r.text);
+  r = await call('/api/projects', {
+    method: 'POST',
+    cookie: admin,
+    body: { name: 'Fenced', slug: 'fenced', domain: 'fenced.example.com' },
+  });
+  assert.ok(r.status < 300, r.text);
+  await waitFor(
+    () =>
+      (reg.prepare(`SELECT status FROM services WHERE slug = 'fencedb'`).get() as { status: string }).status ===
+        'running' &&
+      (reg.prepare(`SELECT status FROM projects WHERE slug = 'fenced'`).get() as { status: string }).status ===
+        'running',
+  );
+  r = await call('/api/apps', {
+    method: 'POST',
+    cookie: admin,
+    body: {
+      name: 'fenceapp',
+      slug: 'fenceapp',
+      repoUrl: 'acme/web',
+      domain: 'fenceapp.example.com',
+      services: ['fencedb'],
+    },
+  });
+  assert.equal(r.status, 201, r.text);
+  await waitApp('fenceapp', admin, (j) => j.app.status === 'live');
+  // Moves another process (a ./hangar CLI, or the core before a crash it has
+  // not reconciled yet) records as running: only the journal says so.
+  const running = (kind: string, slug: string) => ({
+    id: `${kind}-${slug}-fence-000001`,
+    kind,
+    slug,
+    from: null,
+    to: 99,
+    fromName: 'Main server',
+    toName: 'elsewhere',
+    phase: 'restore',
+    status: 'running',
+    created: true,
+    switched: false,
+    sourceStopped: true,
+    sourceDeleted: false,
+    stoppedApps: [],
+    startedAt: new Date().toISOString(),
+  });
+  reg
+    .prepare(`INSERT INTO kv (key, value) VALUES ('moves', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
+    .run(JSON.stringify([running('project', 'fenced'), running('service', 'fencedb')]));
+  const refused = async (path: string, method: string, code: string, body?: unknown) => {
+    const x = await call(path, { method, cookie: admin, body });
+    assert.equal(x.status, 409, `${method} ${path}: ${x.text}`);
+    assert.equal(x.json.code, code, `${method} ${path}`);
+  };
+  const calls = agentCalls.length;
+  await refused('/api/projects/fenced/actions/start', 'POST', 'PROJECT_BUSY');
+  await refused('/api/projects/fenced/actions/restart', 'POST', 'PROJECT_BUSY');
+  await refused('/api/projects/fenced', 'DELETE', 'PROJECT_BUSY', { confirm: 'fenced' });
+  await refused('/api/projects/fenced/features', 'PUT', 'PROJECT_BUSY', { realtime: false });
+  await refused('/api/services/fencedb/actions/start', 'POST', 'SERVICE_BUSY');
+  await refused('/api/services/fencedb/public', 'PUT', 'SERVICE_BUSY', { public: true });
+  await refused('/api/services/fencedb', 'DELETE', 'SERVICE_BUSY', { confirm: 'fencedb' });
+  // Its apps too: they write to it.
+  await refused('/api/apps/fenceapp/actions/start', 'POST', 'APP_MOVING');
+  await refused('/api/apps/fenceapp/deploy', 'POST', 'APP_MOVING');
+  await refused('/api/apps/fenceapp', 'DELETE', 'APP_MOVING', { confirm: 'fenceapp' });
+  assert.deepEqual(
+    agentCalls.slice(calls).filter((c) => /fenced|fencedb|fenceapp/.test(c) && !c.startsWith('GET')),
+    [],
+    'nothing reached the agent',
+  );
+  // Over (or reconciled): back to normal.
+  reg.prepare(`UPDATE kv SET value = ? WHERE key = 'moves'`).run(before ?? '[]');
+  r = await call('/api/services/fencedb/actions/restart', { method: 'POST', cookie: admin });
+  assert.equal(r.status, 200, r.text);
+  await waitFor(
+    () =>
+      (reg.prepare(`SELECT status FROM services WHERE slug = 'fencedb'`).get() as { status: string }).status ===
+      'running',
+  );
+  reg.prepare(`DELETE FROM apps WHERE slug = 'fenceapp'`).run();
+  reg.prepare(`DELETE FROM projects WHERE slug = 'fenced'`).run();
+  reg.prepare(`DELETE FROM services WHERE slug = 'fencedb'`).run();
+  reg.close();
+});
+
 test('ports: resources created at the same time never get the same port', async () => {
   const [svcA, appB, svcC] = await Promise.all([
     call('/api/services', { method: 'POST', cookie: admin, body: { template: 'redis', slug: 'portrace-a' } }),

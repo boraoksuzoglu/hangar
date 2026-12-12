@@ -18,6 +18,7 @@ import { notifyT } from './locale.ts';
 import { serviceEnvFor, validateLinks } from './services.ts';
 import { HttpError } from './errors.ts';
 import { inRehearsal, noAppsInRehearsal } from './rehearsal.ts';
+import { appInRunningMove } from './move-journal.ts';
 import {
   allocatePort,
   canAccess,
@@ -623,7 +624,7 @@ export async function updateApp(user: User, a: App, input: AppInput) {
 export async function deleteApp(user: User, a: App, confirm: unknown) {
   if (confirm !== a.slug) throw new HttpError(400, 'APP_CONFIRM_SLUG_MISMATCH');
   if (current?.appId === a.id) throw new HttpError(409, 'APP_DEPLOY_RUNNING');
-  if (moveHolds.has(a.id)) throw new HttpError(409, 'APP_MOVING');
+  if (heldForMove(a)) throw new HttpError(409, 'APP_MOVING');
   audit(user.id, 'app.delete', a.slug);
   await agent('DELETE', `/apps/${a.slug}`);
   db.prepare('DELETE FROM apps WHERE id = ?').run(a.id);
@@ -721,7 +722,13 @@ export function holdForMove(appId: number): () => void {
   };
 }
 
-export const heldForMove = (appId: number) => moveHolds.has(appId);
+/**
+ * A move holds the app: one of this process (holdForMove), or a move of it
+ * or of a service it uses that the journal records as running (a `./hangar`
+ * CLI process sees that one too).
+ */
+export const heldForMove = (a: Pick<App, 'id' | 'slug' | 'services'>) =>
+  moveHolds.has(a.id) || appInRunningMove(db, a.slug, linkedServices(a));
 
 export function enqueueDeploy(
   a: App,
@@ -730,7 +737,7 @@ export function enqueueDeploy(
   rollbackOf?: number,
   opts: { skipQuota?: boolean; pin?: { commit: string; note: string }; move?: boolean } = {},
 ): Deployment {
-  if (moveHolds.has(a.id) && !opts.move) throw new HttpError(409, 'APP_MOVING');
+  if (!opts.move && heldForMove(a)) throw new HttpError(409, 'APP_MOVING');
   // New builds need disk: the owner's soft disk limit (rollbacks reuse an image).
   if (!opts.skipQuota && trigger !== 'rollback') quota.checkDisk(userId ? ({ id: userId } as User) : null, a.owner_id);
   // A newer queued deploy of the same app replaces older queued ones.
@@ -1179,7 +1186,7 @@ export function recoverDeployments() {
 
 export async function appAction(user: User, a: App, act: 'stop' | 'start' | 'restart', opts: { move?: boolean } = {}) {
   // During a move only the move starts and stops it.
-  if (!opts.move && moveHolds.has(a.id)) throw new HttpError(409, 'APP_MOVING');
+  if (!opts.move && heldForMove(a)) throw new HttpError(409, 'APP_MOVING');
   if (act !== 'stop') noAppsInRehearsal();
   // A static site has nothing running: stopping it makes the proxy answer 503.
   if (liveSite(a).static) {

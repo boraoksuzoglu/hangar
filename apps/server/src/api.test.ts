@@ -3102,6 +3102,66 @@ test('restore-all: one failure never stops the rest; the staged plan is used; ap
   }
 });
 
+test('restore-all: databases stay on 127.0.0.1 until their data is back; no deploy starts against one that is not', async () => {
+  for (const slug of ['drpub', 'drpubempty']) {
+    assert.equal(
+      (await call('/api/services', { method: 'POST', cookie: member, body: { template: 'postgres', slug } })).status,
+      201,
+    );
+    await waitFor(
+      async () => (await call(`/api/services/${slug}`, { cookie: member })).json.service?.status === 'running',
+    );
+  }
+  const c = await call('/api/apps', {
+    method: 'POST',
+    cookie: member,
+    body: { name: 'drgate', slug: 'drgate', repoUrl: 'acme/drgate', domain: 'drgate.example.com', services: ['drpub'] },
+  });
+  assert.equal(c.status, 201, c.text);
+  await waitApp('drgate', member, (j) => j.app.status === 'live');
+  // As after the install step: both were open to the internet.
+  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
+  rdb.prepare(`UPDATE services SET status = 'restoring', public = 1 WHERE slug IN ('drpub', 'drpubempty')`).run();
+  rdb.close();
+  noServiceBackups.add('drpubempty');
+  const calls = agentCalls.length;
+  try {
+    // A deploy while its service is being restored does not start.
+    const deploys = appDeploys.length;
+    const d = await call('/api/apps/drgate/deploy', { method: 'POST', cookie: member });
+    assert.equal(d.status, 202, d.text);
+    const j = await waitApp('drgate', member, (x) => x.deployments[0].status === 'cancelled');
+    assert.match(j.deployments[0].error, /service drpub \(restoring\) is not back yet/);
+    assert.equal(appDeploys.length, deploys);
+
+    const r = await cli(['dr', 'apply'], 'AGE-SECRET-KEY-1DRTEST\n');
+    assert.match(r.out, /service drpub: open to the internet again/);
+    assert.match(r.out, /service drpubempty: was open to the internet; kept on 127\.0\.0\.1/);
+    const mine = agentCalls.slice(calls);
+    const idx = (x: string) => mine.indexOf(x);
+    assert.ok(idx('POST /services/drpub/restore') >= 0);
+    assert.ok(
+      idx('PUT /services/drpub/public') > idx('POST /services/drpub/restore'),
+      'opened only after its data is back',
+    );
+    assert.ok(!mine.includes('PUT /services/drpubempty/public'), 'an empty one stays private');
+    const svc = async (slug: string) => (await call(`/api/services/${slug}`, { cookie: member })).json.service;
+    assert.equal((await svc('drpub')).public, true);
+    assert.equal((await svc('drpubempty')).public, false, 'the registry says what is true');
+  } finally {
+    noServiceBackups.clear();
+    await call('/api/apps/drgate', { method: 'DELETE', cookie: member, body: { confirm: 'drgate' } });
+    for (const slug of ['drpub', 'drpubempty']) {
+      await call(`/api/services/${slug}`, {
+        method: 'DELETE',
+        cookie: member,
+        body: { confirm: slug, skipBackup: true },
+      });
+      await waitFor(() => !fakeServices.has(slug));
+    }
+  }
+});
+
 test('restore-all: the core restart between install and dr apply keeps what is to be restored', async () => {
   assert.equal(
     (await call('/api/services', { method: 'POST', cookie: member, body: { template: 'redis', slug: 'drboot' } }))
@@ -3402,6 +3462,19 @@ test('github: connect via manifest, private repo app, signed push deploys', asyn
     (j) => j.deployments.length >= 2 && j.deployments[0].trigger === 'push' && j.deployments[0].status === 'live',
   );
   assert.equal(appDeploys.length, before + 1);
+  // An app disaster recovery has not brought back yet: a push does not
+  // deploy it (restore-all does, once its project and services are back).
+  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
+  rdb.prepare(`UPDATE apps SET status = 'restoring' WHERE slug = 'priv'`).run();
+  rdb.close();
+  assert.equal((await hook(sig)).status, 200);
+  const held = await waitApp('priv', admin, (j) => j.deployments[0].status === 'cancelled');
+  assert.match(held.deployments[0].error, /disaster recovery has not brought this app back yet/);
+  assert.equal(held.app.status, 'restoring', 'still held');
+  assert.equal(appDeploys.length, before + 1);
+  const rdb2 = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
+  rdb2.prepare(`UPDATE apps SET status = 'live' WHERE slug = 'priv'`).run();
+  rdb2.close();
   // Other branches do not deploy.
   const devPayload = JSON.stringify({ ref: 'refs/heads/dev', repository: { full_name: 'example-org/private-site' } });
   const devSig = `sha256=${crypto.createHmac('sha256', 'whsec-test').update(devPayload).digest('hex')}`;

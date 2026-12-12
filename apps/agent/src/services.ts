@@ -249,9 +249,12 @@ export async function createService(slug: string, input: CreateServiceInput) {
     const restored = !!input.restoreEnv && existsSync(staged);
     if (restored) {
       // Old passwords (linked apps keep working); this server's port and URL.
+      // Never the old public bind: the service starts empty and its data is
+      // loaded after, so it listens on 127.0.0.1 until the core opens it
+      // again once the restore is accepted (server/dr.ts).
       const old = parseEnv(await fs.readFile(staged, 'utf8'));
       for (const [k, v] of old)
-        if (!['HANGAR_PORT', 'HANGAR_URL', 'HANGAR_SLUG', 'HANGAR_TEMPLATE'].includes(k)) values[k] = v;
+        if (!['HANGAR_PORT', 'HANGAR_URL', 'HANGAR_SLUG', 'HANGAR_TEMPLATE', 'HANGAR_BIND'].includes(k)) values[k] = v;
     }
     // Given: this one; else a restored .env keeps its own.
     if (cpus) values.HANGAR_CPUS = cpus;

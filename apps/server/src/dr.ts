@@ -164,6 +164,9 @@ async function restoreServices(identity: string, log: Log, server: number | unde
       () => true,
       () => false,
     );
+  // Created on 127.0.0.1 (agent services.ts createService): the registry
+  // says so until it is opened again.
+  const notPublic = (s: Service) => db.prepare('UPDATE services SET public = 0 WHERE id = ?').run(s.id);
   for (const s of rows) {
     // Its backup first: a service is only created once it is known what fills it.
     let source: string | null;
@@ -195,10 +198,27 @@ async function restoreServices(identity: string, log: Log, server: number | unde
           await agent('POST', `/services/${s.slug}/restore`, { source, identity }, 6 * 3600_000);
         } catch (e) {
           // Empty, with its old passwords: stopped, so nothing writes into it.
-          await stop(s);
+          if (!(await stop(s)))
+            log(`service ${s.slug}: could not be stopped after its failed restore: stop it by hand`);
           throw e;
         }
-        const msg = `Disaster recovery: restored from the backup ${source}`;
+        let msg = `Disaster recovery: restored from the backup ${source}`;
+        // Open to the internet before the disaster: open again only now
+        // that its data is back (it was created on 127.0.0.1); never in a
+        // rehearsal copy.
+        if (s.public) {
+          const reopened = inRehearsal()
+            ? 'kept on 127.0.0.1 (rehearsal mode); open it again in the panel if this copy takes over'
+            : await agent('PUT', `/services/${s.slug}/public`, { public: true }, 20 * 60_000).then(
+                () => '',
+                (e) => `kept on 127.0.0.1, opening it again failed (${errText(e)}); open it again in the panel`,
+              );
+          if (reopened) {
+            notPublic(s);
+            msg += `; it was open to the internet: ${reopened}`;
+            log(`service ${s.slug}: was open to the internet, ${reopened}`);
+          } else log(`service ${s.slug}: open to the internet again`);
+        }
         if (o.stopped?.services?.includes(s.slug)) {
           await agent('POST', `/services/${s.slug}/actions/stop`, undefined, 10 * 60_000);
           set(s, 'stopped', msg);
@@ -223,6 +243,11 @@ async function restoreServices(identity: string, log: Log, server: number | unde
     } catch (e) {
       set(s, 'error', `Disaster recovery failed: ${errText(e)}`);
       log(`service ${s.slug}: FAILED ${errText(e)}`);
+    }
+    // Not restored (failed or empty): it stays on 127.0.0.1.
+    if (s.public && (getService(s.slug)?.status ?? 'error') === 'error') {
+      notPublic(s);
+      log(`service ${s.slug}: was open to the internet; kept on 127.0.0.1 until its data is restored`);
     }
   }
   return { ok, total: rows.length, empty };

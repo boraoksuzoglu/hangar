@@ -105,7 +105,7 @@ if (args[0] === 'run') {
 if (args[0] === 'compose') {
   const sub = args[1];
   if (sub === 'ps') { console.log(JSON.stringify({ Service: 'main', State: 'running', Health: 'healthy', Status: 'Up' })); process.exit(0); }
-  if (sub === 'stop') process.exit(0);
+  if (sub === 'stop' || sub === 'pull') process.exit(0);
   if (sub === 'down') process.exit(0);
   // fail-up: the first start after the restored data is in place fails.
   if (sub === 'up') { if (fail('up') && fs.existsSync(path.join(home, 'restored'))) { fs.rmSync(path.join(home, 'fail-up')); console.error('container is unhealthy'); process.exit(1); } process.exit(0); }
@@ -414,4 +414,20 @@ test('feed: a step past its deadline is stopped and is an error', { timeout: 30_
   fs.writeFileSync(file, Buffer.alloc(4 * 1024 * 1024, 'x'));
   await B.feed(file, B.spawnLogged('sh', ['-c', 'head -c 10 >/dev/null']), { partialInput: true });
   await assert.rejects(B.feed(file, B.spawnLogged('sh', ['-c', 'head -c 10 >/dev/null'])), /EPIPE|premature/i);
+});
+
+test('disaster recovery: a service comes back with its old passwords, but on 127.0.0.1', async () => {
+  reset();
+  // Its .env from the registry backup: open to the internet then.
+  const staged = path.join(home, 'restore', 'hangar', 'services', 'drcache');
+  fs.mkdirSync(staged, { recursive: true });
+  fs.writeFileSync(
+    path.join(staged, '.env'),
+    'HANGAR_SLUG=drcache\nHANGAR_BIND=0.0.0.0\nHANGAR_PORT=6390\nREDIS_PASSWORD=oldsecret\n',
+  );
+  await S.createService('drcache', { template: 'redis', port: 55123, restoreEnv: true });
+  const env = fs.readFileSync(path.join(home, 'services', 'drcache', '.env'), 'utf8');
+  assert.match(env, /^HANGAR_BIND=127\.0\.0\.1$/m, 'the core opens it again once its data is back');
+  assert.match(env, /^REDIS_PASSWORD=oldsecret$/m);
+  assert.match(env, /^HANGAR_PORT=55123$/m);
 });

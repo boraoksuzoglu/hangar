@@ -846,6 +846,38 @@ export async function confirmProxy(
   throw new Error(`The proxy did not confirm the new version in time (${last}).`);
 }
 
+/**
+ * Why a deploy must not start now because of a recovery, or null. Every
+ * deploy passes here (manual, push, a push released after its GitHub
+ * checks, rollback, env change), so no path starts an app against a
+ * database that is not back:
+ *  - its Supabase project or a linked service is being restored (or
+ *    created): never;
+ *  - an automatic deploy (a push) of an app disaster recovery has not
+ *    brought back yet ("restoring"), or whose project or service is in
+ *    error (a failed or empty restore): not; a person deploys it once they
+ *    are fixed.
+ * The states are the registry's, so the hold outlasts a restart of the core.
+ */
+export function recoveryHold(a: App, trigger: Deployment['trigger']): string | null {
+  const deps: { what: string; status: string | undefined }[] = [];
+  const status = (table: 'projects' | 'services', slug: string) =>
+    (db.prepare(`SELECT status FROM ${table} WHERE slug = ?`).get(slug) as { status: string } | undefined)?.status;
+  if (a.supabase_project)
+    deps.push({ what: `project ${a.supabase_project}`, status: status('projects', a.supabase_project) });
+  for (const slug of linkedServices(a)) deps.push({ what: `service ${slug}`, status: status('services', slug) });
+  const busy = deps.filter((x) => x.status === 'restoring' || x.status === 'creating');
+  if (busy.length)
+    return `Not deployed: ${busy.map((x) => `${x.what} (${x.status})`).join(', ')} is not back yet. Deploy it once it is.`;
+  if (trigger !== 'push') return null;
+  if (a.status === 'restoring')
+    return 'Not deployed: disaster recovery has not brought this app back yet; it is built once its project and services are restored.';
+  const failed = deps.filter((x) => x.status === 'error');
+  if (failed.length)
+    return `Not deployed automatically: ${failed.map((x) => x.what).join(', ')} is in error (after a failed restore it may be empty). Deploy it by hand once it is fixed.`;
+  return null;
+}
+
 async function runDeployment(d: Deployment) {
   const a = db.prepare('SELECT * FROM apps WHERE id = ?').get(d.app_id) as App | undefined;
   if (!a) return finish(d.id, 'cancelled');
@@ -858,6 +890,9 @@ async function runDeployment(d: Deployment) {
   // deploy is cancelled and says why; ending rehearsal mode deploys them.
   if (inRehearsal())
     return finish(d.id, 'cancelled', { error: 'Rehearsal mode: apps are built once rehearsal mode is ended.' });
+  // A move's own deploy is sequenced by the move (move.ts).
+  const recovering = hold ? null : recoveryHold(a, d.trigger);
+  if (recovering) return finish(d.id, 'cancelled', { error: recovering });
   db.prepare(`UPDATE deployments SET status = 'building', started_at = datetime('now') WHERE id = ?`).run(d.id);
   db.prepare(`UPDATE apps SET status = 'building' WHERE id = ?`).run(a.id);
   const hostPort = a.active_port === a.port_a ? a.port_b : a.port_a;

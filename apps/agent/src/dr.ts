@@ -421,7 +421,7 @@ async function prepareRegistry(rehearsal: boolean): Promise<string> {
       `UPDATE apps SET active_port = NULL, live_deployment_id = NULL, status = 'restoring'${main('apps')}`,
     ).run();
     // Old builds' images are not on this server.
-    db.prepare(`UPDATE deployments SET status = 'cancelled' WHERE status IN ('queued', 'building')`).run();
+    db.prepare(`UPDATE deployments SET status = 'cancelled' WHERE status IN ('queued', 'building', 'waiting')`).run();
     // Sessions and Studio tickets of the old server mean nothing here.
     db.prepare(`DELETE FROM sessions`).run();
     // A rehearsal: the copy must not act on the world until it is ended.

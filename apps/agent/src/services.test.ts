@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { composeImages } from './upgrade.ts';
 import { fill, freezeStops, listTemplates } from './services.ts';
@@ -122,4 +123,20 @@ test('freezeStops: a frozen backup stops the writers, keeps what the steps read'
   assert.deepEqual(freezeStops(services('plausible'), t.plausible.backup).sort(), ['plausible', 'plausible_events_db']);
   assert.deepEqual(freezeStops(services('uptime-kuma'), t['uptime-kuma'].backup), ['kuma']);
   assert.deepEqual(freezeStops(['', 'db'], t.umami.backup), []);
+});
+
+test('inventories: a missing folder is "none", an unreadable one is an error (never an empty list)', async () => {
+  const { readDirsOrNone } = await import('./projects.ts');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hangar-inv-'));
+  try {
+    fs.mkdirSync(path.join(tmp, 'b'));
+    fs.mkdirSync(path.join(tmp, 'a'));
+    fs.writeFileSync(path.join(tmp, 'file'), '');
+    assert.deepEqual((await readDirsOrNone(tmp)).sort(), ['a', 'b']);
+    assert.deepEqual(await readDirsOrNone(path.join(tmp, 'missing')), []);
+    // Not a folder (ENOTDIR) stands in for any read error.
+    await assert.rejects(readDirsOrNone(path.join(tmp, 'file')), /cannot read/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

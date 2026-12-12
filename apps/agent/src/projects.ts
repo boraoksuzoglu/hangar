@@ -421,15 +421,20 @@ export async function logs(slug: string, service: string, lines: number, since =
   return r.stdout;
 }
 
+// The projects on this server. Only a missing projects folder means none:
+// any other error (unreadable, I/O) throws, because callers take absence
+// from this list as permission to forget a project (core: deleteProject).
 export async function listProjects(): Promise<string[]> {
+  return (await readDirsOrNone(PROJECTS)).filter((e) => SLUG_RE.test(e)).sort();
+}
+
+/** Folder names in `dir`; [] only when `dir` does not exist. */
+export async function readDirsOrNone(dir: string): Promise<string[]> {
   try {
-    const entries = await fs.readdir(PROJECTS, { withFileTypes: true });
-    return entries
-      .filter((e) => e.isDirectory() && SLUG_RE.test(e.name))
-      .map((e) => e.name)
-      .sort();
-  } catch {
-    return [];
+    return (await fs.readdir(dir, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw new AgentError(500, `cannot read ${dir}: ${(e as Error).message}`);
   }
 }
 

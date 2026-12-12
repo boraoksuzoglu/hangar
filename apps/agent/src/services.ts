@@ -19,7 +19,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { run, runOk, tail, withLock } from './exec.ts';
 import { formatValue, parseEnv, patchEnv } from './project-env.ts';
-import { AgentError, HANGAR_HOME } from './projects.ts';
+import { AgentError, HANGAR_HOME, readDirsOrNone } from './projects.ts';
 import {
   REMOTE,
   feed,
@@ -913,13 +913,8 @@ async function dropSnapshots(snaps: Snapshot[]) {
   for (const s of snaps) await run('docker', ['volume', 'rm', '-f', s.copy], { timeoutMs: 120_000 });
 }
 
+// The services on this server; throws when the folder cannot be read (a
+// missing folder is none): see listProjects.
 export async function listServices(): Promise<string[]> {
-  try {
-    return (await fs.readdir(SERVICES, { withFileTypes: true }))
-      .filter((e) => e.isDirectory() && SERVICE_SLUG_RE.test(e.name))
-      .map((e) => e.name)
-      .sort();
-  } catch {
-    return [];
-  }
+  return (await readDirsOrNone(SERVICES)).filter((e) => SERVICE_SLUG_RE.test(e)).sort();
 }

@@ -20,12 +20,12 @@ const KINDS: { id: Kind; value: string }[] = [
   { id: 'all', value: '' },
   { id: 'logins', value: 'login,setup,password' },
   { id: 'security', value: '2fa,security,keys' },
-  { id: 'supabase', value: 'project,domain,studio,backup,supabase,functions' },
+  { id: 'supabase', value: 'project,domain,studio,backup,supabase,functions,pitr,migration' },
   { id: 'apps', value: 'app,github' },
   { id: 'services', value: 'service' },
   { id: 'ai', value: 'mcp' },
-  { id: 'users', value: 'user,invite' },
-  { id: 'system', value: 'hangar' },
+  { id: 'users', value: 'user,invite,quota' },
+  { id: 'system', value: 'hangar,server,group,dns,smtp,uptime,savings' },
   { id: 'notifications', value: 'notify' },
 ];
 

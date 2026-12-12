@@ -22,20 +22,17 @@ Add a line under `## [Unreleased]` for each change that people who run Hangar wi
 ## Cutting a release
 
 1. Make sure `main` is green and up to date, and that `## [Unreleased]` lists what is in the release.
-2. Run the release script with the new version:
+2. Run the end-to-end test on that commit: **Actions → E2E → Run workflow** on `main` (or `gh workflow run e2e.yml --ref main`), and wait until it passes (about 30 minutes). Installs on the stable channel take a tag as soon as it is pushed, so the test has to pass before the tag exists.
+3. Run the release script with the new version:
    ```bash
    scripts/release.sh 0.3.0
    ```
-   It checks that the working tree is clean, the tag does not exist and the version is newer than `VERSION`; writes the version to `VERSION`; turns the unreleased entries into `## [0.3.0] - <today>` (an empty unreleased section stays on top); commits `Release v0.3.0`; and creates the annotated tag `v0.3.0`. Nothing is pushed. `--allow-empty` releases without unreleased entries.
-3. Check the commit (`git show`), then push the branch and the tag; the script prints the command:
+   It checks that the working tree is clean, the tag does not exist, the version is newer than `VERSION`, and that the E2E workflow passed on this exact commit (with the GitHub CLI, `gh`; the commit must be pushed); writes the version to `VERSION`; turns the unreleased entries into `## [0.3.0] - <today>` (an empty unreleased section stays on top); commits `Release v0.3.0`, which changes only `VERSION` and `CHANGELOG.md`; and creates the annotated tag `v0.3.0`. Nothing is pushed. `--allow-empty` releases without unreleased entries.
+4. Check the commit (`git show`), then push the branch and the tag; the script prints the command:
    ```bash
    git push origin main && git push origin v0.3.0
    ```
-4. Optionally, a GitHub release with the same notes:
-   ```bash
-   gh release create v0.3.0 --title "Hangar 0.3.0" \
-     --notes "$(awk '/^## \[0.3.0\]/{on=1; next} on && /^## /{exit} on' CHANGELOG.md)"
-   ```
+5. The tag starts the **Release** workflow (`.github/workflows/release.yml`). It checks `VERSION` and `CHANGELOG.md` against the tag, runs CI and the E2E test again on the tagged commit, and only if both pass creates the GitHub release with that version's changelog section as its notes. If it fails, fix forward with a new patch version.
 
 Installs on the stable channel see the release at their next daily check (or at once with **Check**) and notify their admins.
 

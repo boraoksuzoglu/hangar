@@ -1,7 +1,8 @@
 #!/bin/sh
-# Cut a Hangar release locally: bump VERSION, turn the "Unreleased" section
-# of CHANGELOG.md into the new version, commit, and create the tag vX.Y.Z.
-# Nothing is pushed; the push command is printed at the end.
+# Cut a Hangar release locally: check that the E2E workflow passed on this
+# commit, bump VERSION, turn the "Unreleased" section of CHANGELOG.md into
+# the new version, commit, and create the tag vX.Y.Z. Nothing is pushed; the
+# push command is printed at the end.
 #
 #   scripts/release.sh 0.3.0
 #   scripts/release.sh 0.3.0 --allow-empty   (no Unreleased entries: an empty section)
@@ -38,6 +39,21 @@ if [ "${OLD%%-*}" = "${NEW%%-*}" ] && [ "$OLD" = "${OLD%%-*}" ]; then die "$NEW 
 
 BRANCH="$(git rev-parse --abbrev-ref HEAD)"
 [ "$BRANCH" = main ] || echo "release: note: releasing from branch '$BRANCH', not main" >&2
+
+# Installs on the stable channel take a vX.Y.Z tag as soon as it is pushed,
+# so the clean-install end-to-end test (install, backups, restores, disaster
+# recovery) must already have passed on exactly this commit. The release
+# commit below changes only VERSION and CHANGELOG.md; release.yml runs the
+# test again on the tag before it creates the GitHub release.
+HEAD_SHA="$(git rev-parse HEAD)"
+command -v gh >/dev/null || die "the GitHub CLI (gh) is needed to check the E2E run for $HEAD_SHA"
+git fetch -q origin "$BRANCH" 2>/dev/null || true
+[ "$(git rev-parse -q --verify "origin/$BRANCH" || true)" = "$HEAD_SHA" ] ||
+  die "$BRANCH is not the same commit as origin/$BRANCH; push it (and run E2E on it) first"
+e2e_ok="$(gh run list --workflow e2e.yml --commit "$HEAD_SHA" --status success --limit 1 --json databaseId --jq length)" ||
+  die "could not ask GitHub for E2E runs of $HEAD_SHA (gh auth status?)"
+[ "$e2e_ok" = 1 ] ||
+  die "no successful E2E run for $HEAD_SHA; start one (Actions -> E2E -> Run workflow on $BRANCH, or: gh workflow run e2e.yml --ref $BRANCH), wait until it passes, then run this again"
 
 grep -q '^## \[Unreleased\]' CHANGELOG.md || die "CHANGELOG.md has no '## [Unreleased]' section"
 # Entries under Unreleased: any non-empty line before the next "## " heading.

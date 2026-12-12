@@ -9,13 +9,15 @@ name: E2E
 # a fresh VM that is thrown away after the job. It needs no secrets (the
 # backup target is a RustFS container on the runner).
 #
-# Slow (about 30 minutes, ~6 GB of images), so it runs weekly and on demand
-# (Actions → E2E → Run workflow, on any branch), not on every push.
+# Slow (about 30 minutes, ~6 GB of images), so it runs weekly, on demand
+# (Actions → E2E → Run workflow, on any branch) and for every release tag
+# (release.yml calls it and publishes only if it passes), not on every push.
 
 on:
   schedule:
     - cron: '30 4 * * 1' # Mondays 04:30 UTC
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read

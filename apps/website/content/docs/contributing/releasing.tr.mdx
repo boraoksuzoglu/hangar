@@ -22,20 +22,17 @@ Hangar'ı çalıştıranların fark edeceği her değişiklik için `## [Unrelea
 ## Sürüm çıkarmak
 
 1. `main`'in yeşil ve güncel olduğundan ve `## [Unreleased]`'in sürümdekileri listelediğinden emin ol.
-2. Sürüm betiğini yeni sürümle çalıştır:
+2. Uçtan uca testi o commit'te çalıştır: `main` üzerinde **Actions → E2E → Run workflow** (ya da `gh workflow run e2e.yml --ref main`) ve geçmesini bekle (yaklaşık 30 dakika). Kararlı kanaldaki kurulumlar bir etiketi push edildiği anda alır; bu yüzden test, etiket oluşmadan önce geçmiş olmalı.
+3. Sürüm betiğini yeni sürümle çalıştır:
    ```bash
    scripts/release.sh 0.3.0
    ```
-   Çalışma ağacının temiz olduğunu, etiketin olmadığını ve sürümün `VERSION`'dan yeni olduğunu kontrol eder; sürümü `VERSION`'a yazar; yayınlanmamış girdileri `## [0.3.0] - <bugün>` yapar (en üstte boş bir Unreleased bölümü kalır); `Release v0.3.0` commit'ini atar ve açıklamalı `v0.3.0` etiketini oluşturur. Hiçbir şey push edilmez. `--allow-empty`, yayınlanmamış girdi olmadan sürüm çıkarır.
-3. Commit'i kontrol et (`git show`), sonra dalı ve etiketi push et; betik komutu basar:
+   Çalışma ağacının temiz olduğunu, etiketin olmadığını, sürümün `VERSION`'dan yeni olduğunu ve E2E iş akışının tam bu commit'te geçtiğini (GitHub CLI, `gh` ile; commit push edilmiş olmalı) kontrol eder; sürümü `VERSION`'a yazar; yayınlanmamış girdileri `## [0.3.0] - <bugün>` yapar (en üstte boş bir Unreleased bölümü kalır); yalnızca `VERSION` ve `CHANGELOG.md`'yi değiştiren `Release v0.3.0` commit'ini atar ve açıklamalı `v0.3.0` etiketini oluşturur. Hiçbir şey push edilmez. `--allow-empty`, yayınlanmamış girdi olmadan sürüm çıkarır.
+4. Commit'i kontrol et (`git show`), sonra dalı ve etiketi push et; betik komutu basar:
    ```bash
    git push origin main && git push origin v0.3.0
    ```
-4. İsteğe bağlı olarak aynı notlarla bir GitHub sürümü:
-   ```bash
-   gh release create v0.3.0 --title "Hangar 0.3.0" \
-     --notes "$(awk '/^## \[0.3.0\]/{on=1; next} on && /^## /{exit} on' CHANGELOG.md)"
-   ```
+5. Etiket **Release** iş akışını (`.github/workflows/release.yml`) başlatır. `VERSION` ve `CHANGELOG.md`'yi etiketle karşılaştırır, etiketlenen commit'te CI'ı ve E2E testini yeniden çalıştırır ve yalnızca ikisi de geçerse o sürümün değişiklik günlüğü bölümünü not olarak kullanan GitHub sürümünü oluşturur. Başarısız olursa yeni bir yama sürümüyle ileriye doğru düzelt.
 
 Kararlı kanaldaki kurulumlar sürümü bir sonraki günlük kontrolde (ya da **Kontrol et** ile hemen) görür ve yöneticilerine haber verir.
 

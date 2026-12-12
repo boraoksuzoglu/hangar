@@ -1,9 +1,11 @@
 name: Release
 
 # A pushed tag vX.Y.Z (made by scripts/release.sh, see docs/RELEASING.md):
-# check that VERSION and CHANGELOG.md match the tag, run the full CI, then
-# create the GitHub release with that version's CHANGELOG.md section as its
-# notes. Tags with a pre-release suffix (v0.3.0-rc.1) become pre-releases.
+# check that VERSION and CHANGELOG.md match the tag, run the full CI and the
+# clean-install end-to-end test (install, backups, restores, disaster
+# recovery) on the tagged commit, then create the GitHub release with that
+# version's CHANGELOG.md section as its notes. Nothing is published unless
+# both pass. Tags with a pre-release suffix (v0.3.0-rc.1) become pre-releases.
 #
 # Not done yet (roadmap): publishing the Hangar image to a registry. Servers
 # build the image from their checkout (./hangar update), so nothing is
@@ -48,9 +50,16 @@ jobs:
     needs: verify
     uses: ./.github/workflows/ci.yml
 
+  # The destructive end-to-end test, on a GitHub-hosted runner, for exactly
+  # this commit (e2e.yml refuses any other kind of runner).
+  e2e:
+    name: E2E
+    needs: verify
+    uses: ./.github/workflows/e2e.yml
+
   release:
     name: GitHub release
-    needs: [verify, ci]
+    needs: [verify, ci, e2e]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

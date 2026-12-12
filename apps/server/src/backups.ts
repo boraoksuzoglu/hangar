@@ -16,7 +16,9 @@ import { HttpError } from './errors.ts';
 import {
   allocatePort,
   canAccess,
+  confirmWithdrawn,
   getProject,
+  heldDomains,
   publicUrl,
   setStatus,
   syncProxy,
@@ -637,11 +639,17 @@ export async function putBackServerEnv(serverId: number) {
       missing.push(s);
     }
     // The server's proxy may still have their addresses (the sync when it
-    // connected): they go first, and nothing is created while one may be left.
+    // connected): they go first, and nothing is created until that proxy
+    // confirms they are gone (nginx reloads after the sync returns, or fails to).
     let withdrawn = '';
     if (missing.length)
       withdrawn = await syncProxy().then(
-        (x) => x.failed.find((f) => f.server === serverId)?.message ?? '',
+        async (x) =>
+          x.failed.find((f) => f.server === serverId)?.message ??
+          (await confirmWithdrawn(serverId, heldDomains(serverId)).then(
+            () => '',
+            (e) => (e as Error).message || 'not confirmed',
+          )),
         (e) => (e as Error).message || 'proxy sync failed',
       );
     for (const s of missing) {
@@ -649,7 +657,7 @@ export async function putBackServerEnv(serverId: number) {
         set(
           s.id,
           'error',
-          `Disaster recovery: the service was not on this server, and it was not created again because the proxy there did not take the list without its address (${withdrawn.slice(0, 300)}). Restore it from Backups.`,
+          `Disaster recovery: the service was not on this server, and it was not created again because the proxy there did not confirm that it no longer serves its address (${withdrawn.slice(0, 300)}). Restore it from Backups.`,
         );
         continue;
       }

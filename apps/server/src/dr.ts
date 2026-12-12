@@ -9,7 +9,15 @@ import { agent } from './agent.ts';
 import { audit, db, kvDelete, kvGet, kvSet, type Project, type User } from './db.ts';
 import { DR_INTERRUPTED, RESTORE_ALL_KEY, restoreAllState } from './recover.ts';
 import { HttpError } from './errors.ts';
-import { extraDomains, getProject, publicUrl, setStatus as setProjectStatus, syncProxy } from './projects.ts';
+import {
+  confirmWithdrawn,
+  extraDomains,
+  getProject,
+  heldDomains,
+  publicUrl,
+  setStatus as setProjectStatus,
+  syncProxy,
+} from './projects.ts';
 import { enqueueDeploy, getApp, type App } from './apps.ts';
 import { getService, type Service } from './services.ts';
 import { inRehearsal } from './rehearsal.ts';
@@ -676,7 +684,9 @@ const REBUILD_STOPPED =
 
 /**
  * A rebuilt server's projects and services leave every proxy (they are held
- * and "restoring" now); throws unless that server's proxy took the list.
+ * and "restoring" now); throws unless that server's proxy took the list and
+ * confirmed that it no longer serves their addresses (nginx reloads later,
+ * or fails to: a sync that returned is not enough).
  */
 async function withdrawRoutes(serverId: number, name: string) {
   const sync = await syncProxy();
@@ -685,6 +695,11 @@ async function withdrawRoutes(serverId: number, name: string) {
     throw new Error(
       `the proxy on ${name} did not take the list without its old addresses (${down.message}); nothing was restored`,
     );
+  await confirmWithdrawn(serverId, heldDomains(serverId)).catch((e) => {
+    throw new Error(
+      `the proxy on ${name} did not confirm that it no longer serves the old addresses (${(e as Error).message}); nothing was restored`,
+    );
+  });
 }
 
 export { getProject, getService };

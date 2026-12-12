@@ -316,6 +316,40 @@ async function syncProxyNow(): Promise<ProxySync> {
   return out;
 }
 
+/**
+ * The addresses of a server's held projects and services (recovery_hold),
+ * their extra and redirect domains included: syncProxy leaves them all out.
+ */
+export function heldDomains(server: number): string[] {
+  const rows = db
+    .prepare(
+      `SELECT domain FROM projects WHERE server_id = ?1 AND recovery_hold = 1 AND domain IS NOT NULL
+       UNION SELECT d.domain FROM project_domains d JOIN projects p ON p.id = d.project_id
+         WHERE p.server_id = ?1 AND p.recovery_hold = 1
+       UNION SELECT domain FROM services WHERE server_id = ?1 AND recovery_hold = 1 AND domain IS NOT NULL
+       UNION SELECT r.domain FROM resource_redirects r LEFT JOIN projects p ON p.id = r.project_id
+         LEFT JOIN services s ON s.id = r.service_id
+         WHERE COALESCE(p.server_id, s.server_id) = ?1 AND COALESCE(p.recovery_hold, s.recovery_hold) = 1
+       ORDER BY 1`,
+    )
+    .all(server) as { domain: string }[];
+  return rows.map((r) => r.domain);
+}
+
+/**
+ * After a sync without them: returns once the proxy of `server` no longer
+ * serves `domains`, else throws. Caddy loads a list before the sync returns;
+ * nginx applies it later, through its host helper (a reload that may be
+ * delayed or fail), so a sync that returned is not a withdrawal. The agent
+ * waits up to 5 minutes for the helper.
+ */
+export async function confirmWithdrawn(server: number, domains: string[]) {
+  if (!domains.length) return;
+  const nodes = await import('./nodes.ts');
+  const r = await nodes.agentOn<{ confirmed?: unknown }>(server, 'POST', '/proxy/withdrawn', { domains }, 6 * 60_000);
+  if (r?.confirmed !== true) throw new Error('the proxy did not confirm it');
+}
+
 /** Proxy state of every server's sites, merged. */
 export type ProxyState = { state: string; message: string; at: string; rev?: string };
 

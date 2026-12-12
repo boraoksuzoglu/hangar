@@ -6009,6 +6009,12 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
   // each request as it arrives.
   const nodeSites: { at: number; domains: string[] }[] = [];
   let onNodeReq: ((call: string) => void) | null = null;
+  // Its proxy's confirmation that addresses are gone (nginx reloads after
+  // the sync returns): the domains asked about, held back until released,
+  // or failed as when the reload fails.
+  const withdrawnAsks: string[][] = [];
+  let withdrawHold: Promise<void> | null = null;
+  let withdrawFails = '';
   const join = (tk = token) => {
     const ws = new WebSocket(wsUrl);
     const welcome = new Promise<string>((r) => {
@@ -6021,6 +6027,14 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
         if (m.method === 'PUT' && m.path === '/proxy/sites')
           nodeSites.push({ at: seen.length - 1, domains: m.body.sites.map((x: { domain: string }) => x.domain) });
         onNodeReq?.(`${m.method} ${m.path}`);
+        if (m.path === '/proxy/withdrawn') {
+          withdrawnAsks.push(m.body.domains);
+          const reply = (status: number, body: unknown) =>
+            ws.send(JSON.stringify({ t: 'res', id: m.id, status, body }));
+          if (withdrawFails) return reply(500, { error: withdrawFails });
+          if (withdrawHold) return void withdrawHold.then(() => reply(200, { confirmed: true }));
+          return reply(200, { confirmed: true });
+        }
         const host = {
           cpuPercent: 3,
           cpus: 2,
@@ -6504,13 +6518,56 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
     return nodeSites.filter((x) => x.at < i).at(-1)?.domains;
   };
   farDomain('farsvc.example.com');
+  const farRow = () => {
+    const x = new DatabaseSync(path.join(dir, 'hangar.db'), { readOnly: true, timeout: 10_000 });
+    const row = x.prepare(`SELECT status, status_message, recovery_hold FROM services WHERE slug = 'farsvc'`).get() as {
+      status: string;
+      status_message: string;
+      recovery_hold: number;
+    };
+    x.close();
+    return row;
+  };
+  // Its nginx does not reload without the address (the sync itself
+  // returned): nothing is made there, the service stays held and says why.
+  withdrawFails = 'nginx: nginx did not reload without the removed sites: nginx -t failed: [emerg] bad directive';
+  seen.length = 0;
+  ({ ws, welcome } = join());
+  await welcome;
+  await waitFor(() => keptForgets.length > 0);
+  withdrawFails = '';
+  assert.deepEqual(withdrawnAsks.at(-1), ['farsvc.example.com']);
+  assert.ok(seen.includes('POST /proxy/withdrawn'), seen.join(','));
+  assert.ok(!seen.includes('POST /services/farsvc'), 'not created');
+  assert.equal(farRow().status, 'error');
+  assert.equal(farRow().recovery_hold, 1);
+  assert.match(
+    farRow().status_message,
+    /not created again because the proxy there did not confirm that it no longer serves its address \(.*nginx -t failed/,
+  );
+  ws.close();
+  await waitFor(
+    async () =>
+      !(await call('/api/servers', { cookie: admin })).json.servers.find((x: { name: string }) => x.name === 'node-2')
+        .online,
+  );
+  // The reload is slow: the service is made only once it is confirmed.
+  let letWithdraw = () => {};
+  withdrawHold = new Promise<void>((ok) => (letWithdraw = ok));
+  const forgets0 = keptForgets.length;
   seen.length = 0;
   nodeSites.length = 0;
   ({ ws, welcome } = join());
   await welcome;
-  await waitFor(() => keptForgets.length > 0);
+  await waitFor(() => seen.includes('POST /proxy/withdrawn'));
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(!seen.includes('POST /services/farsvc'), 'waits for the confirmation');
+  withdrawHold = null;
+  letWithdraw();
+  await waitFor(() => keptForgets.length > forgets0);
   assert.ok(sitesBefore('POST /services/farsvc'), 'a site list went there first');
   assert.ok(!sitesBefore('POST /services/farsvc')!.includes('farsvc.example.com'), seen.join(','));
+  assert.ok(seen.indexOf('POST /proxy/withdrawn') < seen.indexOf('POST /services/farsvc'), seen.join(','));
   farDomain(null);
   assert.deepEqual(bodies.get('PUT /restore/env-files'), {
     apps: { farapp: 'A=1\n' },
@@ -6828,6 +6885,25 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
     ).run();
     x.close();
   }
+  // Its nginx does not reload without the old address (the sync itself
+  // returned): nothing is restored there; the service stays held, in error.
+  withdrawFails = 'nginx: nginx did not reload without the removed sites: systemctl reload nginx failed';
+  seen.length = 0;
+  const rbFail = await rebuildRun();
+  withdrawFails = '';
+  assert.match(
+    rbFail.log.join('\n'),
+    /FAILED: the proxy on node-2 did not confirm that it no longer serves the old addresses \(.*systemctl reload nginx failed.*\); nothing was restored/,
+  );
+  assert.deepEqual(withdrawnAsks.at(-1), ['farsvc.example.com']);
+  assert.ok(!seen.some((c) => /^POST \/(services|projects|apps)\//.test(c)), seen.join(','));
+  assert.deepEqual(farRow().status, 'error');
+  assert.equal(farRow().recovery_hold, 1);
+  {
+    const x = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
+    x.prepare(`UPDATE services SET status = 'running', recovery_hold = 0 WHERE slug = 'farsvc'`).run();
+    x.close();
+  }
   let heldWhileMade: number | undefined;
   onNodeReq = (c) => {
     if (c !== 'POST /services/farsvc') return;
@@ -6837,8 +6913,18 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
   };
   seen.length = 0;
   nodeSites.length = 0;
-  const rbOld = await rebuildRun();
+  // A slow reload: nothing is made there until the proxy confirms.
+  let letRebuildWithdraw = () => {};
+  withdrawHold = new Promise<void>((ok) => (letRebuildWithdraw = ok));
+  const rbPending = rebuildRun();
+  await waitFor(() => seen.includes('POST /proxy/withdrawn'));
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(!seen.some((c) => /^POST \/(services|projects|apps)\//.test(c)), seen.join(','));
+  withdrawHold = null;
+  letRebuildWithdraw();
+  const rbOld = await rbPending;
   onNodeReq = null;
+  assert.ok(seen.indexOf('POST /proxy/withdrawn') < seen.indexOf('POST /services/farsvc'), seen.join(','));
   assert.equal(heldWhileMade, 1, 'held while it is rebuilt');
   assert.ok(!sitesBefore('POST /services/farsvc')!.includes('farsvc.example.com'), seen.join(','));
   assert.ok(!sitesBefore('POST /services/farsvc')!.includes('far.example.com'), 'the app is not served either');

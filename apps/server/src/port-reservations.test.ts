@@ -6,7 +6,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { RESERVE_MS, pruneReservations, releasePort, reservePort } from './port-reservations.ts';
+import {
+  RESERVE_MS,
+  holdPorts,
+  pruneReservations,
+  releasePort,
+  releasePorts,
+  reservePort,
+} from './port-reservations.ts';
 
 const schema = `
   CREATE TABLE projects (gw_port INTEGER);
@@ -65,4 +72,39 @@ test('pruning drops lapsed reservations and ports a row now holds', () => {
     (db.prepare('SELECT port FROM port_reservations ORDER BY port').all() as { port: number }[]).map((r) => r.port),
     [54401],
   );
+});
+
+test("a moved app's old ports stay held until the move lets them go (no one else can claim them)", () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec(schema);
+  db.exec('CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)');
+  db.prepare('INSERT INTO apps (port_a, port_b) VALUES (54500, 54501)').run();
+  // The switch: the row gets the target's ports and the old pair is held, in
+  // one transaction.
+  db.exec('BEGIN IMMEDIATE');
+  db.prepare('UPDATE apps SET port_a = 54510, port_b = 54511').run();
+  holdPorts(db, [54500, 54501]);
+  db.exec('COMMIT');
+  // Another resource asks for the original's (now inactive) port: refused,
+  // also after a prune and after the ordinary reservation time.
+  pruneReservations(db, Date.now() + 10 * RESERVE_MS);
+  assert.equal(reservePort(db, 54500, Date.now() + 10 * RESERVE_MS), false);
+  assert.equal(reservePort(db, 54501), false);
+  // The move fails: the old pair goes back into the row; the holds go.
+  db.exec('BEGIN IMMEDIATE');
+  db.prepare('UPDATE apps SET port_a = 54500, port_b = 54501').run();
+  releasePorts(db, [54500, 54501]);
+  db.exec('COMMIT');
+  assert.equal(
+    (db.prepare('SELECT count(*) AS n FROM apps WHERE port_a = 54500').get() as { n: number }).n,
+    1,
+    'nobody else has it',
+  );
+  assert.equal(reservePort(db, 54500), false, 'in its row again');
+  // The target pair is free once no row has it.
+  assert.equal(reservePort(db, 54510), true);
+  // Reserving inside an outer transaction (no nested BEGIN).
+  db.exec('BEGIN');
+  assert.equal(reservePort(db, 54520), true);
+  db.exec('COMMIT');
 });

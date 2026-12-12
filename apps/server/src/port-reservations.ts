@@ -29,22 +29,51 @@ export function portsInRows(db: DatabaseSync): Set<number> {
  * two processes cannot both win.
  */
 export function reservePort(db: DatabaseSync, port: number, now = Date.now()): boolean {
-  const won =
-    Number(
-      db
-        .prepare(
-          `INSERT INTO port_reservations (port, until) VALUES (?, ?)
-           ON CONFLICT(port) DO UPDATE SET until = excluded.until WHERE port_reservations.until <= ?`,
-        )
-        .run(port, now + RESERVE_MS, now).changes,
-    ) === 1;
-  if (!won) return false;
-  // Saved meanwhile by someone whose reservation already went: not free.
-  if (portsInRows(db).has(port)) {
-    releasePort(db, port);
-    return false;
+  // One transaction: a move that takes a port out of a row and holds it
+  // (holdPorts, in its own transaction) comes before or after, never between.
+  const own = !db.isTransaction;
+  if (own) db.exec('BEGIN IMMEDIATE');
+  try {
+    const won =
+      Number(
+        db
+          .prepare(
+            `INSERT INTO port_reservations (port, until) VALUES (?, ?)
+             ON CONFLICT(port) DO UPDATE SET until = excluded.until WHERE port_reservations.until <= ?`,
+          )
+          .run(port, now + RESERVE_MS, now).changes,
+      ) === 1;
+    // Saved meanwhile by someone whose reservation already went: not free.
+    const free = won && !portsInRows(db).has(port);
+    if (won && !free) releasePort(db, port);
+    if (own) db.exec('COMMIT');
+    return free;
+  } catch (e) {
+    if (own) db.exec('ROLLBACK');
+    throw e;
   }
-  return true;
+}
+
+// Held without end: until released (pruneReservations keeps it).
+export const HELD = Number.MAX_SAFE_INTEGER;
+
+/**
+ * Keeps ports taken for a copy that no registry row shows: a move's kept
+ * original on its old server (its row now has the new server's ports), or
+ * the copy left on the target after "start the original again". Nothing
+ * else can reserve them until releasePorts. Run it in the same transaction
+ * that takes the ports out of the row.
+ */
+export function holdPorts(db: DatabaseSync, ports: (number | null | undefined)[]) {
+  for (const p of ports)
+    if (Number.isInteger(p))
+      db.prepare(
+        'INSERT INTO port_reservations (port, until) VALUES (?, ?) ON CONFLICT(port) DO UPDATE SET until = excluded.until',
+      ).run(p as number, HELD);
+}
+
+export function releasePorts(db: DatabaseSync, ports: (number | null | undefined)[]) {
+  for (const p of ports) if (Number.isInteger(p)) releasePort(db, p as number);
 }
 
 export function releasePort(db: DatabaseSync, port: number) {

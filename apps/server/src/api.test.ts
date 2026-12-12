@@ -4923,7 +4923,7 @@ test('restore drill: guards, key handling, report, cancel, history, monthly sche
   assert.equal(v0.hasKey, false);
   assert.equal(v0.last, null);
   assert.equal(v0.running, null);
-  assert.match(v0.runbookUrl, /\/docs\/disaster-recovery$/);
+  assert.match(v0.runbookUrl, /\/en\/docs\/disaster-recovery$/);
   // Monthly runs need a key kept on the server; a run needs a key.
   assert.equal(
     (await call('/api/restore-drill/settings', { method: 'PUT', cookie: admin, body: { monthly: true } })).status,

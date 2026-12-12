@@ -175,4 +175,30 @@ test('row counts of a move are exact: a frozen snapshot loses no row at all', ()
     ),
     ['auth.schema_migrations: 60 in the backup, 59 restored'],
   );
+  // Only Supabase's own bookkeeping: the project's own migrations tables
+  // (whatever they are called) are data and must match exactly.
+  const own = {
+    'public.migrations': 12,
+    'public.schema_migrations': 7,
+    'app.migrations': 3,
+    'supabase_migrations.schema_migrations': 5,
+  };
+  assert.deepEqual(
+    missingRows(
+      {
+        'public.migrations': 13,
+        'public.schema_migrations': 8,
+        'app.migrations': 4,
+        'supabase_migrations.schema_migrations': 6,
+      },
+      own,
+      { exact: true },
+    ),
+    [
+      'public.migrations: 12 in the backup, 13 restored',
+      'public.schema_migrations: 7 in the backup, 8 restored',
+      'app.migrations: 3 in the backup, 4 restored',
+      'supabase_migrations.schema_migrations: 5 in the backup, 6 restored',
+    ],
+  );
 });

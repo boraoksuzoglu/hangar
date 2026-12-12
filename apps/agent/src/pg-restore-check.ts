@@ -218,7 +218,20 @@ export function checkPgRestore(stderr: string, opts: CheckOptions & { exitCode: 
 
 // A Supabase service on a newer image records its own schema migrations
 // when it starts on the restored database: more rows there are not data.
-const BOOKKEEPING = /(^|\.)(schema_)?migrations$/;
+// Only these tables, by schema and name (GoTrue, Storage, Realtime, the
+// database webhooks, and the platform services' own schemas): a table of the
+// project's (public.migrations, a supabase_migrations history) must match.
+// counts.ts counts auth and storage of these; the others are listed in case
+// it counts more one day.
+const BOOKKEEPING = new Set([
+  'auth.schema_migrations',
+  'storage.migrations',
+  'realtime.schema_migrations',
+  'supabase_functions.migrations',
+  '_realtime.schema_migrations',
+  '_analytics.schema_migrations',
+  '_supavisor.schema_migrations',
+]);
 
 /**
  * Rows that did not come back: the row counts of the restored database
@@ -228,7 +241,8 @@ const BOOKKEEPING = /(^|\.)(schema_)?migrations$/;
  * backup counted that the restore does not have is missing entirely.
  * `exact`: a move, whose backup was taken with every writer stopped: every
  * counted table must have exactly its count (no row missing, none added),
- * except the services' migration bookkeeping, where only missing rows count.
+ * except Supabase's own migration bookkeeping (BOOKKEEPING), where only
+ * missing rows count.
  * "<table>: <n> in the backup, <m> restored" lines; empty when they match.
  * Pure: no I/O.
  */
@@ -243,7 +257,7 @@ export function missingRows(
     if (!Number.isFinite(n)) continue;
     const got = t in restored ? Number(restored[t]) : null;
     const off =
-      got === null || (opts.exact ? got < n || (got > n && !BOOKKEEPING.test(t)) : n - got > Math.max(5, n * 0.01));
+      got === null || (opts.exact ? got < n || (got > n && !BOOKKEEPING.has(t)) : n - got > Math.max(5, n * 0.01));
     if (off) out.push(`${t}: ${n} in the backup, ${got ?? 'none'} restored`);
   }
   return out;

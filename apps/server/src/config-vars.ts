@@ -233,7 +233,7 @@ export const SERVER_VARS: readonly VarSpec[] = [
   {
     name: 'HANGAR_RUNBOOK_URL',
     kind: 'url',
-    default: 'https://hangar.borao.dev/en/docs/disaster-recovery',
+    default: 'https://hangar.borao.dev/docs/disaster-recovery',
     group: 'Backups',
     doc: 'Disaster-recovery runbook linked from restore-drill reports.',
   },

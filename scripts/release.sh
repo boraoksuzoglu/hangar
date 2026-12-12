@@ -14,7 +14,7 @@
 #
 #   scripts/release.sh            (VERSION's version, its section must say "Unreleased")
 #
-# See https://hangar.borao.dev/en/docs/contributing/releasing/ (apps/website/content/docs/contributing/releasing.mdx).
+# See https://hangar.borao.dev/docs/contributing/releasing/ (apps/website/content/docs/contributing/releasing.mdx).
 set -eu
 
 usage() { echo "usage: scripts/release.sh [<X.Y.Z>] [--allow-empty]" >&2; exit 2; }

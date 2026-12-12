@@ -5,7 +5,7 @@ All notable changes to Hangar are listed here. The format follows
 [semantic versions](https://semver.org/) (0.x while it is young: a minor
 version can change things). The panel shows this file in its system
 settings, so entries are short and written for the people who run Hangar.
-How to cut a release: [Releasing](https://hangar.borao.dev/en/docs/contributing/releasing/).
+How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/releasing/).
 
 ## [0.1.0] - Unreleased
 

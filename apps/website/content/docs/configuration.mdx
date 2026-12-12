@@ -81,7 +81,7 @@ Hangar reads its settings from `$HANGAR_HOME/hangar.env` (default `/opt/hangar/h
 | --- | --- | --- |
 | `HANGAR_BACKUP_TIME_UTC` | `00:30` | Nightly backup time (HH:MM, UTC). The panel setting wins. (string; used by: core) |
 | `HANGAR_BACKUP_PING_URL` | _unset_ | Healthcheck URL pinged after the nightly backup (&lt;url&gt;/fail on errors), e.g. a healthchecks.io check. (url; default: empty; used by: core) |
-| `HANGAR_RUNBOOK_URL` | `https://hangar.borao.dev/en/docs/disaster-recovery` | Disaster-recovery runbook linked from restore-drill reports. (url; used by: core) |
+| `HANGAR_RUNBOOK_URL` | `https://hangar.borao.dev/docs/disaster-recovery` | Disaster-recovery runbook linked from restore-drill reports. (url; used by: core) |
 | `HANGAR_BACKUP_AGE_RECIPIENT` | _unset_ | age public key (age1…) backups are encrypted to. BACKUP_AGE_RECIPIENT in backup.env (set from the panel) wins. (string; default: empty; used by: agent) |
 | `HANGAR_DRILL_MEMORY` | `2g` | Memory limit of restore-drill containers. (string; used by: agent) |
 | `HANGAR_DRILL_CPUS` | `1` | CPU limit of restore-drill containers (cores). (string; used by: agent) |

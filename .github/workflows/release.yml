@@ -1,7 +1,7 @@
 name: Release
 
 # A pushed tag vX.Y.Z (made by scripts/release.sh, see
-# https://hangar.borao.dev/en/docs/contributing/releasing/):
+# https://hangar.borao.dev/docs/contributing/releasing/):
 # check that VERSION and CHANGELOG.md match the tag, run the full CI and the
 # clean-install end-to-end test (install, backups, restores, disaster
 # recovery) on the tagged commit, then create the GitHub release with that

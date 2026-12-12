@@ -119,11 +119,11 @@ More screens (deploys, domains, backups) are in [apps/website/public/screenshots
 
 After editing `hangar.env`, run `sudo ./hangar up` so the containers pick up the change.
 
-[`hangar.env.example`](hangar.env.example) lists every variable with its default and a short description; the [configuration reference](https://hangar.borao.dev/en/docs/configuration/) explains them.
+[`hangar.env.example`](hangar.env.example) lists every variable with its default and a short description; the [configuration reference](https://hangar.borao.dev/docs/configuration/) explains them.
 
 ## Documentation
 
-Full documentation is at **[hangar.borao.dev](https://hangar.borao.dev/en/docs/)** (English and Turkish). It covers installation, proxy modes and Cloudflare, apps, domains, backups and disaster recovery, multiple servers, MCP setup, upgrades and how Hangar differs from Supabase Cloud.
+Full documentation is at **[hangar.borao.dev](https://hangar.borao.dev/docs/)**. It covers installation, proxy modes and Cloudflare, apps, domains, backups and disaster recovery, multiple servers, MCP setup, upgrades and how Hangar differs from Supabase Cloud.
 
 In this repository:
 

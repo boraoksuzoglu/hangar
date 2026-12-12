@@ -107,6 +107,28 @@ export const t = {
     full: 'See the full comparison',
     docs: 'Supabase projects in Hangar',
   },
+  light: {
+    eyebrow: 'Light by design',
+    title: 'Hangar keeps Supabase light.',
+    lead: 'A project runs only the Supabase components it needs, and the tools you open now and then start when you use them. A small server fits more projects.',
+    presetsLabel: 'Pick what a project runs',
+    // Idle memory as measured and shown by the panel (apps/panel/src/SupabaseComponents.tsx).
+    presets: [
+      { name: 'Database only', runs: 'Postgres and the API gateway', mb: 140 },
+      { name: 'Lite', runs: '+ Auth', mb: 155 },
+      { name: 'Standard', runs: '+ Data API and Storage', mb: 370, tag: 'default' },
+      { name: 'Full', runs: '+ Image transformations and Realtime', mb: 675 },
+    ] as { name: string; runs: string; mb: number; tag?: string }[],
+    mbNote:
+      'Idle memory, measured on a running project: the same estimate the panel shows when you pick components. Add or remove a component later; its data is kept. Every container also has a memory limit.',
+    onDemandLabel: 'On demand',
+    studio: 'Studio starts when you open it and stops after 20 idle minutes.',
+    others: [
+      'The SQL tools (postgres-meta) start when needed and stop after 15 idle minutes once Studio is closed.',
+      'The Edge Functions runtime runs only while the project has functions.',
+    ],
+    docs: 'How components work',
+  },
   craft: {
     eyebrow: 'What it runs',
     title: 'Four kinds of craft. One hangar.',

@@ -258,3 +258,63 @@ export function SupabaseSection() {
     </Section>
   );
 }
+
+const MAX_MB = Math.max(...t.light.presets.map((p) => p.mb));
+
+export function LightSection() {
+  const l = t.light;
+  return (
+    <Section id="light" eyebrow={l.eyebrow} title={l.title} lead={l.lead}>
+      <p className="eyebrow mt-14">{l.presetsLabel}</p>
+      <ol className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {l.presets.map((p) => (
+          <li
+            key={p.name}
+            className="flex flex-col rounded-[var(--radius-card)] border border-[var(--line)] p-4 sm:p-5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-[15px] font-semibold text-[var(--text-strong)]">{p.name}</h3>
+              {p.tag && (
+                <span className="rounded-full border border-[var(--line)] px-2 py-0.5 text-[11px] text-[var(--muted)]">
+                  {p.tag}
+                </span>
+              )}
+            </div>
+            <p className="mt-2 text-sm leading-snug text-[var(--muted)]">{p.runs}</p>
+            <div className="mt-auto pt-6">
+              <p className="num text-2xl text-[var(--text-strong)]">
+                ~{p.mb}
+                <span className="ms-1 text-sm text-[var(--muted)]">MB</span>
+              </p>
+              <div className="mt-2 h-1 overflow-hidden rounded-full bg-[var(--surface-2)]" aria-hidden>
+                <div
+                  className="h-full rounded-full bg-[var(--accent)]"
+                  style={{ width: `${Math.round((p.mb / MAX_MB) * 100)}%` }}
+                />
+              </div>
+            </div>
+          </li>
+        ))}
+      </ol>
+      <p className="mt-4 max-w-3xl text-xs leading-relaxed text-[var(--muted)]">{l.mbNote}</p>
+
+      <div className="glass mt-10 rounded-[var(--radius-card)] p-6 sm:p-8">
+        <div className="flex items-center gap-2.5">
+          <Icon name="clock" size={18} className="text-[var(--accent-text)]" />
+          <p className="eyebrow !text-[var(--accent-text)]">{l.onDemandLabel}</p>
+        </div>
+        <p className="mt-4 max-w-2xl text-xl leading-snug font-light tracking-tight text-[var(--text-strong)] sm:text-2xl">
+          {l.studio}
+        </p>
+        <ul className="mt-5 space-y-2 text-sm leading-relaxed text-[var(--muted)]">
+          {l.others.map((o) => (
+            <li key={o}>{o}</li>
+          ))}
+        </ul>
+      </div>
+      <div className="mt-6">
+        <ArrowLink href="/docs/supabase/#components">{l.docs}</ArrowLink>
+      </div>
+    </Section>
+  );
+}

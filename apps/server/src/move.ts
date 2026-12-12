@@ -435,6 +435,14 @@ export async function moveProject(user: User, p: Project, input: { server?: unkn
     const { backupProject } = await import('./backups.ts');
     try {
       await removeLeftover('project', p.slug, to, left);
+      // Point-in-time recovery: the copy on the target is a new database, so
+      // it gets its own archive there (a new generation with a new base);
+      // the old archive stays in the bucket, its waiting WAL is uploaded
+      // before the old copy is deleted (or the old copy stays).
+      const pitrOn = await nodes
+        .agentOn<{ enabled?: boolean }>(from, 'GET', `/projects/${p.slug}/pitr`, undefined, 120_000)
+        .then((x) => x.enabled === true)
+        .catch(() => false);
       // Write freeze: the whole project stops (no API, no clients); the
       // backup starts its database alone for the dump and stops it again.
       step(r, 'stop-source', { sourceStopped: true });
@@ -462,6 +470,15 @@ export async function moveProject(user: User, p: Project, input: { server?: unkn
       step(r, 'switch', { switched: true });
       setProjectStatus(p.id, 'running', `Moved ${label(from)} → ${label(to)}. ${(res.report ?? []).join('; ')}`);
       await syncProxy().catch(() => {});
+      if (pitrOn)
+        await nodes.agentOn(to, 'PUT', `/projects/${p.slug}/pitr`, { enabled: true }, 60 * 60_000).catch((e) => {
+          log.error('move', `move ${p.slug}: point-in-time recovery: ${e.message}`);
+          setProjectStatus(
+            p.id,
+            'running',
+            `Moved ${label(from)} → ${label(to)}, but point-in-time recovery could not be turned on there: ${e.message}`,
+          );
+        });
       step(r, 'cleanup');
       await nodes
         .agentOn(from, 'DELETE', `/projects/${p.slug}`, { confirm: p.slug }, 10 * 60_000)

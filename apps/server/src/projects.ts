@@ -556,7 +556,10 @@ export async function deleteProject(user: User, p: Project, confirm: unknown, op
             throw new Error(`The last backup failed, so the project was not deleted: ${b.message}`);
         }
       }
-      if (projects.includes(p.slug)) await agent('DELETE', `/projects/${p.slug}`, { confirm: p.slug });
+      // Without a last backup (asked for), WAL still waiting for
+      // point-in-time recovery is not waited for either.
+      if (projects.includes(p.slug))
+        await agent('DELETE', `/projects/${p.slug}`, { confirm: p.slug, discardWal: !!options.skipBackup });
       db.prepare('DELETE FROM projects WHERE id = ?').run(p.id);
       // Its uptime monitors go with it (they would only report it down).
       db.prepare('DELETE FROM monitors WHERE target = ?').run(`project:${p.slug}`);

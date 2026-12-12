@@ -6046,9 +6046,28 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
     ).serverName,
     'node-2',
   );
+  assert.ok(bodies.get('POST /projects/farproj/pitr/restore').time);
+  assert.equal(bodies.get('POST /projects/farproj/pitr/restore').latest, undefined);
+  // The newest archived state is an explicit choice: no time is sent then.
+  seen.length = 0;
+  const newest = await call('/api/projects/farproj/pitr/restore', {
+    method: 'POST',
+    cookie: admin,
+    body: {
+      latest: true,
+      identity: 'AGE-SECRET-KEY-1PITRTESTKEY',
+      name: 'Far DB newest',
+      slug: 'farproj-newest',
+      domain: 'farproj-newest.example.com',
+    },
+  });
+  assert.ok(newest.status < 300, newest.text);
+  await waitFor(() => seen.includes('POST /projects/farproj/pitr/restore'));
+  assert.equal(bodies.get('POST /projects/farproj/pitr/restore').latest, true);
+  assert.equal(bodies.get('POST /projects/farproj/pitr/restore').time, undefined);
   // Without a domain a project is reachable only on its own server: an app on another server cannot link it.
   const pdb = new DatabaseSync(path.join(dir, 'hangar.db'));
-  pdb.prepare(`DELETE FROM projects WHERE slug = 'farproj-then'`).run();
+  pdb.prepare(`DELETE FROM projects WHERE slug IN ('farproj-then', 'farproj-newest')`).run();
   pdb.prepare(`UPDATE projects SET domain = NULL WHERE slug = 'farproj'`).run();
   const nearProj = await call('/api/apps', {
     method: 'POST',

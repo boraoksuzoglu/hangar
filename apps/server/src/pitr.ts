@@ -1,5 +1,7 @@
 // Point-in-time recovery, core side (see agent/pitr.ts): switch on/off per
-// project, and make a new project from a project's state at a moment.
+// project, and make a new project from a project's state at a moment, or
+// (latest: true, asked for explicitly) at the newest state its archive
+// reaches.
 
 import { agent } from './agent.ts';
 import { audit, db, type Project, type User } from './db.ts';
@@ -19,11 +21,13 @@ export async function setPitr(user: User, p: Project, enabled: boolean) {
 export async function pitrRestore(
   user: User,
   src: Project,
-  input: { time?: unknown; identity?: unknown; name?: unknown; slug?: unknown; domain?: unknown },
+  input: { time?: unknown; latest?: unknown; identity?: unknown; name?: unknown; slug?: unknown; domain?: unknown },
 ) {
-  const time = typeof input.time === 'string' ? new Date(input.time) : new Date(NaN);
-  if (Number.isNaN(time.getTime())) throw new HttpError(400, 'PITR_TIME_INVALID');
-  if (time.getTime() > Date.now() + 60_000) throw new HttpError(400, 'PITR_TIME_IN_FUTURE');
+  const latest = input.latest === true;
+  const time = latest ? null : typeof input.time === 'string' ? new Date(input.time) : new Date(NaN);
+  if (time && Number.isNaN(time.getTime())) throw new HttpError(400, 'PITR_TIME_INVALID');
+  if (time && time.getTime() > Date.now() + 60_000) throw new HttpError(400, 'PITR_TIME_IN_FUTURE');
+  const moment = time ? `as it was at ${time.toISOString()}` : 'as of its newest archived state';
   if (typeof input.identity !== 'string' || !input.identity.includes('AGE-SECRET-KEY-1'))
     throw new HttpError(400, 'BACKUP_KEY_REQUIRED');
   const v = validateNew(input);
@@ -53,13 +57,13 @@ export async function pitrRestore(
         v.domain,
         port,
         src.owner_id ?? user.id,
-        `Restoring ${src.name} as it was at ${time.toISOString()}…`,
+        `Restoring ${src.name} ${moment}…`,
         server,
         src.components,
         cpus ?? null,
       ).lastInsertRowid,
   );
-  audit(user.id, 'pitr.restore', v.slug, `${src.slug} @ ${time.toISOString()}`);
+  audit(user.id, 'pitr.restore', v.slug, `${src.slug} @ ${time ? time.toISOString() : 'latest'}`);
   const identity = input.identity;
   trackJob(
     v.slug,
@@ -70,7 +74,7 @@ export async function pitrRestore(
           `/projects/${src.slug}/pitr/restore`,
           {
             target: v.slug,
-            time: time.toISOString(),
+            ...(time ? { time: time.toISOString() } : { latest: true }),
             identity,
             gwPort: port,
             publicUrl: publicUrl({ domain: v.domain, gw_port: port }),

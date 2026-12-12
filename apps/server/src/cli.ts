@@ -23,7 +23,7 @@
 //   service restore <user-email|admin> <slug> <source>   (age private key on stdin; replaces the service's data)
 //   backup verify <user>          (age private key on stdin; checks the newest backups, waits)
 //   pitr enable|disable|status <user> <slug>
-//   pitr restore <user> <slug> <ISO-time> <new-name> <new-slug>   (age private key on stdin; waits)
+//   pitr restore <user> <slug> <ISO-time|latest> <new-name> <new-slug>   (age private key on stdin; waits)
 //   dr apply [--at <date/time>]    (used by ./hangar restore-all; age private key on stdin)
 //   user reset-2fa <user-email>    (removes TOTP, passkeys, recovery codes; signs the user out)
 //   status                         (every project, app and service: server and state; used by ./hangar status)
@@ -227,7 +227,13 @@ async function main() {
       let identity = '';
       for await (const chunk of process.stdin) identity += chunk;
       const [, time, name, slug] = args;
-      await pitr.pitrRestore(user, p, { time, identity, name, slug, domain: undefined });
+      await pitr.pitrRestore(user, p, {
+        ...(time === 'latest' ? { latest: true } : { time }),
+        identity,
+        name,
+        slug,
+        domain: undefined,
+      });
       await waitForJob(slug);
       const n = getProject(slug);
       console.log(`pitr restore ${slug}: ${n?.status} ${n?.status_message}`);

@@ -24,6 +24,7 @@ import { createProject, getProject, projectKeys, publicUrl, waitForJob, writeSet
 import { HttpError } from './errors.ts';
 import { config } from './config.ts';
 import * as fns from './functions.ts';
+import { log as logger } from '../../agent/src/log.ts';
 
 const API = config.supabaseApi;
 const REF_RE = /^[a-z]{20}$/;
@@ -194,10 +195,51 @@ function startJob(
       job.finishedAt = new Date().toISOString();
       persist(job);
       jobs.delete(id);
-      await (await import('./nodes.ts')).onEveryServer('DELETE', `/migrations/${id}`).catch(() => {});
+      await cleanWork(id);
     }
   })();
   return job;
+}
+
+// A job's dumps (plain text) on every connected server. One that cannot be
+// removed now is logged; its agent sweeps it within hours (agent migrate.ts).
+async function cleanWork(id: string) {
+  const nodes = await import('./nodes.ts');
+  const servers = [
+    null,
+    ...nodes
+      .listServers()
+      .filter((s) => s.online)
+      .map((s) => s.id),
+  ];
+  await Promise.all(
+    servers.map((s) =>
+      nodes
+        .agentOn(s, 'DELETE', `/migrations/${id}`)
+        .catch((e) =>
+          logger.warn(
+            'migrate',
+            `migration ${id}: its work files on ${nodes.serverName(s) ?? nodes.mainLabel()} were not removed (the agent sweeps them later): ${(e as Error).message}`,
+          ),
+        ),
+    ),
+  );
+}
+
+/**
+ * At boot: jobs still marked running died with the previous core. They are
+ * recorded as failed and their work files removed.
+ */
+export async function recoverMigrations() {
+  const dead = loadJobs().filter((j) => j.status === 'running');
+  for (const j of dead) {
+    j.status = 'failed';
+    j.error = 'Hangar restarted; the job was interrupted.';
+    j.finishedAt = new Date().toISOString();
+    persist(j);
+  }
+  for (const j of dead) await cleanWork(j.id);
+  return dead.map((j) => j.id);
 }
 
 // ---- supabase.com project details ----

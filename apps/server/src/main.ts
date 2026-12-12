@@ -2377,6 +2377,10 @@ if (recovered.restoreAll?.state === 'waiting')
     'core',
     `restore-all: projects [${recovered.restoreAll.projects.join(', ')}], services [${recovered.restoreAll.services.join(', ')}] wait for dr apply`,
   );
+mig
+  .recoverMigrations()
+  .then((ids) => ids.length && log.warn('core', `interrupted by the restart: migrations [${ids.join(', ')}]`))
+  .catch((e) => log.error('core', `migration recovery: ${e.message}`));
 startStudioReaper().catch((e) => log.error('core', `studio reaper: ${e.message}`));
 startBackupScheduler();
 verify.startVerifyScheduler();

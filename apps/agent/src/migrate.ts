@@ -169,6 +169,10 @@ async function withEnv<T>(env: Record<string, string>, fn: (args: string[]) => P
 
 // roles.sql, schema.sql and data.sql of the endpoint.
 export async function dumpDatabase(id: string, ep: Endpoint) {
+  return using(id, () => dump(id, ep));
+}
+
+async function dump(id: string, ep: Endpoint) {
   const dir = workDir(id);
   await fs.mkdir(path.join(dir, 'scripts'), { recursive: true, mode: 0o700 });
   // The scripts live in the agent's image; docker mounts host paths, and the
@@ -245,6 +249,10 @@ export function loadResult(failures: string[], stderr: string, secret = '') {
 // harmless, e.g. "already exists"); they are counted and the first ones
 // returned. A process that fails is an error (loadResult).
 export async function loadDatabase(id: string, ep: Endpoint) {
+  return using(id, () => load(id, ep));
+}
+
+async function load(id: string, ep: Endpoint) {
   const dir = workDir(id);
   for (const f of ['roles.sql', 'schema.sql', 'data.sql'])
     if (!existsSync(path.join(dir, f))) throw new AgentError(400, `${f} is missing; dump first`);
@@ -304,6 +312,46 @@ export async function loadDatabase(id: string, ep: Endpoint) {
 export async function cleanMigration(id: string) {
   await fs.rm(workDir(id), { recursive: true, force: true });
   return { removed: id };
+}
+
+// Work dirs hold plain-text dumps. The core removes one when its job ends;
+// one whose job died with the core or this agent is swept here: not in use
+// by a request of this process and untouched for ABANDONED_MS (a dump writes
+// its files as it goes; a load only reads them, for at most 3 hours).
+const inUse = new Map<string, number>();
+const ABANDONED_MS = 6 * 3600_000;
+
+async function using<T>(id: string, fn: () => Promise<T>): Promise<T> {
+  inUse.set(id, (inUse.get(id) ?? 0) + 1);
+  try {
+    return await fn();
+  } finally {
+    const n = (inUse.get(id) ?? 1) - 1;
+    if (n > 0) inUse.set(id, n);
+    else inUse.delete(id);
+  }
+}
+
+async function lastTouched(dir: string): Promise<number> {
+  let newest = (await fs.stat(dir)).mtimeMs;
+  for (const sub of [dir, path.join(dir, 'scripts')])
+    for (const f of await fs.readdir(sub).catch(() => [] as string[]))
+      newest = Math.max(newest, (await fs.stat(path.join(sub, f)).catch(() => ({ mtimeMs: 0 }))).mtimeMs);
+  return newest;
+}
+
+/** Removes abandoned migration work dirs; returns the ids removed. */
+export async function sweepMigrations(now = Date.now()): Promise<string[]> {
+  const root = path.join(HANGAR_HOME, 'migrations');
+  const removed: string[] = [];
+  for (const id of await fs.readdir(root).catch(() => [] as string[])) {
+    if (!ID_RE.test(id) || inUse.has(id)) continue;
+    const dir = path.join(root, id);
+    if (now - (await lastTouched(dir).catch(() => now)) < ABANDONED_MS) continue;
+    await fs.rm(dir, { recursive: true, force: true });
+    removed.push(id);
+  }
+  return removed;
 }
 
 // A connection check (and the server version), without dumping anything.

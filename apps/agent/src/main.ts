@@ -67,7 +67,7 @@ import {
   pitrStatus,
   pitrTick,
 } from './pitr.ts';
-import { checkEndpoint, cleanMigration, dumpDatabase, loadDatabase } from './migrate.ts';
+import { checkEndpoint, cleanMigration, dumpDatabase, loadDatabase, sweepMigrations } from './migrate.ts';
 import { secretValues } from './functions.ts';
 import {
   deleteFunction,
@@ -433,6 +433,15 @@ drillSweep().then(
     log.info('drill', `leftovers removed: ${r.containers} containers, ${r.volumes} volumes, ${r.dirs} dirs`),
   (e) => log.error('drill', `sweep: ${e.message}`),
 );
+
+// Migration work dirs (plain-text dumps) whose job died with the core or this agent.
+const migrationSweep = () =>
+  sweepMigrations().then(
+    (ids) => ids.length && log.warn('migrate', `abandoned migration work removed: ${ids.join(', ')}`),
+    (e) => log.error('migrate', `migration work sweep: ${e.message}`),
+  );
+void migrationSweep();
+setInterval(() => void migrationSweep(), 3600_000).unref();
 
 // Projects made before Realtime became optional keep it; postgres-meta stops when idle.
 migrateFeatures().catch((e) => log.error('projects', `features migration: ${e.message}`));

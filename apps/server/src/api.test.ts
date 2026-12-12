@@ -181,6 +181,8 @@ const drillItemLevel: 'ok' | 'error' = 'ok';
 let backupConfigured = false;
 // The agent's /backup/status does not answer; services whose backup fails.
 let backupStatusDown = false;
+// Set: the agent's /backup/status answers this instead (invalid settings, a garbled answer).
+let backupStatusBody: unknown = null;
 const serviceBackupFails = new Set<string>();
 // Services the fake bucket has no backups of, or these (newest first).
 const noServiceBackups = new Set<string>();
@@ -623,6 +625,7 @@ before(async () => {
     if ((m = /^\/service-backups\/([^/]+)$/.exec(url)))
       return send({ backups: [{ prefix: `_services/${m[1]}/2026-12-09/010000Z`, complete: true, objects: {} }] });
     if (url === '/backup/status' && backupStatusDown) return send({ error: 'agent restarting' }, 503);
+    if (url === '/backup/status' && backupStatusBody) return send(backupStatusBody);
     if (url === '/backup/status')
       return send({
         configured: backupConfigured,
@@ -2913,9 +2916,39 @@ test('services: a retried delete still takes the last backup; skipping it is exp
     await del('unsuredb');
     await waitFor(() => !fakeServices.has('unsuredb'));
     assert.equal(backupsOf('unsuredb'), 1);
+
+    // Settings that are there but cannot be used (an incomplete storage
+    // configuration, a malformed key), or an answer that is not understood:
+    // nothing is deleted, as when the status cannot be read.
+    for (const [slug, body, msg] of [
+      [
+        'halfdb',
+        {
+          configured: false,
+          state: 'invalid',
+          problem: 'the storage settings are incomplete (BACKUP_S3_SECRET_ACCESS_KEY not set)',
+          bucket: null,
+        },
+        /cannot be used \(the storage settings are incomplete \(BACKUP_S3_SECRET_ACCESS_KEY not set\)\)/,
+      ],
+      ['oddanswerdb', { configured: 'yes' }, /Could not read whether backups are set up/],
+    ] as const) {
+      await make(slug);
+      backupStatusBody = body;
+      assert.equal((await del(slug)).status, 200);
+      await waitFor(async () => (await status(slug))?.status === 'error');
+      assert.match((await status(slug)).statusMessage, msg);
+      assert.ok(fakeServices.has(slug));
+      assert.equal(backupsOf(slug), 0);
+      // Explicitly without a last backup: it goes.
+      assert.equal((await del(slug, { skipBackup: true })).status, 200);
+      await waitFor(() => !fakeServices.has(slug));
+      backupStatusBody = null;
+    }
   } finally {
     backupConfigured = false;
     backupStatusDown = false;
+    backupStatusBody = null;
     serviceBackupFails.clear();
   }
 });

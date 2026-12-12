@@ -68,6 +68,7 @@
   "BACKUP_KEY_REQUIRED": "The backup private key (starting with AGE-SECRET-KEY-1…) is required.",
   "BACKUP_NOT_FOUND": "Backup not found.",
   "BACKUP_STATUS_UNAVAILABLE": "Could not read whether backups are set up ({{detail}}). Nothing was changed; try again when the agent answers.",
+  "BACKUP_CONFIG_INVALID": "The backup settings are there but cannot be used ({{detail}}), so no last backup can be taken. Nothing was changed. Fix them in Settings → Backups, or go ahead explicitly without a last backup.",
   "BACKUP_TIME_INVALID": "The time must be HH:MM.",
   "BUCKET_NAME_INVALID": "The bucket name may only contain lowercase letters, digits, dots, hyphens and underscores.",
   "BUCKET_NOT_EMPTY": "The bucket has {{count}} files; delete them first.",

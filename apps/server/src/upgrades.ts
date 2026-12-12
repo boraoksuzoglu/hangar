@@ -68,7 +68,12 @@ export async function startUpgrade(user: User, p: Project, options: { skipBackup
   if (plan.blocked) throw new HttpError(409, 'PROJECT_UPGRADE_BLOCKED', { detail: plan.blocked });
   if (plan.upToDate) throw new HttpError(400, 'PROJECT_UP_TO_DATE');
   cache = null;
-  audit(user.id, 'project.upgrade.start', p.slug, `${label(plan.current)} -> ${label(plan.available)}`);
+  audit(
+    user.id,
+    'project.upgrade.start',
+    p.slug,
+    `${label(plan.current)} -> ${label(plan.available)}${options.skipBackup ? ' (without a backup first)' : ''}`,
+  );
   setStatus(p.id, 'upgrading', options.skipBackup ? 'Upgrading…' : 'Taking a backup before the upgrade…');
   trackJob(
     p.slug,

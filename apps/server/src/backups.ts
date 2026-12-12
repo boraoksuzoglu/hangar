@@ -56,14 +56,28 @@ export async function backupStatus(): Promise<{ configured: boolean; bucket: str
 /**
  * Are backups set up? For the last backup before a delete or an upgrade:
  * true or false, or an error when it cannot be known (the agent did not
- * answer). The operation then stops instead of going ahead without a backup.
+ * answer, or answered something else) or the settings are there but not
+ * usable (incomplete storage settings, a missing or malformed key). The
+ * operation then stops instead of going ahead without a backup; going
+ * ahead anyway is the explicit, audited "without a last backup" choice.
  */
 export async function backupsConfigured(): Promise<boolean> {
+  let st: { configured?: unknown; state?: unknown; problem?: unknown };
   try {
-    return (await agent<{ configured: boolean }>('GET', '/backup/status')).configured === true;
+    st = await agent<typeof st>('GET', '/backup/status');
   } catch (e) {
     throw new HttpError(503, 'BACKUP_STATUS_UNAVAILABLE', { detail: (e as Error).message.slice(0, 300) });
   }
+  if (st?.state === 'invalid')
+    throw new HttpError(409, 'BACKUP_CONFIG_INVALID', { detail: String(st.problem ?? '').slice(0, 300) });
+  const known =
+    typeof st?.configured === 'boolean' &&
+    (st.state === undefined || st.state === (st.configured ? 'configured' : 'unconfigured'));
+  if (!known)
+    throw new HttpError(503, 'BACKUP_STATUS_UNAVAILABLE', {
+      detail: 'the agent gave an answer that is not understood',
+    });
+  return st.configured as boolean;
 }
 
 const running = new Set<string>();

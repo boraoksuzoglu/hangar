@@ -586,7 +586,7 @@ export async function projectAction(user: User, p: Project, act: string) {
 export async function deleteProject(user: User, p: Project, confirm: unknown, options: { skipBackup?: boolean } = {}) {
   if (confirm !== p.slug) throw new HttpError(400, 'CONFIRM_SLUG_MISMATCH');
   if (jobs.has(p.slug)) throw new HttpError(409, 'PROJECT_BUSY');
-  audit(user.id, 'project.delete', p.slug);
+  audit(user.id, 'project.delete', p.slug, options.skipBackup ? 'without a last backup' : '');
   setStatus(p.id, 'deleting');
   const job = (async () => {
     try {

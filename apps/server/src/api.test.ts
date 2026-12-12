@@ -5762,8 +5762,14 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
           load: [0, 0, 0],
           uptimeSeconds: 9,
         };
-        const body: any =
-          m.path === '/system/host'
+        const body: any = m.path.endsWith('/pitr/restore')
+          ? // Its report quotes a database log line with a (synthetic) password.
+            {
+              slug: m.body.target,
+              recoveredTo: m.body.time ?? '2026-12-12T10:00:00.000Z',
+              report: ['base backup 2026-12-12', 'db log: connection "password=SYNTH-LOWER-SECRET-9"'],
+            }
+          : m.path === '/system/host'
             ? host
             : m.path === '/system'
               ? { host, groups: [{ type: 'other', name: 'patio', memBytes: 1e8, cpu: 1, containers: 1 }] }
@@ -6333,6 +6339,17 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
   );
   assert.ok(bodies.get('POST /projects/farproj/pitr/restore').time);
   assert.equal(bodies.get('POST /projects/farproj/pitr/restore').latest, undefined);
+  // The report becomes its status message: without the secret it quoted.
+  let thenMsg = '';
+  await waitFor(async () => {
+    const x = (await call('/api/projects', { cookie: admin })).json.projects.find(
+      (y: { slug: string }) => y.slug === 'farproj-then',
+    );
+    thenMsg = x.statusMessage;
+    return x.status === 'running';
+  });
+  assert.match(thenMsg, /password=\[redacted\]/);
+  assert.doesNotMatch(thenMsg, /SYNTH-LOWER-SECRET/);
   // The archive period chosen explicitly goes along (the milliseconds too).
   assert.equal(bodies.get('POST /projects/farproj/pitr/restore').generation, '7451234567890123456-20261201T000000Z');
   assert.match(bodies.get('POST /projects/farproj/pitr/restore').time, /\.\d{3}Z$/);

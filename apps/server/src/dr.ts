@@ -13,7 +13,7 @@ import { extraDomains, getProject, publicUrl, setStatus, syncProxy } from './pro
 import { enqueueDeploy, getApp, type App } from './apps.ts';
 import { getService, type Service } from './services.ts';
 import { inRehearsal } from './rehearsal.ts';
-import { log as logger } from '../../agent/src/log.ts';
+import { log as logger, publicDetail } from '../../agent/src/log.ts';
 
 type Log = (line: string) => void;
 type Listed = { backups: { prefix: string; complete: boolean; objects: Record<string, number> }[] };
@@ -156,7 +156,9 @@ async function restoreServices(identity: string, log: Log, server: number | unde
   let ok = 0;
   let empty = 0;
   const set = (s: Service, status: string, msg: string) =>
-    db.prepare('UPDATE services SET status = ?, status_message = ? WHERE id = ?').run(status, msg, s.id);
+    db
+      .prepare('UPDATE services SET status = ?, status_message = ? WHERE id = ?')
+      .run(status, publicDetail(msg, 2000), s.id);
   const stop = (s: Service) =>
     agent('POST', `/services/${s.slug}/actions/stop`, undefined, 10 * 60_000).then(
       () => true,

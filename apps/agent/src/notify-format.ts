@@ -5,9 +5,10 @@
 //
 // Shared by the core (apps/server/src/notify.ts) and by joined servers,
 // which send the "main server is down" alerts on their own (watch.ts). Only
-// node built-ins here.
+// node built-ins and the dependency-free net-guard.ts and log.ts here.
 
 import crypto from 'node:crypto';
+import { scrub } from './log.ts';
 import {
   BlockedUrlError,
   checkUrl,
@@ -489,8 +490,27 @@ export async function telegramCall<T = unknown>(
   return j.result as T;
 }
 
+/**
+ * A notification can quote a status message or an agent's report, and it
+ * leaves Hangar (chat, e-mail, webhooks): token-like strings and named
+ * secrets go first (log.ts scrub).
+ */
+export function scrubMessage(m: Message): Message {
+  const s = (t: string | undefined) => (t === undefined ? t : scrub(t));
+  return {
+    ...m,
+    title: scrub(m.title),
+    text: s(m.text),
+    html: s(m.html),
+    htmlBody: s(m.htmlBody),
+    code: m.code?.map(scrub),
+    fields: m.fields?.map((f) => ({ name: f.name, value: scrub(f.value) })),
+  };
+}
+
 /** Sends one message to one channel; throws with a short reason. */
-export async function deliver(t: Target, m: Message, ctx: SendContext): Promise<void> {
+export async function deliver(t: Target, raw: Message, ctx: SendContext): Promise<void> {
+  const m = scrubMessage(raw);
   const host = (() => {
     try {
       return new URL(ctx.panelUrl).host;

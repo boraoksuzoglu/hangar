@@ -62,12 +62,24 @@ export function redact(text: string): string {
   return out;
 }
 
-// NAME=value / NAME: value where the name says it is a secret (a .env line,
-// a container's environment in a log tail).
+// NAME=value / NAME: value / "name": "value" where the name says it is a
+// secret (a .env line, a container's environment or a client's settings in a
+// log tail, a connection string), in any letter case. A small count
+// ("tokens: 3") is not a value worth hiding; anything already redacted stays
+// as it is.
 const NAMED_SECRET =
-  /\b([A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|JWT)[A-Z0-9_]*)(\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;)\]}]+)/g;
+  /(["']?)\b([A-Za-z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|JWT)[A-Za-z0-9_]*)\1(\s*[=:]\s*)(?!\[redacted\])(?!\d{1,3}(?![^\s,;)\]}]))("[^"]*"|'[^']*'|[^\s,;)\]}]+)/gi;
 const DIAGNOSTICS = /\n--- [^\n]*---\n[\s\S]*$/;
 const PUBLIC_MAX = 1000;
+
+/**
+ * Token-like strings and named secrets replaced (redact, plus NAME=value
+ * pairs), nothing cut: for texts Hangar composes itself that may quote
+ * something (notifications).
+ */
+export function scrub(text: string): string {
+  return redact(text).replace(NAMED_SECRET, '$1$2$1$3[redacted]');
+}
 
 /**
  * An agent error's text as it may leave the agent (and the core): the
@@ -75,10 +87,42 @@ const PUBLIC_MAX = 1000;
  * containers) are cut, secrets are redacted, and the text is capped. The
  * whole message, redacted, goes to the agent's log only.
  */
-export function publicDetail(text: string): string {
-  let out = redact(text.replace(DIAGNOSTICS, '')).replace(NAMED_SECRET, '$1$2[redacted]').trim();
-  if (out.length > PUBLIC_MAX) out = `${out.slice(0, PUBLIC_MAX)}…`;
+export function publicDetail(text: string, max = PUBLIC_MAX): string {
+  let out = scrub(text.replace(DIAGNOSTICS, '')).trim();
+  if (out.length > max) out = `${out.slice(0, max)}…`;
   return out;
+}
+
+// Fields of a result that carry text from subprocesses (reports, warnings,
+// check details, status errors): what an error's text gets, they get too.
+const TEXT_FIELDS = new Set([
+  'report',
+  'warnings',
+  'message',
+  'detail',
+  'error',
+  'lastError',
+  'listError',
+  'localError',
+  'markerError',
+  'problems',
+]);
+
+/**
+ * A successful result as it may leave the agent: every string under a text
+ * field (TEXT_FIELDS, at any depth, also in arrays) goes through
+ * publicDetail. Everything else is left as it is (data the caller asked for).
+ */
+export function publicResult<T>(value: T, inText = false, depth = 0): T {
+  if (depth > 12) return value;
+  if (typeof value === 'string') return (inText ? publicDetail(value) : value) as T;
+  if (Array.isArray(value)) return value.map((v) => publicResult(v, inText, depth + 1)) as T;
+  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) out[k] = publicResult(v, inText || TEXT_FIELDS.has(k), depth + 1);
+    return out as T;
+  }
+  return value;
 }
 
 const SECRET_KEY = /token|secret|password|passwd|authorization|cookie|api[-_]?key|private[-_]?key/i;

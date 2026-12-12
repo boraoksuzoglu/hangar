@@ -23,7 +23,7 @@ import {
   trackJob,
   validateNew,
 } from './projects.ts';
-import { log } from '../../agent/src/log.ts';
+import { log, publicDetail } from '../../agent/src/log.ts';
 import { isDue, lastSlot, sqlTime, type Attempt, type Freq } from './backup-schedule.ts';
 import { heldBack, inRehearsal } from './rehearsal.ts';
 import { RESTORE_ALL_KEY } from './recover.ts';
@@ -568,7 +568,9 @@ export async function putBackServerEnv(serverId: number) {
       120_000,
     );
     const set = (id: number, status: string, msg: string) =>
-      db.prepare('UPDATE services SET status = ?, status_message = ? WHERE id = ?').run(status, msg, id);
+      db
+        .prepare('UPDATE services SET status = ?, status_message = ? WHERE id = ?')
+        .run(status, publicDetail(msg, 2000), id);
     const { getService } = await import('./services.ts');
     const name = nodes.serverName(serverId) ?? String(serverId);
     const registered = (t: 'projects' | 'services') =>

@@ -11,6 +11,7 @@ import {
   plainText,
   privateIp,
   resolveProblem,
+  scrubMessage,
   slackPayload,
   telegramHtml,
   urlProblem,
@@ -129,4 +130,18 @@ test('addresses: https only, no local or private targets unless allowed', async 
     (await resolveProblem('https://localhost.localdomain.invalid/', none)) ?? '',
     /could not be resolved|private/,
   );
+});
+
+test('a notification leaves without the secrets it quotes', () => {
+  const m = scrubMessage({
+    title: 'Restore of shop done',
+    text: 'db log: password=SYNTH-1 and token hgr_abcdefgh12345678',
+    html: '<b>x</b> api_key: SYNTH-2',
+    code: ['DB_PASSWORD=SYNTH-3'],
+    fields: [{ name: 'note', value: '"secret": "SYNTH-4"' }],
+    link: 'https://panel.example.com/projects/shop',
+  });
+  assert.doesNotMatch(JSON.stringify(m), /SYNTH-|hgr_abcdefgh/);
+  assert.equal(m.link, 'https://panel.example.com/projects/shop');
+  assert.equal(m.title, 'Restore of shop done');
 });

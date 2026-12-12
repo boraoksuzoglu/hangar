@@ -76,3 +76,47 @@ test('publicDetail: no diagnostics section, no secrets, capped', async () => {
   assert.equal(publicDetail('x'.repeat(5000)).length, 1001);
   assert.equal(publicDetail('the app did not become healthy in 90s'), 'the app did not become healthy in 90s');
 });
+
+test('named secrets in any letter case, JSON keys too; counts and redactions stay', async () => {
+  const { publicDetail, scrub } = await import('./log.ts');
+  for (const [input, want] of [
+    ['pg_restore: connection "host=db password=SYNTH-LOWER-1 user=x"', 'password=[redacted] user=x'],
+    ['db_password: SYNTH-LOWER-2', 'db_password: [redacted]'],
+    ['{"password": "SYNTH-LOWER-3", "user": "x"}', '"password": [redacted], "user": "x"'],
+    ["Secret_Key='SYNTH MIXED 4'", 'Secret_Key=[redacted]'],
+    ['pin password=123456', 'password=[redacted]'],
+  ] as [string, string][]) {
+    const out = publicDetail(input);
+    assert.ok(out.includes(want), `${input} -> ${out}`);
+    assert.doesNotMatch(out, /SYNTH|123456/);
+  }
+  // Not values: a small count, and text already redacted (cleaning twice changes nothing).
+  assert.equal(scrub('API tokens: 3, secrets: 12'), 'API tokens: 3, secrets: 12');
+  const once = publicDetail('PGPASSWORD=SYNTH-5 and JWT_SECRET: "x y"');
+  assert.equal(publicDetail(once), once);
+  assert.equal(once, 'PGPASSWORD=[redacted] and JWT_SECRET: [redacted]');
+});
+
+test('publicResult cleans the text fields of a successful result, and only those', async () => {
+  const { publicResult } = await import('./log.ts');
+  const raw = {
+    slug: 'shop',
+    anonKey: 'eyJ-not-touched',
+    report: ['database restored', 'retried (first attempt: password=SYNTH-6)'],
+    warnings: ['pg_restore: warning: role "x" SECRET_TOKEN=SYNTH-7'],
+    checks: [{ name: 'database', ok: false, detail: 'not restored\n--- db log ---\nFATAL: SYNTH-8' }],
+    pitr: { lastError: 'rclone: https://user:SYNTH-9@s3.example.com failed', pending: 2 },
+    count: 3,
+    when: null,
+  };
+  const out = publicResult(raw);
+  assert.doesNotMatch(JSON.stringify(out), /SYNTH-/);
+  assert.equal(out.anonKey, 'eyJ-not-touched');
+  assert.equal(out.slug, 'shop');
+  assert.equal(out.report[0], 'database restored');
+  assert.equal(out.checks[0].detail, 'not restored');
+  assert.equal(out.checks[0].name, 'database');
+  assert.equal(out.pitr.pending, 2);
+  assert.equal(out.count, 3);
+  assert.equal(out.when, null);
+});

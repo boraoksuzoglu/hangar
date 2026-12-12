@@ -123,7 +123,7 @@ import {
   runImage,
   writeAppEnv,
 } from './apps.ts';
-import { log, publicDetail } from './log.ts';
+import { log, publicDetail, publicResult } from './log.ts';
 
 // Validated configuration; an empty HANGAR_AGENT_TOKEN (or any invalid
 // value) stops the agent here with the list of problems.
@@ -367,7 +367,9 @@ async function dispatch(method: string, rawPath: string, body: unknown): Promise
     const out = await r.fn(params, body, url);
     // Log the operation, never bodies or results (they can hold secrets).
     if (method !== 'GET') log.info('agent', `${method} ${url.pathname} ok ${Date.now() - started}ms`);
-    return { status: 200, body: out };
+    // Reports, warnings and check details of a success carry subprocess
+    // output as an error does: the same cleaning (log.ts publicResult).
+    return { status: 200, body: publicResult(out) };
   } catch (e) {
     const status = e instanceof AgentError ? e.status : 500;
     log.error('agent', `${method} ${url.pathname} -> ${status}: ${(e as Error).message}`);

@@ -9,7 +9,7 @@ import { notifyT } from './locale.ts';
 import { allocatePort, checkDomain, slugTaken, syncProxy, SLUG_RE } from './projects.ts';
 import { HttpError, QuotaError } from './errors.ts';
 import * as quota from './quotas.ts';
-import { log } from '../../agent/src/log.ts';
+import { log, publicDetail } from '../../agent/src/log.ts';
 
 export type Service = {
   id: number;
@@ -128,8 +128,13 @@ export function listServices(user: User): (Service & { owner_email: string | nul
 export const serviceUrl = (s: Pick<Service, 'domain' | 'port'>, t?: Template) =>
   t?.web ? (s.domain ? `https://${s.domain}` : `http://127.0.0.1:${s.port}`) : null;
 
+// Cleaned like an error text: it often quotes an agent's report (log.ts).
 export function setStatus(id: number, status: string, message = '') {
-  db.prepare('UPDATE services SET status = ?, status_message = ? WHERE id = ?').run(status, message.slice(0, 2000), id);
+  db.prepare('UPDATE services SET status = ?, status_message = ? WHERE id = ?').run(
+    status,
+    publicDetail(message, 2000),
+    id,
+  );
 }
 
 const jobs = new Map<string, Promise<void>>();

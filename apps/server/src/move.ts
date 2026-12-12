@@ -760,7 +760,7 @@ export async function moveProject(user: User, p: Project, input: { server?: unkn
           pitrNote = ` Point-in-time recovery: moments up to the stop on ${label(from)} come from the earlier archive period, moments from ${on.at ?? 'the new base backup'} on from the new one on ${label(to)} (the project was stopped in between).`;
         else {
           log.error('move', `move ${p.slug}: point-in-time recovery: ${on.error}`);
-          pitrFailed = `Point-in-time recovery could not be turned on on ${label(to)}: ${on.error}. Moments up to the stop on ${label(from)} can still be restored from the earlier archive period; nothing after the move is archived until it is on. Turn it on for the project; the old copy on ${label(from)} is kept, stopped, until then.`;
+          pitrFailed = `${proxy ? 'Point-in-time recovery' : 'point-in-time recovery'} could not be turned on on ${label(to)}: ${on.error}. Moments up to the stop on ${label(from)} can still be restored from the earlier archive period; nothing after the move is archived until it is on. Turn it on for the project; the old copy on ${label(from)} is kept, stopped, until then.`;
         }
       }
       step(r, 'cleanup');
@@ -771,7 +771,7 @@ export async function moveProject(user: User, p: Project, input: { server?: unkn
         const text = [
           proxy
             ? `Moved ${label(from)} → ${label(to)}, but its address did not follow yet: ${proxy}. The old copy on ${label(from)} is kept, stopped, until it does.`
-            : `Moved ${label(from)} → ${label(to)}.`,
+            : `Moved ${label(from)} → ${label(to)}, but`,
           pitrFailed ?? pitrNote.trim(),
         ]
           .filter(Boolean)

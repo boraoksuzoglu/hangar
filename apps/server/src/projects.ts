@@ -6,7 +6,7 @@ import { portsInRows, pruneReservations, releasePort, reservePort } from './port
 import { HttpError } from './errors.ts';
 import { audit, db, type Project, type User } from './db.ts';
 import * as quota from './quotas.ts';
-import { log } from '../../agent/src/log.ts';
+import { log, publicDetail } from '../../agent/src/log.ts';
 import { DOMAIN_RE, SLUG_RE } from '../../agent/src/patterns.ts';
 
 export { SLUG_RE };
@@ -72,8 +72,14 @@ export const PRIMARY_DOMAIN_TEXT = 'The main domain is now ';
 export const statusTone = (message: string | null | undefined): 'warn' | 'info' =>
   message && /^Warning: |^Moved .*, but |\bfailed\b|\bincomplete\b/i.test(message) ? 'warn' : 'info';
 
+// Status messages are shown to everyone with access to the resource and
+// often quote an agent's report: cleaned like an error text (log.ts).
 export function setStatus(id: number, status: string, message = '') {
-  db.prepare('UPDATE projects SET status = ?, status_message = ? WHERE id = ?').run(status, message.slice(0, 2000), id);
+  db.prepare('UPDATE projects SET status = ?, status_message = ? WHERE id = ?').run(
+    status,
+    publicDetail(message, 2000),
+    id,
+  );
 }
 
 // A port is reserved in the registry before the agent is asked whether it

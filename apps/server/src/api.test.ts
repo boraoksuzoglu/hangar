@@ -17,6 +17,22 @@ const GITHUB_PORT = 54982;
 const PANEL = 'https://panel.example.com';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hangar-api-'));
 let core: ChildProcess;
+let coreEnv: NodeJS.ProcessEnv = {};
+// The core's CLI (cli.ts) against the same registry and fake agent: output and exit code.
+function cli(args: string[], input = ''): Promise<{ code: number | null; out: string }> {
+  return new Promise((resolve) => {
+    const c = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'src/cli.ts', ...args], {
+      cwd: path.resolve(import.meta.dirname, '..'),
+      env: coreEnv,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let out = '';
+    c.stdout!.on('data', (d) => (out += d));
+    c.stderr!.on('data', (d) => (out += d));
+    c.on('close', (code) => resolve({ code, out }));
+    c.stdin!.end(input);
+  });
+}
 let fakeAgent: http.Server;
 let fakeGithub: http.Server;
 const ghKeys = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -148,6 +164,8 @@ let backupConfigured = false;
 // The agent's /backup/status does not answer; services whose backup fails.
 let backupStatusDown = false;
 const serviceBackupFails = new Set<string>();
+// Services the fake bucket has no backups of.
+const noServiceBackups = new Set<string>();
 const drillResult = (level: 'ok' | 'error', extra: Record<string, unknown> = {}) => ({
   level,
   checks: [
@@ -473,6 +491,7 @@ before(async () => {
       return send({ ok: true });
     }
     if (/^\/services\/[^/]+\/actions\//.test(url)) return send({ ok: true });
+    if (/^\/services\/[^/]+\/restore$/.test(url)) return send({ report: ['dump.rdb: restored'] });
     if ((m = /^\/services\/([^/]+)\/backup$/.exec(url))) {
       if (serviceBackupFails.has(m[1])) return send({ error: 'storage unavailable' }, 502);
       return send({ prefix: `_services/${m[1]}/2026-12-09/010000Z`, objects: { 'db.dump.age': 1234 } });
@@ -511,6 +530,7 @@ before(async () => {
         ...(serverSources ? { sources: serverSources } : {}),
       });
     }
+    if ((m = /^\/service-backups\/([^/]+)$/.exec(url)) && noServiceBackups.has(m[1])) return send({ backups: [] });
     if ((m = /^\/service-backups\/([^/]+)$/.exec(url)))
       return send({ backups: [{ prefix: `_services/${m[1]}/2026-12-09/010000Z`, complete: true, objects: {} }] });
     if (url === '/backup/status' && backupStatusDown) return send({ error: 'agent restarting' }, 503);
@@ -917,39 +937,40 @@ before(async () => {
     }),
     { mode: 0o600 },
   );
+  coreEnv = {
+    ...process.env,
+    HANGAR_DATA: dir,
+    HANGAR_CORE_PORT: String(CORE_PORT),
+    HANGAR_AGENT_SOCKET: String(AGENT_PORT),
+    HANGAR_PANEL_URL: PANEL,
+    HANGAR_PROXY_MODE: 'nginx',
+    HANGAR_DOMAIN_BLOCKLIST: 'www.example.com,api.example.com',
+    HANGAR_GITHUB_API: `http://127.0.0.1:${GITHUB_PORT}`,
+    HANGAR_TELEGRAM_API: `http://127.0.0.1:${GITHUB_PORT}`,
+    // The fake Discord / Slack / ntfy / webhook endpoints run on this machine.
+    HANGAR_NOTIFY_ALLOW_PRIVATE: '127.0.0.1',
+    // So is the monitored test site.
+    HANGAR_UPTIME_ALLOW_PRIVATE: '127.0.0.1',
+    HANGAR_NOTIFY_TIMEOUT_MS: '1500',
+    HANGAR_SUPABASE_API: `http://127.0.0.1:${GITHUB_PORT}`,
+    HANGAR_CLOUDFLARE_API: `http://127.0.0.1:${GITHUB_PORT}`,
+    HANGAR_PUBLIC_IP: '203.0.113.7',
+    HANGAR_STATS_INTERVAL_MS: '2000',
+    HANGAR_SERVER_GRACE_MS: '2500',
+    HANGAR_ERROR_ALERT_INTERVAL_MS: '500',
+    HANGAR_LOG_ALERT_INTERVAL_MS: '500',
+    HANGAR_DNS_SERVERS: '127.0.0.1:53999',
+    HANGAR_PANEL_DIST: path.join(dir, 'nope'),
+    HANGAR_CHECKS_POLL_MS: '300',
+    HANGAR_CHECKS_GRACE_MS: '1500',
+    HANGAR_CHECKS_TIMEOUT_MS: '6000',
+    // The version and commit baked into the image (./hangar passes them).
+    HANGAR_BUILD_VERSION: '0.2.0',
+    HANGAR_BUILD_COMMIT: HEAD,
+  };
   core = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'src/main.ts'], {
     cwd: path.resolve(import.meta.dirname, '..'),
-    env: {
-      ...process.env,
-      HANGAR_DATA: dir,
-      HANGAR_CORE_PORT: String(CORE_PORT),
-      HANGAR_AGENT_SOCKET: String(AGENT_PORT),
-      HANGAR_PANEL_URL: PANEL,
-      HANGAR_PROXY_MODE: 'nginx',
-      HANGAR_DOMAIN_BLOCKLIST: 'www.example.com,api.example.com',
-      HANGAR_GITHUB_API: `http://127.0.0.1:${GITHUB_PORT}`,
-      HANGAR_TELEGRAM_API: `http://127.0.0.1:${GITHUB_PORT}`,
-      // The fake Discord / Slack / ntfy / webhook endpoints run on this machine.
-      HANGAR_NOTIFY_ALLOW_PRIVATE: '127.0.0.1',
-      // So is the monitored test site.
-      HANGAR_UPTIME_ALLOW_PRIVATE: '127.0.0.1',
-      HANGAR_NOTIFY_TIMEOUT_MS: '1500',
-      HANGAR_SUPABASE_API: `http://127.0.0.1:${GITHUB_PORT}`,
-      HANGAR_CLOUDFLARE_API: `http://127.0.0.1:${GITHUB_PORT}`,
-      HANGAR_PUBLIC_IP: '203.0.113.7',
-      HANGAR_STATS_INTERVAL_MS: '2000',
-      HANGAR_SERVER_GRACE_MS: '2500',
-      HANGAR_ERROR_ALERT_INTERVAL_MS: '500',
-      HANGAR_LOG_ALERT_INTERVAL_MS: '500',
-      HANGAR_DNS_SERVERS: '127.0.0.1:53999',
-      HANGAR_PANEL_DIST: path.join(dir, 'nope'),
-      HANGAR_CHECKS_POLL_MS: '300',
-      HANGAR_CHECKS_GRACE_MS: '1500',
-      HANGAR_CHECKS_TIMEOUT_MS: '6000',
-      // The version and commit baked into the image (./hangar passes them).
-      HANGAR_BUILD_VERSION: '0.2.0',
-      HANGAR_BUILD_COMMIT: HEAD,
-    },
+    env: coreEnv,
     stdio: process.env.CORE_LOG ? 'inherit' : 'ignore',
   });
   for (let i = 0; i < 50; i++) {
@@ -2727,6 +2748,40 @@ test('services: a retried delete still takes the last backup; skipping it is exp
     backupConfigured = false;
     backupStatusDown = false;
     serviceBackupFails.clear();
+  }
+});
+
+test('restore-all: a service without a backup is created empty but not counted as restored', async () => {
+  for (const slug of ['drkept', 'drlost']) {
+    assert.equal(
+      (await call('/api/services', { method: 'POST', cookie: member, body: { template: 'redis', slug } })).status,
+      201,
+    );
+    await waitFor(
+      async () => (await call(`/api/services/${slug}`, { cookie: member })).json.service?.status === 'running',
+    );
+  }
+  // As after the agent's install step: the main server's rows are "restoring".
+  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'));
+  rdb.prepare(`UPDATE services SET status = 'restoring' WHERE slug IN ('drkept', 'drlost')`).run();
+  rdb.close();
+  noServiceBackups.add('drlost');
+  try {
+    const r = await cli(['dr', 'apply'], 'AGE-SECRET-KEY-1DRTEST\n');
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /service drkept: ok from _services\/drkept\//);
+    assert.match(r.out, /service drlost: NO BACKUP, created EMPTY \(not counted as restored\)/);
+    assert.match(r.out, /services 1\/2 \(1 without a backup, created empty\)/);
+    const lost = (await call('/api/services/drlost', { cookie: member })).json.service;
+    assert.equal(lost.status, 'error', 'kept out of the scheduled backups until someone looks');
+    assert.match(lost.statusMessage, /created EMPTY/);
+    assert.equal((await call('/api/services/drkept', { cookie: member })).json.service.status, 'running');
+  } finally {
+    noServiceBackups.clear();
+    for (const slug of ['drkept', 'drlost']) {
+      await call(`/api/services/${slug}`, { method: 'DELETE', cookie: member, body: { confirm: slug } });
+      await waitFor(() => !fakeServices.has(slug));
+    }
   }
 });
 
@@ -5770,8 +5825,22 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
   freshNode = true;
   seen.length = 0;
   bodies.clear();
+  // Both servers were lost: the restored main server still keeps this one's
+  // env files. The new, empty machine gets them staged, but no empty service
+  // is made there (it would block the rebuild below).
+  keptEnv = { apps: { farapp: 'A=1\n' }, services: { farsvc: 'REDIS_PASSWORD=pw\n' } };
+  const forgets = keptForgets.length;
   ({ ws, welcome } = join(rj.json.token));
   assert.equal(await welcome, 'node-2');
+  await waitFor(() => keptForgets.length > forgets);
+  keptEnv = { apps: {}, services: {} };
+  assert.ok(bodies.has('PUT /restore/env-files'));
+  assert.ok(!seen.includes('POST /services/farsvc'), seen.join(','));
+  {
+    const fv = (await call('/api/services/farsvc', { cookie: admin })).json.service;
+    assert.equal(fv.status, 'error');
+    assert.match(fv.statusMessage, /Rebuild it from the backups/);
+  }
   assert.equal(
     (await call(`/api/servers/${s.id}/rebuild`, { method: 'POST', cookie: admin, body: {} })).status,
     400,

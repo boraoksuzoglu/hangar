@@ -488,6 +488,10 @@ export const runNightly = () => runDue(true);
 // missing (nothing it has is overwritten); a service it no longer has is
 // created again with its old passwords (its data comes back from its own
 // backups, which need the private key); and the kept copies are removed.
+// A server that has none of its projects and services (a new machine in
+// place of a lost one: both servers were lost) is left empty: creating empty
+// services there would only block its rebuild (dr.ts startRebuild), which
+// brings them back with their data. Their .env files are staged there for it.
 const puttingBack = new Set<number>();
 export async function putBackServerEnv(serverId: number) {
   if (puttingBack.has(serverId)) return;
@@ -523,10 +527,33 @@ export async function putBackServerEnv(serverId: number) {
     const set = (id: number, status: string, msg: string) =>
       db.prepare('UPDATE services SET status = ?, status_message = ? WHERE id = ?').run(status, msg, id);
     const { getService } = await import('./services.ts');
+    const name = nodes.serverName(serverId) ?? String(serverId);
+    const registered = (t: 'projects' | 'services') =>
+      (db.prepare(`SELECT slug FROM ${t} WHERE server_id = ?`).all(serverId) as { slug: string }[]).map((x) => x.slug);
+    const [hasP, hasS] = await Promise.all([
+      nodes
+        .agentOn<{ projects?: string[] }>(serverId, 'GET', '/projects', undefined, 60_000)
+        .then((x) => x.projects ?? []),
+      nodes
+        .agentOn<{ services?: string[] }>(serverId, 'GET', '/services', undefined, 60_000)
+        .then((x) => x.services ?? []),
+    ]);
+    const blank =
+      !registered('projects').some((x) => hasP.includes(x)) && !registered('services').some((x) => hasS.includes(x));
     let created = 0;
+    let waiting = 0;
     for (const [slug, state] of Object.entries(r.services ?? {})) {
       const s = state === 'staged' ? getService(slug) : undefined;
       if (!s) continue;
+      if (blank) {
+        set(
+          s.id,
+          'error',
+          `Disaster recovery: server ${name} has none of its projects and services (a new machine). Rebuild it from the backups (Settings → Backups → Rebuild a lost server) to bring this service back with its data.`,
+        );
+        waiting++;
+        continue;
+      }
       try {
         await nodes.agentOn(
           serverId,
@@ -560,10 +587,13 @@ export async function putBackServerEnv(serverId: number) {
     audit(
       null,
       'hangar.restore_env',
-      nodes.serverName(serverId) ?? String(serverId),
-      `${written} app env files put back, ${created} services created again`,
+      name,
+      `${written} app env files put back, ${created} services created again${waiting ? `, ${waiting} left empty until the server is restored from backups` : ''}`,
     );
-    log.info('backups', `server ${serverId}: ${written} app env file(s) put back, ${created} service(s) created again`);
+    log.info(
+      'backups',
+      `server ${serverId}: ${written} app env file(s) put back, ${created} service(s) created again, ${waiting} left until the server is restored from backups`,
+    );
     if (created) await syncProxy().catch((e) => log.error('backups', `proxy sync failed: ${(e as Error).message}`));
   } catch (e) {
     log.error('backups', `server ${serverId}: putting back env files failed: ${(e as Error).message}`);

@@ -64,6 +64,7 @@ async function restoreServices(identity: string, log: Log, server?: number) {
     .prepare(`SELECT * FROM services WHERE status = 'restoring'${on(server)} ORDER BY id`)
     .all() as Service[];
   let ok = 0;
+  let empty = 0;
   const set = (s: Service, status: string, msg: string) =>
     db.prepare('UPDATE services SET status = ?, status_message = ? WHERE id = ?').run(status, msg, s.id);
   for (const s of rows) {
@@ -86,17 +87,26 @@ async function restoreServices(identity: string, log: Log, server?: number) {
         await agent('POST', `/services/${s.slug}/restore`, { source: latest.prefix, identity }, 6 * 3600_000);
         set(s, 'running', `Disaster recovery: restored from the backup ${latest.prefix}`);
         log(`service ${s.slug}: ok from ${latest.prefix}`);
+        ok++;
       } else {
-        set(s, 'running', 'Disaster recovery: there was no backup, created empty');
-        log(`service ${s.slug}: created EMPTY (no backup)`);
+        // Created (with its old passwords) so it can be filled, but not
+        // counted as restored: "error" keeps it out of the scheduled backups
+        // (an empty backup would become the newest) until someone looks;
+        // starting it again from the panel accepts it as it is.
+        set(
+          s,
+          'error',
+          'Disaster recovery: there was no backup of this service, so it was created EMPTY. Restore its data from another backup, or start it to accept it empty.',
+        );
+        log(`service ${s.slug}: NO BACKUP, created EMPTY (not counted as restored)`);
+        empty++;
       }
-      ok++;
     } catch (e) {
       set(s, 'error', `Disaster recovery failed: ${(e as Error).message}`);
       log(`service ${s.slug}: FAILED ${(e as Error).message}`);
     }
   }
-  return { ok, total: rows.length };
+  return { ok, total: rows.length, empty };
 }
 
 async function redeployApps(log: Log, server?: number) {
@@ -140,7 +150,7 @@ export async function restoreAll(identity: string, log: Log) {
   // Apps after services and projects: they connect to them on start.
   const apps = await redeployApps(log);
   await syncProxy().catch((e) => log(`proxy sync: ${(e as Error).message}`));
-  const summary = `projects ${projects.ok}/${projects.total}, services ${services.ok}/${services.total}, apps ${apps.ok}/${apps.total} in ${Math.round((Date.now() - t) / 60_000)} min`;
+  const summary = `projects ${projects.ok}/${projects.total}, services ${services.ok}/${services.total}${services.empty ? ` (${services.empty} without a backup, created empty)` : ''}, apps ${apps.ok}/${apps.total} in ${Math.round((Date.now() - t) / 60_000)} min`;
   audit(null, 'hangar.restore_all', '', summary);
   log(`done: ${summary}`);
   return {
@@ -278,7 +288,7 @@ export async function startRebuild(user: User, serverId: number, identity: unkno
       const a = await redeployApps(log, serverId);
       await syncProxy().catch((e) => log(`proxy sync: ${(e as Error).message}`));
       state.failed = p.ok < p.total || s.ok < s.total || a.ok < a.total;
-      const summary = `projects ${p.ok}/${p.total}, services ${s.ok}/${s.total}, apps ${a.ok}/${a.total} in ${Math.round((Date.now() - t) / 60_000)} min`;
+      const summary = `projects ${p.ok}/${p.total}, services ${s.ok}/${s.total}${s.empty ? ` (${s.empty} without a backup, created empty)` : ''}, apps ${a.ok}/${a.total} in ${Math.round((Date.now() - t) / 60_000)} min`;
       log(`done: ${summary}`);
       audit(user.id, 'server.rebuild', name, summary);
     } catch (e) {

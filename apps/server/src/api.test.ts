@@ -233,7 +233,8 @@ before(async () => {
     let m: RegExpExecArray | null;
     if (url === '/health') return send({ ok: true });
     if (url === '/disk/usage') return send({ bytes: fakeDisk, at: new Date().toISOString() });
-    if (url.startsWith('/ports/')) return send({ free: true });
+    // A little slow, like a real check: concurrent creations overlap here.
+    if (url.startsWith('/ports/')) return void setTimeout(() => send({ free: true }), 25);
     if (url === '/stats') return send({});
     const host = {
       cpuPercent: 12.5,
@@ -8636,6 +8637,36 @@ test('languages: a user panel language and the notification language', async () 
   );
   assert.equal((await call('/api/notifications', { cookie: admin })).json.locale, 'tr');
   await call('/api/notifications/locale', { method: 'PUT', cookie: admin, body: { locale: 'en' } });
+});
+
+test('ports: resources created at the same time never get the same port', async () => {
+  const [svcA, appB, svcC] = await Promise.all([
+    call('/api/services', { method: 'POST', cookie: admin, body: { template: 'redis', slug: 'portrace-a' } }),
+    call('/api/apps', {
+      method: 'POST',
+      cookie: admin,
+      body: { name: 'Port race', slug: 'portrace-b', repoUrl: 'acme/web', domain: 'portrace-b.example.com' },
+    }),
+    call('/api/services', { method: 'POST', cookie: admin, body: { template: 'redis', slug: 'portrace-c' } }),
+  ]);
+  for (const r of [svcA, appB, svcC]) assert.ok(r.status < 300, r.text);
+  const pdb = new DatabaseSync(path.join(dir, 'hangar.db'));
+  const ports = [
+    ...(pdb.prepare(`SELECT port AS p FROM services WHERE slug LIKE 'portrace-%'`).all() as { p: number }[]),
+    ...(pdb.prepare(`SELECT port_a AS p FROM apps WHERE slug = 'portrace-b'`).all() as { p: number }[]),
+    ...(pdb.prepare(`SELECT port_b AS p FROM apps WHERE slug = 'portrace-b'`).all() as { p: number }[]),
+  ].map((x) => x.p);
+  assert.equal(ports.length, 4);
+  assert.equal(new Set(ports).size, 4, `ports: ${ports.join(', ')}`);
+  await waitFor(async () =>
+    ['portrace-a', 'portrace-c'].every((slug) => {
+      const r = pdb.prepare('SELECT status FROM services WHERE slug = ?').get(slug) as { status: string };
+      return r.status !== 'creating';
+    }),
+  );
+  pdb.prepare(`DELETE FROM services WHERE slug LIKE 'portrace-%'`).run();
+  pdb.close();
+  await call('/api/apps/portrace-b', { method: 'DELETE', cookie: admin, body: { confirm: 'portrace-b' } });
 });
 
 test('logout ends the session', async () => {

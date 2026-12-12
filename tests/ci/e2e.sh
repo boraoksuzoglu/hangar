@@ -6,10 +6,10 @@
 #
 # DESTRUCTIVE: it installs Hangar into /opt/hangar, appends to /etc/hosts,
 # runs a backup-store container, and its disaster-recovery step takes down
-# every Hangar project and service, removes every Docker volume whose name
-# starts with "hangar" and deletes /opt/hangar. Run it only on a machine you
-# throw away afterwards: a GitHub-hosted runner (.github/workflows/e2e.yml)
-# or a fresh VM.
+# the projects and the service it created (by name, with their volumes),
+# Hangar itself and its volumes, and deletes /opt/hangar. Run it only on a
+# machine you throw away afterwards: a GitHub-hosted runner
+# (.github/workflows/e2e.yml) or a fresh VM.
 #
 #   --throwaway-machine     required: confirms this machine is disposable
 #   --wipe-existing-hangar  run even though a Hangar install was found here
@@ -260,23 +260,54 @@ step "disaster recovery: back up everything, wipe the server, ./hangar restore-a
 check "dr: service with data" bash -c "docker exec hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts service create admin postgres drdb | grep -q ': running'"
 docker exec hangar-svc-drdb psql -U app -d app -qc "create table t(v text); insert into t values ('dr ok');"
 cli backup nightly admin
-# Wipe: every project and service with its data, Hangar itself, $HANGAR_HOME.
-for d in "$HANGAR_HOME"/projects/*/; do (cd "$d" && docker compose --profile '*' down -v --remove-orphans >/dev/null 2>&1) || true; done
-for d in "$HANGAR_HOME"/services/*/; do (cd "$d" && docker compose down -v --remove-orphans >/dev/null 2>&1) || true; done
-"$SRC/hangar" down >/dev/null 2>&1 || true
-docker volume ls -q | grep -E '^hangar' | xargs -r docker volume rm >/dev/null 2>&1 || true
+# Wipe what this test made, by name: its projects and service with their
+# data, Hangar itself (compose project "hangar") and $HANGAR_HOME. Nothing is
+# chosen by a name prefix, and a step that fails stops the test.
+DR_PROJECTS=(demo demo2)
+DR_SERVICES=(drdb)
+DR_COMPOSE=(hangar)
+for p in "${DR_PROJECTS[@]}"; do DR_COMPOSE+=("hangar-$p"); done
+for s in "${DR_SERVICES[@]}"; do DR_COMPOSE+=("hangar_svc_$s"); done
+registry_is_ours() { # the registry holds exactly what the wipe below removes
+  local st; st="$(cli status)" || return 1
+  echo "$st"
+  for p in "${DR_PROJECTS[@]}"; do grep -qE "^supabase +$p " <<<"$st" || return 1; done
+  for s in "${DR_SERVICES[@]}"; do grep -qE "^service:[a-z0-9-]+ +$s " <<<"$st" || return 1; done
+  [ "$(tail -n +2 <<<"$st" | grep -c .)" = $(( ${#DR_PROJECTS[@]} + ${#DR_SERVICES[@]} )) ]
+}
+check "dr: registry lists only the test's projects and service" registry_is_ours
+for p in "${DR_PROJECTS[@]}"; do (cd "$HANGAR_HOME/projects/$p" && docker compose --profile '*' down -v --remove-orphans >/dev/null); done
+for s in "${DR_SERVICES[@]}"; do (cd "$HANGAR_HOME/services/$s" && docker compose down -v --remove-orphans >/dev/null); done
+"$SRC/hangar" down >/dev/null
+for c in "${DR_COMPOSE[@]}"; do
+  docker volume ls -q --filter "label=com.docker.compose.project=$c" | xargs -r docker volume rm >/dev/null
+done
 # The test's own tools (supabase-js for the data check) live under $HANGAR_HOME.
 cp -a "$HANGAR_HOME/.cache/e2e" "$WORK/e2e-tools"
 rm -rf "$HANGAR_HOME"
-check "dr: server is empty" bash -c "! docker ps -a --format '{{.Names}}' | grep -v '^hangar-ci-s3\$' | grep -q '^hangar-'"
+wiped() { # no container or volume of the test's compose projects is left
+  local c
+  for c in "${DR_COMPOSE[@]}"; do
+    [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$c")" ] || return 1
+    [ -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$c")" ] || return 1
+  done
+}
+check "dr: server is empty" wiped
 HANGAR_PANEL_URL="$PANEL" HANGAR_PROXY_MODE=caddy HANGAR_CADDY_LOCAL_CERTS=true HANGAR_DOMAIN_SUFFIX="$D" \
   HANGAR_YES=1 HANGAR_QUIET=1 "$SRC/install.sh"
 for _ in $(seq 1 60); do docker cp hangar-caddy-1:/data/caddy/pki/authorities/local/root.crt "$CA" 2>/dev/null && break; sleep 2; done
 umask 077
 printf 'BACKUP_S3_ENDPOINT=http://127.0.0.1:9000\nBACKUP_S3_REGION=us-east-1\nBACKUP_S3_BUCKET=hangar-ci\nBACKUP_S3_ACCESS_KEY_ID=%s\nBACKUP_S3_SECRET_ACCESS_KEY=%s\n' "$S3_USER" "$S3_PASS" > "$WORK/target.env"
 umask 022
-HANGAR_YES=1 HANGAR_RESTORE_TARGET="$WORK/target.env" HANGAR_RESTORE_KEY="$KEY" "$SRC/hangar" restore-all 2>&1 | tee "$WORK/dr.log" || true
-check "dr: restore-all brought back 2 projects and 1 service" grep -q 'done: projects 2/2, services 1/1' "$WORK/dr.log"
+# Its exit status counts on its own: any project, service or app that did
+# not come back makes it fail, whatever the summary line says.
+dr_rc=0
+HANGAR_YES=1 HANGAR_RESTORE_TARGET="$WORK/target.env" HANGAR_RESTORE_KEY="$KEY" "$SRC/hangar" restore-all 2>&1 | tee "$WORK/dr.log" || dr_rc=$?
+check "dr: restore-all exited 0 (got $dr_rc)" test "$dr_rc" = 0
+check "dr: summary: projects 2/2" grep -q 'done: projects 2/2,' "$WORK/dr.log"
+check "dr: summary: services 1/1" grep -q 'done: .*, services 1/1[, ]' "$WORK/dr.log"
+check "dr: summary: apps 0/0 (the test makes none)" grep -q 'done: .*, apps 0/0 ' "$WORK/dr.log"
+check "dr: no restore line reports a failure" bash -c "! grep -E '^\[restore-all\] .*(FAILED|NO BACKUP|could not be restored)' '$WORK/dr.log'"
 check "dr: key file not left on the server" test ! -f "$HANGAR_HOME/restore/identity"
 for _ in $(seq 1 30); do
   [ "$(curl -s --cacert "$CA" -o /dev/null -w '%{http_code}' "https://demo2.$D/auth/v1/health" || true)" != 000 ] && break

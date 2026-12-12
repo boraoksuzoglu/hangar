@@ -1,1 +1,199 @@
-{}
+{
+  "fields": {
+    "value": "Value"
+  },
+  "upload": {
+    "noFiles": "There are no files to send.",
+    "tooLarge": "The folder is {{size}}; the limit is {{limit}}. Leave out build output and dependency folders."
+  },
+  "size": {
+    "label": "Size",
+    "noLimit": "no limit",
+    "mode": "Usage",
+    "default": "default"
+  },
+  "move": {
+    "title": "Move to another server",
+    "current": "Current server: <b>{{server}}</b>.",
+    "appDesc": "It’s built and started on the new server, then the address switches over. If the build fails, the app stays where it is.",
+    "backupDesc": "A fresh backup moves it to the target server, then the old copy is deleted. Expect a few minutes of downtime.",
+    "serviceApps": "Apps that use this service move too.",
+    "target": "Target server",
+    "key": "Backup key",
+    "keyHint": "Used only for this move; it isn’t stored.",
+    "moving": "Moving to {{server}}.",
+    "linkedApps": "Linked apps move too: {{apps}}.",
+    "submit": {
+      "app": "Move app",
+      "project": "Move project",
+      "service": "Move service"
+    }
+  },
+  "kv": {
+    "rules": {
+      "envName": "Letters, digits and _; it can’t start with a digit.",
+      "secretName": "Capital letters, digits and _; it can’t start with a digit.",
+      "supabaseReserved": "Names that start with SUPABASE_ belong to Hangar."
+    },
+    "errors": {
+      "nameRequired": "A name is required.",
+      "savedName": "This name is already saved; change its value in its own row.",
+      "duplicate": "This name is used twice.",
+      "valueRequired": "A value is required."
+    },
+    "changed": {
+      "added": "{{name}} (new)",
+      "removed": "{{name}} (to delete)",
+      "unnamed": "(unnamed)"
+    },
+    "variable": {
+      "empty": "No variables yet",
+      "addFirst": "+ Add variable",
+      "add": "+ Variable",
+      "count_one": "{{count}} variable",
+      "count_other": "{{count}} variables",
+      "added_one": "{{count}} variable added.",
+      "added_other": "{{count}} variables added.",
+      "updated_one": "{{count}} variable updated.",
+      "updated_other": "{{count}} variables updated.",
+      "pasteHint": "Variables with the same name get the new value."
+    },
+    "secret": {
+      "empty": "No secrets yet",
+      "addFirst": "+ Add secret",
+      "add": "+ Secret",
+      "count_one": "{{count}} secret",
+      "count_other": "{{count}} secrets",
+      "added_one": "{{count}} secret added.",
+      "added_other": "{{count}} secrets added.",
+      "updated_one": "{{count}} secret updated.",
+      "updated_other": "{{count}} secrets updated.",
+      "pasteHint": "Secrets with the same name get the new value."
+    },
+    "namePlaceholder": "KEY",
+    "valuePlaceholder": "value",
+    "savedPlaceholder": "Saved · type a new one",
+    "valueOf": "Value of {{name}}",
+    "valueOfNew": "Value of the new row",
+    "deleteRow": "Delete {{name}}",
+    "deleteBlankRow": "Delete row",
+    "keepRow": "Keep {{name}}",
+    "undo": "Undo",
+    "deletedOnSave": "Deleted when you save",
+    "deletedOnSaveNote": "Deleted when you save.",
+    "unsaved": "Not saved",
+    "paste": "Paste .env",
+    "pasteTitle": "Paste .env contents",
+    "pastePlaceholder": "KEY=value\n# comment lines are skipped",
+    "addRows_one": "Add {{count}} row",
+    "addRows_other": "Add {{count}} rows",
+    "writeOnlyNote": "Saved values are never shown again; to change one, type a new value."
+  },
+  "quota": {
+    "title": "Your quota",
+    "noLimits": "Your account has no resource limits.",
+    "setByAdmin": "An admin sets it. To get more, ask your admin.",
+    "meter": {
+      "projects": "Supabase projects",
+      "apps": "Apps",
+      "services": "Services",
+      "memory": "Memory (running)",
+      "cpu": "CPU (running)",
+      "disk": "Disk (soft limit)",
+      "unlimited": "unlimited"
+    },
+    "cores_one": "{{value}} core",
+    "cores_other": "{{value}} cores",
+    "cpuMaxNote_one": "At most {{value}} core per resource.",
+    "cpuMaxNote_other": "At most {{value}} cores per resource.",
+    "diskNotMeasured": "Not measured yet.",
+    "diskOver": "Over the limit, new resources and deploys can’t start; running ones aren’t affected.",
+    "servers": "Servers: {{list}}",
+    "domains": "Domains: {{list}}",
+    "all": "all",
+    "cpuHint": {
+      "quota_one": "Your quota: at most {{value}} core per resource.",
+      "quota_other": "Your quota: at most {{value}} cores per resource.",
+      "none": "Empty means no limit."
+    },
+    "usage": {
+      "unlimitedAdmin": "Unlimited (admin)",
+      "projects_one": "{{value}} project",
+      "projects_other": "{{value}} projects",
+      "apps_one": "{{value}} app",
+      "apps_other": "{{value}} apps",
+      "services_one": "{{value}} service",
+      "services_other": "{{value}} services",
+      "disk": "disk {{used}} / {{max}}"
+    },
+    "editor": {
+      "label": "Quota",
+      "presetDisk": "{{size}} disk",
+      "unlimited": "unlimited",
+      "presets": {
+        "small": "Small",
+        "medium": "Medium",
+        "large": "Large",
+        "custom": "Custom",
+        "none": "Unlimited"
+      },
+      "customHint": "Set each limit yourself (empty = unlimited).",
+      "noneHint": "No quota: the member can create as many resources as they like.",
+      "fields": {
+        "projects": "Supabase projects",
+        "apps": "Apps",
+        "services": "Services",
+        "memory": "Memory (GB)",
+        "memoryHint": "Total of running resources.",
+        "cpuMax": "CPU per resource",
+        "cpuMaxHint": "Cores; the default for new resources.",
+        "cpuTotal": "Total CPU",
+        "cpuTotalHint": "Cores, total of running resources.",
+        "disk": "Disk (GB)",
+        "diskHint": "Soft: over it, new resources and deploys can’t start."
+      },
+      "servers": "Servers",
+      "allServers": "All servers",
+      "domains": "Domains",
+      "anyDomain": "Any domain",
+      "anyDomainHint": "When off, only the ones below (main addresses and redirects).",
+      "allowedDomains": "Allowed domains",
+      "defaultDomain": "Default address: <short name>.{{suffix}}"
+    },
+    "note": "A quota applies to the owner of a resource: a member creates and grows their own resources only within their quota. The disk limit is soft (it’s measured; over it, new resources and deploys can’t start). Containers share the CPU cores: fine for people you trust, not strong isolation from strangers."
+  },
+  "stats": {
+    "title": "Statistics",
+    "desc": "Requests and errors that pass through the proxy.",
+    "range": "Time range",
+    "ranges": {
+      "24h": "24 hours",
+      "7d": "7 days",
+      "30d": "30 days"
+    },
+    "notCollecting": "Request counts are collected only with the nginx proxy.",
+    "requests": "Requests",
+    "requestsChart": "Requests",
+    "sent": "{{size}} sent",
+    "errorRate": "Error rate",
+    "errorSplit": "{{client}} client (4xx) · {{server}} server (5xx)",
+    "database": "Database",
+    "storage": "Storage",
+    "hourly": "measured hourly",
+    "errors": "Errors",
+    "clientErrors": "4xx (client)",
+    "serverErrors": "5xx (server)",
+    "byApi": "By API",
+    "databaseSize": "Database size"
+  },
+  "domainCheck": {
+    "checking": "Checking DNS…",
+    "ready": "DNS ready: {{message}} The certificate is issued automatically.",
+    "addRecord": "Add this record at the DNS provider of <b>{{zone}}</b>. Once it has spread, the certificate is issued automatically; you can carry on without waiting.",
+    "replace": "Replace the current record ({{found}}) with this value, or choose another domain.",
+    "openCloudflare": "Open Cloudflare DNS ↗",
+    "automate": "Automate DNS records",
+    "recheck": "Check again",
+    "rechecking": "checking…"
+  }
+}

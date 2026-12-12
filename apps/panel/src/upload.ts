@@ -1,7 +1,9 @@
-// i18n-pending: components — strings here are not translated yet; translate them, then delete this line.
 // Sending an upload app's source from the browser: a picked folder (files
 // in batches, heavy folders left out here already) or one archive. The
 // server applies the same rules again (.gitignore, .env, node_modules…).
+import i18n from 'i18next';
+import { ApiError } from './api.ts';
+import { formatMb } from './i18n/format.ts';
 
 const SKIP_DIRS = new Set([
   'node_modules',
@@ -58,6 +60,12 @@ const b64 = async (f: File) => {
   return btoa(s);
 };
 
+// The server's error as an ApiError, so errorText() can show it by its code.
+const failed = (
+  res: Response,
+  j: { code?: string; message?: string; error?: string; params?: Record<string, unknown> },
+) => new ApiError(res.status, j.message ?? j.error ?? `HTTP ${res.status}`, j.code, j.params);
+
 async function send(slug: string, body: unknown) {
   const res = await fetch(`/api/apps/${slug}/source`, {
     method: 'PUT',
@@ -65,9 +73,11 @@ async function send(slug: string, body: unknown) {
     body: JSON.stringify(body),
   });
   const j = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(j.error ?? `HTTP ${res.status}`);
+  if (!res.ok) throw failed(res, j);
   return j as { count: number; bytes: number; deployment_id: number | null };
 }
+
+const LIMIT_MB = 150;
 
 // Whole folder: replaces the source; deploys at the end if asked.
 export async function uploadFolder(
@@ -77,11 +87,11 @@ export async function uploadFolder(
   progress: (done: number, total: number) => void,
 ) {
   const { keep } = pickable(files);
-  if (!keep.length) throw new Error('Gönderilecek dosya yok.');
+  if (!keep.length) throw new Error(i18n.t('components:upload.noFiles'));
   const total = keep.reduce((a, x) => a + x.file.size, 0);
-  if (total > 150 * 1024 * 1024)
+  if (total > LIMIT_MB * 1024 * 1024)
     throw new Error(
-      `Klasör ${Math.round(total / 1e6)} MB, sınır 150 MB. Build çıktısını ve bağımlılık klasörlerini dışarıda bırak.`,
+      i18n.t('components:upload.tooLarge', { size: formatMb(total / 1024 / 1024), limit: formatMb(LIMIT_MB) }),
     );
   let batch: { path: string; content: string; encoding: 'base64' }[] = [];
   let size = 0;
@@ -113,6 +123,6 @@ export async function uploadArchive(slug: string, file: File, deploy: boolean) {
     body: file,
   });
   const j = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(j.error ?? `HTTP ${res.status}`);
+  if (!res.ok) throw failed(res, j);
   return j as { count: number; bytes: number; deployment_id: number | null };
 }

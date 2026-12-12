@@ -1,1 +1,199 @@
-{}
+{
+  "fields": {
+    "value": "Değer"
+  },
+  "upload": {
+    "noFiles": "Gönderilecek dosya yok.",
+    "tooLarge": "Klasör {{size}}, sınır {{limit}}. Build çıktısını ve bağımlılık klasörlerini dışarıda bırak."
+  },
+  "size": {
+    "label": "Boyut",
+    "noLimit": "sınır yok",
+    "mode": "Kullanım",
+    "default": "varsayılan"
+  },
+  "move": {
+    "title": "Başka sunucuya taşı",
+    "current": "Şu an: <b>{{server}}</b>.",
+    "appDesc": "Yeni sunucuda derlenip başlatılır, ardından adres oraya geçer. Derleme başarısız olursa uygulama yerinde kalır.",
+    "backupDesc": "Yeni bir yedekle hedef sunucuya taşınır ve eski kopya silinir. Birkaç dakika kesinti olur.",
+    "serviceApps": "Bu servisi kullanan uygulamalar da taşınır.",
+    "target": "Hedef sunucu",
+    "key": "Yedek anahtarı",
+    "keyHint": "Yalnızca bu taşımada kullanılır, saklanmaz.",
+    "moving": "{{server}} sunucusuna taşınıyor.",
+    "linkedApps": "Bağlı uygulamalar da taşınacak: {{apps}}.",
+    "submit": {
+      "app": "Uygulamayı taşı",
+      "project": "Projeyi taşı",
+      "service": "Servisi taşı"
+    }
+  },
+  "kv": {
+    "rules": {
+      "envName": "Harf, rakam ve _; rakamla başlamaz.",
+      "secretName": "Büyük harf, rakam ve _; rakamla başlamaz.",
+      "supabaseReserved": "SUPABASE_ ile başlayan adlar Hangar’ındır."
+    },
+    "errors": {
+      "nameRequired": "Ad gerekli.",
+      "savedName": "Bu ad zaten kayıtlı; değerini kendi satırında değiştir.",
+      "duplicate": "Bu ad iki kez yazılmış.",
+      "valueRequired": "Değer gerekli."
+    },
+    "changed": {
+      "added": "{{name}} (yeni)",
+      "removed": "{{name}} (silinecek)",
+      "unnamed": "(adsız)"
+    },
+    "variable": {
+      "empty": "Henüz değişken yok",
+      "addFirst": "+ Değişken ekle",
+      "add": "+ Değişken",
+      "count_one": "{{count}} değişken",
+      "count_other": "{{count}} değişken",
+      "added_one": "{{count}} değişken eklendi.",
+      "added_other": "{{count}} değişken eklendi.",
+      "updated_one": "{{count}} değişken güncellendi.",
+      "updated_other": "{{count}} değişken güncellendi.",
+      "pasteHint": "Aynı adlı değişkenlerin değeri güncellenir."
+    },
+    "secret": {
+      "empty": "Henüz secret yok",
+      "addFirst": "+ Secret ekle",
+      "add": "+ Secret",
+      "count_one": "{{count}} secret",
+      "count_other": "{{count}} secret",
+      "added_one": "{{count}} secret eklendi.",
+      "added_other": "{{count}} secret eklendi.",
+      "updated_one": "{{count}} secret güncellendi.",
+      "updated_other": "{{count}} secret güncellendi.",
+      "pasteHint": "Aynı adlı secret'ların değeri güncellenir."
+    },
+    "namePlaceholder": "ANAHTAR",
+    "valuePlaceholder": "değer",
+    "savedPlaceholder": "Kayıtlı · yenisini yaz",
+    "valueOf": "{{name}} değeri",
+    "valueOfNew": "Yeni satırın değeri",
+    "deleteRow": "{{name}} sil",
+    "deleteBlankRow": "Satırı sil",
+    "keepRow": "{{name}} silinmesin",
+    "undo": "Geri al",
+    "deletedOnSave": "Kaydedince silinir",
+    "deletedOnSaveNote": "Kaydedince silinir.",
+    "unsaved": "Kaydedilmedi",
+    "paste": ".env yapıştır",
+    "pasteTitle": ".env içeriğini yapıştır",
+    "pastePlaceholder": "ANAHTAR=değer\n# yorum satırları atlanır",
+    "addRows_one": "{{count}} satırı ekle",
+    "addRows_other": "{{count}} satırı ekle",
+    "writeOnlyNote": "Kaydedilen değerler bir daha gösterilmez; değiştirmek için yenisini yaz."
+  },
+  "quota": {
+    "title": "Kotan",
+    "noLimits": "Hesabında kaynak sınırı yok.",
+    "setByAdmin": "Yönetici belirler. Daha fazlası için yöneticine yaz.",
+    "meter": {
+      "projects": "Supabase projesi",
+      "apps": "Uygulama",
+      "services": "Servis",
+      "memory": "Bellek (çalışanlar)",
+      "cpu": "CPU (çalışanlar)",
+      "disk": "Disk (esnek sınır)",
+      "unlimited": "sınırsız"
+    },
+    "cores_one": "{{value}} çekirdek",
+    "cores_other": "{{value}} çekirdek",
+    "cpuMaxNote_one": "Kaynak başına en fazla {{value}} çekirdek.",
+    "cpuMaxNote_other": "Kaynak başına en fazla {{value}} çekirdek.",
+    "diskNotMeasured": "Henüz ölçülmedi.",
+    "diskOver": "Aşınca yeni kaynak ve deploy açılmaz; çalışanlar etkilenmez.",
+    "servers": "Sunucular: {{list}}",
+    "domains": "Alan adları: {{list}}",
+    "all": "hepsi",
+    "cpuHint": {
+      "quota_one": "Kotan: kaynak başına en fazla {{value}} çekirdek.",
+      "quota_other": "Kotan: kaynak başına en fazla {{value}} çekirdek.",
+      "none": "Boşsa sınır yok."
+    },
+    "usage": {
+      "unlimitedAdmin": "Sınırsız (yönetici)",
+      "projects_one": "{{value}} proje",
+      "projects_other": "{{value}} proje",
+      "apps_one": "{{value}} uygulama",
+      "apps_other": "{{value}} uygulama",
+      "services_one": "{{value}} servis",
+      "services_other": "{{value}} servis",
+      "disk": "disk {{used}} / {{max}}"
+    },
+    "editor": {
+      "label": "Kota",
+      "presetDisk": "{{size}} disk",
+      "unlimited": "sınırsız",
+      "presets": {
+        "small": "Küçük",
+        "medium": "Orta",
+        "large": "Büyük",
+        "custom": "Özel",
+        "none": "Sınırsız"
+      },
+      "customHint": "Sınırları tek tek belirle (boş = sınırsız).",
+      "noneHint": "Kota yok: üye istediği kadar kaynak açar.",
+      "fields": {
+        "projects": "Supabase projesi",
+        "apps": "Uygulama",
+        "services": "Servis",
+        "memory": "Bellek (GB)",
+        "memoryHint": "Çalışanların toplamı.",
+        "cpuMax": "CPU / kaynak",
+        "cpuMaxHint": "Çekirdek; yeni kaynakların varsayılanı.",
+        "cpuTotal": "Toplam CPU",
+        "cpuTotalHint": "Çekirdek, çalışanların toplamı.",
+        "disk": "Disk (GB)",
+        "diskHint": "Esnek: aşınca yeni kaynak ve deploy açılmaz."
+      },
+      "servers": "Sunucular",
+      "allServers": "Bütün sunucular",
+      "domains": "Alan adları",
+      "anyDomain": "Her alan adı",
+      "anyDomainHint": "Kapalıyken yalnızca aşağıdakiler (ana adresler ve yönlendirmeler).",
+      "allowedDomains": "İzin verilen alan adları",
+      "defaultDomain": "Varsayılan adres: <kısa ad>.{{suffix}}"
+    },
+    "note": "Kota kaynağın sahibine uygulanır: üye kendi kaynaklarını yalnızca kotası içinde açar ve büyütür. Disk sınırı esnektir (ölçülür, aşınca yeni kaynak ve deploy açılmaz). Container'lar çekirdeği paylaşır: güvendiğin kişiler için uygundur, yabancılar için güçlü bir yalıtım değildir."
+  },
+  "stats": {
+    "title": "İstatistik",
+    "desc": "Proxy'den geçen istekler ve hatalar.",
+    "range": "Zaman aralığı",
+    "ranges": {
+      "24h": "24 saat",
+      "7d": "7 gün",
+      "30d": "30 gün"
+    },
+    "notCollecting": "İstek sayıları yalnızca nginx proxy ile toplanır.",
+    "requests": "İstek",
+    "requestsChart": "İstekler",
+    "sent": "{{size}} gönderildi",
+    "errorRate": "Hata oranı",
+    "errorSplit": "{{client}} istemci (4xx) · {{server}} sunucu (5xx)",
+    "database": "Veritabanı",
+    "storage": "Storage",
+    "hourly": "saatlik ölçüm",
+    "errors": "Hatalar",
+    "clientErrors": "4xx (istemci)",
+    "serverErrors": "5xx (sunucu)",
+    "byApi": "API'lere göre",
+    "databaseSize": "Veritabanı boyutu"
+  },
+  "domainCheck": {
+    "checking": "DNS kontrol ediliyor…",
+    "ready": "DNS hazır: {{message}} Sertifika otomatik alınır.",
+    "addRecord": "<b>{{zone}}</b> için DNS sağlayıcına şu kaydı ekle. Kayıt yayılınca sertifika otomatik alınır; beklemeden devam edebilirsin.",
+    "replace": "Mevcut kaydı ({{found}}) bu değerle değiştir ya da başka bir alan adı seç.",
+    "openCloudflare": "Cloudflare DNS'i aç ↗",
+    "automate": "DNS kayıtlarını otomatikleştir",
+    "recheck": "Tekrar kontrol et",
+    "rechecking": "kontrol ediliyor…"
+  }
+}

@@ -1,9 +1,11 @@
-// i18n-pending: components — strings here are not translated yet; translate them, then delete this line.
 // Sharing a server: a member's quota (server: quotas.ts). Members see their
-// usage ("Kotan"); admins set quotas and defaults on the Users page.
+// usage ("Your quota"); admins set quotas and defaults on the Users page.
 
+import i18n from 'i18next';
 import { useEffect, useState, type ReactNode } from 'react';
-import { api } from './api.ts';
+import { useTranslation } from 'react-i18next';
+import { api, errorText } from './api.ts';
+import { formatList, formatMb, formatNumber } from './i18n/format.ts';
 import { useAppState } from './App.tsx';
 import { Button, chipClass, Card, ErrorBox, Field, LoadGate, Notice, OptionCards, Toggle, usePoll } from './ui.tsx';
 
@@ -41,10 +43,11 @@ export type Preset = Pick<Quota, 'projects' | 'apps' | 'services' | 'memoryMb' |
   label: string;
 };
 
-export const fmtMb = (mb: number) =>
-  mb >= 1024 ? `${(mb / 1024).toLocaleString('tr-TR', { maximumFractionDigits: 1 })} GB` : `${Math.round(mb)} MB`;
-const fmtGb = (b: number) => `${(b / 1e9).toLocaleString('tr-TR', { maximumFractionDigits: 1 })} GB`;
-const fmtCpu = (c: number) => c.toLocaleString('tr-TR', { maximumFractionDigits: 2 });
+/** Disk sizes count in decimal GB (10^9 bytes), as the server measures them. */
+const fmtGb = (gb: number) => `${formatNumber(gb, { maximumFractionDigits: 1 })} ${i18n.t('common:units.gb')}`;
+const fmtCpu = (c: number) => formatNumber(c, { maximumFractionDigits: 2 });
+/** "1.5 cores": the plural follows the number. */
+const cores = (c: number) => i18n.t('components:quota.cores', { count: c, value: fmtCpu(c) });
 
 /** The signed-in member's quota (null for admins: unlimited). */
 export function useMyQuota() {
@@ -54,10 +57,13 @@ export function useMyQuota() {
   return data && !data.unlimited ? data : null;
 }
 
-/** The CPU field's hint for a member with a quota. */
+/** The CPU field's hint for a member with a quota: `base` (a translated sentence), then the limit. */
 export function cpuHint(q: QuotaView | null, base: string) {
   const max = q?.quota?.cpuMax ?? q?.quota?.cpuTotal ?? null;
-  return max ? `${base} Kotan: kaynak başına en fazla ${fmtCpu(max)} çekirdek.` : `${base} Boşsa sınır yok.`;
+  const limit = max
+    ? i18n.t('components:quota.cpuHint.quota', { count: max, value: fmtCpu(max) })
+    : i18n.t('components:quota.cpuHint.none');
+  return `${base} ${limit}`;
 }
 
 function Meter({
@@ -73,6 +79,7 @@ function Meter({
   fmt?: (n: number) => string;
   note?: ReactNode;
 }) {
+  const { t } = useTranslation('components');
   const pct = max ? Math.min(100, (used / max) * 100) : 0;
   const full = max !== null && used >= max;
   return (
@@ -81,7 +88,7 @@ function Meter({
         <span className="text-muted">{label}</span>
         <span className="tabular-nums">
           {fmt(used)}
-          <span className="text-muted"> / {max === null ? 'sınırsız' : fmt(max)}</span>
+          <span className="text-muted"> / {max === null ? t('quota.meter.unlimited') : fmt(max)}</span>
         </span>
       </div>
       {max !== null && (
@@ -100,8 +107,9 @@ function Meter({
   );
 }
 
-/** "Kotan": a member's usage against their limits. `bare`: without its own title. */
+/** "Your quota": a member's usage against their limits. `bare`: without its own title. */
 export function QuotaCard({ bare = false }: { bare?: boolean } = {}) {
+  const { t } = useTranslation(['components', 'common']);
   const { state } = useAppState();
   const { data, error, reload } = usePoll(() => api<QuotaView>('/me/quota'), 30_000);
   if (state.user?.role !== 'member') return null;
@@ -110,8 +118,8 @@ export function QuotaCard({ bare = false }: { bare?: boolean } = {}) {
   if (data.unlimited || !data.quota || !data.usage)
     return (
       <Card className="p-5">
-        {!bare && <div className="font-medium">Kotan</div>}
-        <p className={`text-sm text-muted ${bare ? '' : 'mt-1'}`}>Hesabında kaynak sınırı yok.</p>
+        {!bare && <div className="font-medium">{t('quota.title')}</div>}
+        <p className={`text-sm text-muted ${bare ? '' : 'mt-1'}`}>{t('quota.noLimits')}</p>
       </Card>
     );
   const q = data.quota;
@@ -120,71 +128,85 @@ export function QuotaCard({ bare = false }: { bare?: boolean } = {}) {
     <Card className="p-5">
       {!bare && (
         <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-3">
-          <div className="font-medium">Kotan</div>
-          <span className="text-xs text-muted">Yönetici belirler. Daha fazlası için yöneticine yaz.</span>
+          <div className="font-medium">{t('quota.title')}</div>
+          <span className="text-xs text-muted">{t('quota.setByAdmin')}</span>
         </div>
       )}
       <div className="grid gap-4 sm:grid-cols-2">
-        <Meter label="Supabase projesi" used={u.projects} max={q.projects} />
-        <Meter label="Uygulama" used={u.apps} max={q.apps} />
-        <Meter label="Servis" used={u.services} max={q.services} />
-        <Meter label="Bellek (çalışanlar)" used={u.memoryMb} max={q.memoryMb} fmt={fmtMb} />
+        <Meter label={t('quota.meter.projects')} used={u.projects} max={q.projects} fmt={formatNumber} />
+        <Meter label={t('quota.meter.apps')} used={u.apps} max={q.apps} fmt={formatNumber} />
+        <Meter label={t('quota.meter.services')} used={u.services} max={q.services} fmt={formatNumber} />
+        <Meter label={t('quota.meter.memory')} used={u.memoryMb} max={q.memoryMb} fmt={formatMb} />
         <Meter
-          label="CPU (çalışanlar)"
+          label={t('quota.meter.cpu')}
           used={u.cpuTotal}
           max={q.cpuTotal}
-          fmt={(n) => `${fmtCpu(n)} çekirdek`}
-          note={q.cpuMax !== null ? `Kaynak başına en fazla ${fmtCpu(q.cpuMax)} çekirdek.` : undefined}
+          fmt={cores}
+          note={q.cpuMax !== null ? t('quota.cpuMaxNote', { count: q.cpuMax, value: fmtCpu(q.cpuMax) }) : undefined}
         />
         {q.diskGb !== null && (
           <Meter
-            label="Disk (esnek sınır)"
+            label={t('quota.meter.disk')}
             used={(u.diskBytes ?? 0) / 1e9}
             max={q.diskGb}
-            fmt={(n) => `${n.toLocaleString('tr-TR', { maximumFractionDigits: 1 })} GB`}
-            note={
-              u.diskBytes === null ? 'Henüz ölçülmedi.' : 'Aşınca yeni kaynak ve deploy açılmaz; çalışanlar etkilenmez.'
-            }
+            fmt={fmtGb}
+            note={u.diskBytes === null ? t('quota.diskNotMeasured') : t('quota.diskOver')}
           />
         )}
       </div>
       <div className="mt-4 space-y-1 border-t border-line pt-3 text-xs text-muted">
-        <div>Sunucular: {data.servers ? data.servers.map((s) => s.name).join(', ') || 'yok' : 'hepsi'}</div>
         <div>
-          Alan adları:{' '}
-          {q.domains
-            ? [...q.domains, ...(data.defaultDomain ? [data.defaultDomain] : [])].join(', ') || 'yok'
-            : 'hepsi'}
+          {t('quota.servers', {
+            list: data.servers
+              ? formatList(data.servers.map((s) => s.name)) || t('common:values.none')
+              : t('quota.all'),
+          })}
+        </div>
+        <div>
+          {t('quota.domains', {
+            list: q.domains
+              ? formatList([...q.domains, ...(data.defaultDomain ? [data.defaultDomain] : [])]) ||
+                t('common:values.none')
+              : t('quota.all'),
+          })}
         </div>
       </div>
     </Card>
   );
 }
 
-/** One line for the Users table: "2/3 uygulama · 1,2/4 GB". */
+/** One line for the Users table: "2/3 apps · 1.2/4 GB". */
 export function UsageLine({ v }: { v: QuotaView & { role?: string } }) {
+  const { t } = useTranslation(['components', 'common']);
   if (v.unlimited || !v.quota || !v.usage)
-    return <span className="text-muted">{v.role === 'admin' ? 'Sınırsız (yönetici)' : 'Sınırsız'}</span>;
+    return (
+      <span className="text-muted">
+        {v.role === 'admin' ? t('quota.usage.unlimitedAdmin') : t('common:values.unlimited')}
+      </span>
+    );
   const q = v.quota;
   const u = v.usage;
-  const part = (n: number, m: number | null, label: string) => (
+  // "2/3 apps": the noun agrees with the limit (or the count, when unlimited).
+  const part = (n: number, m: number | null, key: 'projects' | 'apps' | 'services') => (
     <span className={`whitespace-nowrap ${m !== null && n >= m ? 'text-[var(--warn)]' : ''}`}>
-      {n}
-      {m !== null && `/${m}`} {label}
+      {t(`quota.usage.${key}`, {
+        count: m ?? n,
+        value: m !== null ? `${formatNumber(n)}/${formatNumber(m)}` : formatNumber(n),
+      })}
     </span>
   );
   return (
     <span className="flex min-w-56 flex-wrap gap-x-3 gap-y-0.5 text-xs tabular-nums text-muted">
-      {part(u.projects, q.projects, 'proje')}
-      {part(u.apps, q.apps, 'uygulama')}
-      {part(u.services, q.services, 'servis')}
+      {part(u.projects, q.projects, 'projects')}
+      {part(u.apps, q.apps, 'apps')}
+      {part(u.services, q.services, 'services')}
       <span className={q.memoryMb !== null && u.memoryMb >= q.memoryMb ? 'text-[var(--warn)]' : ''}>
-        {fmtMb(u.memoryMb)}
-        {q.memoryMb !== null && ` / ${fmtMb(q.memoryMb)}`}
+        {formatMb(u.memoryMb)}
+        {q.memoryMb !== null && ` / ${formatMb(q.memoryMb)}`}
       </span>
       {q.diskGb !== null && (
         <span className={(u.diskBytes ?? 0) > q.diskGb * 1e9 ? 'text-[var(--bad)]' : ''}>
-          disk {u.diskBytes === null ? '?' : fmtGb(u.diskBytes)} / {q.diskGb} GB
+          {t('quota.usage.disk', { used: u.diskBytes === null ? '?' : fmtGb(u.diskBytes / 1e9), max: fmtGb(q.diskGb) })}
         </span>
       )}
     </span>
@@ -209,7 +231,9 @@ type Form = {
   defaultDomain: boolean;
 };
 
-const s = (n: number | null | undefined) => (n == null ? '' : String(n).replace('.', ','));
+// Numbers in the form use the language's decimal mark ("1.5" · "1,5"); both marks are read back.
+const s = (n: number | null | undefined) =>
+  n == null ? '' : formatNumber(n, { useGrouping: false, maximumFractionDigits: 20 });
 const num = (v: string) => (v.trim() === '' ? null : Number(v.trim().replace(',', '.')));
 
 function toForm(q: Quota | null): Form {
@@ -278,7 +302,7 @@ export function QuotaEditor({
   meta,
   onSave,
   onCancel,
-  saveLabel = 'Kaydet',
+  saveLabel,
 }: {
   initial: Quota | null;
   meta: QuotaMeta;
@@ -286,6 +310,7 @@ export function QuotaEditor({
   onCancel: () => void;
   saveLabel?: string;
 }) {
+  const { t } = useTranslation(['components', 'common']);
   const [f, setF] = useState<Form>(() => toForm(initial));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -301,14 +326,24 @@ export function QuotaEditor({
     }));
   const p = meta.presets;
   const presetHint = (x: Preset) =>
-    `${fmtMb(x.memoryMb ?? 0)}, ${fmtCpu(x.cpuMax ?? 0)} çekirdek, ${x.apps} uygulama, ${x.services} servis, ${x.projects} proje, ${x.diskGb} GB disk`;
+    formatList(
+      [
+        formatMb(x.memoryMb ?? 0),
+        cores(x.cpuMax ?? 0),
+        t('common:counts.app', { count: x.apps ?? 0 }),
+        t('common:counts.service', { count: x.services ?? 0 }),
+        t('common:counts.project', { count: x.projects ?? 0 }),
+        t('quota.editor.presetDisk', { size: fmtGb(x.diskGb ?? 0) }),
+      ],
+      'unit',
+    );
   const save = async () => {
     setBusy(true);
     setErr(null);
     try {
       await onSave(toBody(f));
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -323,14 +358,14 @@ export function QuotaEditor({
         inputMode="decimal"
         value={f[k]}
         onChange={(e) => set(k, e.target.value.replace(/[^\d.,]/g, ''))}
-        placeholder="sınırsız"
+        placeholder={t('quota.editor.unlimited')}
       />
     </Field>
   );
   return (
     <div className="space-y-4">
       <OptionCards
-        label="Kota"
+        label={t('quota.editor.label')}
         columns={1}
         compact
         value={f.preset}
@@ -342,27 +377,32 @@ export function QuotaEditor({
               : setF({ ...fromPreset(f, p[id]), preset: id })
         }
         options={[
-          { id: 'small', label: p.small.label, hint: presetHint(p.small) },
-          { id: 'medium', label: p.medium.label, hint: presetHint(p.medium) },
-          { id: 'large', label: p.large.label, hint: presetHint(p.large) },
-          { id: 'custom', label: 'Özel', hint: 'Sınırları tek tek belirle (boş = sınırsız).' },
-          { id: 'none', label: 'Sınırsız', hint: 'Kota yok: üye istediği kadar kaynak açar.' },
+          // The presets' names come from the server in one language: named here by id.
+          { id: 'small', label: t('quota.editor.presets.small'), hint: presetHint(p.small) },
+          { id: 'medium', label: t('quota.editor.presets.medium'), hint: presetHint(p.medium) },
+          { id: 'large', label: t('quota.editor.presets.large'), hint: presetHint(p.large) },
+          { id: 'custom', label: t('quota.editor.presets.custom'), hint: t('quota.editor.customHint') },
+          { id: 'none', label: t('quota.editor.presets.none'), hint: t('quota.editor.noneHint') },
         ]}
       />
       {f.preset !== 'none' && (
         <>
           <div className="grid gap-3 sm:grid-cols-3">
-            {limitField('projects', 'Supabase projesi')}
-            {limitField('apps', 'Uygulama')}
-            {limitField('services', 'Servis')}
-            {limitField('memoryGb', 'Bellek (GB)', 'Çalışanların toplamı.')}
-            {limitField('cpuMax', 'CPU / kaynak', 'Çekirdek; yeni kaynakların varsayılanı.')}
-            {limitField('cpuTotal', 'Toplam CPU', 'Çekirdek, çalışanların toplamı.')}
-            {limitField('diskGb', 'Disk (GB)', 'Esnek: aşınca yeni kaynak ve deploy açılmaz.')}
+            {limitField('projects', t('quota.editor.fields.projects'))}
+            {limitField('apps', t('quota.editor.fields.apps'))}
+            {limitField('services', t('quota.editor.fields.services'))}
+            {limitField('memoryGb', t('quota.editor.fields.memory'), t('quota.editor.fields.memoryHint'))}
+            {limitField('cpuMax', t('quota.editor.fields.cpuMax'), t('quota.editor.fields.cpuMaxHint'))}
+            {limitField('cpuTotal', t('quota.editor.fields.cpuTotal'), t('quota.editor.fields.cpuTotalHint'))}
+            {limitField('diskGb', t('quota.editor.fields.disk'), t('quota.editor.fields.diskHint'))}
           </div>
           {meta.servers.length > 1 && (
-            <Field label="Sunucular" group>
-              <Toggle checked={f.allServers} onChange={(v) => set('allServers', v)} label="Bütün sunucular" />
+            <Field label={t('quota.editor.servers')} group>
+              <Toggle
+                checked={f.allServers}
+                onChange={(v) => set('allServers', v)}
+                label={t('quota.editor.allServers')}
+              />
               {!f.allServers && (
                 <div className="flex flex-wrap gap-1.5 pt-1 text-sm">
                   {meta.servers.map((sv) => {
@@ -385,12 +425,12 @@ export function QuotaEditor({
               )}
             </Field>
           )}
-          <Field label="Alan adları" group>
+          <Field label={t('quota.editor.domains')} group>
             <Toggle
               checked={f.anyDomain}
               onChange={(v) => set('anyDomain', v)}
-              label="Her alan adı"
-              hint="Kapalıyken yalnızca aşağıdakiler (ana adresler ve yönlendirmeler)."
+              label={t('quota.editor.anyDomain')}
+              hint={t('quota.editor.anyDomainHint')}
             />
             {!f.anyDomain && (
               <div className="space-y-3 pt-1">
@@ -399,13 +439,13 @@ export function QuotaEditor({
                   value={f.domains}
                   onChange={(e) => set('domains', e.target.value)}
                   placeholder="*.friends.example.com"
-                  aria-label="İzin verilen alan adları"
+                  aria-label={t('quota.editor.allowedDomains')}
                 />
                 {meta.domainSuffix && (
                   <Toggle
                     checked={f.defaultDomain}
                     onChange={(v) => set('defaultDomain', v)}
-                    label={`Varsayılan adres: <kısa ad>.${meta.domainSuffix}`}
+                    label={t('quota.editor.defaultDomain', { suffix: meta.domainSuffix })}
                   />
                 )}
               </div>
@@ -416,10 +456,10 @@ export function QuotaEditor({
       <ErrorBox error={err} />
       <div className="flex justify-end gap-2">
         <Button type="button" onClick={onCancel}>
-          Vazgeç
+          {t('common:actions.cancel')}
         </Button>
         <Button variant="primary" type="button" loading={busy} onClick={save}>
-          {saveLabel}
+          {saveLabel ?? t('common:actions.save')}
         </Button>
       </div>
     </div>
@@ -428,11 +468,6 @@ export function QuotaEditor({
 
 /** What a quota does, for the Users page. */
 export function QuotaNote() {
-  return (
-    <Notice>
-      Kota kaynağın sahibine uygulanır: üye kendi kaynaklarını yalnızca kotası içinde açar ve büyütür. Disk sınırı
-      esnektir (ölçülür, aşınca yeni kaynak ve deploy açılmaz). Container'lar çekirdeği paylaşır: güvendiğin kişiler
-      için uygundur, yabancılar için güçlü bir yalıtım değildir.
-    </Notice>
-  );
+  const { t } = useTranslation('components');
+  return <Notice>{t('quota.note')}</Notice>;
 }

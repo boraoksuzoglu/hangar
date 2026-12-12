@@ -1,4 +1,3 @@
-// i18n-pending: components — strings here are not translated yet; translate them, then delete this line.
 // The one editor for names and values the panel keeps: an app's environment
 // variables, Edge Function secrets, and any other KEY=value list. Rows are a
 // draft: the page holds them (useState), shows the save bar while
@@ -9,7 +8,9 @@
 // - ENV_RULES: saved values are read back; they are masked until the eye shows them.
 // - SECRET_RULES (writeOnly): saved entries come back as names only; a value
 //   typed into a saved row replaces it and is never shown again after saving.
+import i18n from 'i18next';
 import { useEffect, useRef, useState, type ClipboardEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Button, EmptyState, SecretInput } from './ui.tsx';
 
 export type KvRow = {
@@ -25,11 +26,11 @@ export type KvRow = {
 export type KvRules = {
   /** A valid name. */
   pattern: RegExp;
-  /** Said when a name does not match. */
-  patternHint: string;
+  /** Said when a name does not match (translated when called). */
+  patternHint: () => string;
   /** Names typed are upper-cased and stripped to [A-Z0-9_]. */
   upper?: boolean;
-  /** A reason a valid name still cannot be used, or null. */
+  /** A reason a valid name still cannot be used (translated), or null. */
   reserved?: (key: string) => string | null;
   /** Values are never read back (secrets): a new entry needs a value. */
   writeOnly?: boolean;
@@ -38,15 +39,15 @@ export type KvRules = {
 /** App environment variables (core apps.ts writeEnv). */
 export const ENV_RULES: KvRules = {
   pattern: /^[A-Za-z_][A-Za-z0-9_]*$/,
-  patternHint: 'Harf, rakam ve _; rakamla başlamaz.',
+  patternHint: () => i18n.t('components:kv.rules.envName'),
 };
 /** Edge Function secrets (agent functions.ts SECRET_RE). */
 export const SECRET_RULES: KvRules = {
   pattern: /^[A-Z_][A-Z0-9_]{0,99}$/,
-  patternHint: 'Büyük harf, rakam ve _; rakamla başlamaz.',
+  patternHint: () => i18n.t('components:kv.rules.secretName'),
   upper: true,
   writeOnly: true,
-  reserved: (k) => (k.startsWith('SUPABASE_') ? 'SUPABASE_ ile başlayan adlar Hangar’ındır.' : null),
+  reserved: (k) => (k.startsWith('SUPABASE_') ? i18n.t('components:kv.rules.supabaseReserved') : null),
 };
 
 let seq = 0;
@@ -56,7 +57,7 @@ export const kvRows = (values: Record<string, string>): KvRow[] =>
 /** Rows from saved names whose values are never read back (secret mode). */
 export const kvSecretRows = (names: string[]): KvRow[] =>
   names.map((key) => ({ id: ++seq, key, value: '', orig: { key, value: null } }));
-/** The rows as saved (the save bar's Vazgeç). */
+/** The rows as saved (the save bar's Cancel). */
 export const kvReset = (rows: KvRow[]): KvRow[] =>
   rows.filter((r) => r.orig).map((r) => ({ id: r.id, key: r.orig!.key, value: r.orig!.value ?? '', orig: r.orig }));
 const blankRow = (): KvRow => ({ id: ++seq, key: '', value: '', orig: null });
@@ -75,12 +76,13 @@ export type KvState = {
   /** What to write and what to delete, for an API that takes changes (secrets). */
   set: Record<string, string>;
   unset: string[];
-  /** For the save bar: "A (yeni) · B · C (silinecek)". */
+  /** For the save bar: "A (new) · B · C (to delete)". */
   changed: string[];
   /** Rows that differ from what is saved (by id), for the row marker. */
   edited: Set<number>;
 };
 
+// Computed during render, so the texts are in the current language.
 export function kvState(rows: KvRow[], rules: KvRules): KvState {
   const errors: Record<number, string> = {};
   const set: Record<string, string> = {};
@@ -92,14 +94,14 @@ export function kvState(rows: KvRow[], rules: KvRules): KvState {
   const seen = new Map<string, number>();
   for (const r of live) {
     const key = r.key.trim();
-    if (!key) errors[r.id] = 'Ad gerekli.';
-    else if (!rules.pattern.test(key)) errors[r.id] = rules.patternHint;
+    if (!key) errors[r.id] = i18n.t('components:kv.errors.nameRequired');
+    else if (!rules.pattern.test(key)) errors[r.id] = rules.patternHint();
     else if (rules.reserved?.(key) && key !== r.orig?.key) errors[r.id] = rules.reserved(key)!;
     else if (seen.has(key))
       errors[r.id] = isWriteOnly(rows.find((x) => x.id === seen.get(key))!)
-        ? 'Bu ad zaten kayıtlı; değerini kendi satırında değiştir.'
-        : 'Bu ad iki kez yazılmış.';
-    else if (!r.orig && rules.writeOnly && !r.value) errors[r.id] = 'Değer gerekli.';
+        ? i18n.t('components:kv.errors.savedName')
+        : i18n.t('components:kv.errors.duplicate');
+    else if (!r.orig && rules.writeOnly && !r.value) errors[r.id] = i18n.t('components:kv.errors.valueRequired');
     if (key) seen.set(key, r.id);
   }
   for (const r of rows) {
@@ -108,7 +110,7 @@ export function kvState(rows: KvRow[], rules: KvRules): KvState {
     if (r.removed) {
       if (r.orig) {
         unset.push(r.orig.key);
-        changed.push(`${r.orig.key} (silinecek)`);
+        changed.push(i18n.t('components:kv.changed.removed', { name: r.orig.key }));
         edited.add(r.id);
       }
       continue;
@@ -116,7 +118,7 @@ export function kvState(rows: KvRow[], rules: KvRules): KvState {
     if (!isWriteOnly(r)) values[key] = r.value;
     if (!r.orig) {
       set[key] = r.value;
-      changed.push(`${key || '(adsız)'} (yeni)`);
+      changed.push(i18n.t('components:kv.changed.added', { name: key || i18n.t('components:kv.changed.unnamed') }));
       edited.add(r.id);
     } else if (isWriteOnly(r)) {
       if (r.value) {
@@ -186,13 +188,16 @@ function RowIcon({ d }: { d: string }) {
   );
 }
 
+/** What one entry is called, which picks the editor's wording: "variable" or "secret". */
+export type KvNoun = 'variable' | 'secret';
+
 export function KeyValueEditor({
   rows,
   onChange,
   rules = ENV_RULES,
   disabled = false,
-  noun = 'değişken',
-  namePlaceholder = 'ANAHTAR',
+  noun,
+  namePlaceholder,
   emptyTitle,
   emptyHint,
 }: {
@@ -200,12 +205,15 @@ export function KeyValueEditor({
   onChange: (rows: KvRow[]) => void;
   rules?: KvRules;
   disabled?: boolean;
-  /** What one entry is called: "değişken", "secret". */
-  noun?: string;
+  /** "variable" or "secret"; by default "secret" for a write-only list, else "variable". Other values: the default. */
+  noun?: KvNoun | (string & {});
   namePlaceholder?: string;
   emptyTitle?: string;
   emptyHint?: string;
 }) {
+  const { t } = useTranslation(['components', 'common']);
+  const kind: KvNoun =
+    noun === 'secret' ? 'secret' : noun === 'variable' ? 'variable' : rules.writeOnly ? 'secret' : 'variable';
   const st = kvState(rows, rules);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
@@ -219,8 +227,8 @@ export function KeyValueEditor({
   });
   useEffect(() => {
     if (!note) return;
-    const t = setTimeout(() => setNote(null), 4000);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setNote(null), 4000);
+    return () => clearTimeout(timer);
   }, [note]);
 
   const cleanKey = (k: string) => (rules.upper ? k.toUpperCase().replace(/[^A-Z0-9_]/g, '') : k.replace(/\s+/g, ''));
@@ -254,8 +262,9 @@ export function KeyValueEditor({
     }
     onChange(next);
     setNote(
-      [added && `${added} ${noun} eklendi`, updated && `${updated} ${noun} güncellendi`].filter(Boolean).join(', ') +
-        '.',
+      [added && t(`kv.${kind}.added`, { count: added }), updated && t(`kv.${kind}.updated`, { count: updated })]
+        .filter(Boolean)
+        .join(' '),
     );
     return true;
   };
@@ -277,21 +286,17 @@ export function KeyValueEditor({
           <EmptyState
             size="compact"
             icon="key"
-            title={emptyTitle ?? `Henüz ${noun} yok`}
+            title={emptyTitle ?? t(`kv.${kind}.empty`)}
             description={emptyHint}
-            action={
-              disabled
-                ? undefined
-                : { label: `+ ${noun[0].toLocaleUpperCase('tr')}${noun.slice(1)} ekle`, onClick: add }
-            }
-            secondary={disabled ? undefined : { label: '.env yapıştır', onClick: () => setPasteOpen(true) }}
+            action={disabled ? undefined : { label: t(`kv.${kind}.addFirst`), onClick: add }}
+            secondary={disabled ? undefined : { label: t('kv.paste'), onClick: () => setPasteOpen(true) }}
           />
         </div>
       ) : (
         <div className="overflow-hidden rounded-inner border border-[var(--line)]">
           <div className="hidden grid-cols-[minmax(0,2fr)_minmax(0,3fr)_2rem] gap-2 border-b border-[var(--line)] bg-surface-0 px-3 py-2 sm:grid">
-            <span className="eyebrow">Ad</span>
-            <span className="eyebrow">Değer</span>
+            <span className="eyebrow">{t('common:fields.name')}</span>
+            <span className="eyebrow">{t('fields.value')}</span>
           </div>
           <ul className="divide-y divide-[var(--line)]">
             {rows.map((r) => {
@@ -306,7 +311,7 @@ export function KeyValueEditor({
                   {edited && (
                     <span
                       aria-hidden
-                      title={r.removed ? 'Kaydedince silinir' : 'Kaydedilmedi'}
+                      title={r.removed ? t('kv.deletedOnSave') : t('kv.unsaved')}
                       className={`absolute top-1/2 left-1 h-1.5 w-1.5 -translate-y-1/2 rounded-full ${r.removed ? 'bg-[var(--bad)]' : 'bg-[var(--warn)]'}`}
                     />
                   )}
@@ -325,8 +330,8 @@ export function KeyValueEditor({
                       value={r.key}
                       onChange={(e) => patch(r.id, { key: cleanKey(e.target.value) })}
                       onPaste={onNamePaste}
-                      placeholder={namePlaceholder}
-                      aria-label="Ad"
+                      placeholder={namePlaceholder ?? t('kv.namePlaceholder')}
+                      aria-label={t('common:fields.name')}
                       aria-invalid={!!err}
                       disabled={disabled || r.removed}
                       autoComplete="off"
@@ -338,13 +343,13 @@ export function KeyValueEditor({
                       button sits beside the name and the value takes the next line. */}
                   <div className="order-3 col-span-2 min-w-0 sm:order-2 sm:col-span-1">
                     {r.removed ? (
-                      <div className="px-1 text-xs text-muted">Kaydedince silinir.</div>
+                      <div className="px-1 text-xs text-muted">{t('kv.deletedOnSaveNote')}</div>
                     ) : (
                       <SecretInput
                         value={r.value}
                         onChange={(v) => patch(r.id, { value: v })}
-                        placeholder={writeOnly ? 'Kayıtlı · yenisini yaz' : 'değer'}
-                        aria-label={`${r.key || 'Yeni'} değeri`}
+                        placeholder={writeOnly ? t('kv.savedPlaceholder') : t('kv.valuePlaceholder')}
+                        aria-label={r.key ? t('kv.valueOf', { name: r.key }) : t('kv.valueOfNew')}
                         disabled={disabled}
                         inputClassName="font-mono !text-xs"
                       />
@@ -354,8 +359,14 @@ export function KeyValueEditor({
                     type="button"
                     onClick={() => remove(r)}
                     disabled={disabled}
-                    aria-label={r.removed ? `${r.key} silinmesin` : `${r.key || 'Satırı'} sil`}
-                    title={r.removed ? 'Geri al' : 'Sil'}
+                    aria-label={
+                      r.removed
+                        ? t('kv.keepRow', { name: r.key })
+                        : r.key
+                          ? t('kv.deleteRow', { name: r.key })
+                          : t('kv.deleteBlankRow')
+                    }
+                    title={r.removed ? t('kv.undo') : t('common:actions.delete')}
                     className={`order-2 grid h-8 w-8 place-items-center justify-self-end rounded-control-sm transition outline-none focus-visible:ring-4 focus-visible:ring-[var(--focus-ring)] disabled:opacity-40 sm:order-3 ${
                       r.removed
                         ? 'text-[var(--text)] hover:bg-surface-3'
@@ -379,15 +390,15 @@ export function KeyValueEditor({
       {pasteOpen && (
         <div className="space-y-2.5 rounded-inner border border-[var(--line)] bg-surface-0 p-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <span className="text-[13px] font-medium">.env içeriğini yapıştır</span>
-            <span className="text-xs text-muted">Aynı adlı {noun}lerin değeri güncellenir.</span>
+            <span className="text-[13px] font-medium">{t('kv.pasteTitle')}</span>
+            <span className="text-xs text-muted">{t(`kv.${kind}.pasteHint`)}</span>
           </div>
           <textarea
             rows={5}
             autoFocus
             value={pasteText}
             onChange={(e) => setPasteText(e.target.value)}
-            placeholder={'ANAHTAR=değer\n# yorum satırları atlanır'}
+            placeholder={t('kv.pastePlaceholder')}
             spellCheck={false}
             autoComplete="off"
             data-1p-ignore=""
@@ -403,7 +414,7 @@ export function KeyValueEditor({
                 setPasteText('');
               }}
             >
-              Vazgeç
+              {t('common:actions.cancel')}
             </Button>
             <Button
               type="button"
@@ -415,7 +426,9 @@ export function KeyValueEditor({
                 }
               }}
             >
-              {parseDotenv(pasteText).length ? `${parseDotenv(pasteText).length} satırı ekle` : 'Ekle'}
+              {parseDotenv(pasteText).length
+                ? t('kv.addRows', { count: parseDotenv(pasteText).length })
+                : t('common:actions.add')}
             </Button>
           </div>
         </div>
@@ -424,20 +437,17 @@ export function KeyValueEditor({
       {rows.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" onClick={add} disabled={disabled}>
-            + {noun[0].toLocaleUpperCase('tr')}
-            {noun.slice(1)}
+            {t(`kv.${kind}.add`)}
           </Button>
           {!pasteOpen && (
             <Button type="button" variant="ghost" onClick={() => setPasteOpen(true)} disabled={disabled}>
-              .env yapıştır
+              {t('kv.paste')}
             </Button>
           )}
-          <span className="ml-auto text-xs text-muted tabular-nums">{note ?? `${count} ${noun}`}</span>
+          <span className="ml-auto text-xs text-muted tabular-nums">{note ?? t(`kv.${kind}.count`, { count })}</span>
         </div>
       )}
-      {rules.writeOnly && (
-        <p className="text-xs text-muted">Kaydedilen değerler bir daha gösterilmez; değiştirmek için yenisini yaz.</p>
-      )}
+      {rules.writeOnly && <p className="text-xs text-muted">{t('kv.writeOnlyNote')}</p>}
     </div>
   );
 }

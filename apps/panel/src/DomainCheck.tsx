@@ -1,8 +1,8 @@
-// i18n-pending: components — strings here are not translated yet; translate them, then delete this line.
 // Live DNS check under every address field: does the name point at this
 // server, and if not, exactly what to add (or let Cloudflare do it).
 
 import { useEffect, useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { api } from './api.ts';
 import { useAppState } from './App.tsx';
@@ -29,24 +29,27 @@ export function fullDomain(input: string, suffix: string, suggested = '') {
 }
 
 function Copy({ value }: { value: string }) {
+  const { t } = useTranslation('common');
   const [done, setDone] = useState(false);
   return (
     <button
       type="button"
       className="rounded-code border border-line bg-code px-2 py-0.5 font-mono text-xs hover:border-[var(--line-strong)]"
-      title="Kopyala"
+      title={t('actions.copy')}
       onClick={async () => {
         await navigator.clipboard.writeText(value);
         setDone(true);
         setTimeout(() => setDone(false), 1200);
       }}
     >
-      {done ? 'kopyalandı' : value}
+      {done ? t('actions.copied') : value}
     </button>
   );
 }
 
+// The server's explanation (r.message) is shown as it is sent.
 export function DomainCheck({ domain, server = '' }: { domain: string; server?: string }) {
+  const { t } = useTranslation(['components', 'common']);
   const { state } = useAppState();
   const [r, setR] = useState<DnsCheck | null>(null);
   const [loading, setLoading] = useState(false);
@@ -58,7 +61,7 @@ export function DomainCheck({ domain, server = '' }: { domain: string; server?: 
     if (!valid) return;
     let alive = true;
     setLoading(true);
-    const t = setTimeout(async () => {
+    const timer = setTimeout(async () => {
       try {
         const x = await api<DnsCheck>(
           `/dns/check?domain=${encodeURIComponent(domain)}${server ? `&server=${encodeURIComponent(server)}` : ''}`,
@@ -72,16 +75,16 @@ export function DomainCheck({ domain, server = '' }: { domain: string; server?: 
     }, 600);
     return () => {
       alive = false;
-      clearTimeout(t);
+      clearTimeout(timer);
     };
   }, [domain, server, valid, tick]);
 
   if (!valid) return null;
-  if (loading && !r) return <div className="text-xs text-muted">DNS kontrol ediliyor…</div>;
+  if (loading && !r) return <div className="text-xs text-muted">{t('domainCheck.checking')}</div>;
   if (!r) return null;
 
   if (r.state === 'ok')
-    return <div className="text-xs text-[var(--accent-text)]">✓ DNS hazır: {r.message} Sertifika otomatik alınır.</div>;
+    return <div className="text-xs text-[var(--accent-text)]">✓ {t('domainCheck.ready', { message: r.message })}</div>;
   if (r.state === 'auto') return <div className="text-xs text-[var(--accent-text)]">✓ {r.message}</div>;
 
   const isAdmin = state.user?.role === 'admin';
@@ -94,20 +97,20 @@ export function DomainCheck({ domain, server = '' }: { domain: string; server?: 
       {r.state !== 'proxied' && (
         <>
           <div className="text-muted">
-            <b>{r.zone}</b> için DNS sağlayıcına şu kaydı ekle. Kayıt yayılınca sertifika otomatik alınır; beklemeden
-            devam edebilirsin.
+            <Trans t={t} i18nKey="domainCheck.addRecord" values={{ zone: r.zone }} components={{ b: <b /> }} />
           </div>
           <table className="w-full">
             <thead className="text-muted">
               <tr>
-                <th className="py-1 text-left font-normal">Tür</th>
-                <th className="py-1 text-left font-normal">Ad</th>
-                <th className="py-1 text-left font-normal">Değer</th>
+                <th className="py-1 text-left font-normal">{t('common:fields.type')}</th>
+                <th className="py-1 text-left font-normal">{t('common:fields.name')}</th>
+                <th className="py-1 text-left font-normal">{t('fields.value')}</th>
               </tr>
             </thead>
             <tbody>
               {r.ips.v4 && (
                 <tr>
+                  {/* i18n-ignore-next-line */}
                   <td className="py-1">A</td>
                   <td className="py-1">
                     <Copy value={r.name} />
@@ -119,6 +122,7 @@ export function DomainCheck({ domain, server = '' }: { domain: string; server?: 
               )}
               {r.ips.v6 && (
                 <tr>
+                  {/* i18n-ignore-next-line */}
                   <td className="py-1">AAAA</td>
                   <td className="py-1">
                     <Copy value={r.name} />
@@ -131,9 +135,7 @@ export function DomainCheck({ domain, server = '' }: { domain: string; server?: 
             </tbody>
           </table>
           {r.state === 'wrong' && (
-            <div className="text-muted">
-              Mevcut kaydı ({r.found.join(', ')}) bu değerle değiştir ya da başka bir alan adı seç.
-            </div>
+            <div className="text-muted">{t('domainCheck.replace', { found: r.found.join(', ') })}</div>
           )}
         </>
       )}
@@ -144,18 +146,18 @@ export function DomainCheck({ domain, server = '' }: { domain: string; server?: 
           rel="noreferrer"
           className="rounded-control-sm border border-line px-3 py-1 hover:border-[var(--line-strong)]"
         >
-          Cloudflare DNS'i aç ↗
+          {t('domainCheck.openCloudflare')}
         </a>
         {isAdmin && !r.managed && (
           <Link
             to="/domains/dns"
             className="rounded-control-sm border border-line px-3 py-1 hover:border-[var(--line-strong)]"
           >
-            DNS kayıtlarını otomatikleştir
+            {t('domainCheck.automate')}
           </Link>
         )}
-        <button type="button" onClick={() => setTick((t) => t + 1)} className="text-muted underline">
-          {loading ? 'kontrol ediliyor…' : 'Tekrar kontrol et'}
+        <button type="button" onClick={() => setTick((n) => n + 1)} className="text-muted underline">
+          {loading ? t('domainCheck.rechecking') : t('domainCheck.recheck')}
         </button>
       </div>
     </div>

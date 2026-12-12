@@ -1,10 +1,10 @@
-// i18n-pending: components — strings here are not translated yet; translate them, then delete this line.
 // Read-only code: commands, config files and snippets, highlighted like the
 // code editor (same --syn-* colours, both themes) with a copy button and an
 // optional file-name bar. The text shows at once; the colours follow when the
 // highlighter (highlight.ts, loaded on demand) has run. A single value (one
 // URL or key) is a CopyField instead; logs stay plain <pre>.
 import { useEffect, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { CodeLang, Segment } from './highlight.ts';
 
 export type { CodeLang };
@@ -67,7 +67,7 @@ const CheckIcon = () => (
 
 export function CopyButton({
   value,
-  label = 'Kopyala',
+  label,
   compact = false,
   className = '',
 }: {
@@ -76,7 +76,9 @@ export function CopyButton({
   compact?: boolean;
   className?: string;
 }) {
+  const { t } = useTranslation('common');
   const [copied, setCopied] = useState(false);
+  const text = copied ? t('actions.copied') : (label ?? t('actions.copy'));
   return (
     <button
       type="button"
@@ -88,11 +90,11 @@ export function CopyButton({
       className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-control-sm px-2.5 text-xs font-medium transition ${
         copied ? 'text-[var(--accent-text)]' : 'text-muted hover:bg-surface-3 hover:text-strong'
       } ${className}`}
-      aria-label={copied ? 'Kopyalandı' : label}
+      aria-label={text}
     >
       {copied ? <CheckIcon /> : <CopyIcon />}
       {/* Beside the code on a phone: the icon alone, so the code keeps the width. */}
-      <span className={compact ? 'hidden sm:inline' : ''}>{copied ? 'Kopyalandı' : label}</span>
+      <span className={compact ? 'hidden sm:inline' : ''}>{text}</span>
     </button>
   );
 }

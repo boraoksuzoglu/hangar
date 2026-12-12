@@ -1,6 +1,7 @@
-// i18n-pending: components — strings here are not translated yet; translate them, then delete this line.
 import { useState } from 'react';
-import { api } from './api.ts';
+import { Trans, useTranslation } from 'react-i18next';
+import { api, errorText } from './api.ts';
+import { formatList } from './i18n/format.ts';
 import { Button, chipClass, ErrorBox, Field, Notice, SettingsSection, usePoll } from './ui.tsx';
 
 /**
@@ -24,6 +25,7 @@ export function MoveCard({
   readyApp?: boolean;
   id?: string;
 }) {
+  const { t } = useTranslation('components');
   const { data } = usePoll(
     () => api<{ main: string; servers: { name: string; online: boolean }[] }>('/servers/choices'),
     0,
@@ -40,7 +42,8 @@ export function MoveCard({
     ...data.servers.map((s) => ({ name: s.name, label: s.name, online: s.online })),
   ].filter((o) => o.label !== here);
   const keyed = kind !== 'app';
-  const what = kind === 'app' || readyApp ? 'Uygulama' : kind === 'service' ? 'Servis' : 'Proje';
+  // A ready-made app is a template service, but people know it as an app.
+  const what = readyApp ? 'app' : kind;
   const submit = async () => {
     setBusy(true);
     setErr(null);
@@ -54,11 +57,13 @@ export function MoveCard({
       );
       setIdentity('');
       setDone(
-        `${r.to} sunucusuna taşınıyor.${r.apps?.length ? ` Bağlı uygulamalar da taşınacak: ${r.apps.join(', ')}.` : ''}`,
+        [t('move.moving', { server: r.to }), r.apps?.length ? t('move.linkedApps', { apps: formatList(r.apps) }) : '']
+          .filter(Boolean)
+          .join(' '),
       );
       onMoved?.();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -66,17 +71,16 @@ export function MoveCard({
   return (
     <SettingsSection
       id={id}
-      title="Başka sunucuya taşı"
+      title={t('move.title')}
       desc={
         <>
-          Şu an: <b>{here}</b>.{' '}
-          {kind === 'app'
-            ? 'Yeni sunucuda derlenip başlatılır, ardından adres oraya geçer. Derleme başarısız olursa uygulama yerinde kalır.'
-            : `Yeni bir yedekle hedef sunucuya taşınır ve eski kopya silinir. Birkaç dakika kesinti olur.${kind === 'service' && !readyApp ? ' Bu servisi kullanan uygulamalar da taşınır.' : ''}`}
+          <Trans t={t} i18nKey="move.current" values={{ server: here }} components={{ b: <b /> }} />{' '}
+          {kind === 'app' ? t('move.appDesc') : t('move.backupDesc')}
+          {kind === 'service' && !readyApp && <> {t('move.serviceApps')}</>}
         </>
       }
     >
-      <Field label="Hedef sunucu" group>
+      <Field label={t('move.target')} group>
         <div className="flex flex-wrap gap-1.5">
           {options.map((o) => (
             <button
@@ -92,7 +96,7 @@ export function MoveCard({
         </div>
       </Field>
       {keyed && (
-        <Field label="Yedek anahtarı" hint="Yalnızca bu taşımada kullanılır, saklanmaz.">
+        <Field label={t('move.key')} hint={t('move.keyHint')}>
           <textarea
             rows={2}
             value={identity}
@@ -110,7 +114,7 @@ export function MoveCard({
         disabled={!to || (keyed && !identity.includes('AGE-SECRET-KEY-1'))}
         onClick={submit}
       >
-        {what === 'Proje' ? 'Projeyi' : what === 'Servis' ? 'Servisi' : 'Uygulamayı'} taşı
+        {t(`move.submit.${what}`)}
       </Button>
     </SettingsSection>
   );

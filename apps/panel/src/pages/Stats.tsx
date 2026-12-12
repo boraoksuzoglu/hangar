@@ -1,7 +1,8 @@
-// i18n-pending: components — strings here are not translated yet; translate them, then delete this line.
 // Statistics tab of a project or an app: requests, errors, sizes.
 import { useRef, useState } from 'react';
-import { api, fmtBytes } from '../api.ts';
+import { useTranslation } from 'react-i18next';
+import { api } from '../api.ts';
+import { formatBytes, formatDate, formatNumber } from '../i18n/format.ts';
 import { Card, LoadGate, Notice, SettingsSection, usePoll } from '../ui.tsx';
 
 type Point = { t: number; n: number; e4: number; e5: number; bytes: number };
@@ -21,15 +22,12 @@ const C4 = '#c4952a';
 const C5 = '#dc3d43';
 const ACCENT = 'var(--accent-line)';
 
-const tr1 = (n: number) => n.toFixed(1).replace('.', ',');
+// Counts: whole numbers below a thousand, then short ("1.2K", "12K", "1.2M" · "1,2 B", "12 B", "1,2 Mn").
 const fmtN = (n: number) =>
-  n >= 1e6
-    ? `${tr1(n / 1e6)} mn`
-    : n >= 1e4
-      ? `${Math.round(n / 1e3)} bin`
-      : n >= 1e3
-        ? `${tr1(n / 1e3)} bin`
-        : String(Math.round(n));
+  n < 1e3
+    ? formatNumber(Math.round(n))
+    : formatNumber(n, { notation: 'compact', maximumFractionDigits: n >= 1e4 && n < 1e6 ? 0 : 1 });
+const fmtBytes = (n: number) => formatBytes(n);
 
 type Line = { label: string; color: string; values: number[] };
 
@@ -132,7 +130,7 @@ function LineChart({
           className="glass-strong pointer-events-none absolute top-0 rounded-row px-3 py-2 text-xs"
           style={{ left: `${(x(hover) / W) * 100}%`, transform: `translateX(${x(hover) > W * 0.7 ? '-105%' : '8px'})` }}
         >
-          <div className="mb-1 text-muted">{new Date(times[hover] * 1000).toLocaleString('tr-TR')}</div>
+          <div className="mb-1 text-muted">{formatDate(times[hover] * 1000)}</div>
           {lines.map((l) => (
             <div key={l.label} className="flex items-center gap-2">
               <i className="inline-block h-0.5 w-3" style={{ background: l.color }} />
@@ -165,6 +163,7 @@ function Tile({ label, value, sub }: { label: string; value: string; sub?: strin
   );
 }
 
+// Supabase product names: the same in every language.
 const API_LABEL: Record<string, string> = {
   rest: 'Data API',
   auth: 'Auth',
@@ -175,26 +174,23 @@ const API_LABEL: Record<string, string> = {
 };
 
 export function StatsTab({ path, sizes = true }: { path: string; sizes?: boolean }) {
+  const { t } = useTranslation('components');
   const [range, setRange] = useState<'24h' | '7d' | '30d'>('24h');
   const { data, error, reload } = usePoll(() => api<Stats>(`${path}/stats?range=${range}`), 60_000, [path, range]);
   if (!data) return <LoadGate error={error} onRetry={reload} />;
   const times = data.series.map((p) => p.t);
-  const stepLabel = (t: number) => {
-    const d = new Date(t * 1000);
-    return range === '24h'
-      ? d.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })
-      : d.toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' });
-  };
-  const errRate = data.total.n ? ((data.total.e5 + data.total.e4) / data.total.n) * 100 : 0;
+  const stepLabel = (ts: number) => formatDate(ts * 1000, range === '24h' ? 'hourMinute' : 'dayMonth');
+  const errRate = data.total.n ? (data.total.e5 + data.total.e4) / data.total.n : 0;
+  const rateDigits = errRate < 0.01 ? 2 : 1;
   const apiTotal = Object.values(data.api).reduce((a, b) => a + b, 0);
   return (
     <SettingsSection
       wide
       plain
-      title="İstatistik"
-      desc="Proxy'den geçen istekler ve hatalar."
+      title={t('stats.title')}
+      desc={t('stats.desc')}
       aside={
-        <div className="flex gap-1" role="group" aria-label="Zaman aralığı">
+        <div className="flex gap-1" role="group" aria-label={t('stats.range')}>
           {(['24h', '7d', '30d'] as const).map((r) => (
             <button
               key={r}
@@ -203,55 +199,59 @@ export function StatsTab({ path, sizes = true }: { path: string; sizes?: boolean
               onClick={() => setRange(r)}
               className={`rounded-control-sm px-3 py-1 text-xs ${range === r ? 'bg-tab text-tab-ink' : 'text-muted hover:text-strong'}`}
             >
-              {r === '24h' ? '24 saat' : r === '7d' ? '7 gün' : '30 gün'}
+              {t(`stats.ranges.${r}`)}
             </button>
           ))}
         </div>
       }
     >
       <div className="space-y-6">
-        {!data.collecting && <Notice>İstek sayıları yalnızca nginx proxy ile toplanır.</Notice>}
+        {!data.collecting && <Notice>{t('stats.notCollecting')}</Notice>}
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Tile label="İstek" value={fmtN(data.total.n)} sub={`${fmtBytes(data.total.bytes)} gönderildi`} />
           <Tile
-            label="Hata oranı"
-            value={`%${errRate.toFixed(errRate < 1 ? 2 : 1)}`}
-            sub={`${fmtN(data.total.e4)} istemci (4xx) · ${fmtN(data.total.e5)} sunucu (5xx)`}
+            label={t('stats.requests')}
+            value={fmtN(data.total.n)}
+            sub={t('stats.sent', { size: formatBytes(data.total.bytes) })}
+          />
+          <Tile
+            label={t('stats.errorRate')}
+            value={formatNumber(errRate, {
+              style: 'percent',
+              minimumFractionDigits: rateDigits,
+              maximumFractionDigits: rateDigits,
+            })}
+            sub={t('stats.errorSplit', { client: fmtN(data.total.e4), server: fmtN(data.total.e5) })}
           />
           {sizes && (
-            <Tile label="Veritabanı" value={data.latestSize ? fmtBytes(data.latestSize.db) : '—'} sub="saatlik ölçüm" />
+            <Tile label={t('stats.database')} value={formatBytes(data.latestSize?.db)} sub={t('stats.hourly')} />
           )}
           {sizes && (
-            <Tile
-              label="Storage"
-              value={data.latestSize ? fmtBytes(data.latestSize.storage) : '—'}
-              sub="saatlik ölçüm"
-            />
+            <Tile label={t('stats.storage')} value={formatBytes(data.latestSize?.storage)} sub={t('stats.hourly')} />
           )}
         </div>
         <Card className="p-5">
-          <div className="mb-3 font-medium">İstekler</div>
+          <div className="mb-3 font-medium">{t('stats.requestsChart')}</div>
           <LineChart
             times={times}
-            lines={[{ label: 'İstek', color: ACCENT, values: data.series.map((p) => p.n) }]}
+            lines={[{ label: t('stats.requests'), color: ACCENT, values: data.series.map((p) => p.n) }]}
             stepLabel={stepLabel}
           />
         </Card>
         <Card className="p-5">
-          <div className="mb-3 font-medium">Hatalar</div>
+          <div className="mb-3 font-medium">{t('stats.errors')}</div>
           <LineChart
             times={times}
             height={130}
             lines={[
-              { label: '4xx (istemci)', color: C4, values: data.series.map((p) => p.e4) },
-              { label: '5xx (sunucu)', color: C5, values: data.series.map((p) => p.e5) },
+              { label: t('stats.clientErrors'), color: C4, values: data.series.map((p) => p.e4) },
+              { label: t('stats.serverErrors'), color: C5, values: data.series.map((p) => p.e5) },
             ]}
             stepLabel={stepLabel}
           />
         </Card>
         {apiTotal > 0 && (
           <Card className="space-y-2 p-5">
-            <div className="mb-1 font-medium">API'lere göre</div>
+            <div className="mb-1 font-medium">{t('stats.byApi')}</div>
             {Object.entries(data.api)
               .sort((a, b) => b[1] - a[1])
               .map(([k, v]) => (
@@ -270,12 +270,12 @@ export function StatsTab({ path, sizes = true }: { path: string; sizes?: boolean
         )}
         {sizes && data.sizes.length > 1 && (
           <Card className="p-5">
-            <div className="mb-3 font-medium">Veritabanı boyutu</div>
+            <div className="mb-3 font-medium">{t('stats.databaseSize')}</div>
             <LineChart
               times={data.sizes.map((s) => s.ts)}
               height={120}
               fmt={fmtBytes}
-              lines={[{ label: 'Veritabanı', color: ACCENT, values: data.sizes.map((s) => s.db) }]}
+              lines={[{ label: t('stats.database'), color: ACCENT, values: data.sizes.map((s) => s.db) }]}
               stepLabel={stepLabel}
             />
           </Card>

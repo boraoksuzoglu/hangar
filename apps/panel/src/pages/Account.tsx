@@ -1,12 +1,15 @@
 import { useState, type FormEvent } from 'react';
-import { api } from '../api.ts';
+import { useTranslation } from 'react-i18next';
+import { api, errorText } from '../api.ts';
 import { useAppState } from '../App.tsx';
 import { Button, ErrorBox, Field, Notice, SettingsSection, SettingsStack } from '../ui.tsx';
 import { AccountSecurity } from './Security.tsx';
 import { QuotaCard } from '../Quota.tsx';
 import { ThemeSwitch } from '../theme.tsx';
+import { LanguageSwitch } from '../i18n/LanguageSwitch.tsx';
 
 export function AccountPage() {
+  const { t } = useTranslation(['account', 'common']);
   const { state } = useAppState();
   const [current, setCurrent] = useState('');
   const [password, setPassword] = useState('');
@@ -17,7 +20,7 @@ export function AccountPage() {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (password !== confirm) return setError('Şifreler aynı değil.');
+    if (password !== confirm) return setError(t('common:validation.passwordMismatch'));
     setBusy(true);
     setError(null);
     setDone(false);
@@ -28,7 +31,7 @@ export function AccountPage() {
       setPassword('');
       setConfirm('');
     } catch (err) {
-      setError((err as Error).message);
+      setError(errorText(err));
     } finally {
       setBusy(false);
     }
@@ -38,30 +41,26 @@ export function AccountPage() {
   return (
     <div className="space-y-8">
       <div>
-        <h1 className="text-3xl font-light tracking-tight sm:text-4xl">Hesap</h1>
+        <h1 className="text-3xl font-light tracking-tight sm:text-4xl">{t('title')}</h1>
         <p className="text-sm break-all text-muted">
-          {state.user?.email} · {member ? 'Üye' : 'Yönetici'}
+          {state.user?.email} · {t(member ? 'common:roles.member' : 'common:roles.admin')}
         </p>
       </div>
       <SettingsStack>
         {member && (
-          <SettingsSection
-            title="Kotan"
-            desc="Kullanabileceğin kaynakları yönetici belirler. Daha fazlası için yöneticine yaz."
-            plain
-          >
+          <SettingsSection title={t('quota.title')} desc={t('quota.desc')} plain>
             <QuotaCard bare />
           </SettingsSection>
         )}
-        <SettingsSection
-          title="Görünüm"
-          desc="Sistem, cihazının açık / koyu ayarını izler. Seçim bu tarayıcıda saklanır."
-        >
+        <SettingsSection title={t('appearance.title')} desc={t('appearance.desc')}>
           <ThemeSwitch className="sm:max-w-sm" />
         </SettingsSection>
-        <SettingsSection title="Şifre" desc="En az 10 karakter. Değiştirince diğer cihazlardaki oturumların kapanır.">
+        <SettingsSection title={t('language.title')} desc={t('language.desc')}>
+          <LanguageSwitch className="sm:max-w-sm" />
+        </SettingsSection>
+        <SettingsSection title={t('password.title')} desc={t('password.desc')}>
           <form className="space-y-4" onSubmit={submit}>
-            <Field label="Mevcut şifre">
+            <Field label={t('password.current')}>
               <input
                 type="password"
                 autoComplete="current-password"
@@ -71,7 +70,7 @@ export function AccountPage() {
               />
             </Field>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Yeni şifre">
+              <Field label={t('password.new')}>
                 <input
                   type="password"
                   autoComplete="new-password"
@@ -81,7 +80,7 @@ export function AccountPage() {
                   minLength={10}
                 />
               </Field>
-              <Field label="Yeni şifre (tekrar)">
+              <Field label={t('password.repeat')}>
                 <input
                   type="password"
                   autoComplete="new-password"
@@ -92,19 +91,15 @@ export function AccountPage() {
               </Field>
             </div>
             <ErrorBox error={error} />
-            {done && <Notice tone="ok">Şifre güncellendi.</Notice>}
+            {done && <Notice tone="ok">{t('password.updated')}</Notice>}
             <div className="flex justify-end">
               <Button variant="primary" type="submit" loading={busy}>
-                Şifreyi değiştir
+                {t('password.submit')}
               </Button>
             </div>
           </form>
         </SettingsSection>
-        <SettingsSection
-          title="İki adımlı giriş"
-          desc="Girişte şifreden sonra ikinci bir doğrulama istenir. Birden fazla yöntem ekleyebilirsin; passkey en kolayı."
-          plain
-        >
+        <SettingsSection title={t('twoFactor.title')} desc={t('twoFactor.desc')} plain>
           <AccountSecurity bare />
         </SettingsSection>
       </SettingsStack>

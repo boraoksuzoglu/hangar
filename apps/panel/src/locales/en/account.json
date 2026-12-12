@@ -1,1 +1,28 @@
-{}
+{
+  "title": "Account",
+  "quota": {
+    "title": "Your quota",
+    "desc": "Your admin decides which resources you can use. Ask them if you need more."
+  },
+  "appearance": {
+    "title": "Appearance",
+    "desc": "System follows your device's light or dark setting. The choice is saved in this browser."
+  },
+  "language": {
+    "title": "Language",
+    "desc": "The panel's language. Saved in this browser and to your account."
+  },
+  "password": {
+    "title": "Password",
+    "desc": "At least 10 characters. Changing it signs you out on your other devices.",
+    "current": "Current password",
+    "new": "New password",
+    "repeat": "New password (again)",
+    "submit": "Change password",
+    "updated": "Password updated."
+  },
+  "twoFactor": {
+    "title": "Two-step sign-in",
+    "desc": "After your password, sign-in asks for a second check. You can add more than one method; a passkey is the easiest."
+  }
+}

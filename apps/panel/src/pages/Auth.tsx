@@ -1,10 +1,12 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { api, type TwoFactorMethods } from '../api.ts';
+import { useTranslation } from 'react-i18next';
+import { api, errorText, type TwoFactorMethods } from '../api.ts';
 import { PasskeyLoginButton, TwoFactorStep } from './Security.tsx';
 import { useAppState } from '../App.tsx';
 import { Button, Card, ErrorBox, Field, Loading, Logo } from '../ui.tsx';
 import { CodeBlock } from '../CodeBlock.tsx';
+import { LanguageSwitch } from '../i18n/LanguageSwitch.tsx';
 
 // Tokens arrive in the URL fragment (#token=…) so they never reach server logs.
 function fragmentToken(): string {
@@ -23,6 +25,10 @@ function AuthCard({ title, subtitle, children }: { title: string; subtitle?: Rea
           {subtitle && <p className="text-sm text-muted">{subtitle}</p>}
         </div>
         <Card className="p-6">{children}</Card>
+        {/* Before sign-in the language is this browser's (cookie + localStorage). */}
+        <div className="flex justify-center">
+          <LanguageSwitch size="sm" className="w-full max-w-[14rem]" />
+        </div>
       </div>
     </div>
   );
@@ -39,9 +45,10 @@ function PasswordFields({
   confirm: string;
   setConfirm: (v: string) => void;
 }) {
+  const { t } = useTranslation('auth');
   return (
     <>
-      <Field label="Şifre" hint="En az 10 karakter.">
+      <Field label={t('fields.password')} hint={t('fields.passwordHint')}>
         <input
           type="password"
           autoComplete="new-password"
@@ -51,7 +58,7 @@ function PasswordFields({
           minLength={10}
         />
       </Field>
-      <Field label="Şifreyi onayla">
+      <Field label={t('fields.confirmPassword')}>
         <input
           type="password"
           autoComplete="new-password"
@@ -65,6 +72,7 @@ function PasswordFields({
 }
 
 export function SetupPage() {
+  const { t } = useTranslation(['auth', 'common']);
   const { refresh } = useAppState();
   const navigate = useNavigate();
   const [token] = useState(fragmentToken);
@@ -79,7 +87,7 @@ export function SetupPage() {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (password !== confirm) return setError('Şifreler aynı değil.');
+    if (password !== confirm) return setError(t('common:validation.passwordMismatch'));
     setBusy(true);
     setError(null);
     try {
@@ -87,7 +95,7 @@ export function SetupPage() {
       await refresh();
       navigate('/');
     } catch (err) {
-      setError((err as Error).message);
+      setError(errorText(err));
     } finally {
       setBusy(false);
     }
@@ -95,22 +103,22 @@ export function SetupPage() {
 
   if (!token)
     return (
-      <AuthCard title="Kurulum" subtitle="Bu sayfa kurulumda verilen tek kullanımlık bağlantıyla açılır.">
-        <p className="text-sm text-muted">Bağlantıyı sunucuda görmek için:</p>
+      <AuthCard title={t('setup.title')} subtitle={t('setup.subtitle')}>
+        <p className="text-sm text-muted">{t('setup.showLink')}</p>
         <CodeBlock lang="bash" className="mt-2" code="sudo cat /opt/hangar/data/setup-url.txt" />
       </AuthCard>
     );
 
   return (
-    <AuthCard title="Hangar'a hoş geldin" subtitle="Başlamak için yönetici hesabını oluştur.">
+    <AuthCard title={t('setup.welcome')} subtitle={t('setup.welcomeSubtitle')}>
       <form className="space-y-4" onSubmit={submit}>
-        <Field label="E-posta">
+        <Field label={t('fields.email')}>
           <input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
         </Field>
         <PasswordFields password={password} setPassword={setPassword} confirm={confirm} setConfirm={setConfirm} />
         <ErrorBox error={error} />
         <Button variant="primary" className="w-full" loading={busy} type="submit">
-          Hesabı oluştur
+          {t('createAccount')}
         </Button>
       </form>
     </AuthCard>
@@ -118,6 +126,7 @@ export function SetupPage() {
 }
 
 export function InvitePage() {
+  const { t } = useTranslation(['auth', 'common']);
   const { refresh } = useAppState();
   const navigate = useNavigate();
   const [token] = useState(fragmentToken);
@@ -127,16 +136,16 @@ export function InvitePage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    if (!token) return setError('Davet bağlantısı eksik.');
+    if (!token) return setError(t('invite.missingLink'));
     history.replaceState(null, '', '/invite');
     api<{ email: string }>(`/invites/${encodeURIComponent(token)}`)
       .then((r) => setEmail(r.email))
-      .catch((e) => setError(e.message));
-  }, [token]);
+      .catch((e) => setError(errorText(e)));
+  }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (password !== confirm) return setError('Şifreler aynı değil.');
+    if (password !== confirm) return setError(t('common:validation.passwordMismatch'));
     setBusy(true);
     setError(null);
     try {
@@ -144,20 +153,20 @@ export function InvitePage() {
       await refresh();
       navigate('/');
     } catch (err) {
-      setError((err as Error).message);
+      setError(errorText(err));
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <AuthCard title="Davet" subtitle={email ? <>{email} için şifreni belirle.</> : undefined}>
+    <AuthCard title={t('invite.title')} subtitle={email ? t('invite.subtitle', { email }) : undefined}>
       {email ? (
         <form className="space-y-4" onSubmit={submit}>
           <PasswordFields password={password} setPassword={setPassword} confirm={confirm} setConfirm={setConfirm} />
           <ErrorBox error={error} />
           <Button variant="primary" className="w-full" loading={busy} type="submit">
-            Hesabı oluştur
+            {t('createAccount')}
           </Button>
         </form>
       ) : error ? (
@@ -170,6 +179,7 @@ export function InvitePage() {
 }
 
 export function LoginPage() {
+  const { t } = useTranslation('auth');
   const { refresh } = useAppState();
   const navigate = useNavigate();
   const [params] = useSearchParams();
@@ -196,7 +206,7 @@ export function LoginPage() {
       if (r.needs2fa && r.methods) setSecond(r.methods);
       else await done();
     } catch (err) {
-      setError((err as Error).message);
+      setError(errorText(err));
     } finally {
       setBusy(false);
     }
@@ -204,21 +214,21 @@ export function LoginPage() {
 
   if (second)
     return (
-      <AuthCard title="İkinci adım">
+      <AuthCard title={t('login.secondStep')}>
         <TwoFactorStep methods={second} onDone={done} onBack={() => setSecond(null)} />
       </AuthCard>
     );
 
   return (
-    <AuthCard title="Giriş yap">
+    <AuthCard title={t('login.title')}>
       <PasskeyLoginButton onDone={done} />
       <div className="my-4 flex items-center gap-3 text-xs text-muted">
         <span className="h-px flex-1 bg-[var(--line)]" />
-        ya da
+        {t('login.or')}
         <span className="h-px flex-1 bg-[var(--line)]" />
       </div>
       <form className="space-y-4" onSubmit={submit}>
-        <Field label="E-posta">
+        <Field label={t('fields.email')}>
           <input
             type="email"
             autoComplete="username webauthn"
@@ -228,7 +238,7 @@ export function LoginPage() {
             autoFocus
           />
         </Field>
-        <Field label="Şifre">
+        <Field label={t('fields.password')}>
           <input
             type="password"
             autoComplete="current-password"
@@ -239,7 +249,7 @@ export function LoginPage() {
         </Field>
         <ErrorBox error={error} />
         <Button variant="primary" className="w-full" loading={busy} type="submit">
-          Giriş
+          {t('login.submit')}
         </Button>
       </form>
     </AuthCard>

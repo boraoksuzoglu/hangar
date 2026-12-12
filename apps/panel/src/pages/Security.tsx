@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
 import QRCode from 'qrcode';
-import { api, setReauthHandler, type TwoFactorMethods } from '../api.ts';
+import i18n from 'i18next';
+import { Trans, useTranslation } from 'react-i18next';
+import { api, errorText, setReauthHandler, type TwoFactorMethods } from '../api.ts';
 import { useAppState } from '../App.tsx';
 import { Link } from 'react-router';
 import {
@@ -28,8 +30,8 @@ const passkeySupported = () => typeof window !== 'undefined' && !!window.PublicK
 const errText = (e: unknown) => {
   const m = (e as Error).message ?? String(e);
   if (/NotAllowedError|cancel|timed out|The operation either timed out/i.test(m))
-    return 'İşlem iptal edildi ya da zaman aşımına uğradı.';
-  return m;
+    return i18n.t('auth:twoFactor.cancelled');
+  return errorText(e);
 };
 
 // ---------------- shared: code input for one method ----------------
@@ -45,10 +47,11 @@ function MethodPicker({
   value: Method;
   onChange: (m: Method) => void;
 }) {
-  const items: { key: Method; label: string; show: boolean }[] = [
-    { key: 'passkey', label: 'Passkey', show: methods.passkey && passkeySupported() },
-    { key: 'totp', label: 'Doğrulama uygulaması', show: methods.totp },
-    { key: 'recovery', label: 'Kurtarma kodu', show: methods.recovery > 0 },
+  const { t } = useTranslation('auth');
+  const items: { key: Method; show: boolean }[] = [
+    { key: 'passkey', show: methods.passkey && passkeySupported() },
+    { key: 'totp', show: methods.totp },
+    { key: 'recovery', show: methods.recovery > 0 },
   ];
   return (
     <div className="flex flex-wrap gap-1">
@@ -62,7 +65,7 @@ function MethodPicker({
             aria-pressed={value === i.key}
             className={chipClass(value === i.key)}
           >
-            {i.label}
+            {t(`twoFactor.methods.${i.key}`)}
           </button>
         ))}
     </div>
@@ -87,6 +90,7 @@ function VerifyForm({
   onDone: () => void;
   extra?: (b: Record<string, unknown>) => Record<string, unknown>;
 }) {
+  const { t } = useTranslation('auth');
   const [method, setMethod] = useState<Method>(firstMethod(methods));
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
@@ -134,11 +138,11 @@ function VerifyForm({
       <MethodPicker methods={methods} value={method} onChange={setMethod} />
       {method === 'passkey' ? (
         <Button variant="primary" className="w-full" onClick={passkey} loading={busy}>
-          Passkey ile doğrula
+          {t('twoFactor.verifyPasskey')}
         </Button>
       ) : (
         <form className="space-y-3" onSubmit={submit}>
-          <Field label={method === 'recovery' ? 'Kurtarma kodu' : '6 haneli kod'}>
+          <Field label={method === 'recovery' ? t('twoFactor.methods.recovery') : t('twoFactor.code')}>
             <input
               value={code}
               onChange={(e) => setCode(e.target.value.trim())}
@@ -150,7 +154,7 @@ function VerifyForm({
             />
           </Field>
           <Button variant="primary" className="w-full" type="submit" loading={busy}>
-            Doğrula
+            {t('twoFactor.verify')}
           </Button>
         </form>
       )}
@@ -170,20 +174,22 @@ export function TwoFactorStep({
   onDone: () => void;
   onBack: () => void;
 }) {
+  const { t } = useTranslation('auth');
   const [remember, setRemember] = useState(false);
   return (
     <div className="space-y-4">
-      <p className="text-sm text-muted">İkinci adımı tamamla.</p>
+      <p className="text-sm text-muted">{t('twoFactor.intro')}</p>
       <VerifyForm methods={methods} base="login" onDone={onDone} extra={(b) => ({ ...b, remember })} />
-      <Toggle checked={remember} onChange={setRemember} label="Bu cihazı 30 gün hatırla" />
+      <Toggle checked={remember} onChange={setRemember} label={t('twoFactor.remember')} />
       <button type="button" className="text-xs text-muted underline" onClick={onBack}>
-        Geri
+        {t('twoFactor.back')}
       </button>
     </div>
   );
 }
 
 export function PasskeyLoginButton({ onDone }: { onDone: () => void }) {
+  const { t } = useTranslation('auth');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   if (!passkeySupported()) return null;
@@ -207,7 +213,7 @@ export function PasskeyLoginButton({ onDone }: { onDone: () => void }) {
           }
         }}
       >
-        Passkey ile giriş yap
+        {t('login.passkey')}
       </Button>
       <ErrorBox error={err} />
     </div>
@@ -217,6 +223,7 @@ export function PasskeyLoginButton({ onDone }: { onDone: () => void }) {
 // ---------------- re-verification for sensitive actions ----------------
 
 export function ReauthHost() {
+  const { t } = useTranslation('auth');
   const { state } = useAppState();
   const [open, setOpen] = useState(false);
   const resolver = useRef<((ok: boolean) => void) | null>(null);
@@ -238,9 +245,9 @@ export function ReauthHost() {
   const methods = state.twoFactor?.methods;
   if (!methods) return null;
   return (
-    <Modal open={open} onClose={() => close(false)} title="Kimliğini doğrula">
+    <Modal open={open} onClose={() => close(false)} title={t('reauth.title')}>
       <div className="space-y-4">
-        <p className="text-sm text-muted">Bu işlem için kimliğini yeniden doğrulaman gerekiyor.</p>
+        <p className="text-sm text-muted">{t('reauth.body')}</p>
         <VerifyForm methods={methods} base="reauth" onDone={() => close(true)} />
       </div>
     </Modal>
@@ -250,12 +257,12 @@ export function ReauthHost() {
 // ---------------- recovery codes ----------------
 
 function RecoveryCodes({ codes, onClose }: { codes: string[] | null; onClose: () => void }) {
+  const { t } = useTranslation('auth');
   return (
-    <Modal open={!!codes} onClose={onClose} title="Kurtarma kodların">
+    <Modal open={!!codes} onClose={onClose} title={t('recoveryCodes.title')}>
       <div className="space-y-4">
         <Notice tone="warn">
-          Diğer yöntemlere erişemezsen bu kodlarla giriş yaparsın. Her kod bir kez kullanılır.{' '}
-          <b>Yalnızca şimdi gösteriliyor</b>; parola yöneticine kaydet.
+          <Trans t={t} i18nKey="recoveryCodes.notice" components={{ b: <b /> }} />
         </Notice>
         <pre className="grid grid-cols-2 gap-2 rounded-inner border border-line bg-panel-2 p-3 text-center font-mono text-sm sm:p-4">
           {codes?.map((c) => (
@@ -265,7 +272,7 @@ function RecoveryCodes({ codes, onClose }: { codes: string[] | null; onClose: ()
         <div className="flex justify-between">
           <CopyButton value={() => (codes ?? []).join('\n')} />
           <Button variant="primary" onClick={onClose}>
-            Kaydettim
+            {t('recoveryCodes.saved')}
           </Button>
         </div>
       </div>

@@ -1,1 +1,28 @@
-{}
+{
+  "title": "Hesap",
+  "quota": {
+    "title": "Kotan",
+    "desc": "Kullanabileceğin kaynakları yönetici belirler. Daha fazlası için yöneticine yaz."
+  },
+  "appearance": {
+    "title": "Görünüm",
+    "desc": "Sistem, cihazının açık / koyu ayarını izler. Seçim bu tarayıcıda saklanır."
+  },
+  "language": {
+    "title": "Dil",
+    "desc": "Panelin dili. Bu tarayıcıda ve hesabında saklanır."
+  },
+  "password": {
+    "title": "Şifre",
+    "desc": "En az 10 karakter. Değiştirince diğer cihazlardaki oturumların kapanır.",
+    "current": "Mevcut şifre",
+    "new": "Yeni şifre",
+    "repeat": "Yeni şifre (tekrar)",
+    "submit": "Şifreyi değiştir",
+    "updated": "Şifre güncellendi."
+  },
+  "twoFactor": {
+    "title": "İki adımlı giriş",
+    "desc": "Girişte şifreden sonra ikinci bir doğrulama istenir. Birden fazla yöntem ekleyebilirsin; passkey en kolayı."
+  }
+}

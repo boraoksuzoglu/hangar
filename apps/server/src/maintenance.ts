@@ -168,10 +168,13 @@ async function releaseNotes(
 
 // ---------------- channel, versions ----------------
 
-/** The update channel: the panel's setting, else HANGAR_UPDATE_CHANNEL, else main. */
+/**
+ * The update channel: the panel's setting, else HANGAR_UPDATE_CHANNEL, else
+ * stable. Installs older than that default keep main (migration 32).
+ */
 export function updateChannel(): Channel {
-  const v = kvGet('update_channel') ?? config.updateChannel;
-  return v === 'stable' ? 'stable' : 'main';
+  const v = kvGet('update_channel') ?? config.updateChannel ?? kvGet('update_channel_default');
+  return v === 'main' ? 'main' : 'stable';
 }
 
 export function setUpdateChannel(user: User, channel: unknown) {

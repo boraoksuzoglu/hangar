@@ -520,11 +520,20 @@ const migrations: string[] = [
   `
   ALTER TABLE users ADD COLUMN locale TEXT;
   `,
+  // 32: new installs follow the "stable" update channel (release tags) by
+  // default. Installs that already have users were following "main" by
+  // default and keep it unless an admin picks another channel
+  // (maintenance.ts updateChannel()).
+  `
+  INSERT INTO kv (key, value)
+    SELECT 'update_channel_default', 'main' WHERE EXISTS (SELECT 1 FROM users)
+    ON CONFLICT(key) DO NOTHING;
+  `,
 ];
 
 // Bump with every new migration: a deleted or reordered entry then fails at
 // startup instead of silently skipping or repeating schema changes.
-const LATEST = 31;
+const LATEST = 32;
 if (migrations.length !== LATEST)
   throw new Error(`db.ts has ${migrations.length} migrations, expected ${LATEST}: migrations are append-only`);
 

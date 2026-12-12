@@ -8015,11 +8015,16 @@ test('hangar versions: running version, update channel, main and stable checks, 
   let sys = (await call('/api/system', { cookie: admin })).json;
   assert.deepEqual(
     [sys.hangar.version, sys.hangar.commit, sys.hangar.channel, sys.version.version],
-    ['0.2.0', HEAD, 'main', '0.2.0'],
+    ['0.2.0', HEAD, 'stable', '0.2.0'],
   );
+  // New installs follow release tags; an install that existed before that
+  // default (migration 32 marks it) keeps following main.
+  const sdb = new DatabaseSync(path.join(dir, 'hangar.db'));
+  sdb.prepare(`INSERT INTO kv (key, value) VALUES ('update_channel_default', 'main')`).run();
+  sys = (await call('/api/system', { cookie: admin })).json;
+  assert.equal(sys.hangar.channel, 'main');
 
   // A check saved before channels existed still reads (main channel).
-  const sdb = new DatabaseSync(path.join(dir, 'hangar.db'));
   sdb
     .prepare(
       `INSERT INTO kv (key, value) VALUES ('update_check', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,

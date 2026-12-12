@@ -318,5 +318,24 @@
     "backupFirstHint": "Recommended. If the backup fails, the update doesn't run.",
     "noBackup": "Backups aren't set up, so no backup can be taken before the update.",
     "ackBreaking": "I've read the notes marked “caution”."
+  },
+  "schema": {
+    "title": "Take schema changes from a copy",
+    "desc": "Try a change on a copy, then apply the schema to this project. Data isn't moved.",
+    "empty": "No running project to compare with",
+    "emptyHint": "Clone the project first.",
+    "source": "Source project…",
+    "show": "Show diff",
+    "same": "No differences; the schemas match.",
+    "summary_one": "<b>{{n}}</b> change · {{target}} ← {{source}}",
+    "summary_other": "<b>{{n}}</b> changes · {{target}} ← {{source}}",
+    "sqlTitle": "SQL to apply",
+    "dropsData": "This change drops a table, column or schema. Deleted data is lost.",
+    "allowLoss": "Allow data loss",
+    "apply": "Apply to {{name}}",
+    "confirmTitle": "Apply the schema changes to “{{name}}”?",
+    "confirmBody": "The SQL is applied to the {{name}} database. A backup is taken first.",
+    "applied": "Applied.",
+    "appliedBackup": "Applied. The previous state was backed up: {{backup}}"
   }
 }

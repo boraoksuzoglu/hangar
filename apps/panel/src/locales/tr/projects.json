@@ -318,5 +318,24 @@
     "backupFirstHint": "Önerilir. Yedek alınamazsa güncelleme yapılmaz.",
     "noBackup": "Yedekleme ayarlı değil; güncellemeden önce yedek alınamaz.",
     "ackBreaking": "“Dikkat” işaretli notları okudum."
+  },
+  "schema": {
+    "title": "Kopyadaki şema değişikliklerini al",
+    "desc": "Değişikliği bir kopyada dene, sonra şemayı bu projeye uygula. Veri taşınmaz.",
+    "empty": "Karşılaştırılacak çalışan bir proje yok",
+    "emptyHint": "Önce projeyi kopyala.",
+    "source": "Kaynak proje…",
+    "show": "Farkı göster",
+    "same": "Fark yok, şemalar aynı.",
+    "summary_one": "<b>{{n}}</b> değişiklik · {{target}} ← {{source}}",
+    "summary_other": "<b>{{n}}</b> değişiklik · {{target}} ← {{source}}",
+    "sqlTitle": "Uygulanacak SQL",
+    "dropsData": "Bu değişiklik tablo, kolon ya da şema siliyor. Silinen veriler kaybolur.",
+    "allowLoss": "Veri kaybına izin ver",
+    "apply": "{{name}} projesine uygula",
+    "confirmTitle": "Şema değişiklikleri “{{name}}” projesine uygulansın mı?",
+    "confirmBody": "{{name}} veritabanına uygulanacak. Önce yedek alınır.",
+    "applied": "Uygulandı.",
+    "appliedBackup": "Uygulandı. Önceki hali yedeklendi: {{backup}}"
   }
 }

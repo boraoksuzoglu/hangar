@@ -234,6 +234,23 @@ export async function versionInfo() {
 
 const TAG = /^v\d+\.\d+\.\d+$/;
 
+// git's words for a repository it may not read, and for one it cannot reach.
+const NO_ACCESS =
+  /could not read (Username|Password)|repository\b.*\bnot found|Authentication failed|Invalid username or (password|token)|Password authentication is not supported|returned error: 40[134]/i;
+const UNREACHABLE = /Could not resolve host|Failed to connect|Connection (timed out|refused)|Operation timed out/i;
+
+/**
+ * A failed `git fetch` as an error the panel can explain: a repository git
+ * may not read (private without the GitHub App, or gone) or a remote it
+ * cannot reach; anything else keeps git's own words.
+ */
+export function fetchError(stderr: string): AgentError {
+  const msg = `git fetch failed: ${tail(stderr)}`;
+  if (NO_ACCESS.test(stderr)) return new AgentError(502, msg, 'UPDATE_GITHUB_REPO_NOT_FOUND');
+  if (UNREACHABLE.test(stderr)) return new AgentError(502, msg, 'UPDATE_REMOTE_UNREACHABLE');
+  return new AgentError(502, msg);
+}
+
 /**
  * What an update would bring: commits between HEAD and the target (the
  * branch on GitHub, or a release tag), the target's VERSION, and whether
@@ -248,7 +265,7 @@ export async function checkUpdates(input: { token?: string; tag?: string }) {
         input.token,
       )
     : await git(['fetch', '--quiet', 'origin', BRANCH], input.token);
-  if (f.code !== 0) throw new AgentError(502, `git fetch failed: ${tail(f.stderr)}`);
+  if (f.code !== 0) throw fetchError(f.stderr);
   const target = input.tag ? `refs/tags/${input.tag}^{commit}` : `origin/${BRANCH}`;
   const targetCommit = (await git(['rev-parse', target])).stdout.trim();
   if (!/^[0-9a-f]{40}$/.test(targetCommit))

@@ -218,7 +218,7 @@ const projectBodies: { slug: string; body: any }[] = [];
 // not found, as before), the bodies of update calls, and the fake GitHub
 // repo's tags, CHANGELOG.md per ref and releases.
 const HEAD = 'a'.repeat(40);
-let fakeHangar: { githubRepo: string } | null = null;
+let fakeHangar: { githubRepo: string; fetchError?: { error: string; code: string } } | null = null;
 const hangarCalls: { path: string; body: any }[] = [];
 let hangarTags: { name: string; commit: { sha: string } }[] = [];
 const hangarChangelogs: Record<string, string> = {};
@@ -290,6 +290,7 @@ before(async () => {
         commit: behind[0].commit,
         version: body.tag ? body.tag.slice(1) : '0.3.0',
       };
+      if (url === '/hangar/update-check' && fakeHangar.fetchError) return send(fakeHangar.fetchError, 502);
       if (url === '/hangar/update-check')
         return send({
           ...v,
@@ -8511,6 +8512,23 @@ test('hangar versions: running version, update channel, main and stable checks, 
   assert.equal(r.json.totalCommits, 75);
   assert.equal(r.json.compareUrl, `https://github.com/acme/hangar/compare/${HEAD}...${'1'.repeat(40)}`);
   assert.equal(r.json.target, undefined, "the agent's own fields stay inside");
+
+  // Main channel, a repository git may not read (private, no GitHub App): the same clear error as stable's.
+  fakeHangar.fetchError = {
+    error: "git fetch failed: fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+    code: 'UPDATE_GITHUB_REPO_NOT_FOUND',
+  };
+  r = await call('/api/system/update-check', { method: 'POST', cookie: admin });
+  assert.equal(r.status, 502, r.text);
+  assert.equal(r.json.code, 'UPDATE_GITHUB_REPO_NOT_FOUND');
+  assert.doesNotMatch(r.json.message, /git fetch|Username/);
+  fakeHangar.fetchError = {
+    error: 'git fetch failed: Could not resolve host: github.com',
+    code: 'UPDATE_REMOTE_UNREACHABLE',
+  };
+  r = await call('/api/system/update-check', { method: 'POST', cookie: admin });
+  assert.equal(r.json.code, 'UPDATE_REMOTE_UNREACHABLE');
+  delete fakeHangar.fetchError;
 
   // The channel: admins only, two values, the old check is dropped, the change is in the audit log.
   assert.equal(

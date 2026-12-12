@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { TRANSIENT_STATUSES, reconcileOnBoot } from './recover.ts';
+import { RESTORE_ALL_KEY, TRANSIENT_STATUSES, reconcileOnBoot } from './recover.ts';
 
 test('transient projects, services and running backups become errors with a message', () => {
   const db = new DatabaseSync(':memory:');
@@ -58,7 +58,67 @@ test('transient projects, services and running backups become errors with a mess
     ['ok', 'error'],
   );
   // Running it again changes nothing.
-  assert.deepEqual(reconcileOnBoot(db), { projects: [], services: [], backups: 0, moves: [] });
+  assert.deepEqual(reconcileOnBoot(db), { projects: [], services: [], backups: 0, moves: [], restoreAll: null });
+});
+
+test('restore-all: the first start after install keeps the "restoring" rows for dr apply; a later one resets them', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec(`
+    CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE projects (id INTEGER PRIMARY KEY, slug TEXT, status TEXT, status_message TEXT NOT NULL DEFAULT '');
+    CREATE TABLE services (id INTEGER PRIMARY KEY, slug TEXT, status TEXT, status_message TEXT NOT NULL DEFAULT '');
+    CREATE TABLE backups (id INTEGER PRIMARY KEY, status TEXT, message TEXT NOT NULL DEFAULT '', finished_at TEXT);
+  `);
+  // As the agent's install step (dr.ts install) leaves the restored registry.
+  db.prepare(
+    `INSERT INTO projects (slug, status) VALUES ('demo', 'restoring'), ('demo2', 'restoring'), ('half', 'creating')`,
+  ).run();
+  db.prepare(`INSERT INTO services (slug, status) VALUES ('drdb', 'restoring')`).run();
+  db.prepare(`INSERT INTO backups (status) VALUES ('running')`).run();
+  db.prepare(`INSERT INTO kv (key, value) VALUES (?, ?)`).run(RESTORE_ALL_KEY, JSON.stringify({ since: 'x' }));
+  const statuses = () =>
+    [
+      ...(db.prepare('SELECT slug, status FROM projects ORDER BY id').all() as { slug: string; status: string }[]),
+      ...(db.prepare('SELECT slug, status FROM services ORDER BY id').all() as { slug: string; status: string }[]),
+    ].map((r) => `${r.slug}:${r.status}`);
+
+  // The core's start by restore-all: dr apply comes next and needs them as they are.
+  const first = reconcileOnBoot(db);
+  assert.deepEqual(first.restoreAll, { state: 'waiting', projects: ['demo', 'demo2'], services: ['drdb'] });
+  assert.deepEqual(first.projects, ['half'], 'other interrupted work is still reset');
+  assert.deepEqual(statuses(), ['demo:restoring', 'demo2:restoring', 'half:error', 'drdb:restoring']);
+  assert.equal(first.backups, 1);
+  const marker = JSON.parse(
+    (db.prepare('SELECT value FROM kv WHERE key = ?').get(RESTORE_ALL_KEY) as { value: string }).value,
+  );
+  assert.equal(marker.since, 'x');
+  assert.ok(marker.booted, 'the marker notes that a start has seen it');
+
+  // The core restarted before dr apply finished (it removes the marker):
+  // what is still "restoring" was interrupted.
+  db.prepare(`UPDATE projects SET status = 'running' WHERE slug = 'demo'`).run();
+  const second = reconcileOnBoot(db);
+  assert.deepEqual(second.restoreAll, { state: 'interrupted', projects: ['demo2'], services: ['drdb'] });
+  assert.deepEqual(second.projects, ['demo2']);
+  assert.deepEqual(second.services, ['drdb']);
+  assert.deepEqual(statuses(), ['demo:running', 'demo2:error', 'half:error', 'drdb:error']);
+  assert.match(
+    (db.prepare(`SELECT status_message FROM projects WHERE slug = 'demo2'`).get() as { status_message: string })
+      .status_message,
+    /^Disaster recovery was interrupted by a restart of Hangar/,
+  );
+  assert.equal(db.prepare('SELECT value FROM kv WHERE key = ?').get(RESTORE_ALL_KEY), undefined);
+
+  // Without the marker, a single interrupted restore is reset as before.
+  db.prepare(`UPDATE projects SET status = 'restoring' WHERE slug = 'demo'`).run();
+  const third = reconcileOnBoot(db);
+  assert.equal(third.restoreAll, null);
+  assert.deepEqual(third.projects, ['demo']);
+  assert.match(
+    (db.prepare(`SELECT status_message FROM projects WHERE slug = 'demo'`).get() as { status_message: string })
+      .status_message,
+    /^Interrupted by a restart of Hangar while restoring it\./,
+  );
 });
 
 test('interrupted moves: a message per resource, apps back on their server, leftovers known', async () => {

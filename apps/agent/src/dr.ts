@@ -265,6 +265,11 @@ async function install(rehearsal: boolean) {
     db.prepare(
       `UPDATE services SET status = 'restoring', status_message = 'Felaket kurtarma: yedekten geri geliyor'${main('services')}`,
     ).run();
+    // The core's first start must leave these "restoring" rows to dr apply
+    // (server/recover.ts); dr apply removes the marker when it is done.
+    db.prepare(
+      `INSERT INTO kv (key, value) VALUES ('restore_all', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    ).run(JSON.stringify({ since: new Date().toISOString() }));
     db.prepare(
       `UPDATE apps SET active_port = NULL, live_deployment_id = NULL, status = 'restoring'${main('apps')}`,
     ).run();

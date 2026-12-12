@@ -6,7 +6,8 @@
 // server that is gone is rebuilt with startRebuild (below).
 
 import { agent } from './agent.ts';
-import { audit, db, type Project, type User } from './db.ts';
+import { audit, db, kvDelete, type Project, type User } from './db.ts';
+import { RESTORE_ALL_KEY } from './recover.ts';
 import { HttpError } from './errors.ts';
 import { extraDomains, getProject, publicUrl, setStatus, syncProxy } from './projects.ts';
 import { enqueueDeploy, getApp, type App } from './apps.ts';
@@ -181,10 +182,17 @@ export async function restoreAll(identity: string, log: Log, opts: { at?: string
     for (const r of rows)
       log(`${t.slice(0, -1)} ${r.slug}: on server ${r.name}, left there (it comes back when that server connects)`);
   }
-  const projects = await restoreProjects(identity, log, undefined, at);
-  const services = await restoreServices(identity, log, undefined, at);
-  // Apps after services and projects: they connect to them on start.
-  const apps = await redeployApps(log);
+  let projects, services, apps;
+  try {
+    projects = await restoreProjects(identity, log, undefined, at);
+    services = await restoreServices(identity, log, undefined, at);
+    // Apps after services and projects: they connect to them on start.
+    apps = await redeployApps(log);
+  } finally {
+    // The install step's marker (recover.ts): from now on a restart treats
+    // rows still "restoring" as interrupted.
+    kvDelete(RESTORE_ALL_KEY);
+  }
   await syncProxy().catch((e) => log(`proxy sync: ${(e as Error).message}`));
   const summary = `projects ${projects.ok}/${projects.total}, services ${services.ok}/${services.total}${services.empty ? ` (${services.empty} without a backup, created empty)` : ''}, apps ${apps.ok}/${apps.total} in ${Math.round((Date.now() - t) / 60_000)} min`;
   audit(null, 'hangar.restore_all', '', summary);

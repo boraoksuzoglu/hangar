@@ -2356,6 +2356,11 @@ if (recovered.projects.length + recovered.services.length + recovered.backups + 
     'core',
     `interrupted by the restart: projects [${recovered.projects.join(', ')}], services [${recovered.services.join(', ')}], ${recovered.backups} backups, moves [${recovered.moves.join(', ')}]; marked as errors`,
   );
+if (recovered.restoreAll?.state === 'waiting')
+  log.info(
+    'core',
+    `restore-all: projects [${recovered.restoreAll.projects.join(', ')}], services [${recovered.restoreAll.services.join(', ')}] wait for dr apply`,
+  );
 startStudioReaper().catch((e) => log.error('core', `studio reaper: ${e.message}`));
 startBackupScheduler();
 verify.startVerifyScheduler();

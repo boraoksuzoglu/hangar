@@ -996,6 +996,10 @@ before(async () => {
     HANGAR_BUILD_VERSION: '0.2.0',
     HANGAR_BUILD_COMMIT: HEAD,
   };
+  await startCore();
+});
+
+async function startCore() {
   core = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'src/main.ts'], {
     cwd: path.resolve(import.meta.dirname, '..'),
     env: coreEnv,
@@ -1010,7 +1014,16 @@ before(async () => {
     }
   }
   throw new Error('core did not start');
-});
+}
+// docker stop: SIGTERM, then wait until the process is gone.
+async function stopCore() {
+  const c = core;
+  if (c.exitCode !== null || c.signalCode !== null) return;
+  await new Promise<void>((resolve) => {
+    c.once('exit', () => resolve());
+    c.kill('SIGTERM');
+  });
+}
 
 after(() => {
   core?.kill();
@@ -2832,6 +2845,46 @@ test('restore-all: a service without a backup is created empty but not counted a
       await call(`/api/services/${slug}`, { method: 'DELETE', cookie: member, body: { confirm: slug } });
       await waitFor(() => !fakeServices.has(slug));
     }
+  }
+});
+
+test('restore-all: the core restart between install and dr apply keeps what is to be restored', async () => {
+  assert.equal(
+    (await call('/api/services', { method: 'POST', cookie: member, body: { template: 'redis', slug: 'drboot' } }))
+      .status,
+    201,
+  );
+  await waitFor(
+    async () => (await call('/api/services/drboot', { cookie: member })).json.service?.status === 'running',
+  );
+  // ./hangar restore-all: the core stops, the agent's install step puts the
+  // registry in place (rows "restoring", the restore_all marker), the core starts.
+  await stopCore();
+  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'));
+  rdb.prepare(`UPDATE services SET status = 'restoring' WHERE slug = 'drboot'`).run();
+  rdb
+    .prepare(`INSERT INTO kv (key, value) VALUES ('restore_all', ?)`)
+    .run(JSON.stringify({ since: new Date().toISOString() }));
+  rdb.close();
+  await startCore();
+  try {
+    const svc = (await call('/api/services/drboot', { cookie: member })).json.service;
+    assert.equal(svc.status, 'restoring', `the boot reset must not undo the staged restore: ${svc.statusMessage}`);
+    const r = await cli(['dr', 'apply'], 'AGE-SECRET-KEY-1DRTEST\n');
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /service drboot: ok from _services\/drboot\//);
+    assert.match(r.out, /done: projects 0\/0, services 1\/1/);
+    assert.equal((await call('/api/services/drboot', { cookie: member })).json.service.status, 'running');
+    const check = new DatabaseSync(path.join(dir, 'hangar.db'));
+    assert.equal(
+      check.prepare(`SELECT value FROM kv WHERE key = 'restore_all'`).get(),
+      undefined,
+      'dr apply removes the marker',
+    );
+    check.close();
+  } finally {
+    await call('/api/services/drboot', { method: 'DELETE', cookie: member, body: { confirm: 'drboot' } });
+    await waitFor(() => !fakeServices.has('drboot'));
   }
 });
 

@@ -7,6 +7,15 @@
 // recovery (apps.ts recoverDeployments, drill.ts, migrate.ts). Moves between
 // servers are journalled (move-journal.ts): their resources get a message
 // that says where they are and what to do.
+//
+// One restart is planned: `./hangar restore-all`. Its install step (agent
+// dr.ts) puts the old registry in place with every project and service of
+// this server "restoring" and the kv marker "restore_all", then starts the
+// core; `cli.ts dr apply` restores exactly the "restoring" rows and removes
+// the marker (dr.ts restoreAll). The first boot after install leaves those
+// rows alone and notes in the marker that it did. A later boot that still
+// finds the marker means the core restarted before dr apply finished: the
+// rows are reset like any other interrupted work, and the marker goes.
 
 import type { DatabaseSync } from 'node:sqlite';
 import { reconcileMoves } from './move-journal.ts';
@@ -33,10 +42,49 @@ const NEXT: Partial<Record<string, string>> = {
 const message = (status: string) =>
   `Interrupted by a restart of Hangar while ${ACTION[status as keyof typeof ACTION] ?? status}. ${NEXT[status] ?? 'Check its state and try again.'}`;
 
-export type Recovered = { projects: string[]; services: string[]; backups: number; moves: string[] };
+export const RESTORE_ALL_KEY = 'restore_all';
+const DR_INTERRUPTED =
+  'Disaster recovery was interrupted by a restart of Hangar before this was restored. Restore it from its newest backup.';
+
+type RestoreAllMarker = { since?: string; booted?: string };
+
+function readMarker(db: DatabaseSync): RestoreAllMarker | null {
+  let row: { value: string } | undefined;
+  try {
+    row = db.prepare('SELECT value FROM kv WHERE key = ?').get(RESTORE_ALL_KEY) as { value: string } | undefined;
+  } catch {
+    return null; // no kv table (a bare test database)
+  }
+  if (!row) return null;
+  try {
+    return JSON.parse(row.value) as RestoreAllMarker;
+  } catch {
+    return {}; // damaged: treated as not yet booted (keeps the staged restore)
+  }
+}
+
+export type Recovered = {
+  projects: string[];
+  services: string[];
+  backups: number;
+  moves: string[];
+  /** restore-all: "waiting" (rows kept for dr apply), "interrupted" (reset), or null. */
+  restoreAll: { state: 'waiting' | 'interrupted'; projects: string[]; services: string[] } | null;
+};
 
 export function reconcileOnBoot(db: DatabaseSync): Recovered {
-  const out: Recovered = { projects: [], services: [], backups: 0, moves: [] };
+  const out: Recovered = { projects: [], services: [], backups: 0, moves: [], restoreAll: null };
+  const marker = readMarker(db);
+  const waiting = marker !== null && !marker.booted;
+  if (marker) {
+    out.restoreAll = { state: waiting ? 'waiting' : 'interrupted', projects: [], services: [] };
+    if (waiting)
+      db.prepare('UPDATE kv SET value = ? WHERE key = ?').run(
+        JSON.stringify({ ...marker, booted: new Date().toISOString() }),
+        RESTORE_ALL_KEY,
+      );
+    else db.prepare('DELETE FROM kv WHERE key = ?').run(RESTORE_ALL_KEY);
+  }
   const marks = TRANSIENT_STATUSES.map(() => '?').join(', ');
   for (const table of ['projects', 'services'] as const) {
     const rows = db
@@ -47,7 +95,15 @@ export function reconcileOnBoot(db: DatabaseSync): Recovered {
       status: string;
     }[];
     for (const r of rows) {
-      db.prepare(`UPDATE ${table} SET status = 'error', status_message = ? WHERE id = ?`).run(message(r.status), r.id);
+      const dr = r.status === 'restoring' ? out.restoreAll : null;
+      if (dr) {
+        dr[table].push(r.slug);
+        if (waiting) continue; // dr apply restores it next
+      }
+      db.prepare(`UPDATE ${table} SET status = 'error', status_message = ? WHERE id = ?`).run(
+        dr ? DR_INTERRUPTED : message(r.status),
+        r.id,
+      );
       out[table].push(r.slug);
     }
   }

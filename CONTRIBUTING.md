@@ -236,7 +236,7 @@ Partial translations are welcome. Any key missing in a language falls back to En
 
 ### Documentation translation
 
-The website and documentation (Fumadocs, served at [hangar.borao.dev/docs](https://hangar.borao.dev/docs)) are written in English first. A translated page sits next to its English page. A page with no translation shows the English version. <!-- TODO-verify: link the docs translation guide (apps/website) once it exists. -->
+The website and documentation (Fumadocs, served at [hangar.borao.dev](https://hangar.borao.dev/en/docs/)) are written in English first. A translated page sits next to its English page. A page with no translation shows the English version. <!-- TODO-verify: link the docs translation guide (apps/website) once it exists. -->
 
 ### Right-to-left languages
 

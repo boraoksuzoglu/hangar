@@ -121,11 +121,11 @@ After editing `hangar.env`, run `sudo ./hangar up` so the containers pick up the
 
 <!-- TODO-verify: link hangar.env.example here once it exists in the repo root. -->
 
-See the [configuration reference](https://hangar.borao.dev/docs) for every variable.
+See the [configuration reference](https://hangar.borao.dev/en/docs/configuration/) for every variable.
 
 ## Documentation
 
-Full documentation is at **[hangar.borao.dev/docs](https://hangar.borao.dev/docs)**. It covers installation, proxy modes and Cloudflare, apps, domains, backups and disaster recovery, multiple servers, MCP setup, upgrades and how Hangar differs from Supabase Cloud.
+Full documentation is at **[hangar.borao.dev](https://hangar.borao.dev/en/docs/)** (English and Turkish). It covers installation, proxy modes and Cloudflare, apps, domains, backups and disaster recovery, multiple servers, MCP setup, upgrades and how Hangar differs from Supabase Cloud.
 
 In this repository:
 

@@ -7,7 +7,9 @@ version can change things). The panel shows this file in its system
 settings, so entries are short and written for the people who run Hangar.
 How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/releasing/).
 
-## [0.1.0] - Unreleased
+## [Unreleased]
+
+## [0.1.0] - 2026-12-12
 
 First public release.
 

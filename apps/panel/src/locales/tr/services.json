@@ -114,6 +114,8 @@
     "notice": "Servisin tüm verisi silinir. Yedekleme açıksa önce son bir yedek alınır; yedekler saklama süresi boyunca tutulur.",
     "noticeApp": "Uygulamanın tüm verisi silinir. Yedekleme açıksa önce son bir yedek alınır; yedekler saklama süresi boyunca tutulur.",
     "confirmLabel": "Onaylamak için kısa adı yaz: {{slug}}",
-    "submit": "Kalıcı olarak sil"
+    "submit": "Kalıcı olarak sil",
+    "skipBackup": "Son yedek almadan sil",
+    "skipBackupHint": "Yalnızca son yedek alınamıyorsa (örneğin servis artık başlamıyorsa). Veriler son yedek alınmadan silinir; denetim kaydına yazılır."
   }
 }

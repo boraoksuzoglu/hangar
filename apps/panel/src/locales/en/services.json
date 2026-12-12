@@ -114,6 +114,8 @@
     "notice": "All of the service's data is deleted. If backups are on, a last backup is taken first; backups are kept for the retention period.",
     "noticeApp": "All of the app's data is deleted. If backups are on, a last backup is taken first; backups are kept for the retention period.",
     "confirmLabel": "Type the short name to confirm: {{slug}}",
-    "submit": "Delete permanently"
+    "submit": "Delete permanently",
+    "skipBackup": "Delete without a last backup",
+    "skipBackupHint": "Only when the last backup cannot be taken (for example the service no longer starts). The data is then deleted without a final backup; the audit log records it."
   }
 }

@@ -364,7 +364,7 @@ export async function deleteService(user: User, s: Service, confirm: unknown, op
   if (jobs.has(s.slug)) throw new HttpError(409, 'SERVICE_BUSY');
   const apps = linkedApps(s.slug);
   if (apps.length) throw new HttpError(409, 'SERVICE_LINKED_TO_APPS', { apps: apps.map((a) => a.name).join(', ') });
-  audit(user.id, 'service.delete', s.slug);
+  audit(user.id, 'service.delete', s.slug, options.skipBackup ? 'without a last backup' : '');
   setStatus(s.id, 'deleting');
   track(
     s.slug,
@@ -373,12 +373,18 @@ export async function deleteService(user: User, s: Service, confirm: unknown, op
         const { services } = await (
           await import('./nodes.ts')
         ).agentOn<{ services: string[] }>(s.server_id, 'GET', '/services');
-        if (services.includes(s.slug) && !options.skipBackup && s.status !== 'error') {
-          const { backupStatus } = await import('./backups.ts');
-          if ((await backupStatus()).configured) {
+        // Last backup first (if backups are set up), whatever the service's
+        // status: one in "error" (a failed earlier delete, a failed start)
+        // still holds its data. No backup, no delete; skipping it is an
+        // explicit, audited choice (skipBackup).
+        if (services.includes(s.slug) && !options.skipBackup) {
+          const { backupsConfigured } = await import('./backups.ts');
+          if (await backupsConfigured()) {
             const b = await backupService(s.slug, 'before-delete', user.id);
             if (b.status !== 'ok')
-              throw new Error(`The last backup failed, so the service was not deleted: ${b.message}`);
+              throw new Error(
+                `The last backup failed, so the service was not deleted: ${b.message}. To delete it without a last backup, choose "Delete without a last backup".`,
+              );
           }
         }
         if (services.includes(s.slug)) await agent('DELETE', `/services/${s.slug}`, { confirm: s.slug }, 10 * 60_000);

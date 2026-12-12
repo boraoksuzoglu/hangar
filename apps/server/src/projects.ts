@@ -515,8 +515,8 @@ export async function deleteProject(user: User, p: Project, confirm: unknown, op
       ).agentOn<{ projects: string[] }>(p.server_id ?? null, 'GET', '/projects');
       // Last backup first (if backups are set up); no backup, no delete.
       if (projects.includes(p.slug) && !options.skipBackup) {
-        const { backupProject, backupStatus } = await import('./backups.ts');
-        if ((await backupStatus()).configured) {
+        const { backupProject, backupsConfigured } = await import('./backups.ts');
+        if (await backupsConfigured()) {
           const b = await backupProject(p.slug, 'before-delete', user.id);
           if (b.status !== 'ok')
             throw new Error(`The last backup failed, so the project was not deleted: ${b.message}`);

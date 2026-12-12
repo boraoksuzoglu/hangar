@@ -26,6 +26,12 @@
     "ok": { "title": "Restore drill passed", "titleWarnings": "Restore drill passed (with warnings)" },
     "monthlyNotStarted": { "title": "The monthly restore drill did not start" }
   },
+  "status": {
+    "unavailable": {
+      "title": "Backups: status unknown",
+      "text": "The agent has not answered for {{minutes}} minutes: scheduled backups are not running, and deletes and upgrades wait for it."
+    }
+  },
   "fields": {
     "project": "Project",
     "taken": "Taken",

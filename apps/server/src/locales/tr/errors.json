@@ -66,6 +66,7 @@
   "BACKUP_ITEM_INVALID": "Geçersiz öğe: {{item}}",
   "BACKUP_KEY_REQUIRED": "AGE-SECRET-KEY-1… ile başlayan yedek anahtarı gerekli.",
   "BACKUP_NOT_FOUND": "Yedek bulunamadı.",
+  "BACKUP_STATUS_UNAVAILABLE": "Yedeklemenin ayarlı olup olmadığı okunamadı ({{detail}}). Hiçbir şey değişmedi; ajan yanıt verdiğinde tekrar dene.",
   "BACKUP_TIME_INVALID": "Saat SS:DD olmalı.",
   "BUCKET_NAME_INVALID": "Bucket adı yalnızca küçük harf, rakam, nokta, tire ve alt çizgi içerebilir.",
   "BUCKET_NOT_EMPTY": "Bucket'ta {{count}} dosya var; önce onları sil.",

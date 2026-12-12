@@ -145,6 +145,9 @@ let drillDiskOk = true;
 let drillGate: Promise<void> | null = null;
 const drillItemLevel: 'ok' | 'error' = 'ok';
 let backupConfigured = false;
+// The agent's /backup/status does not answer; services whose backup fails.
+let backupStatusDown = false;
+const serviceBackupFails = new Set<string>();
 const drillResult = (level: 'ok' | 'error', extra: Record<string, unknown> = {}) => ({
   level,
   checks: [
@@ -470,8 +473,10 @@ before(async () => {
       return send({ ok: true });
     }
     if (/^\/services\/[^/]+\/actions\//.test(url)) return send({ ok: true });
-    if ((m = /^\/services\/([^/]+)\/backup$/.exec(url)))
+    if ((m = /^\/services\/([^/]+)\/backup$/.exec(url))) {
+      if (serviceBackupFails.has(m[1])) return send({ error: 'storage unavailable' }, 502);
       return send({ prefix: `_services/${m[1]}/2026-12-09/010000Z`, objects: { 'db.dump.age': 1234 } });
+    }
     if (url === '/upgrades')
       return send(
         Object.fromEntries([...created].map((s) => [s, { upToDate: upgraded.has(s), blocked: null, current: null }])),
@@ -508,6 +513,7 @@ before(async () => {
     }
     if ((m = /^\/service-backups\/([^/]+)$/.exec(url)))
       return send({ backups: [{ prefix: `_services/${m[1]}/2026-12-09/010000Z`, complete: true, objects: {} }] });
+    if (url === '/backup/status' && backupStatusDown) return send({ error: 'agent restarting' }, 503);
     if (url === '/backup/status')
       return send({
         configured: backupConfigured,
@@ -2650,6 +2656,78 @@ test('services: create, connection, link to an app, public port, backup, delete'
   assert.equal(fakeServices.size, 0);
   assert.equal((await call('/api/services/maindb', { cookie: member })).status, 404);
   await call('/api/apps/svcapp', { method: 'DELETE', cookie: member, body: { confirm: 'svcapp' } });
+});
+
+test('services: a retried delete still takes the last backup; skipping it is explicit; unknown status stops it', async () => {
+  backupConfigured = true;
+  const make = async (slug: string) => {
+    const r = await call('/api/services', { method: 'POST', cookie: member, body: { template: 'redis', slug } });
+    assert.equal(r.status, 201, r.text);
+    await waitFor(() => fakeServices.has(slug));
+    await waitFor(
+      async () => (await call(`/api/services/${slug}`, { cookie: member })).json.service?.status === 'running',
+    );
+  };
+  const status = async (slug: string) => (await call(`/api/services/${slug}`, { cookie: member })).json.service;
+  const del = (slug: string, body: Record<string, unknown> = {}) =>
+    call(`/api/services/${slug}`, { method: 'DELETE', cookie: member, body: { confirm: slug, ...body } });
+  const backupsOf = (slug: string) => agentCalls.filter((c) => c === `POST /services/${slug}/backup`).length;
+  try {
+    await make('keepdb');
+    serviceBackupFails.add('keepdb');
+    assert.equal((await del('keepdb')).status, 200);
+    await waitFor(async () => (await status('keepdb'))?.status === 'error');
+    assert.match((await status('keepdb')).statusMessage, /last backup failed/);
+    assert.equal(backupsOf('keepdb'), 1);
+    // The retry of an errored service tries the backup again and keeps the data.
+    assert.equal((await del('keepdb')).status, 200);
+    await waitFor(() => backupsOf('keepdb') === 2);
+    await waitFor(async () => (await status('keepdb'))?.status === 'error');
+    assert.ok(fakeServices.has('keepdb'), 'not deleted without its last backup');
+    assert.ok(!agentCalls.includes('DELETE /services/keepdb'));
+    // Once the backup works, the retry deletes it after the backup.
+    serviceBackupFails.delete('keepdb');
+    assert.equal((await del('keepdb')).status, 200);
+    await waitFor(() => !fakeServices.has('keepdb'));
+    assert.equal(backupsOf('keepdb'), 3);
+
+    // Explicitly without a last backup: no backup call, and the audit log says so.
+    await make('brokendb');
+    serviceBackupFails.add('brokendb');
+    await del('brokendb');
+    await waitFor(async () => (await status('brokendb'))?.status === 'error');
+    assert.equal((await del('brokendb', { skipBackup: true })).status, 200);
+    await waitFor(() => !fakeServices.has('brokendb'));
+    assert.equal(backupsOf('brokendb'), 1);
+    const rows = (await call('/api/audit?limit=200', { cookie: admin })).json.entries as {
+      action: string;
+      target: string;
+      detail: string;
+    }[];
+    assert.ok(
+      rows.some(
+        (r) => r.action === 'service.delete' && r.target === 'brokendb' && /without a last backup/.test(r.detail),
+      ),
+    );
+
+    // The agent cannot say whether backups are set up: nothing is deleted.
+    await make('unsuredb');
+    backupStatusDown = true;
+    assert.equal((await del('unsuredb')).status, 200);
+    await waitFor(async () => (await status('unsuredb'))?.status === 'error');
+    const st = await status('unsuredb');
+    assert.match(st.statusMessage, /Could not read whether backups are set up/);
+    assert.ok(fakeServices.has('unsuredb'));
+    assert.equal(backupsOf('unsuredb'), 0);
+    backupStatusDown = false;
+    await del('unsuredb');
+    await waitFor(() => !fakeServices.has('unsuredb'));
+    assert.equal(backupsOf('unsuredb'), 1);
+  } finally {
+    backupConfigured = false;
+    backupStatusDown = false;
+    serviceBackupFails.clear();
+  }
 });
 
 test('github: connect via manifest, private repo app, signed push deploys', async () => {

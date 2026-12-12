@@ -950,6 +950,8 @@ function ManageSection({ d, reload }: { d: Detail; reload: () => void }) {
   const [domain, setDomain] = useState(s.domain ?? '');
   const [del, setDel] = useState(false);
   const [confirm, setConfirm] = useState('');
+  // Only offered when the last delete stopped (its last backup failed).
+  const [skipBackup, setSkipBackup] = useState(false);
 
   const saveDomain = async (e: FormEvent) => {
     e.preventDefault();
@@ -999,7 +1001,10 @@ function ManageSection({ d, reload }: { d: Detail; reload: () => void }) {
               setBusy('delete');
               setErr(null);
               try {
-                await api(`/services/${s.slug}`, { method: 'DELETE', body: { confirm } });
+                await api(`/services/${s.slug}`, {
+                  method: 'DELETE',
+                  body: { confirm, ...(skipBackup ? { skipBackup: true } : {}) },
+                });
                 navigate(ready ? '/apps' : '/services');
               } catch (e2) {
                 setErr(errorText(e2));
@@ -1012,6 +1017,14 @@ function ManageSection({ d, reload }: { d: Detail; reload: () => void }) {
             <Field label={t('delete.confirmLabel', { slug: s.slug })}>
               <input value={confirm} onChange={(e) => setConfirm(e.target.value)} autoFocus />
             </Field>
+            {s.status === 'error' && (
+              <Toggle
+                checked={skipBackup}
+                onChange={setSkipBackup}
+                label={t('delete.skipBackup')}
+                hint={t('delete.skipBackupHint')}
+              />
+            )}
             <ErrorBox error={err} />
             <div className="flex justify-end gap-2">
               <Button type="button" onClick={() => setDel(false)}>

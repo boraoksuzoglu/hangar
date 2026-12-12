@@ -9,7 +9,7 @@ import { newToken } from '../auth.ts';
 import * as P from '../projects.ts';
 import * as fns from '../functions.ts';
 import * as smtp from '../smtp.ts';
-import { backupHistory, backupProject, backupStatus } from '../backups.ts';
+import { backupHistory, backupProject, backupsConfigured, backupStatus } from '../backups.ts';
 import { startUpgrade, upgradePlan } from '../upgrades.ts';
 import { pitrStatus, setPitr } from '../pitr.ts';
 import { projectStats } from '../stats.ts';
@@ -968,7 +968,7 @@ commit;`,
         const p = running(a, ctx);
         if (a.confirm !== p.slug) throw new HttpError(400, 'MCP_CONFIRM_SLUG_MISMATCH');
         let backup = null;
-        if ((await backupStatus()).configured) {
+        if (await backupsConfigured()) {
           const r = await backupProject(p.slug, 'manual', ctx.user.id);
           if (r.status !== 'ok') throw new HttpError(500, 'MCP_PRE_CHANGE_BACKUP_FAILED', { detail: r.message });
           backup = r.prefix;

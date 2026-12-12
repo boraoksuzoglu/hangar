@@ -76,8 +76,8 @@ export async function startUpgrade(user: User, p: Project, options: { skipBackup
       let agentCalled = false;
       try {
         if (!options.skipBackup) {
-          const { backupProject, backupStatus } = await import('./backups.ts');
-          if ((await backupStatus()).configured) {
+          const { backupProject, backupsConfigured } = await import('./backups.ts');
+          if (await backupsConfigured()) {
             const b = await backupProject(p.slug, 'before-upgrade', user.id);
             if (b.status !== 'ok') throw new Error(`The backup failed, so the upgrade was not done: ${b.message}`);
           }

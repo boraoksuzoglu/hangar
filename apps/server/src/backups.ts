@@ -37,11 +37,28 @@ export type BackupRow = {
   message: string;
 };
 
-export async function backupStatus(): Promise<{ configured: boolean; bucket: string | null }> {
+// For showing: when the agent cannot answer, `unavailable` is set (and
+// `configured` is false). Safeguards before destructive work must not read
+// that as "backups are off": they use backupsConfigured().
+export async function backupStatus(): Promise<{ configured: boolean; bucket: string | null; unavailable?: true }> {
   try {
     return await agent('GET', '/backup/status');
-  } catch {
-    return { configured: false, bucket: null };
+  } catch (e) {
+    log.error('backups', `backup status could not be read: ${(e as Error).message}`);
+    return { configured: false, bucket: null, unavailable: true };
+  }
+}
+
+/**
+ * Are backups set up? For the last backup before a delete or an upgrade:
+ * true or false, or an error when it cannot be known (the agent did not
+ * answer). The operation then stops instead of going ahead without a backup.
+ */
+export async function backupsConfigured(): Promise<boolean> {
+  try {
+    return (await agent<{ configured: boolean }>('GET', '/backup/status')).configured === true;
+  } catch (e) {
+    throw new HttpError(503, 'BACKUP_STATUS_UNAVAILABLE', { detail: (e as Error).message.slice(0, 300) });
   }
 }
 
@@ -573,8 +590,31 @@ export async function putBackServerEnv(serverId: number) {
 
 export function startBackupScheduler() {
   void import('./nodes.ts').then((n) => n.onNodeHello((id) => void putBackServerEnv(id)));
+  // An agent that does not answer is not "backups off": after 15 minutes of
+  // that, the backup channels hear about it (scheduled backups are not running).
+  let unknownSince: number | null = null;
   const tick = async () => {
-    if (!(await backupStatus()).configured) return;
+    const st = await backupStatus();
+    if (st.unavailable) {
+      unknownSince ??= Date.now();
+      if (Date.now() - unknownSince >= 15 * 60_000)
+        notify(
+          'backup_failed',
+          {
+            title: notifyT('backups:status.unavailable.title'),
+            text: notifyT('backups:status.unavailable.text', {
+              minutes: Math.round((Date.now() - unknownSince) / 60_000),
+            }),
+            severity: 'critical',
+            icon: '❌',
+            link: `${config.panelUrl}/settings/backups`,
+          },
+          { key: 'status-unavailable', everyMs: 6 * 3600_000 },
+        );
+      return;
+    }
+    unknownSince = null;
+    if (!st.configured) return;
     await runDue(false).catch((e) => log.error('backups', `scheduled backups: ${(e as Error).message}`));
   };
   setInterval(() => void tick(), 5 * 60_000).unref();

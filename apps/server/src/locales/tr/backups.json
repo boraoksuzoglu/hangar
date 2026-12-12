@@ -29,6 +29,12 @@
     "ok": { "title": "Geri dönüş tatbikatı tamam", "titleWarnings": "Geri dönüş tatbikatı tamam (uyarılarla)" },
     "monthlyNotStarted": { "title": "Aylık geri dönüş tatbikatı başlamadı" }
   },
+  "status": {
+    "unavailable": {
+      "title": "Yedek: durum bilinmiyor",
+      "text": "Ajan {{minutes}} dakikadır yanıt vermiyor: zamanlanmış yedekler alınmıyor; silme ve güncelleme işlemleri onu bekliyor."
+    }
+  },
   "fields": {
     "project": "Proje",
     "taken": "Alınan",

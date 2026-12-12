@@ -1613,7 +1613,9 @@ api.post('/services/:slug/actions/:act', async (c) => {
 api.delete('/services/:slug', async (c) => {
   const s = svc.serviceForUser(c.get('user'), c.req.param('slug'));
   fresh(c);
-  await svc.deleteService(c.get('user'), s, (await body(c)).confirm);
+  const b = await body(c);
+  // skipBackup: delete without a last backup (the panel offers it after a delete stopped on a failed backup).
+  await svc.deleteService(c.get('user'), s, b.confirm, { skipBackup: b.skipBackup === true });
   return c.json({ ok: true });
 });
 

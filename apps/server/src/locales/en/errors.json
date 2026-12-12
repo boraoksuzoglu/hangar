@@ -134,6 +134,7 @@
   "JOB_STATIC_SITE": "Jobs and workers do not run on a static site: there is no running server.",
   "JOB_TIMEZONE_INVALID": "Invalid time zone.",
   "LIST_INVALID": "Invalid list.",
+  "LOCALE_UNSUPPORTED": "Unsupported language \"{{locale}}\". Supported: {{supported}}.",
   "LOGIN_EXPIRED": "Time is up; sign in again with your email and password.",
   "LOGIN_INVALID": "Incorrect email or password.",
   "LOGIN_RATE_LIMITED": "Too many failed attempts. Try again in 15 minutes.",

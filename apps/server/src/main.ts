@@ -13,6 +13,8 @@ import { clientIp } from './client-ip.ts';
 import { HSTS, panelCsp } from './security-headers.ts';
 import { audit, db, type User } from './db.ts';
 import { HttpError, errorBody, toErrorResponse, type ErrorCode, type ErrorParams } from './errors.ts';
+import { SUPPORTED_LOCALES, normalizeLocale } from './i18n.ts';
+import { notifyLocale, savedUserLocale, setNotifyLocale, setUserLocale } from './locale.ts';
 import { startUpgrade, upgradePlan, upgradesAvailable } from './upgrades.ts';
 import * as svc from './services.ts';
 import * as maint from './maintenance.ts';
@@ -327,7 +329,7 @@ api.get('/state', (c) => {
   // The version only for signed-in users (it tells an outsider which fixes are missing).
   return c.json({
     needsSetup: userCount() === 0,
-    user,
+    user: user ? { ...user, locale: savedUserLocale(user.id) } : null,
     twoFactor,
     orgName: config.orgName,
     domainSuffix: config.domainSuffix,
@@ -595,6 +597,20 @@ api.post('/me/password', async (c) => {
 });
 
 // ---- 2-step login: own account ----
+
+// The panel language of the signed-in user (null: follow the browser).
+api.patch('/account', async (c) => {
+  const b = await body(c);
+  if (!('locale' in b)) throw new HttpError(400, 'NOTHING_TO_CHANGE');
+  const locale = b.locale === null || b.locale === '' ? null : normalizeLocale(b.locale);
+  if (b.locale !== null && b.locale !== '' && !locale)
+    throw new HttpError(400, 'LOCALE_UNSUPPORTED', {
+      locale: String(b.locale).slice(0, 20),
+      supported: SUPPORTED_LOCALES.join(', '),
+    });
+  setUserLocale(c.get('user').id, locale);
+  return c.json({ ok: true, locale });
+});
 
 api.get('/me/security', (c) => {
   const u = c.get('user');
@@ -1844,8 +1860,26 @@ api.get('/overview', adminOnly, async (c) => {
 });
 
 api.get('/notifications', adminOnly, (c) =>
-  c.json({ ...notifier.publicSettings(), weeklyReport: report.reportSchedule() }),
+  c.json({
+    ...notifier.publicSettings(),
+    weeklyReport: report.reportSchedule(),
+    locale: notifyLocale(),
+    locales: SUPPORTED_LOCALES,
+  }),
 );
+// The language of channel notifications and instance-wide mail.
+api.put('/notifications/locale', adminOnly, async (c) => {
+  const b = await body(c);
+  const locale = normalizeLocale(b.locale);
+  if (!locale)
+    throw new HttpError(400, 'LOCALE_UNSUPPORTED', {
+      locale: String(b.locale ?? '').slice(0, 20),
+      supported: SUPPORTED_LOCALES.join(', '),
+    });
+  setNotifyLocale(locale);
+  audit(c.get('user').id, 'notify.locale', locale);
+  return c.json({ ok: true, locale });
+});
 // Channels: changing where alerts go (or their secrets) needs a fresh
 // login; the on/off switch and the events do not.
 api.post('/notifications/channels', adminOnly, async (c) => {

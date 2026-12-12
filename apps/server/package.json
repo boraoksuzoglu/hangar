@@ -14,6 +14,7 @@
     "@simplewebauthn/server": "14.1.0",
     "@supabase/mcp-server-supabase": "0.21.0",
     "hono": "~4.13.24",
+    "i18next": "^27.2.12",
     "nodemailer": "^10.6.5",
     "ws": "^8.23.2",
     "zod": "^4.6.7"

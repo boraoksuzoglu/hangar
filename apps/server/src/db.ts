@@ -514,11 +514,16 @@ const migrations: string[] = [
     last_error_at TEXT
   );
   `,
+  // 31: the language a user chose in the panel (i18n); NULL = never chosen.
+  // Mail to the user follows it (locale.ts).
+  `
+  ALTER TABLE users ADD COLUMN locale TEXT;
+  `,
 ];
 
 // Bump with every new migration: a deleted or reordered entry then fails at
 // startup instead of silently skipping or repeating schema changes.
-const LATEST = 30;
+const LATEST = 31;
 if (migrations.length !== LATEST)
   throw new Error(`db.ts has ${migrations.length} migrations, expected ${LATEST}: migrations are append-only`);
 

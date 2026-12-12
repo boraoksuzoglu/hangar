@@ -8202,6 +8202,44 @@ test('audit log', async () => {
   assert.equal((await call('/api/audit?q=%25', { cookie: admin })).status, 200);
 });
 
+test('languages: a user panel language and the notification language', async () => {
+  const state = async (cookie: string) => (await call('/api/state', { cookie })).json.user;
+  assert.equal((await state(member)).locale, null);
+  const set = await call('/api/account', { method: 'PATCH', cookie: member, body: { locale: 'tr-TR' } });
+  assert.deepEqual(set.json, { ok: true, locale: 'tr' });
+  assert.equal((await state(member)).locale, 'tr');
+  const bad = await call('/api/account', { method: 'PATCH', cookie: member, body: { locale: 'xx' } });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.json.code, 'LOCALE_UNSUPPORTED');
+  assert.equal(bad.json.params.locale, 'xx');
+  assert.equal(
+    (await call('/api/account', { method: 'PATCH', cookie: member, body: { locale: null } })).json.locale,
+    null,
+  );
+  assert.equal((await state(member)).locale, null);
+
+  // Channel notifications: English unless an admin picks another language.
+  assert.equal((await call('/api/notifications', { cookie: member })).status, 403);
+  const n = (await call('/api/notifications', { cookie: admin })).json;
+  assert.equal(n.locale, 'en');
+  assert.deepEqual(n.locales.slice(0, 1), ['en']);
+  assert.ok(n.locales.includes('tr'));
+  assert.equal(
+    (await call('/api/notifications/locale', { method: 'PUT', cookie: member, body: { locale: 'tr' } })).status,
+    403,
+  );
+  assert.equal(
+    (await call('/api/notifications/locale', { method: 'PUT', cookie: admin, body: { locale: 'xx' } })).json.code,
+    'LOCALE_UNSUPPORTED',
+  );
+  assert.equal(
+    (await call('/api/notifications/locale', { method: 'PUT', cookie: admin, body: { locale: 'tr' } })).json.locale,
+    'tr',
+  );
+  assert.equal((await call('/api/notifications', { cookie: admin })).json.locale, 'tr');
+  await call('/api/notifications/locale', { method: 'PUT', cookie: admin, body: { locale: 'en' } });
+});
+
 test('logout ends the session', async () => {
   assert.equal((await call('/api/logout', { method: 'POST', cookie: admin })).status, 200);
   assert.equal((await call('/api/projects', { cookie: admin })).status, 401);

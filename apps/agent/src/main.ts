@@ -353,7 +353,8 @@ async function dispatch(method: string, rawPath: string, body: unknown): Promise
   } catch (e) {
     const status = e instanceof AgentError ? e.status : 500;
     console.error(`${method} ${url.pathname} -> ${status}: ${(e as Error).message}`);
-    return { status, body: { error: (e as Error).message } };
+    const coded = e instanceof AgentError && e.code ? { code: e.code, ...(e.params ? { params: e.params } : {}) } : {};
+    return { status, body: { error: (e as Error).message, ...coded } };
   }
 }
 

@@ -15,11 +15,21 @@ export const HANGAR_HOME = process.env.HANGAR_HOME ?? '/opt/hangar';
 const TEMPLATES = process.env.HANGAR_TEMPLATES ?? path.resolve(import.meta.dirname, '../../../templates');
 const PROJECTS = path.join(HANGAR_HOME, 'projects');
 
+/**
+ * An error the agent answers with `status` and `{error: message}`. Messages
+ * are English. An optional `code` (and `params`) from the core's error
+ * catalog (apps/server/src/locales/en/errors.json) lets the core answer that
+ * code instead of the generic AGENT_ERROR.
+ */
 export class AgentError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  code?: string;
+  params?: Record<string, string | number | boolean>;
+  constructor(status: number, message: string, code?: string, params?: Record<string, string | number | boolean>) {
     super(message);
     this.status = status;
+    if (code) this.code = code;
+    if (params) this.params = params;
   }
 }
 

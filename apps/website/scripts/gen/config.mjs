@@ -53,29 +53,16 @@ function parseExample(text) {
   return sections;
 }
 
-const T = {
-  en: {
-    title: 'Configuration reference',
-    description: 'Every setting of hangar.env, the file the installer writes.',
-    intro: `Hangar reads its settings from \`$HANGAR_HOME/hangar.env\` (default \`/opt/hangar/hangar.env\`, mode 600), written by \`install.sh\`. Most things are set in the panel instead; this file holds what the processes need before the panel exists. After editing it, apply the change with \`sudo ./hangar up\` in the Hangar folder. On a joined server, the same file holds that server's settings.`,
-    cols: ['Variable', 'Default', 'Description'],
-    example: 'example',
-    unset: 'unset',
-  },
-  tr: {
-    title: 'Yapılandırma başvurusu',
-    description: 'Kurulumun yazdığı hangar.env dosyasındaki her ayar.',
-    intro: `Hangar ayarlarını \`$HANGAR_HOME/hangar.env\` dosyasından okur (varsayılan \`/opt/hangar/hangar.env\`, izin 600); dosyayı \`install.sh\` yazar. Çoğu şey bunun yerine panelden ayarlanır; bu dosyada süreçlerin panel açılmadan önce bilmesi gerekenler durur. Düzenledikten sonra değişikliği Hangar klasöründe \`sudo ./hangar up\` ile uygula. Katılmış bir sunucuda aynı dosya o sunucunun ayarlarını tutar.
-
-Açıklamalar, kaynak dosyadaki haliyle İngilizcedir.`,
-    cols: ['Değişken', 'Varsayılan', 'Açıklama'],
-    example: 'örnek',
-    unset: 'boş',
-  },
+const L = {
+  title: 'Configuration reference',
+  description: 'Every setting of hangar.env, the file the installer writes.',
+  intro: `Hangar reads its settings from \`$HANGAR_HOME/hangar.env\` (default \`/opt/hangar/hangar.env\`, mode 600), written by \`install.sh\`. Most things are set in the panel instead; this file holds what the processes need before the panel exists. After editing it, apply the change with \`sudo ./hangar up\` in the Hangar folder. On a joined server, the same file holds that server's settings.`,
+  cols: ['Variable', 'Default', 'Description'],
+  example: 'example',
+  unset: 'unset',
 };
 
-function page(lang, sections, source) {
-  const L = T[lang];
+function page(sections, source) {
   const out = [front({ title: L.title, description: L.description }), BANNER_MD(source), '', L.intro, ''];
   for (const s of sections) {
     out.push(`## ${mdx(s.title)}`, '', `| ${L.cols.join(' | ')} |`, '| --- | --- | --- |');
@@ -101,8 +88,5 @@ export async function genConfig() {
     sections = SECTIONS.map((s) => ({ title: s.title, vars: s.vars.map(([n, d, desc]) => [n, d, desc, '']) }));
     source = FALLBACK_SOURCE;
   }
-  return [
-    write(path.join(DOCS, 'configuration.mdx'), page('en', sections, source)),
-    write(path.join(DOCS, 'configuration.tr.mdx'), page('tr', sections, source)),
-  ];
+  return [write(path.join(DOCS, 'configuration.mdx'), page(sections, source))];
 }

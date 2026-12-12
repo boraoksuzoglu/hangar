@@ -3,7 +3,7 @@
 // routes are split out). It reads the source text: method, path, the
 // middleware named in the registration, and whether the handler asks for a
 // recent sign-in. The prose around it (auth, CSRF, errors) lives in
-// content/docs/api/index*.mdx.
+// content/docs/api/index.mdx.
 import fs from 'node:fs';
 import path from 'node:path';
 import { BANNER_MD, DOCS, REPO, code, front, write } from './util.mjs';
@@ -81,51 +81,27 @@ function routes() {
   return out;
 }
 
-const T = {
-  en: {
-    title: 'Endpoint reference',
-    description: 'Every HTTP endpoint of the Hangar core, generated from the route registrations.',
-    intro: (n) =>
-      `This list is generated from the route registrations in the server code (${n} endpoints). It shows the method, the path and what a caller needs. Request and response bodies are not listed here: the panel is the reference client, and the [MCP tools](/docs/mcp/tools) are the stable, documented way to automate Hangar. Read [Using the API](/docs/api) first for sign-in, the CSRF header and the error format.`,
-    legendTitle: 'Access',
-    legend: {
-      public: 'no sign-in',
-      session: 'a signed-in panel session',
-      admin: 'a session of an admin user',
-      'session-or-token': 'a panel session or an MCP token (`Authorization: Bearer hgr_…`)',
-      token: 'a joined server’s token (`Authorization: Bearer hgn_…`)',
-      signature: 'a valid GitHub webhook signature',
-      'mcp-token': 'an MCP token (`Authorization: Bearer hgr_…`), see [MCP](/docs/mcp)',
-      studio: 'used by the proxy and the browser to open Supabase Studio (one-time ticket, then a Studio cookie)',
-      fresh:
-        'the action needs a recent sign-in confirmation (password, passkey or code within the last 10 minutes), unless the request comes from a trusted network or the user has no second factor',
-    },
-    other: 'Other',
-    cols: ['Method', 'Path', 'Access'],
-    freshTag: 'recent sign-in',
+const L = {
+  title: 'Endpoint reference',
+  description: 'Every HTTP endpoint of the Hangar core, generated from the route registrations.',
+  intro: (n) =>
+    `This list is generated from the route registrations in the server code (${n} endpoints). It shows the method, the path and what a caller needs. Request and response bodies are not listed here: the panel is the reference client, and the [MCP tools](/docs/mcp/tools) are the stable, documented way to automate Hangar. Read [Using the API](/docs/api) first for sign-in, the CSRF header and the error format.`,
+  legendTitle: 'Access',
+  legend: {
+    public: 'no sign-in',
+    session: 'a signed-in panel session',
+    admin: 'a session of an admin user',
+    'session-or-token': 'a panel session or an MCP token (`Authorization: Bearer hgr_…`)',
+    token: 'a joined server’s token (`Authorization: Bearer hgn_…`)',
+    signature: 'a valid GitHub webhook signature',
+    'mcp-token': 'an MCP token (`Authorization: Bearer hgr_…`), see [MCP](/docs/mcp)',
+    studio: 'used by the proxy and the browser to open Supabase Studio (one-time ticket, then a Studio cookie)',
+    fresh:
+      'the action needs a recent sign-in confirmation (password, passkey or code within the last 10 minutes), unless the request comes from a trusted network or the user has no second factor',
   },
-  tr: {
-    title: 'Uç nokta başvurusu',
-    description: 'Hangar çekirdeğinin bütün HTTP uç noktaları, route kayıtlarından üretilmiş.',
-    intro: (n) =>
-      `Bu liste sunucu kodundaki route kayıtlarından üretilir (${n} uç nokta). Yöntemi, yolu ve çağıranın neye ihtiyacı olduğunu gösterir. İstek ve yanıt gövdeleri burada yok: başvuru istemcisi paneldir; Hangar'ı otomatikleştirmenin belgelenmiş ve kararlı yolu [MCP araçlarıdır](/docs/mcp/tools). Giriş, CSRF başlığı ve hata biçimi için önce [API'yi kullanmak](/docs/api) sayfasını oku.`,
-    legendTitle: 'Erişim',
-    legend: {
-      public: 'giriş gerekmez',
-      session: 'panelde açık bir oturum',
-      admin: 'yönetici kullanıcının oturumu',
-      'session-or-token': 'panel oturumu ya da bir MCP token’ı (`Authorization: Bearer hgr_…`)',
-      token: 'katılmış bir sunucunun token’ı (`Authorization: Bearer hgn_…`)',
-      signature: 'geçerli bir GitHub webhook imzası',
-      'mcp-token': 'bir MCP token’ı (`Authorization: Bearer hgr_…`), bkz. [MCP](/docs/mcp)',
-      studio: 'proxy ve tarayıcı Supabase Studio’yu açmak için kullanır (tek kullanımlık bilet, sonra Studio çerezi)',
-      fresh:
-        'işlem yakın zamanda kimlik doğrulaması ister (son 10 dakika içinde şifre, passkey ya da kod); istek güvenilir bir ağdan geliyorsa ya da kullanıcının ikinci adımı yoksa istenmez',
-    },
-    other: 'Diğer',
-    cols: ['Yöntem', 'Yol', 'Erişim'],
-    freshTag: 'yakın zamanda doğrulama',
-  },
+  other: 'Other',
+  cols: ['Method', 'Path', 'Access'],
+  freshTag: 'recent sign-in',
 };
 
 function section(p) {
@@ -133,8 +109,7 @@ function section(p) {
   return m ? m[1].replace(/\.(sh|tgz)$/, '') : null;
 }
 
-function page(lang, list) {
-  const L = T[lang];
+function page(list) {
   const out = [
     front({ title: L.title, description: L.description }),
     BANNER_MD(`${SERVER}/main.ts`),
@@ -171,8 +146,5 @@ function page(lang, list) {
 export async function genApi() {
   // Catch-alls (404s, the SPA fallback) are not endpoints.
   const list = routes().filter((r) => !r.path.includes('*'));
-  return [
-    write(path.join(DOCS, 'api/endpoints.mdx'), page('en', list)),
-    write(path.join(DOCS, 'api/endpoints.tr.mdx'), page('tr', list)),
-  ];
+  return [write(path.join(DOCS, 'api/endpoints.mdx'), page(list))];
 }

@@ -1,8 +1,6 @@
 import type { ReactNode } from 'react';
 import summary from '@/generated/mcp-summary.json';
-import type { Locale } from '@/lib/i18n';
-import type { Messages } from '@/messages';
-import type { Mark } from '@/messages/en';
+import { t, type Mark, type Messages } from '@/messages';
 import { BrandLogo } from '../brands';
 import { Icon } from '../icons';
 import { Logo } from '../logo';
@@ -367,7 +365,7 @@ function Compare({ t }: { t: S['table'] }) {
 
 // ---------------------------------------------------------------- the section
 
-export function SupabaseSection({ lang, t }: { lang: Locale; t: Messages }) {
+export function SupabaseSection() {
   const s = t.supabase;
   return (
     <Section id="supabase" eyebrow={s.eyebrow} title={s.title} lead={s.lead}>
@@ -382,8 +380,8 @@ export function SupabaseSection({ lang, t }: { lang: Locale; t: Messages }) {
           {s.note}
         </p>
         <div className="flex shrink-0 flex-wrap gap-x-6 gap-y-2 ps-8 lg:ps-0">
-          <ArrowLink href={`/${lang}/docs/supabase/`}>{s.docs}</ArrowLink>
-          <ArrowLink href={`/${lang}/docs/supabase-cloud/`}>{s.cloudDocs}</ArrowLink>
+          <ArrowLink href="/docs/supabase/">{s.docs}</ArrowLink>
+          <ArrowLink href="/docs/supabase-cloud/">{s.cloudDocs}</ArrowLink>
         </div>
       </div>
     </Section>

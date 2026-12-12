@@ -108,7 +108,7 @@ jobs:
           git diff --exit-code -- apps/website/content/docs/api ||
             { echo "::error::The API reference is out of date: run 'pnpm --filter website gen api errors' and commit the result."; exit 1; }
       - run: pnpm --filter website build
-      - name: Internal links of both languages
+      - name: Internal links
         run: pnpm --filter website check-links
 
   shell:

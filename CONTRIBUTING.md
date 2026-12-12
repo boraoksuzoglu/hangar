@@ -183,7 +183,7 @@ By contributing, you agree that your contribution is licensed under the project'
 
 ## Translations
 
-English is Hangar's default language and the **source of truth** for every translation key; Turkish ships with it. Anyone can add a language, and no application code has to change to do it.
+English is Hangar's default language and the **source of truth** for every translation key; Turkish ships with it. Translations cover the panel and the messages the server sends; the website and the docs are English only. Anyone can add a language, and no application code has to change to do it.
 
 What is translated:
 
@@ -232,9 +232,9 @@ Partial translations are welcome. Any key missing in a language falls back to En
 - Dates, numbers, sizes and currencies are formatted by the code with `Intl` for the active language, so never write formatted values into a translation.
 - Keep product names (Hangar, Supabase, GitHub), commands, code and environment variable names as they are.
 
-### Documentation translation
+### The website and documentation
 
-The website and documentation (Fumadocs in `apps/website`, served at [hangar.borao.dev](https://hangar.borao.dev/en/docs/)) are written in English first. A translated page sits next to its English page (`page.tr.mdx` beside `page.mdx`). A page with no translation shows the English version. See the [translation guide](https://hangar.borao.dev/en/docs/contributing/translations/) for adding a language to the website.
+The website and documentation (Fumadocs in `apps/website`, served at [hangar.borao.dev](https://hangar.borao.dev/docs/)) are **English only** and are not translated. Don't add translated pages or a language switch there; translations belong to the panel and the server's messages.
 
 ### Right-to-left languages
 
@@ -249,4 +249,4 @@ Hangar uses [semantic versioning](https://semver.org/); `VERSION` at the reposit
 - The script pushes nothing; it prints the push command. The pushed tag starts the Release workflow, which creates the GitHub release from the changelog section.
 - Installations on the stable update channel (the default for new installs) pick up new tags. Installations on the `main` channel follow the newest commit.
 
-Full details are in [Releasing](https://hangar.borao.dev/en/docs/contributing/releasing/).
+Full details are in [Releasing](https://hangar.borao.dev/docs/contributing/releasing/).

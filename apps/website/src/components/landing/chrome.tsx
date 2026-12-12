@@ -1,12 +1,11 @@
 import type { ReactNode } from 'react';
-import type { Locale } from '@/lib/i18n';
 import { CHANGELOG_URL, CONTRIBUTING_URL, GITHUB_URL, LICENSE_URL, SECURITY_URL } from '@/lib/site';
-import type { Messages } from '@/messages';
+import { t } from '@/messages';
 import { BrandLogo } from '../brands';
 import { CopyButton } from '../copy-button';
 import { Icon } from '../icons';
 import { Wordmark } from '../logo';
-import { LanguageSwitch, ThemeToggle } from '../site-controls';
+import { ThemeToggle } from '../site-controls';
 
 /** Section wrapper: an anchor, an eyebrow, a title and an optional lead. */
 export function Section({
@@ -45,7 +44,7 @@ export function Section({
   );
 }
 
-export function Header({ lang, t }: { lang: Locale; t: Messages }) {
+export function Header() {
   const links = [
     ['#supabase', t.nav.supabase],
     ['#features', t.nav.features],
@@ -62,7 +61,7 @@ export function Header({ lang, t }: { lang: Locale; t: Messages }) {
         {t.nav.skip}
       </a>
       <div className="mx-auto grid max-w-6xl grid-cols-[1fr_auto] items-center gap-3 lg:grid-cols-[1fr_auto_1fr]">
-        <a href={`/${lang}/`} aria-label={t.nav.home} className="justify-self-start">
+        <a href="/" aria-label={t.nav.home} className="justify-self-start">
           <Wordmark size={32} />
         </a>
         <nav aria-label={t.nav.label} className="glass hidden items-center gap-0.5 rounded-full p-1 lg:flex">
@@ -76,7 +75,7 @@ export function Header({ lang, t }: { lang: Locale; t: Messages }) {
             </a>
           ))}
           <a
-            href={`/${lang}/docs/`}
+            href="/docs/"
             className="rounded-full bg-[var(--tab-active-bg)] px-4 py-2 text-[13.5px] font-semibold text-[var(--tab-active-text)] shadow-[var(--tab-active-shadow)]"
           >
             {t.nav.docs}
@@ -84,7 +83,7 @@ export function Header({ lang, t }: { lang: Locale; t: Messages }) {
         </nav>
         <div className="flex items-center gap-2 justify-self-end">
           <a
-            href={`/${lang}/docs/`}
+            href="/docs/"
             className="rounded-full bg-[var(--tab-active-bg)] px-3.5 py-2 text-[13px] font-semibold text-[var(--tab-active-text)] lg:hidden"
           >
             {t.nav.docs}
@@ -97,7 +96,6 @@ export function Header({ lang, t }: { lang: Locale; t: Messages }) {
           >
             <BrandLogo id="github" size={16} mono />
           </a>
-          <LanguageSwitch lang={lang} label={t.nav.language} />
           <ThemeToggle label={t.nav.theme} />
         </div>
       </div>
@@ -105,8 +103,8 @@ export function Header({ lang, t }: { lang: Locale; t: Messages }) {
   );
 }
 
-export function Footer({ lang, t }: { lang: Locale; t: Messages }) {
-  const d = (p: string) => `/${lang}/docs/${p}`;
+export function Footer() {
+  const d = (p: string) => `/docs/${p}`;
   const cols = [
     {
       title: t.footer.docs,
@@ -136,7 +134,6 @@ export function Footer({ lang, t }: { lang: Locale; t: Messages }) {
           <Wordmark size={30} />
           <p className="mt-4 max-w-xs text-sm leading-relaxed text-[var(--muted)]">{t.footer.tagline}</p>
           <div className="mt-6 flex items-center gap-2">
-            <LanguageSwitch lang={lang} label={t.nav.language} />
             <ThemeToggle label={t.nav.theme} />
           </div>
         </div>
@@ -164,17 +161,7 @@ export function Footer({ lang, t }: { lang: Locale; t: Messages }) {
 }
 
 /** A dark terminal-style code block with a copy button, the same in both themes' contrast rules. */
-export function Terminal({
-  lines,
-  copyText,
-  t,
-  title,
-}: {
-  lines: ReactNode[];
-  copyText: string;
-  t: Messages;
-  title?: string;
-}) {
+export function Terminal({ lines, copyText, title }: { lines: ReactNode[]; copyText: string; title?: string }) {
   return (
     <div className="glass overflow-hidden rounded-[var(--radius-inner)]">
       <div className="flex items-center justify-between gap-3 border-b border-[var(--line)] px-4 py-2">

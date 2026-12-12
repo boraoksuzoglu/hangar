@@ -1,10 +1,9 @@
-// Landing page and site chrome, English (the source of truth). Turkish is in
-// tr.ts and must have the same shape (the type checker enforces it). Docs
-// pages are MDX files in content/docs, not here.
+// The texts of the landing page and the site chrome. Docs pages are MDX files
+// in content/docs, not here.
 /** A comparison cell's verdict: yes, partly, no, or a different model altogether. */
 export type Mark = 'yes' | 'part' | 'no' | 'na';
 
-export const en = {
+export const t = {
   meta: {
     title: 'Hangar: run Supabase, apps and databases on your own servers',
     description:
@@ -22,7 +21,6 @@ export const en = {
     docs: 'Docs',
     github: 'GitHub',
     home: 'Hangar home',
-    language: 'Language',
     theme: 'Toggle light or dark theme',
     skip: 'Skip to content',
   },
@@ -392,14 +390,8 @@ export const en = {
     rights: 'Free software under the GNU AGPL-3.0.',
   },
   docs: {
-    fallbackTitle: 'Not translated yet',
-    fallback: 'This page has no translation in your language yet, so the English version is shown.',
     edit: 'Edit this page on GitHub',
-  },
-  redirect: {
-    title: 'Hangar',
-    choose: 'Choose a language',
   },
 };
 
-export type Messages = typeof en;
+export type Messages = typeof t;

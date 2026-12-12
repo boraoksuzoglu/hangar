@@ -19,15 +19,15 @@ The website and these docs live in `apps/website`: a Next.js app with [Fumadocs]
 
 ```bash
 pnpm install
-pnpm --filter website dev       # http://localhost:3000/en/
+pnpm --filter website dev       # http://localhost:3000/
 pnpm --filter website gen       # regenerate the generated pages
 pnpm --filter website build     # static export in apps/website/out/
 pnpm --filter website preview   # serve out/ on http://127.0.0.1:4321
 ```
 
-- Pages are MDX files in `apps/website/content/docs/`; English is `page.mdx`, Turkish `page.tr.mdx`. The sidebar order is in the `meta.json` files.
+- Pages are MDX files in `apps/website/content/docs/`, written in English only. The sidebar order is in the `meta.json` files.
 - Some pages are **generated** and say so in a comment at the top: the [MCP tool reference](/docs/mcp/tools) (from the server's tool definitions), the [endpoint reference](/docs/api/endpoints) (from the route registrations), the [error codes](/docs/api/errors) (from the error catalog) and the [configuration reference](/docs/configuration) (from `hangar.env.example`). Change the source, then run `pnpm --filter website gen`; never edit them by hand.
 - The design tokens come from the panel's stylesheet (`apps/panel/src/index.css`), copied by the same command, so the website always looks like the dashboard.
-- Landing page texts are in `apps/website/src/messages/`.
+- Landing page texts are in `apps/website/src/messages.ts`.
 
 More: [Translations](/docs/contributing/translations) and [Releasing](/docs/contributing/releasing).

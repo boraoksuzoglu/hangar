@@ -1,3 +1,6 @@
-# Links without a language prefix go to the English pages.
-/docs /en/docs/ 301
-/docs/* /en/docs/:splat 301
+# The site was served under a language prefix (/en/…, /tr/…) until it became
+# English only: old links go to the same page at the root.
+/en / 301
+/en/* /:splat 301
+/tr / 301
+/tr/* /:splat 301

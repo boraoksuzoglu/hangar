@@ -8,7 +8,7 @@ const withMDX = createMDX();
 /** @type {import('next').NextConfig} */
 const config = {
   output: 'export',
-  // /en/docs/ instead of /en/docs.html: works on every static host.
+  // /docs/ instead of /docs.html: works on every static host.
   trailingSlash: true,
   reactStrictMode: true,
   // There is no image server in a static export. Images in public/ are
@@ -16,8 +16,6 @@ const config = {
   // public/screenshots/<key>.png and <key>-light.png, see Shot in
   // src/components/landing/sections.tsx; README.md shows the same files).
   images: { unoptimized: true },
-  // One 404 page for the whole site (two root layouts: `/` and `/[lang]`).
-  experimental: { globalNotFound: true },
 };
 
 export default withMDX(config);

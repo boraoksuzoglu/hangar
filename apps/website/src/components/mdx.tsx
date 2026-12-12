@@ -7,24 +7,23 @@ import type { MDXComponents } from 'mdx/types';
 import type { ComponentProps } from 'react';
 
 /**
- * Docs pages link to each other as `/docs/<page>#anchor`, without a language:
- * this adds the reader's language and the trailing slash of the static export
- * (`/tr/docs/<page>/#anchor`).
+ * Docs pages link to each other as `/docs/<page>#anchor`: this adds the
+ * trailing slash of the static export (`/docs/<page>/#anchor`).
  */
-export function localizeHref(href: string | undefined, lang: string) {
+export function docsHref(href: string | undefined) {
   if (!href || !/^\/docs(\/|$|#)/.test(href)) return href;
   const [path, hash] = href.split('#');
   const withSlash = path.endsWith('/') ? path : `${path}/`;
-  return `/${lang}${withSlash}${hash !== undefined ? `#${hash}` : ''}`;
+  return `${withSlash}${hash !== undefined ? `#${hash}` : ''}`;
 }
 
-export function getMDXComponents(lang: string, components?: MDXComponents): MDXComponents {
+export function getMDXComponents(components?: MDXComponents): MDXComponents {
   const A = defaultMdxComponents.a as (p: ComponentProps<'a'>) => React.ReactNode;
   return {
     ...defaultMdxComponents,
-    a: (p: ComponentProps<'a'>) => <A {...p} href={localizeHref(p.href, lang)} />,
+    a: (p: ComponentProps<'a'>) => <A {...p} href={docsHref(p.href)} />,
     Callout,
-    Card: (p: ComponentProps<typeof Card>) => <Card {...p} href={localizeHref(p.href, lang)} />,
+    Card: (p: ComponentProps<typeof Card>) => <Card {...p} href={docsHref(p.href)} />,
     Cards,
     Step,
     Steps,
@@ -34,4 +33,4 @@ export function getMDXComponents(lang: string, components?: MDXComponents): MDXC
   };
 }
 
-export const useMDXComponents = (components?: MDXComponents) => getMDXComponents('en', components);
+export const useMDXComponents = getMDXComponents;

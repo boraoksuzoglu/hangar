@@ -1,6 +1,6 @@
 // Open Graph images (1200×630), drawn at build time with next/og: the
 // dashboard's dark theme, the ambient glows, the hangar arches and the page's
-// title. One image per landing page and per docs page, in each language.
+// title. One image for the landing page and one per docs page.
 import fs from 'node:fs';
 import path from 'node:path';
 import { ImageResponse } from 'next/og';

@@ -3,12 +3,11 @@ import type { ReactNode } from 'react';
 import { baseOptions } from '@/lib/layout.shared';
 import { source } from '@/lib/source';
 
-export default async function Layout({ params, children }: { params: Promise<{ lang: string }>; children: ReactNode }) {
-  const { lang } = await params;
+export default function Layout({ children }: { children: ReactNode }) {
   return (
     <>
       <div className="hangar-bg" aria-hidden />
-      <DocsLayout {...baseOptions(lang)} tree={source.getPageTree(lang)}>
+      <DocsLayout {...baseOptions()} tree={source.getPageTree()}>
         {children}
       </DocsLayout>
     </>

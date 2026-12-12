@@ -1,9 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import summary from '@/generated/mcp-summary.json';
-import type { Locale } from '@/lib/i18n';
 import { CONTRIBUTING_URL, GITHUB_URL, LICENSE_URL, SECURITY_URL } from '@/lib/site';
-import type { Messages } from '@/messages';
+import { t } from '@/messages';
 import { BrandLogo, type BrandId } from '../brands';
 import { Icon, type IconName } from '../icons';
 import { HANGAR_ARCH, HANGAR_DOOR, Logo } from '../logo';
@@ -14,7 +13,7 @@ const INSTALL = ['git clone https://github.com/boraoksuzoglu/hangar.git && cd ha
 
 // ---------------------------------------------------------------- hero
 
-export function Hero({ lang, t }: { lang: Locale; t: Messages }) {
+export function Hero() {
   return (
     <section className="relative overflow-hidden pt-10 sm:pt-16" aria-labelledby="hero-title">
       <div className="mx-auto max-w-6xl px-5 text-center sm:px-8">
@@ -40,7 +39,7 @@ export function Hero({ lang, t }: { lang: Locale; t: Messages }) {
           style={{ animationDelay: '180ms' }}
         >
           <a
-            href={`/${lang}/docs/quick-start/`}
+            href="/docs/quick-start/"
             className="inline-flex items-center gap-2 rounded-full bg-[var(--accent)] px-6 py-3 text-[15px] font-semibold text-[var(--accent-ink)] shadow-[var(--shadow-primary)] transition hover:brightness-110 active:scale-[0.98]"
           >
             {t.hero.primary}
@@ -56,7 +55,6 @@ export function Hero({ lang, t }: { lang: Locale; t: Messages }) {
         </div>
         <div className="anim-door mx-auto mt-8 max-w-xl text-left" style={{ animationDelay: '240ms' }}>
           <Terminal
-            t={t}
             title={t.hero.installLabel}
             copyText={INSTALL.join('\n')}
             lines={INSTALL.map((l) => (
@@ -85,7 +83,7 @@ const CRAFT_BRANDS: Record<string, BrandId[]> = {
   ready: ['umami', 'plausible', 'uptime-kuma'],
 };
 
-export function Craft({ t }: { t: Messages }) {
+export function Craft() {
   return (
     <Section id="features" eyebrow={t.craft.eyebrow} title={t.craft.title} lead={t.craft.lead}>
       <div className="mt-12 grid gap-4 md:grid-cols-2">
@@ -180,7 +178,7 @@ function Wire({ label, vertical }: { label?: string; vertical?: boolean }) {
   );
 }
 
-export function How({ t }: { t: Messages }) {
+export function How() {
   const d = t.how.diagram;
   return (
     <Section id="how" eyebrow={t.how.eyebrow} title={t.how.title}>
@@ -307,7 +305,7 @@ function Shot({ k, title, soon }: { k: string; title: string; soon: string }) {
   );
 }
 
-export function Showcase({ t }: { t: Messages }) {
+export function Showcase() {
   const [first, ...rest] = t.showcase.items;
   return (
     <Section eyebrow={t.showcase.eyebrow} title={t.showcase.title} lead={t.showcase.lead}>
@@ -348,7 +346,7 @@ const AGENT_CALLS = [
   'hangar_check_url',
 ];
 
-export function Mcp({ lang, t }: { lang: Locale; t: Messages }) {
+export function Mcp() {
   const cmd =
     'claude mcp add --transport http --scope user hangar https://hangar.example.com/mcp --header "Authorization: Bearer hgr_…"';
   return (
@@ -379,13 +377,12 @@ export function Mcp({ lang, t }: { lang: Locale; t: Messages }) {
             </ul>
             <p className="mt-4 text-sm leading-relaxed text-[var(--muted)]">{t.mcp.clients}</p>
             <div className="mt-4">
-              <ArrowLink href={`/${lang}/docs/mcp/`}>{t.mcp.more}</ArrowLink>
+              <ArrowLink href="/docs/mcp/">{t.mcp.more}</ArrowLink>
             </div>
           </div>
         </div>
         <div className="flex flex-col gap-4">
           <Terminal
-            t={t}
             title="Claude Code"
             copyText={cmd}
             lines={[
@@ -421,7 +418,7 @@ export function Mcp({ lang, t }: { lang: Locale; t: Messages }) {
 
 const BACKUP_ICONS: IconName[] = ['backup', 'clock', 'check', 'server'];
 
-export function Backups({ lang, t }: { lang: Locale; t: Messages }) {
+export function Backups() {
   return (
     <Section id="backups" eyebrow={t.backups.eyebrow} title={t.backups.title} lead={t.backups.lead}>
       <ol className="relative mt-14 grid gap-8 md:grid-cols-4 md:gap-5">
@@ -444,7 +441,7 @@ export function Backups({ lang, t }: { lang: Locale; t: Messages }) {
           <Icon name="key" size={18} className="mt-0.5 shrink-0 text-[var(--accent-text)]" />
           {t.backups.keyNote}
         </p>
-        <ArrowLink href={`/${lang}/docs/backups/`}>{t.nav.docs}</ArrowLink>
+        <ArrowLink href="/docs/backups/">{t.nav.docs}</ArrowLink>
       </div>
     </Section>
   );
@@ -452,7 +449,7 @@ export function Backups({ lang, t }: { lang: Locale; t: Messages }) {
 
 // ---------------------------------------------------------------- the rest
 
-export function More({ t }: { t: Messages }) {
+export function More() {
   return (
     <Section eyebrow={t.more.eyebrow} title={t.more.title}>
       <div className="mt-12 grid gap-px overflow-hidden rounded-[var(--radius-card)] border border-[var(--line)] bg-[var(--line)] sm:grid-cols-2 lg:grid-cols-4">
@@ -470,7 +467,7 @@ export function More({ t }: { t: Messages }) {
 
 // ---------------------------------------------------------------- open source + quick start
 
-export function OpenSource({ lang, t }: { lang: Locale; t: Messages }) {
+export function OpenSource() {
   const links = [
     [GITHUB_URL, t.open.github],
     [LICENSE_URL, t.open.license],
@@ -528,7 +525,6 @@ export function OpenSource({ lang, t }: { lang: Locale; t: Messages }) {
           </h2>
           <p className="text-[15px] leading-relaxed text-[var(--muted)]">{t.quick.lead}</p>
           <Terminal
-            t={t}
             copyText={INSTALL.join('\n')}
             lines={[
               ...INSTALL.map((l) => (
@@ -542,7 +538,7 @@ export function OpenSource({ lang, t }: { lang: Locale; t: Messages }) {
               </span>,
             ]}
           />
-          <ArrowLink href={`/${lang}/docs/installation/`}>{t.quick.docs}</ArrowLink>
+          <ArrowLink href="/docs/installation/">{t.quick.docs}</ArrowLink>
         </div>
       </div>
     </section>

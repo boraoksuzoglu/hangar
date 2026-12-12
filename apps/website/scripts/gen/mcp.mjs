@@ -11,65 +11,37 @@ import { BANNER_MD, DOCS, REPO, WEBSITE, code, front, mdx, write } from './util.
 const MCP_TS = 'apps/server/src/mcp.ts';
 
 const FAMILIES = [
-  { prefix: 'hangar_', en: 'Hangar', tr: 'Hangar' },
-  { prefix: 'supabase_', en: 'Supabase projects', tr: 'Supabase projeleri' },
-  { prefix: 'app_', en: 'Apps', tr: 'Uygulamalar' },
-  { prefix: 'service_', en: 'Services and ready-made apps', tr: 'Servisler ve hazır uygulamalar' },
+  { prefix: 'hangar_', title: 'Hangar' },
+  { prefix: 'supabase_', title: 'Supabase projects' },
+  { prefix: 'app_', title: 'Apps' },
+  { prefix: 'service_', title: 'Services and ready-made apps' },
 ];
 
-const T = {
-  en: {
-    title: 'MCP tool reference',
-    description: 'Every tool the Hangar MCP server offers, with its inputs and who may call it.',
-    intro:
-      'This page is generated from the tool definitions in the server code, so it always matches the version it was built from. Descriptions are the exact text AI clients receive.',
-    legendTitle: 'Who sees a tool',
-    legend: [
-      ['read', 'changes nothing; offered to read-only tokens'],
-      ['read-only mode', 'offered to read-only tokens, which it then only lets read'],
-      ['destructive', 'deletes or replaces data; hidden from tokens with “Block deletion”'],
-      ['admin', 'only for admin users'],
-      ['project token', 'available to a token limited to one Supabase project'],
-      ['external', 'talks to a service outside your server (supabase.com, the Supabase docs)'],
-    ],
-    count: (n) => `${n} tools`,
-    params: 'Inputs',
-    none: 'No inputs.',
-    cols: ['Name', 'Type', 'Required', 'Description'],
-    yes: 'yes',
-    no: '',
-    promptsTitle: 'Prompts',
-    promptsIntro:
-      'Prompts are ready-made instructions a client can start from its prompt menu. They are not offered to read-only tokens.',
-    adminOnly: 'admin only',
-    args: 'Arguments',
-  },
-  tr: {
-    title: 'MCP araç başvurusu',
-    description: 'Hangar MCP sunucusunun sunduğu her araç, girdileri ve kimin kullanabileceği.',
-    intro:
-      'Bu sayfa sunucu kodundaki araç tanımlarından üretilir, bu yüzden her zaman üretildiği sürümle aynıdır. Açıklamalar, AI istemcilerinin aldığı metnin aynısıdır ve bu yüzden İngilizcedir.',
-    legendTitle: 'Bir aracı kim görür',
-    legend: [
-      ['read', 'hiçbir şeyi değiştirmez; salt okunur token’lara da sunulur'],
-      ['read-only mode', 'salt okunur token’lara sunulur, onlara yalnızca okuma yaptırır'],
-      ['destructive', 'veri siler ya da değiştirir; “Silmeyi engelle” seçili token’lardan gizlenir'],
-      ['admin', 'yalnızca yönetici kullanıcılar'],
-      ['project token', 'tek bir Supabase projesiyle sınırlı token’lar da kullanabilir'],
-      ['external', 'sunucunun dışındaki bir hizmetle konuşur (supabase.com, Supabase dokümanları)'],
-    ],
-    count: (n) => `${n} araç`,
-    params: 'Girdiler',
-    none: 'Girdi yok.',
-    cols: ['Ad', 'Tür', 'Zorunlu', 'Açıklama'],
-    yes: 'evet',
-    no: '',
-    promptsTitle: 'Hazır komutlar (prompts)',
-    promptsIntro:
-      'Hazır komutlar, bir istemcinin komut menüsünden başlatılabilen talimatlardır. Salt okunur token’lara sunulmaz.',
-    adminOnly: 'yalnızca yönetici',
-    args: 'Argümanlar',
-  },
+const L = {
+  title: 'MCP tool reference',
+  description: 'Every tool the Hangar MCP server offers, with its inputs and who may call it.',
+  intro:
+    'This page is generated from the tool definitions in the server code, so it always matches the version it was built from. Descriptions are the exact text AI clients receive.',
+  legendTitle: 'Who sees a tool',
+  legend: [
+    ['read', 'changes nothing; offered to read-only tokens'],
+    ['read-only mode', 'offered to read-only tokens, which it then only lets read'],
+    ['destructive', 'deletes or replaces data; hidden from tokens with “Block deletion”'],
+    ['admin', 'only for admin users'],
+    ['project token', 'available to a token limited to one Supabase project'],
+    ['external', 'talks to a service outside your server (supabase.com, the Supabase docs)'],
+  ],
+  count: (n) => `${n} tools`,
+  params: 'Inputs',
+  none: 'No inputs.',
+  cols: ['Name', 'Type', 'Required', 'Description'],
+  yes: 'yes',
+  no: '',
+  promptsTitle: 'Prompts',
+  promptsIntro:
+    'Prompts are ready-made instructions a client can start from its prompt menu. They are not offered to read-only tokens.',
+  adminOnly: 'admin only',
+  args: 'Arguments',
 };
 
 /** The tool factories in the order `ALL` spreads them, with their modules. */
@@ -114,8 +86,7 @@ function badges(t) {
   return b;
 }
 
-function page(lang, tools, prompts) {
-  const L = T[lang];
+function page(tools, prompts) {
   const out = [front({ title: L.title, description: L.description }), BANNER_MD(MCP_TS), '', L.intro, ''];
   out.push(`## ${L.legendTitle}`, '');
   for (const [k, v] of L.legend) out.push(`- ${code(k)}: ${v}`);
@@ -123,7 +94,7 @@ function page(lang, tools, prompts) {
   for (const fam of FAMILIES) {
     const list = tools.filter((t) => t.name.startsWith(fam.prefix));
     if (!list.length) continue;
-    out.push(`## ${fam[lang]} (${code(fam.prefix + '*')})`, '', `${L.count(list.length)}.`, '');
+    out.push(`## ${fam.title} (${code(fam.prefix + '*')})`, '', `${L.count(list.length)}.`, '');
     for (const t of list) {
       out.push(`### ${t.name}`, '');
       const b = badges(t);
@@ -193,8 +164,7 @@ export async function genMcp() {
     prompts: prompts.map((p) => p.name),
   };
   return [
-    write(path.join(DOCS, 'mcp/tools.mdx'), page('en', tools, prompts)),
-    write(path.join(DOCS, 'mcp/tools.tr.mdx'), page('tr', tools, prompts)),
+    write(path.join(DOCS, 'mcp/tools.mdx'), page(tools, prompts)),
     write(path.join(WEBSITE, 'src/generated/mcp-summary.json'), JSON.stringify(summary, null, 2) + '\n'),
   ];
 }

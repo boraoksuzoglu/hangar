@@ -145,6 +145,24 @@ body {
 .server-map .sm-rise {
   animation: hangar-rise 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
+/* The group canvas (components/landing/group-canvas.tsx): a group fades in
+   when it is switched to, and the side panel and hints rise in. */
+@keyframes gc-in {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.group-canvas .gc-in {
+  animation: gc-in 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.group-canvas .gc-rise {
+  animation: hangar-rise 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
 @media (prefers-reduced-motion: reduce) {
   .anim-beacon,
   .anim-taxi,
@@ -156,6 +174,13 @@ body {
   .server-map *,
   .server-map *::before,
   .server-map *::after {
+    animation: none !important;
+    transition-duration: 0s !important;
+  }
+  /* The canvas still pans, zooms and moves cards, but at once. */
+  .group-canvas *,
+  .group-canvas *::before,
+  .group-canvas *::after {
     animation: none !important;
     transition-duration: 0s !important;
   }

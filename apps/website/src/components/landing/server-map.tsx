@@ -82,11 +82,14 @@ const RESOURCES: Res[] = [
     links: ['supabase:crm'],
   }),
   REDIS('main', 'cache', 'cache', 26),
-  R('main', 'group', 'atlas', 'Atlas', '3 resources', 540, null, {
+  // The groups are the ones on the group canvas (group-canvas.tsx's GROUPS).
+  R('main', 'group', 'atlas', 'Atlas', '5 resources', 878, null, {
     members: [
       { kind: 'app', name: 'atlas-web', status: 'running', brand: 'nextjs' },
       { kind: 'app', name: 'atlas-api', status: 'running', brand: 'node' },
-      { kind: 'service', name: 'atlas-db', status: 'running', brand: 'postgres' },
+      { kind: 'app', name: 'atlas-stats', status: 'running', brand: 'umami', ready: true },
+      { kind: 'supabase', name: 'atlas', status: 'running', brand: 'supabase' },
+      { kind: 'service', name: 'atlas-cache', status: 'running', brand: 'redis' },
     ],
   }),
   R('main', 'other', 'main-hangar', 'Hangar', 'Hangar', 310, 'hangar'),
@@ -108,9 +111,10 @@ const RESOURCES: Res[] = [
   R('edge', 'app', 'status', 'Uptime Kuma', 'status.example.com', 118, 'uptime-kuma', { ready: true }),
   R('edge', 'supabase', 'labs', 'labs', 'labs-db.example.com', 0, 'supabase', { status: 'stopped' }),
   REDIS('edge', 'edge-cache', 'edge-cache', 22),
-  R('edge', 'group', 'insights', 'Insights', '2 resources', 330, null, {
+  R('edge', 'group', 'insights', 'Insights', '3 resources', 542, null, {
     members: [
-      { kind: 'app', name: 'Plausible', status: 'running', brand: 'plausible', ready: true },
+      { kind: 'app', name: 'analytics', status: 'running', brand: 'plausible', ready: true },
+      { kind: 'app', name: 'collector', status: 'running', brand: 'node' },
       { kind: 'service', name: 'metrics', status: 'running', brand: 'postgres' },
     ],
   }),
@@ -455,13 +459,16 @@ function place(nodes: Node[], cx: number, cy: number, rx: number, ry: number) {
 
 // ---------------------------------------------------------------- hooks
 
+/** A group card's link: the group canvas section (group-canvas.tsx) opens that group. */
+export const OPEN_GROUP_EVENT = 'hangar:open-group';
+
 const REDUCED = '(prefers-reduced-motion: reduce)';
 const subscribeReduced = (cb: () => void) => {
   const q = window.matchMedia(REDUCED);
   q.addEventListener('change', cb);
   return () => q.removeEventListener('change', cb);
 };
-const useReducedMotion = () =>
+export const useReducedMotion = () =>
   useSyncExternalStore(
     subscribeReduced,
     () => window.matchMedia(REDUCED).matches,
@@ -1300,6 +1307,18 @@ function Detail({
                 <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: STATUS[x.status] }} />
               </div>
             ))}
+            <a
+              href="#groups"
+              onClick={() =>
+                window.dispatchEvent(new CustomEvent(OPEN_GROUP_EVENT, { detail: n.id.slice('group:'.length) }))
+              }
+              className="group inline-flex items-center gap-1.5 pt-1.5 text-[13px] font-semibold text-[var(--accent-text)] transition hover:text-[var(--text-strong)]"
+            >
+              {m.openCanvas}
+              <span aria-hidden className="transition group-hover:translate-y-0.5">
+                ↓
+              </span>
+            </a>
           </div>
         )}
         {list.length > 0 && (

@@ -8,6 +8,7 @@ import { Icon, type IconName } from '../icons';
 import { HANGAR_ARCH, HANGAR_DOOR, Logo } from '../logo';
 import { ArrowLink, Prompt, Section, Terminal } from './chrome';
 import { HangarArt } from './hangar-art';
+import { InstallWithAi } from './install-ai';
 
 const INSTALL = ['git clone https://github.com/boraoksuzoglu/hangar.git && cd hangar', 'sudo ./install.sh'];
 
@@ -64,6 +65,7 @@ export function Hero() {
               </>
             ))}
           />
+          <InstallWithAi />
         </div>
       </div>
       <div className="relative mx-auto mt-6 max-w-[1280px] px-2 sm:mt-2">

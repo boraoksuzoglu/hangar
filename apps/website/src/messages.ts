@@ -38,6 +38,27 @@ export const t = {
       'Illustration: a hangar seen from its open door. Inside, parked in numbered bays, a Supabase project, a Next.js app, a Postgres database, a Redis queue and an analytics app; a runway line leads out of the door.',
     running: 'running',
     bay: 'Bay',
+    // The "Install with AI" block under the install command; the prompts point
+    // at content/docs/install-with-ai.mdx as Markdown.
+    ai: {
+      title: 'Or let your AI install it',
+      tabsLabel: 'Kind of AI assistant',
+      agent: {
+        tab: 'Coding agent',
+        hint: 'Claude Code, Codex, Cursor: it runs the steps on your server over SSH.',
+        prompt:
+          'Install Hangar on my server <user@host> with the panel at <hangar.your-domain>. Follow https://hangar.borao.dev/docs/install-with-ai.md exactly.',
+      },
+      chat: {
+        tab: 'Chat assistant',
+        hint: 'Claude, ChatGPT: it walks you through, one command at a time.',
+        prompt:
+          'Help me install Hangar on my Linux server with the panel at <hangar.your-domain>. Follow https://hangar.borao.dev/docs/install-with-ai.md exactly: give me one step at a time and wait for my output.',
+      },
+      openIn: 'Open in',
+      note: 'It asks before every decision. You create the admin account yourself.',
+      guide: 'What the agent does',
+    },
   },
   supabase: {
     eyebrow: 'Supabase, many projects',

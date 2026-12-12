@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkPgRestore, parseTocEntry } from './pg-restore-check.ts';
+import { checkPgRestore, missingRows, parseTocEntry } from './pg-restore-check.ts';
 
 const err = (toc: string, msg: string) =>
   `pg_restore: from TOC entry ${toc}\npg_restore: error: ${msg}\nCommand was: SELECT 1;\n`;
@@ -70,4 +70,45 @@ test('outside a Supabase project, its schema names are not special', () => {
   const e = err('77; 1259 17000 TABLE auth sessions app', 'could not execute query: ERROR:  x') + ignored(1);
   assert.equal(checkPgRestore(e, { supabase: false, exitCode: 1 }).critical.length, 1);
   assert.equal(checkPgRestore(e, { supabase: true, exitCode: 1 }).critical.length, 0);
+});
+
+test("rows of any Auth, Storage or Vault table are the project's records: losing them is critical", () => {
+  const rows = (schema: string, table: string) =>
+    err(`4100; 0 17111 TABLE DATA ${schema} ${table} supabase_admin`, `COPY failed for table "${table}": ERROR:  x`);
+  const r = checkPgRestore(
+    rows('auth', 'mfa_factors') +
+      rows('auth', 'sessions') +
+      rows('vault', 'secrets') +
+      rows('storage', 's3_multipart_uploads') +
+      rows('realtime', 'schema_migrations') +
+      ignored(5),
+    { supabase: true, exitCode: 1 },
+  );
+  assert.deepEqual(
+    r.critical.map((c) => c.split(':')[0]),
+    [
+      'TABLE DATA auth.mfa_factors',
+      'TABLE DATA auth.sessions',
+      'TABLE DATA vault.secrets',
+      'TABLE DATA storage.s3_multipart_uploads',
+    ],
+  );
+  // Supabase's own bookkeeping elsewhere stays a warning.
+  assert.equal(r.tolerated.length, 1);
+  assert.match(r.tolerated[0], /realtime\.schema_migrations/);
+});
+
+test('row counts: rows the backup counted must come back (small drift during the backup allowed)', () => {
+  const atBackup = { 'public.orders': 1000, 'auth.users': 3, 'auth.mfa_factors': 2, 'vault.secrets': 40 };
+  assert.deepEqual(missingRows({ ...atBackup }, atBackup), []);
+  // More rows than counted (written during the backup) and a few fewer are fine.
+  assert.deepEqual(missingRows({ ...atBackup, 'public.orders': 1004, 'vault.secrets': 36 }, atBackup), []);
+  assert.deepEqual(missingRows({ ...atBackup, 'public.orders': 989 }, atBackup), [
+    'public.orders: 1000 in the backup, 989 restored',
+  ]);
+  // A table that did not come back at all.
+  const { 'auth.mfa_factors': _gone, ...rest } = atBackup;
+  assert.deepEqual(missingRows(rest, atBackup), ['auth.mfa_factors: 2 in the backup, none restored']);
+  // Tables the backup did not count (an older manifest) are not compared.
+  assert.deepEqual(missingRows({ ...atBackup, 'auth.sessions': 0 }, atBackup), []);
 });

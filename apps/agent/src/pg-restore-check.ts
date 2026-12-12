@@ -4,10 +4,13 @@
 // This reads its stderr: every error comes after the TOC entry it belongs to
 // ("pg_restore: from TOC entry 4183; 0 29191 TABLE DATA public orders
 // postgres"). An error on the user's data or schema (a table, its rows, an
-// index, a constraint, a policy, a function...) is critical; one on Supabase's
-// own schemas, or on a comment, grant or extension, is tolerated (reported as
-// a warning). An error outside any TOC entry (a lost connection) and a
-// pg_restore that did not finish are critical too. Pure: no I/O.
+// index, a constraint, a policy, a function...) is critical, and so is one
+// on the rows of any table in Supabase's Auth, Storage and Vault schemas
+// (users, identities, MFA factors, sessions, buckets, objects, secrets); any
+// other error on Supabase's own schemas, or on a comment, grant or
+// extension, is tolerated (reported as a warning). An error outside any TOC
+// entry (a lost connection) and a pg_restore that did not finish are
+// critical too. Pure: no I/O.
 
 // Multi-word kinds first: "TABLE DATA" before "TABLE".
 const KINDS = [
@@ -112,8 +115,8 @@ const CRITICAL = new Set([
 ]);
 
 // Schemas made and owned by Supabase's images (a fresh project has them):
-// errors there are the image's business. Their user data tables are the
-// exception (auth.users, auth.identities, storage.objects, storage.buckets).
+// errors on their definitions are the image's business. The rows of the
+// schemas below are the project's own records (DATA_SCHEMAS).
 export const SUPABASE_SCHEMAS = new Set([
   'auth',
   'storage',
@@ -135,7 +138,9 @@ export const SUPABASE_SCHEMAS = new Set([
   'pgtle',
   'repack',
 ]);
-const USER_DATA = new Set(['auth.users', 'auth.identities', 'storage.objects', 'storage.buckets']);
+// Every table's rows in these schemas: sign-ins, MFA factors, files and
+// secrets. A restore that loses any of them is not a restore.
+export const DATA_SCHEMAS = new Set(['auth', 'storage', 'vault']);
 
 export type TocEntry = { kind: string; schema: string | null; name: string };
 
@@ -159,7 +164,7 @@ export function parseTocEntry(text: string): TocEntry | null {
 export function isCritical(e: TocEntry, opts: { supabase: boolean }): boolean {
   if (!CRITICAL.has(e.kind)) return false;
   if (opts.supabase && e.schema && SUPABASE_SCHEMAS.has(e.schema))
-    return e.kind === 'TABLE DATA' && USER_DATA.has(`${e.schema}.${e.name}`);
+    return e.kind === 'TABLE DATA' && DATA_SCHEMAS.has(e.schema);
   if (e.schema && /^pg_/.test(e.schema)) return false;
   return true;
 }
@@ -199,5 +204,26 @@ export function checkPgRestore(stderr: string, opts: { supabase: boolean; exitCo
     opts.exitCode === 0 ||
     (opts.exitCode === 1 && /^pg_restore: warning: errors ignored on restore: \d+/m.test(stderr));
   if (!finished) out.critical.push(`pg_restore did not finish (exit ${opts.exitCode ?? 'signal'})`);
+  return out;
+}
+
+/**
+ * Rows that did not come back: the row counts of the restored database
+ * against the counts written into the backup's manifest when it was taken
+ * (counts.ts; taken just before the dump, so writes in between move a count
+ * a little: up to 5 rows or 1 %). Only missing rows count; a table the
+ * backup counted that the restore does not have is missing entirely.
+ * "<table>: <n> in the backup, <m> restored" lines; empty when nothing is
+ * missing. Pure: no I/O.
+ */
+export function missingRows(restored: Record<string, number>, atBackup: Record<string, number>): string[] {
+  const out: string[] = [];
+  for (const [t, raw] of Object.entries(atBackup)) {
+    const n = Number(raw);
+    if (!Number.isFinite(n)) continue;
+    const got = t in restored ? Number(restored[t]) : null;
+    if (got === null || n - got > Math.max(5, n * 0.01))
+      out.push(`${t}: ${n} in the backup, ${got ?? 'none'} restored`);
+  }
   return out;
 }

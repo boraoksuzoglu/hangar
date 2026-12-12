@@ -28,7 +28,7 @@ import { generateEnv, parseEnv, patchEnv, urlValues, SLUG_RE } from './project-e
 import { AgentError, HANGAR_HOME, projectDir, status, upgradeComponentEnv } from './projects.ts';
 import { projectVersion, stampNewProject } from './upgrade.ts';
 import { COUNT_SQL, parseCounts } from './counts.ts';
-import { checkPgRestore } from './pg-restore-check.ts';
+import { checkPgRestore, missingRows } from './pg-restore-check.ts';
 import { validateServers, withPrivateDir, writeServerEnvTree } from './envfiles.ts';
 import { agentConfig } from './config.ts';
 
@@ -754,6 +754,31 @@ export async function feed(file: string, sink: Spawned) {
   if (read.status === 'rejected') throw read.reason;
 }
 
+/**
+ * The row counts recorded with a project backup, read the way verify and
+ * the drill read them (backupCounts: counts.json.age, or an older backup's
+ * manifest); null when the backup has none.
+ */
+async function restoreCounts(s3: S3, idFile: string, source: string): Promise<Record<string, number> | null> {
+  const r = await run('rclone', ['cat', `${REMOTE}:${s3.bucket}/${source}/manifest.json`], {
+    timeoutMs: 120_000,
+    env: rcloneEnv(s3),
+  });
+  if (r.code !== 0) throw new Error(`cannot read the backup's manifest: ${tail(r.stderr, 2)}`);
+  let man: { objects?: unknown; counts?: unknown };
+  try {
+    man = JSON.parse(r.stdout);
+  } catch {
+    throw new Error("the backup's manifest is not valid JSON");
+  }
+  const objects =
+    man.objects && typeof man.objects === 'object' && !Array.isArray(man.objects)
+      ? (man.objects as Record<string, number>)
+      : {};
+  const c = await backupCounts(s3, idFile, source, { objects, counts: man.counts });
+  return c && Object.keys(c).length ? c : null;
+}
+
 export async function restoreProject(slug: string, input: RestoreInput) {
   const { s3 } = requireConfig();
   if (!/^[a-z][a-z0-9-]{1,30}[a-z0-9]\/\d{4}-\d{2}-\d{2}\/\d{6}Z$/.test(input.source))
@@ -931,6 +956,25 @@ export async function restoreProject(slug: string, input: RestoreInput) {
         report.push(
           `database restored (${restored.auth} auth users${restored.warnings.length ? `, ${restored.warnings.length} pg_restore warnings` : ''})`,
         );
+        // Every row the backup counted must be back (pg_restore can finish
+        // without an error and still leave a table short). Backups from
+        // before row counts were written have none to compare with.
+        const atBackup = await restoreCounts(s3, idFile, input.source);
+        if (atBackup) {
+          const counted = await run(
+            'docker',
+            ['compose', 'exec', '-T', 'db', 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-tAc', COUNT_SQL],
+            { cwd: dir, timeoutMs: 3600_000 },
+          );
+          const now = counted.code === 0 ? parseCounts(counted.stdout.trim() || '{}') : null;
+          if (!now) throw new Error(`could not count the restored rows: ${tail(counted.stderr, 3)}`);
+          const missing = missingRows(now, atBackup);
+          if (missing.length)
+            throw new Error(
+              `the restored database is missing rows the backup has: ${missing.slice(0, 6).join('; ')}${missing.length > 6 ? ` (+${missing.length - 6} more)` : ''}`,
+            );
+          report.push(`row counts match the backup (${Object.keys(atBackup).length} tables)`);
+        } else report.push('row counts not checked (this backup has none)');
 
         await fs.rm(path.join(dir, 'volumes', 'storage'), { recursive: true, force: true });
         await download(

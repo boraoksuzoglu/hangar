@@ -1,1 +1,92 @@
-{}
+{
+  "items": {
+    "account": "Account",
+    "apps": "Apps",
+    "domains": "Domains",
+    "overview": "Overview",
+    "services": "Services",
+    "settings": "Settings",
+    "supabase": "Supabase"
+  },
+  "header": {
+    "closeMenu": "Close menu",
+    "home": "{{org}} home",
+    "mainMenu": "Main menu",
+    "menu": "Menu",
+    "search": "Search or jump to…",
+    "searchLabel": "Search or jump to",
+    "searchDrawer": "Search projects, apps or pages…"
+  },
+  "accountMenu": {
+    "label": "Account",
+    "accountAndSecurity": "Account and security",
+    "signOut": "Sign out"
+  },
+  "settings": {
+    "title": "Settings",
+    "groups": {
+      "access": "Access",
+      "communication": "Communication",
+      "infrastructure": "Infrastructure",
+      "records": "Records"
+    },
+    "tabs": {
+      "ai": "AI",
+      "audit": "Audit log",
+      "backups": "Backups",
+      "email": "Email",
+      "notifications": "Notifications",
+      "security": "Security",
+      "servers": "Servers",
+      "system": "System",
+      "uptime": "Uptime",
+      "users": "Users"
+    },
+    "versionLink": "Version and updates"
+  },
+  "setupMissing": {
+    "title": "Setup isn't finished",
+    "body": "To create the admin account, open the one-time link from the installation. To see the link on the server, run:"
+  },
+  "palette": {
+    "placeholder": "Project, app, service or page…",
+    "noResults": "No results",
+    "noResultsHint": "Try another name or page.",
+    "readyHint": "ready-made",
+    "groups": {
+      "apps": "Apps",
+      "new": "New",
+      "pages": "Pages",
+      "services": "Services",
+      "supabase": "Supabase"
+    },
+    "pages": {
+      "account": { "label": "My account", "keywords": "password passkey" },
+      "ai": { "label": "AI connection", "keywords": "settings" },
+      "apps": { "label": "Apps" },
+      "audit": { "label": "Audit log", "keywords": "history" },
+      "backups": { "label": "Backup settings", "keywords": "schedule" },
+      "dns": { "label": "DNS automation", "keywords": "domain" },
+      "domains": {
+        "label": "Domains",
+        "hint": "Addresses, redirects, paths",
+        "keywords": "domain address path redirect"
+      },
+      "email": { "label": "Email", "keywords": "mail" },
+      "migrate": { "label": "Migration", "keywords": "move" },
+      "notifications": { "label": "Notifications", "keywords": "email channel alerts" },
+      "overview": { "label": "Overview" },
+      "security": { "label": "Security settings", "keywords": "two-factor" },
+      "services": { "label": "Services", "hint": "Databases, queues, caches", "keywords": "database" },
+      "supabase": { "label": "Supabase projects" },
+      "system": { "label": "System", "hint": "Updates and disk", "keywords": "update cleanup disk version" },
+      "uptime": { "label": "Uptime and status page", "keywords": "status monitoring" },
+      "users": { "label": "Users", "hint": "Invitations and quotas", "keywords": "member invite quota settings" }
+    },
+    "new": {
+      "app": { "label": "New app", "hint": "Your own code or a ready-made app", "keywords": "ready-made" },
+      "project": { "label": "New Supabase project" },
+      "service": { "label": "New service", "keywords": "database" }
+    }
+  }
+}

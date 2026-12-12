@@ -2,7 +2,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router';
+import type { TFunction } from 'i18next';
+import { useTranslation } from 'react-i18next';
 import { api, type Project } from './api.ts';
+import { foldSearch } from './i18n/format.ts';
 import { useAppState } from './App.tsx';
 import { Dot, EmptyState, isReadyApp, servicePath, statusColor } from './ui.tsx';
 import { BrandLogo, hasBrand } from './brands.tsx';
@@ -18,131 +21,157 @@ type Item = {
   brand?: string | null;
 };
 
-const PAGES: Item[] = [
-  { id: 'p:/', group: 'Sayfalar', label: 'Genel bakış', to: '/' },
-  { id: 'p:/supabase', group: 'Sayfalar', label: 'Supabase projeleri', to: '/supabase' },
-  { id: 'p:/apps', group: 'Sayfalar', label: 'Uygulamalar', to: '/apps' },
-  {
-    id: 'p:/services',
-    group: 'Sayfalar',
-    label: 'Servisler',
-    hint: 'Veritabanları, kuyruklar, önbellekler',
-    to: '/services',
-    keywords: 'postgres mongodb redis veritabani',
-  },
-  {
-    id: 'p:/settings/ai',
-    group: 'Sayfalar',
-    label: 'AI bağlantısı',
-    hint: 'MCP',
-    to: '/settings/ai',
-    keywords: 'mcp token claude cursor ayarlar',
-  },
-  {
-    id: 'p:/settings/users',
-    group: 'Sayfalar',
-    label: 'Kullanıcılar',
-    hint: 'Davet ve kota',
-    to: '/settings/users',
-    keywords: 'üye davet kota ayarlar',
-  },
-  {
-    id: 'p:/settings/security',
-    group: 'Sayfalar',
-    label: 'Güvenlik ayarları',
-    to: '/settings/security',
-    keywords: '2fa ip',
-  },
-  {
-    id: 'p:/settings/notifications',
-    group: 'Sayfalar',
-    label: 'Bildirimler',
-    to: '/settings/notifications',
-    keywords: 'telegram webhook discord slack ntfy e-posta kanal',
-  },
-  { id: 'p:/settings/audit', group: 'Sayfalar', label: 'İşlem kaydı', to: '/settings/audit', keywords: 'audit log' },
-  {
-    id: 'p:/settings/backups',
-    group: 'Sayfalar',
-    label: 'Yedek ayarları',
-    to: '/settings/backups',
-    keywords: 'backup r2 s3 zamanlama',
-  },
-  {
-    id: 'p:/settings/email',
-    group: 'Sayfalar',
-    label: 'E-posta',
-    hint: 'SMTP',
-    to: '/settings/email',
-    keywords: 'smtp mail eposta',
-  },
-  {
-    id: 'p:/settings/uptime',
-    group: 'Sayfalar',
-    label: 'Uptime ve durum sayfası',
-    to: '/settings/uptime',
-    keywords: 'uptime status durum izleme monitor',
-  },
-  {
-    id: 'p:/domains',
-    group: 'Sayfalar',
-    label: 'Alan adları',
-    hint: 'Adresler, yönlendirmeler, yollar',
-    to: '/domains',
-    keywords: 'domain alan adı adres yol yönlendirme redirect path',
-  },
-  {
-    id: 'p:/domains/dns',
-    group: 'Sayfalar',
-    label: 'DNS otomasyonu',
-    hint: 'Cloudflare DNS',
-    to: '/domains/dns',
-    keywords: 'dns cloudflare domain alan adı',
-  },
-  {
-    id: 'p:/migrate',
-    group: 'Sayfalar',
-    label: 'Taşıma',
-    hint: 'supabase.com ⇄ Hangar',
-    to: '/migrate',
-    keywords: 'migrate taşı import export cloud',
-  },
-  {
-    id: 'p:/settings/system',
-    group: 'Sayfalar',
-    label: 'Sistem',
-    hint: 'Güncelleme ve disk',
-    to: '/settings/system',
-    keywords: 'update güncelle temizlik disk sürüm',
-  },
-  { id: 'p:/account', group: 'Sayfalar', label: 'Hesabım', to: '/account', keywords: 'şifre passkey' },
-  { id: 'a:new-project', group: 'Yeni', label: 'Yeni Supabase projesi', to: '/supabase?new=1' },
-  {
-    id: 'a:new-app',
-    group: 'Yeni',
-    label: 'Yeni uygulama',
-    hint: 'Kendi kodun ya da hazır uygulama',
-    to: '/apps?new=1',
-    keywords: 'git umami plausible uptime kuma hazir',
-  },
-  {
-    id: 'a:new-service',
-    group: 'Yeni',
-    label: 'Yeni servis',
-    hint: 'Postgres, MongoDB, Redis…',
-    to: '/services?new=1',
-    keywords: 'veritabani database',
-  },
-];
-
-const norm = (s: string) =>
-  s
-    .toLocaleLowerCase('tr')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/ı/g, 'i');
+// Pages and "new" actions. Labels, hints and search words are translated
+// (nav:palette.pages.* / nav:palette.new.*); `tech` holds search words that
+// are the same in every language (product and protocol names).
+function pageItems(t: TFunction<['nav', 'common']>): Item[] {
+  const pages = t('palette.groups.pages');
+  const neu = t('palette.groups.new');
+  const page = (id: string, to: string, label: string, hint?: string, keywords = '', tech = ''): Item => ({
+    id,
+    group: pages,
+    label,
+    hint,
+    to,
+    keywords: `${keywords} ${tech}`.trim(),
+  });
+  return [
+    page('p:/', '/', t('palette.pages.overview.label')),
+    page('p:/supabase', '/supabase', t('palette.pages.supabase.label')),
+    page('p:/apps', '/apps', t('palette.pages.apps.label')),
+    page(
+      'p:/services',
+      '/services',
+      t('palette.pages.services.label'),
+      t('palette.pages.services.hint'),
+      t('palette.pages.services.keywords'),
+      'postgres mongodb redis',
+    ),
+    page(
+      'p:/settings/ai',
+      '/settings/ai',
+      t('palette.pages.ai.label'),
+      'MCP',
+      t('palette.pages.ai.keywords'),
+      'mcp token claude cursor',
+    ),
+    page(
+      'p:/settings/users',
+      '/settings/users',
+      t('palette.pages.users.label'),
+      t('palette.pages.users.hint'),
+      t('palette.pages.users.keywords'),
+    ),
+    page(
+      'p:/settings/security',
+      '/settings/security',
+      t('palette.pages.security.label'),
+      undefined,
+      t('palette.pages.security.keywords'),
+      '2fa ip',
+    ),
+    page(
+      'p:/settings/notifications',
+      '/settings/notifications',
+      t('palette.pages.notifications.label'),
+      undefined,
+      t('palette.pages.notifications.keywords'),
+      'telegram webhook discord slack ntfy',
+    ),
+    page(
+      'p:/settings/audit',
+      '/settings/audit',
+      t('palette.pages.audit.label'),
+      undefined,
+      t('palette.pages.audit.keywords'),
+      'audit log',
+    ),
+    page(
+      'p:/settings/backups',
+      '/settings/backups',
+      t('palette.pages.backups.label'),
+      undefined,
+      t('palette.pages.backups.keywords'),
+      'backup r2 s3',
+    ),
+    page(
+      'p:/settings/email',
+      '/settings/email',
+      t('palette.pages.email.label'),
+      'SMTP',
+      t('palette.pages.email.keywords'),
+      'smtp',
+    ),
+    page(
+      'p:/settings/uptime',
+      '/settings/uptime',
+      t('palette.pages.uptime.label'),
+      undefined,
+      t('palette.pages.uptime.keywords'),
+      'uptime status monitor',
+    ),
+    page(
+      'p:/domains',
+      '/domains',
+      t('palette.pages.domains.label'),
+      t('palette.pages.domains.hint'),
+      t('palette.pages.domains.keywords'),
+      'domain dns',
+    ),
+    page(
+      'p:/domains/dns',
+      '/domains/dns',
+      t('palette.pages.dns.label'),
+      'Cloudflare DNS',
+      t('palette.pages.dns.keywords'),
+      'dns cloudflare',
+    ),
+    page(
+      'p:/migrate',
+      '/migrate',
+      t('palette.pages.migrate.label'),
+      'supabase.com ⇄ Hangar',
+      t('palette.pages.migrate.keywords'),
+      'migrate import export cloud',
+    ),
+    page(
+      'p:/settings/system',
+      '/settings/system',
+      t('palette.pages.system.label'),
+      t('palette.pages.system.hint'),
+      t('palette.pages.system.keywords'),
+      'update',
+    ),
+    page(
+      'p:/account',
+      '/account',
+      t('palette.pages.account.label'),
+      undefined,
+      t('palette.pages.account.keywords'),
+      'passkey',
+    ),
+    { id: 'a:new-project', group: neu, label: t('palette.new.project.label'), to: '/supabase?new=1' },
+    {
+      id: 'a:new-app',
+      group: neu,
+      label: t('palette.new.app.label'),
+      hint: t('palette.new.app.hint'),
+      to: '/apps?new=1',
+      keywords: `${t('palette.new.app.keywords')} git umami plausible uptime kuma`,
+    },
+    {
+      id: 'a:new-service',
+      group: neu,
+      label: t('palette.new.service.label'),
+      hint: 'Postgres, MongoDB, Redis…',
+      to: '/services?new=1',
+      keywords: `${t('palette.new.service.keywords')} database`,
+    },
+  ];
+}
 
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { t, i18n } = useTranslation(['nav', 'common']);
   const navigate = useNavigate();
   const { state } = useAppState();
   const [q, setQ] = useState('');
@@ -177,7 +206,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       setItems([
         ...p.projects.map((x) => ({
           id: `sp:${x.slug}`,
-          group: 'Supabase',
+          group: t('palette.groups.supabase'),
           label: x.name,
           hint: x.domain ?? x.slug,
           to: `/projects/${x.slug}`,
@@ -187,7 +216,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         })),
         ...a.apps.map((x) => ({
           id: `ap:${x.slug}`,
-          group: 'Uygulamalar',
+          group: t('palette.groups.apps'),
           label: x.name,
           hint: x.domain ?? x.slug,
           to: `/apps/${x.slug}`,
@@ -205,19 +234,19 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         // Ready-made web apps (Umami…) are listed with the apps.
         ...s.services.filter(isReadyApp).map((x) => ({
           id: `sv:${x.slug}`,
-          group: 'Uygulamalar',
+          group: t('palette.groups.apps'),
           label: x.name,
-          hint: `${x.templateName} · hazır`,
+          hint: `${x.templateName} · ${t('palette.readyHint')}`,
           to: servicePath(x),
           status: x.status,
-          keywords: `${x.slug} ${x.domain ?? ''} hazır`,
+          keywords: `${x.slug} ${x.domain ?? ''} ${t('palette.readyHint')}`,
           brand: x.template,
         })),
         ...s.services
           .filter((x) => !isReadyApp(x))
           .map((x) => ({
             id: `sv:${x.slug}`,
-            group: 'Servisler',
+            group: t('palette.groups.services'),
             label: x.name,
             hint: `${x.templateName} · ${x.slug}`,
             to: servicePath(x),
@@ -227,11 +256,12 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
           })),
       ]),
     );
-  }, [open]);
+    // The group names are in the language in use: built again when it changes.
+  }, [open, i18n.resolvedLanguage]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const shown = useMemo(() => {
-    // A member sees only the pages it can open; Ayarlar has just the AI tab for it.
-    const pages = PAGES.filter(
+    // A member sees only the pages it can open; Settings has just the AI tab for it.
+    const pages = pageItems(t).filter(
       (p) =>
         admin ||
         !(
@@ -242,16 +272,16 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         ),
     );
     const all = [...items, ...pages];
-    const t = norm(q.trim());
-    if (!t) return [...items.slice(0, 8), ...pages];
+    const needle = foldSearch(q.trim());
+    if (!needle) return [...items.slice(0, 8), ...pages];
     return all
       .map((i) => {
-        const hay = norm(`${i.label} ${i.hint ?? ''} ${i.keywords ?? ''} ${i.group}`);
-        const score = norm(i.label).startsWith(t)
+        const hay = foldSearch(`${i.label} ${i.hint ?? ''} ${i.keywords ?? ''} ${i.group}`);
+        const score = foldSearch(i.label).startsWith(needle)
           ? 0
-          : hay.includes(t)
+          : hay.includes(needle)
             ? 1
-            : t.split(/\s+/).every((w) => hay.includes(w))
+            : needle.split(/\s+/).every((w) => hay.includes(w))
               ? 2
               : 9;
         return { i, score };
@@ -259,7 +289,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       .filter((x) => x.score < 9)
       .sort((a, b) => a.score - b.score)
       .map((x) => x.i);
-  }, [q, items, admin]);
+  }, [q, items, admin, t]);
 
   useEffect(() => setSel(0), [q]);
   useEffect(() => {
@@ -310,7 +340,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
               } else if (e.key === 'Enter') go(shown[sel]);
               else if (e.key === 'Escape') onClose();
             }}
-            placeholder="Proje, uygulama, servis ya da sayfa…"
+            placeholder={t('palette.placeholder')}
             className="!rounded-none !border-0 !bg-transparent !px-0 !py-4 text-[15px] !shadow-none"
           />
           <kbd className="hidden rounded-code border border-[var(--line)] px-2 py-0.5 text-[11px] text-muted sm:inline">
@@ -320,14 +350,19 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
             type="button"
             onClick={onClose}
             className="grid h-8 w-8 shrink-0 place-items-center rounded-control-sm text-muted hover:bg-surface-4 sm:hidden"
-            aria-label="Kapat"
+            aria-label={t('common:actions.close')}
           >
             ✕
           </button>
         </div>
         <div ref={list} className="max-h-[52vh] overflow-y-auto p-2">
           {shown.length === 0 && (
-            <EmptyState size="compact" icon="search" title="Sonuç yok" description="Başka bir ad ya da sayfa dene." />
+            <EmptyState
+              size="compact"
+              icon="search"
+              title={t('palette.noResults')}
+              description={t('palette.noResultsHint')}
+            />
           )}
           {shown.map((i, n) => {
             const head = i.group !== lastGroup ? i.group : null;

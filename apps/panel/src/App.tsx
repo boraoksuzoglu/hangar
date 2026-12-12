@@ -1,6 +1,8 @@
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router';
+import { useTranslation } from 'react-i18next';
 import { api, type AppState } from './api.ts';
+import { applyAccountLocale, storedLocale } from './i18n/index.ts';
 import { ConfirmHost, Loading, Logo, SideNavLayout, type SideNavGroup } from './ui.tsx';
 import { CodeBlock } from './CodeBlock.tsx';
 import { CommandPalette } from './Command.tsx';
@@ -27,7 +29,7 @@ import { UptimePage } from './pages/Uptime.tsx';
 import { ServiceDetailPage, ServicesPage } from './pages/Services.tsx';
 // The group canvas is loaded on demand: the main bundle stays small.
 const GroupCanvasPage = lazy(() => import('./pages/GroupCanvas.tsx'));
-// Ayarlar → AI carries the setup snippets of many AI tools: loaded when opened.
+// Settings → AI carries the setup snippets of many AI tools: loaded when opened.
 const McpPage = lazy(() => import('./pages/Mcp.tsx').then((m) => ({ default: m.McpPage })));
 
 type Ctx = { state: AppState; refresh: () => Promise<void> };
@@ -35,6 +37,9 @@ const StateCtx = createContext<Ctx | null>(null);
 export const useAppState = () => useContext(StateCtx)!;
 
 export function App() {
+  // Subscribes the whole tree to language changes: App re-renders, and with
+  // it every screen, so text and formatted values switch without a reload.
+  useTranslation();
   const [state, setState] = useState<AppState | null>(null);
   const refresh = useCallback(async () => setState(await api<AppState>('/state')), []);
   useEffect(() => {
@@ -43,6 +48,17 @@ export function App() {
     window.addEventListener('hangar:unauthorized', onUnauthorized);
     return () => window.removeEventListener('hangar:unauthorized', onUnauthorized);
   }, [refresh]);
+  // The account's saved language wins over this browser's choice. An account
+  // that never saved one (null) takes the language chosen on this browser.
+  const user = state?.user;
+  useEffect(() => {
+    if (!user) return;
+    if (user.locale) applyAccountLocale(user.locale);
+    else if (user.locale === null) {
+      const local = storedLocale();
+      if (local) api('/account', { method: 'PATCH', body: { locale: local } }).catch(() => {});
+    }
+  }, [user?.id, user?.locale]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!state)
     return (
@@ -87,16 +103,14 @@ export function App() {
 }
 
 function SetupMissing() {
+  const { t } = useTranslation('nav');
   return (
     <div className="mx-auto mt-24 max-w-md space-y-3 px-4 text-center">
       <div className="flex justify-center">
         <Logo size={40} />
       </div>
-      <h1 className="text-xl font-semibold">Kurulum tamamlanmadı</h1>
-      <p className="text-sm text-muted">
-        Yönetici hesabını oluşturmak için kurulumdaki tek kullanımlık bağlantıyı aç. Bağlantıyı sunucuda şu komutla
-        görebilirsin:
-      </p>
+      <h1 className="text-xl font-semibold">{t('setupMissing.title')}</h1>
+      <p className="text-sm text-muted">{t('setupMissing.body')}</p>
       <CodeBlock lang="bash" className="text-left" code="sudo cat /opt/hangar/data/setup-url.txt" />
     </div>
   );
@@ -139,12 +153,12 @@ function Shell() {
                 />
                 <Route path="/supabase" element={<ProjectsPage />} />
                 <Route path="/migrate" element={user.role === 'admin' ? <MigratePage /> : <Navigate to="/" />} />
-                {/* DNS automation moved from Ayarlar to Alan adları. */}
+                {/* DNS automation moved from Settings to Domains. */}
                 <Route path="/settings/dns" element={<Navigate to="/domains/dns" replace />} />
                 <Route path="/settings/*" element={<SettingsLayout />} />
                 <Route path="/domains/*" element={<DomainsPage />} />
                 <Route path="/projects/:slug/*" element={<ProjectPage />} />
-                {/* AI and Kullanıcılar moved into Ayarlar; old links keep working. */}
+                {/* AI and Users moved into Settings; old links keep working. */}
                 <Route path="/users" element={<Navigate to="/settings/users" replace />} />
                 <Route path="/ai" element={<Navigate to="/settings/ai" replace />} />
                 <Route path="/account" element={<AccountPage />} />
@@ -172,16 +186,19 @@ function Shell() {
   );
 }
 
-// Ayarlar. A member sees only the tabs it may use (its own AI tokens); an
+// Settings. A member sees only the tabs it may use (its own AI tokens); an
 // admin-only tab opened by a member goes to the first allowed one. The side
-// navigation lists the tabs in their groups, in this order.
-const SETTINGS_TABS: { path: string; label: string; group: string; adminOnly: boolean; element: ReactNode }[] = [
-  { path: 'security', label: 'Güvenlik', group: 'Erişim', adminOnly: true, element: <SecuritySettingsPage /> },
-  { path: 'users', label: 'Kullanıcılar', group: 'Erişim', adminOnly: true, element: <UsersPage /> },
+// navigation lists the tabs in their groups, in this order. Labels:
+// nav:settings.tabs.<path> and nav:settings.groups.<group>.
+type SettingsTab =
+  'security' | 'users' | 'ai' | 'servers' | 'backups' | 'uptime' | 'system' | 'notifications' | 'email' | 'audit';
+type SettingsGroup = 'access' | 'infrastructure' | 'communication' | 'records';
+const SETTINGS_TABS: { path: SettingsTab; group: SettingsGroup; adminOnly: boolean; element: ReactNode }[] = [
+  { path: 'security', group: 'access', adminOnly: true, element: <SecuritySettingsPage /> },
+  { path: 'users', group: 'access', adminOnly: true, element: <UsersPage /> },
   {
     path: 'ai',
-    label: 'AI',
-    group: 'Erişim',
+    group: 'access',
     adminOnly: false,
     element: (
       <Suspense fallback={<Loading variant="section" />}>
@@ -189,42 +206,44 @@ const SETTINGS_TABS: { path: string; label: string; group: string; adminOnly: bo
       </Suspense>
     ),
   },
-  { path: 'servers', label: 'Sunucular', group: 'Altyapı', adminOnly: true, element: <ServersPage /> },
-  { path: 'backups', label: 'Yedekler', group: 'Altyapı', adminOnly: true, element: <BackupSettingsPage /> },
-  { path: 'uptime', label: 'Uptime', group: 'Altyapı', adminOnly: true, element: <UptimePage /> },
-  { path: 'system', label: 'Sistem', group: 'Altyapı', adminOnly: true, element: <SystemPage /> },
-  { path: 'notifications', label: 'Bildirimler', group: 'İletişim', adminOnly: true, element: <NotificationsPage /> },
-  { path: 'email', label: 'E-posta', group: 'İletişim', adminOnly: true, element: <SmtpPage /> },
-  { path: 'audit', label: 'İşlem kaydı', group: 'Kayıt', adminOnly: true, element: <AuditPage /> },
+  { path: 'servers', group: 'infrastructure', adminOnly: true, element: <ServersPage /> },
+  { path: 'backups', group: 'infrastructure', adminOnly: true, element: <BackupSettingsPage /> },
+  { path: 'uptime', group: 'infrastructure', adminOnly: true, element: <UptimePage /> },
+  { path: 'system', group: 'infrastructure', adminOnly: true, element: <SystemPage /> },
+  { path: 'notifications', group: 'communication', adminOnly: true, element: <NotificationsPage /> },
+  { path: 'email', group: 'communication', adminOnly: true, element: <SmtpPage /> },
+  { path: 'audit', group: 'records', adminOnly: true, element: <AuditPage /> },
 ];
 
 function SettingsLayout() {
+  const { t } = useTranslation('nav');
   const { state } = useAppState();
   const admin = state.user?.role === 'admin';
   const tabs = SETTINGS_TABS.filter((t) => admin || !t.adminOnly);
   const first = `/settings/${tabs[0].path}`;
   const groups: SideNavGroup[] = [];
-  for (const t of tabs) {
-    const item = { label: t.label, to: `/settings/${t.path}` };
-    const g = groups.find((x) => x.label === t.group);
+  for (const tab of tabs) {
+    const item = { label: t(`settings.tabs.${tab.path}`), to: `/settings/${tab.path}` };
+    const label = t(`settings.groups.${tab.group}`);
+    const g = groups.find((x) => x.label === label);
     if (g) g.items.push(item);
-    else groups.push({ label: t.group, items: [item] });
+    else groups.push({ label, items: [item] });
   }
   const routes = (
     <Routes>
       <Route index element={<Navigate to={first} replace />} />
-      {tabs.map((t) => (
-        <Route key={t.path} path={t.path} element={t.element} />
+      {tabs.map((tab) => (
+        <Route key={tab.path} path={tab.path} element={tab.element} />
       ))}
       <Route path="*" element={<Navigate to={first} replace />} />
     </Routes>
   );
   return (
     <div className="space-y-6 sm:space-y-8">
-      <h1 className="text-3xl font-light sm:text-4xl">Ayarlar</h1>
+      <h1 className="text-3xl font-light sm:text-4xl">{t('settings.title')}</h1>
       {/* A single tab (a member's AI) needs no navigation. */}
       {tabs.length > 1 ? (
-        <SideNavLayout label="Ayarlar" groups={groups} autoSections>
+        <SideNavLayout label={t('settings.title')} groups={groups} autoSections>
           {routes}
         </SideNavLayout>
       ) : (
@@ -237,7 +256,7 @@ function SettingsLayout() {
             <>
               {' · '}
               <Link to="/settings/system" className="hover:text-[var(--text)]">
-                Sürüm ve güncellemeler
+                {t('settings.versionLink')}
               </Link>
             </>
           )}

@@ -4,33 +4,37 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router';
+import { useTranslation } from 'react-i18next';
 import { api } from './api.ts';
 import { useAppState } from './App.tsx';
 import { Logo } from './ui.tsx';
 import { ThemeSwitch } from './theme.tsx';
+import { LanguageSwitch } from './i18n/LanguageSwitch.tsx';
 
-type NavItem = { to: string; label: string; end?: boolean; adminOnly?: boolean; also?: string[] };
+type NavKey = 'overview' | 'supabase' | 'apps' | 'services' | 'domains' | 'settings';
+type NavItem = { to: string; key: NavKey; end?: boolean; adminOnly?: boolean; also?: string[] };
 
-// `also`: other paths that belong to the item (for the section name and the
-// highlighted row in the drawer).
+// `key`: the label (nav:items.<key>). `also`: other paths that belong to the
+// item (for the section name and the highlighted row in the drawer).
 export const NAV: NavItem[] = [
-  { to: '/', label: 'Genel bakış', end: true, adminOnly: true, also: ['/groups/'] },
-  { to: '/supabase', label: 'Supabase', also: ['/projects/', '/migrate'] },
-  { to: '/apps', label: 'Uygulamalar' },
-  { to: '/services', label: 'Servisler' },
-  { to: '/domains', label: 'Alan adları' },
-  { to: '/settings', label: 'Ayarlar' },
+  { to: '/', key: 'overview', end: true, adminOnly: true, also: ['/groups/'] },
+  { to: '/supabase', key: 'supabase', also: ['/projects/', '/migrate'] },
+  { to: '/apps', key: 'apps' },
+  { to: '/services', key: 'services' },
+  { to: '/domains', key: 'domains' },
+  { to: '/settings', key: 'settings' },
 ];
 
 const navFor = (role: string | undefined) => NAV.filter((n) => !n.adminOnly || role === 'admin');
 
-function sectionOf(path: string, items: NavItem[]) {
-  if (path.startsWith('/account')) return 'Hesap';
+/** The section the path is in: a menu item's key, 'account', or null. */
+function sectionOf(path: string, items: NavItem[]): NavKey | 'account' | null {
+  if (path.startsWith('/account')) return 'account';
   const hit = items.find(
     (n) =>
       (n.end ? path === n.to : path === n.to || path.startsWith(`${n.to}/`)) || n.also?.some((a) => path.startsWith(a)),
   );
-  return hit?.label ?? '';
+  return hit?.key ?? null;
 }
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -76,6 +80,7 @@ function useLogout() {
 }
 
 export function Header({ frame, onSearch }: { frame: string; onSearch: () => void }) {
+  const { t } = useTranslation('nav');
   const { state } = useAppState();
   const location = useLocation();
   const user = state.user!;
@@ -97,12 +102,12 @@ export function Header({ frame, onSearch }: { frame: string; onSearch: () => voi
           <span className="text-[15px] font-semibold tracking-tight">{state.orgName}</span>
         </Link>
         <nav
-          aria-label="Ana menü"
+          aria-label={t('header.mainMenu')}
           className="glass flex min-w-0 items-center gap-0.5 justify-self-center rounded-control p-1"
         >
           {items.map((n) => (
             <NavLink key={n.to} to={n.to} end={n.end} className={pill}>
-              {n.label}
+              {t(`items.${n.key}`)}
             </NavLink>
           ))}
         </nav>
@@ -112,7 +117,7 @@ export function Header({ frame, onSearch }: { frame: string; onSearch: () => voi
             className="glass flex shrink-0 items-center gap-3 rounded-control py-2 pr-2 pl-4 text-[13px] text-muted transition hover:text-[var(--text)]"
           >
             <SearchIcon />
-            Ara, git…
+            {t('header.search')}
             <kbd className="rounded-code border border-[var(--line)] bg-surface-2 px-2 py-0.5 font-sans text-[11px]">
               ⌘K
             </kbd>
@@ -123,16 +128,16 @@ export function Header({ frame, onSearch }: { frame: string; onSearch: () => voi
 
       {/* Narrow: logo, where you are, search and the menu button. */}
       <div className="flex items-center gap-2 lg:hidden">
-        <Link to="/" className="flex shrink-0 items-center" aria-label={`${state.orgName} ana sayfa`}>
+        <Link to="/" className="flex shrink-0 items-center" aria-label={t('header.home', { org: state.orgName })}>
           <Logo size={34} />
         </Link>
         <div className="min-w-0 flex-1 truncate pl-1 text-[15px] font-semibold tracking-tight">
-          {section || state.orgName}
+          {section ? t(`items.${section}`) : state.orgName}
         </div>
         <button
           onClick={onSearch}
           className="glass grid h-10 w-10 shrink-0 place-items-center rounded-control text-muted transition hover:text-[var(--text)]"
-          aria-label="Ara, git"
+          aria-label={t('header.searchLabel')}
         >
           <SearchIcon size={16} />
         </button>
@@ -143,6 +148,7 @@ export function Header({ frame, onSearch }: { frame: string; onSearch: () => voi
 }
 
 function AccountMenu() {
+  const { t } = useTranslation(['nav', 'common']);
   const { state } = useAppState();
   const user = state.user!;
   const location = useLocation();
@@ -167,7 +173,7 @@ function AccountMenu() {
       <button
         onClick={() => setOpen((v) => !v)}
         className="block rounded-full"
-        aria-label="Hesap"
+        aria-label={t('accountMenu.label')}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={id}
@@ -181,20 +187,24 @@ function AccountMenu() {
         >
           <div className="px-3 py-2">
             <div className="truncate font-medium">{user.email}</div>
-            <div className="text-xs text-muted">{user.role === 'admin' ? 'Yönetici' : 'Üye'}</div>
+            <div className="text-xs text-muted">{t(`common:roles.${user.role}`)}</div>
           </div>
           <div className="px-1.5 pb-1.5">
-            <div className="mb-1.5 px-1.5 text-xs text-muted">Tema</div>
+            <div className="mb-1.5 px-1.5 text-xs text-muted">{t('common:theme.label')}</div>
             <ThemeSwitch size="sm" />
           </div>
+          <div className="px-1.5 pb-1.5">
+            <div className="mb-1.5 px-1.5 text-xs text-muted">{t('common:language.label')}</div>
+            <LanguageSwitch size="sm" />
+          </div>
           <Link to="/account" className="block rounded-row px-3 py-2 hover:bg-surface-3">
-            Hesabım ve güvenlik
+            {t('accountMenu.accountAndSecurity')}
           </Link>
           <button
             className="block w-full rounded-row px-3 py-2 text-left text-[var(--bad-strong)] hover:bg-surface-3"
             onClick={logout}
           >
-            Çıkış yap
+            {t('accountMenu.signOut')}
           </button>
         </div>
       )}
@@ -213,6 +223,7 @@ function MobileMenu({
   items: NavItem[];
   onSearch: () => void;
 }) {
+  const { t } = useTranslation(['nav', 'common']);
   const { state } = useAppState();
   const user = state.user!;
   const location = useLocation();
@@ -256,7 +267,7 @@ function MobileMenu({
   };
   const row = ({ isActive }: { isActive: boolean }) =>
     `flex items-center justify-between rounded-inner px-4 py-3 text-[15px] transition ${isActive ? 'bg-tab font-semibold text-tab-ink' : 'text-[var(--text)]/85 hover:bg-surface-2'}`;
-  const isActive = (n: NavItem) => sectionOf(location.pathname, items) === n.label;
+  const isActive = (n: NavItem) => sectionOf(location.pathname, items) === n.key;
 
   return (
     <>
@@ -264,7 +275,7 @@ function MobileMenu({
         ref={trigger}
         onClick={() => setOpen(!open)}
         className="glass grid h-10 w-10 shrink-0 place-items-center rounded-control"
-        aria-label="Menü"
+        aria-label={t('header.menu')}
         aria-expanded={open}
         aria-controls={id}
       >
@@ -290,7 +301,7 @@ function MobileMenu({
               id={id}
               role="dialog"
               aria-modal="true"
-              aria-label="Menü"
+              aria-label={t('header.menu')}
               className="glass-strong drawer-in absolute inset-y-0 right-0 flex w-[min(22rem,100%)] flex-col overflow-y-auto rounded-l-sheet p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
             >
               <div className="flex items-center justify-between gap-2 px-2 pt-1 pb-3">
@@ -302,7 +313,7 @@ function MobileMenu({
                   data-autofocus
                   onClick={close}
                   className="grid h-10 w-10 place-items-center rounded-control text-muted transition hover:bg-surface-4 hover:text-strong"
-                  aria-label="Menüyü kapat"
+                  aria-label={t('header.closeMenu')}
                 >
                   ✕
                 </button>
@@ -315,9 +326,9 @@ function MobileMenu({
                 className="mb-3 flex items-center gap-3 rounded-inner border border-[var(--line)] bg-surface-1 px-4 py-3 text-left text-sm text-muted"
               >
                 <SearchIcon />
-                Proje, uygulama ya da sayfa ara…
+                {t('header.searchDrawer')}
               </button>
-              <nav aria-label="Ana menü" className="space-y-1">
+              <nav aria-label={t('header.mainMenu')} className="space-y-1">
                 {items.map((n) => (
                   <NavLink
                     key={n.to}
@@ -326,7 +337,7 @@ function MobileMenu({
                     className={() => row({ isActive: isActive(n) })}
                     aria-current={isActive(n) ? 'page' : undefined}
                   >
-                    {n.label}
+                    {t(`items.${n.key}`)}
                     <span aria-hidden className="opacity-50">
                       ›
                     </span>
@@ -338,21 +349,25 @@ function MobileMenu({
                   <Avatar email={user.email} size={36} />
                   <div className="min-w-0">
                     <div className="truncate text-sm font-medium">{user.email}</div>
-                    <div className="text-xs text-muted">{user.role === 'admin' ? 'Yönetici' : 'Üye'}</div>
+                    <div className="text-xs text-muted">{t(`common:roles.${user.role}`)}</div>
                   </div>
                 </div>
                 <div className="px-2 pb-2">
-                  <div className="mb-1.5 text-xs text-muted">Tema</div>
+                  <div className="mb-1.5 text-xs text-muted">{t('common:theme.label')}</div>
                   <ThemeSwitch />
                 </div>
+                <div className="px-2 pb-2">
+                  <div className="mb-1.5 text-xs text-muted">{t('common:language.label')}</div>
+                  <LanguageSwitch />
+                </div>
                 <NavLink to="/account" className={row}>
-                  Hesabım ve güvenlik
+                  {t('accountMenu.accountAndSecurity')}
                 </NavLink>
                 <button
                   className="block w-full rounded-inner px-4 py-3 text-left text-[15px] text-[var(--bad-strong)] hover:bg-surface-2"
                   onClick={logout}
                 >
-                  Çıkış yap
+                  {t('accountMenu.signOut')}
                 </button>
               </div>
             </div>

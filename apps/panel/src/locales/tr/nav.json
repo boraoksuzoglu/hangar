@@ -1,1 +1,92 @@
-{}
+{
+  "items": {
+    "account": "Hesap",
+    "apps": "Uygulamalar",
+    "domains": "Alan adları",
+    "overview": "Genel bakış",
+    "services": "Servisler",
+    "settings": "Ayarlar",
+    "supabase": "Supabase"
+  },
+  "header": {
+    "closeMenu": "Menüyü kapat",
+    "home": "{{org}} ana sayfa",
+    "mainMenu": "Ana menü",
+    "menu": "Menü",
+    "search": "Ara, git…",
+    "searchLabel": "Ara, git",
+    "searchDrawer": "Proje, uygulama ya da sayfa ara…"
+  },
+  "accountMenu": {
+    "label": "Hesap",
+    "accountAndSecurity": "Hesabım ve güvenlik",
+    "signOut": "Çıkış yap"
+  },
+  "settings": {
+    "title": "Ayarlar",
+    "groups": {
+      "access": "Erişim",
+      "communication": "İletişim",
+      "infrastructure": "Altyapı",
+      "records": "Kayıt"
+    },
+    "tabs": {
+      "ai": "AI",
+      "audit": "İşlem kaydı",
+      "backups": "Yedekler",
+      "email": "E-posta",
+      "notifications": "Bildirimler",
+      "security": "Güvenlik",
+      "servers": "Sunucular",
+      "system": "Sistem",
+      "uptime": "Uptime",
+      "users": "Kullanıcılar"
+    },
+    "versionLink": "Sürüm ve güncellemeler"
+  },
+  "setupMissing": {
+    "title": "Kurulum tamamlanmadı",
+    "body": "Yönetici hesabını oluşturmak için kurulumdaki tek kullanımlık bağlantıyı aç. Bağlantıyı sunucuda şu komutla görebilirsin:"
+  },
+  "palette": {
+    "placeholder": "Proje, uygulama, servis ya da sayfa…",
+    "noResults": "Sonuç yok",
+    "noResultsHint": "Başka bir ad ya da sayfa dene.",
+    "readyHint": "hazır",
+    "groups": {
+      "apps": "Uygulamalar",
+      "new": "Yeni",
+      "pages": "Sayfalar",
+      "services": "Servisler",
+      "supabase": "Supabase"
+    },
+    "pages": {
+      "account": { "label": "Hesabım", "keywords": "şifre passkey" },
+      "ai": { "label": "AI bağlantısı", "keywords": "ayarlar" },
+      "apps": { "label": "Uygulamalar" },
+      "audit": { "label": "İşlem kaydı", "keywords": "geçmiş" },
+      "backups": { "label": "Yedek ayarları", "keywords": "zamanlama" },
+      "dns": { "label": "DNS otomasyonu", "keywords": "alan adı" },
+      "domains": {
+        "label": "Alan adları",
+        "hint": "Adresler, yönlendirmeler, yollar",
+        "keywords": "alan adı adres yol yönlendirme"
+      },
+      "email": { "label": "E-posta", "keywords": "eposta" },
+      "migrate": { "label": "Taşıma", "keywords": "taşı" },
+      "notifications": { "label": "Bildirimler", "keywords": "e-posta kanal uyarı" },
+      "overview": { "label": "Genel bakış" },
+      "security": { "label": "Güvenlik ayarları", "keywords": "iki adımlı" },
+      "services": { "label": "Servisler", "hint": "Veritabanları, kuyruklar, önbellekler", "keywords": "veritabani" },
+      "supabase": { "label": "Supabase projeleri" },
+      "system": { "label": "Sistem", "hint": "Güncelleme ve disk", "keywords": "güncelle temizlik disk sürüm" },
+      "uptime": { "label": "Uptime ve durum sayfası", "keywords": "durum izleme" },
+      "users": { "label": "Kullanıcılar", "hint": "Davet ve kota", "keywords": "üye davet kota ayarlar" }
+    },
+    "new": {
+      "app": { "label": "Yeni uygulama", "hint": "Kendi kodun ya da hazır uygulama", "keywords": "hazir" },
+      "project": { "label": "Yeni Supabase projesi" },
+      "service": { "label": "Yeni servis", "keywords": "veritabani" }
+    }
+  }
+}

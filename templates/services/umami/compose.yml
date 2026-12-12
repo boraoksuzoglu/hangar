@@ -1,7 +1,7 @@
 name: hangar_svc_${HANGAR_SLUG}
 services:
   umami:
-    image: ghcr.io/umami-software/umami:latest
+    image: ghcr.io/umami-software/umami:3.5.1
     container_name: hangar-svc-${HANGAR_SLUG}
     restart: unless-stopped
     environment:

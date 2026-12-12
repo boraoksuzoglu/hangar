@@ -1,7 +1,7 @@
 name: hangar_svc_${HANGAR_SLUG}
 services:
   kuma:
-    image: louislam/uptime-kuma:2
+    image: louislam/uptime-kuma:2.5.13
     container_name: hangar-svc-${HANGAR_SLUG}
     restart: unless-stopped
     volumes:

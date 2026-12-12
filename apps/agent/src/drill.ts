@@ -858,9 +858,9 @@ export async function drillItem(input: {
   } catch (e) {
     res.cancelled = a.cancelled;
     res.checks.push({
-      name: a.cancelled ? 'iptal' : 'tatbikat',
+      name: a.cancelled ? 'cancelled' : 'drill',
       level: a.cancelled ? 'warn' : 'error',
-      detail: a.cancelled ? 'iptal edildi' : (e as Error).message.slice(0, 400),
+      detail: a.cancelled ? 'the drill was cancelled' : (e as Error).message.slice(0, 400),
     });
   } finally {
     await removeItemResources(a);
@@ -980,9 +980,9 @@ export async function drillRegistry(input: { id?: unknown; source?: unknown; ide
   } catch (e) {
     res.cancelled = a.cancelled;
     res.checks.push({
-      name: a.cancelled ? 'iptal' : 'tatbikat',
+      name: a.cancelled ? 'cancelled' : 'drill',
       level: a.cancelled ? 'warn' : 'error',
-      detail: a.cancelled ? 'iptal edildi' : (e as Error).message.slice(0, 400),
+      detail: a.cancelled ? 'the drill was cancelled' : (e as Error).message.slice(0, 400),
     });
   } finally {
     await fs.rm(work, { recursive: true, force: true });

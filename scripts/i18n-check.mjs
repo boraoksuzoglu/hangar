@@ -34,7 +34,8 @@ const PANEL = path.join(ROOT, 'apps/panel');
 const SRC = path.join(PANEL, 'src');
 const LOCALES_DIR = path.join(SRC, 'locales');
 const ALLOWLIST = path.join(PANEL, 'i18n-allowlist.json');
-const SERVER_ERRORS = path.join(ROOT, 'apps/server/src/errors.ts');
+// The server's error catalog: code -> English template (apps/server/src/errors.ts).
+const SERVER_ERRORS = path.join(ROOT, 'apps/server/src/locales/en/errors.json');
 
 const args = process.argv.slice(2);
 const VERBOSE = args.includes('--verbose');
@@ -576,8 +577,7 @@ if (unused.length) {
 
 // Server error codes without a translation (once the server has its catalog).
 if (fs.existsSync(SERVER_ERRORS) && en.has('errors')) {
-  const src = fs.readFileSync(SERVER_ERRORS, 'utf8');
-  const codesInServer = new Set([...src.matchAll(/^\s+([A-Z][A-Z0-9_]+):\s*\{/gm)].map((m) => m[1]));
+  const codesInServer = new Set(Object.keys(JSON.parse(fs.readFileSync(SERVER_ERRORS, 'utf8'))));
   const missingCodes = [...codesInServer].filter((c) => !en.get('errors').has(c));
   if (missingCodes.length)
     warn(

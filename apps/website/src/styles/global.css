@@ -134,11 +134,29 @@ body {
   transform-origin: center;
   animation: hangar-spin 90s linear infinite;
 }
+/* The server map (components/landing/server-map.tsx): focus rings on the
+   SVG nodes and servers, and cards that rise in like the panel's. */
+.server-map .sm-node:focus-visible .sm-focus {
+  opacity: 1;
+}
+.server-map .sm-hub:focus-visible .sm-ring {
+  opacity: 0.9 !important;
+}
+.server-map .sm-rise {
+  animation: hangar-rise 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
 @media (prefers-reduced-motion: reduce) {
   .anim-beacon,
   .anim-taxi,
   .anim-door,
   .anim-spin-slow {
     animation: none !important;
+  }
+  /* The map still zooms, but at once: no glide, spin, flow or pulse. */
+  .server-map *,
+  .server-map *::before,
+  .server-map *::after {
+    animation: none !important;
+    transition-duration: 0s !important;
   }
 }

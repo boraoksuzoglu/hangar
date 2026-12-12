@@ -1,0 +1,42 @@
+---
+title: Releasing
+description: How maintainers cut a Hangar release.
+---
+
+Hangar uses [semantic versions](https://semver.org/): `MAJOR.MINOR.PATCH`, with `0.x` while it is young (a minor version may change behaviour; a patch only fixes things). Pre-releases such as `0.3.0-rc.1` are possible; installs on the stable channel never pick them up.
+
+## Where the version lives
+
+| What                            | Where                                                                                                             |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| The version (the single source) | `VERSION` at the repository root, one line, for example `0.1.0`                                                   |
+| Release notes                   | `CHANGELOG.md` ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/)); new entries go under `## [Unreleased]` |
+| A release                       | the annotated Git tag `vX.Y.Z` on `main`, optionally with a GitHub release carrying the same notes                |
+
+`./hangar up` and `./hangar update` pass `VERSION` and the commit to the image build (`HANGAR_VERSION`, `HANGAR_COMMIT` → `HANGAR_BUILD_VERSION`, `HANGAR_BUILD_COMMIT`), and `VERSION` and `CHANGELOG.md` are copied into the image. The panel (Settings → System), `hangar_status` and joined servers report the version baked into the running image; `./hangar version` prints the checkout's and the running image's.
+
+## Changelog entries
+
+Add a line under `## [Unreleased]` for each change that people who run Hangar will notice, in its group (`### Added`, `### Changed`, `### Fixed`, `### Removed`, `### Security`): one short sentence in plain English. The panel renders `**bold**`, `` `code` `` and links. Internal refactors need no entry.
+
+## Cutting a release
+
+1. Make sure `main` is green and up to date, and that `## [Unreleased]` lists what is in the release.
+2. Run the release script with the new version:
+   ```bash
+   scripts/release.sh 0.3.0
+   ```
+   It checks that the working tree is clean, the tag does not exist and the version is newer than `VERSION`; writes the version to `VERSION`; turns the unreleased entries into `## [0.3.0] - <today>` (an empty unreleased section stays on top); commits `Release v0.3.0`; and creates the annotated tag `v0.3.0`. Nothing is pushed. `--allow-empty` releases without unreleased entries.
+3. Check the commit (`git show`), then push the branch and the tag; the script prints the command:
+   ```bash
+   git push origin main && git push origin v0.3.0
+   ```
+4. Optionally, a GitHub release with the same notes:
+   ```bash
+   gh release create v0.3.0 --title "Hangar 0.3.0" \
+     --notes "$(awk '/^## \[0.3.0\]/{on=1; next} on && /^## /{exit} on' CHANGELOG.md)"
+   ```
+
+Installs on the stable channel see the release at their next daily check (or at once with **Check**) and notify their admins.
+
+To undo a tag that was not pushed yet: `git tag -d v0.3.0 && git reset --hard HEAD~1`. A pushed release is never moved or deleted; fix forward with `0.3.1`.

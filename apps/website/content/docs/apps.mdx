@@ -1,0 +1,111 @@
+---
+title: Apps
+description: Deploy from Git or uploaded source, build types, environment, secret files, jobs and workers, deploys, rollback and GitHub checks.
+---
+
+An app is your own code: a website, an API or a worker. Hangar builds it into an image and runs it in a container, or, for a static site, serves its files straight from the proxy.
+
+## Sources
+
+### A Git repository
+
+Give an `https://` URL or the short form `user/repo` (meaning `https://github.com/user/repo`), a **branch** (default `main`) and optionally a **root directory** for a monorepo. Public repositories on any host work. GitHub repositories also get deploys on push and, for private repositories, access through the GitHub App.
+
+**Deploy on push** is on by default. With **watch paths** a push only deploys when it changes something under one of the paths, for example two apps `website/` and `backend/` in one repository. By default the watch path is the app's root directory, or the whole repository when there is none. If the list of changed files is unknown (a very large push, a force-push without commits) the app is deployed anyway; a manual deploy always builds.
+
+### Private repositories and the GitHub App
+
+**Apps → Connect GitHub** creates a private GitHub App for your Hangar through GitHub's manifest flow, in your account or an organisation. It asks for **Contents: read**, **Metadata: read**, **Checks: read** and **Commit statuses: read**, and subscribes to `push`, `check_run`, `check_suite` and `status`. Hangar keeps the app's key in its data folder (mode 600), verifies every webhook signature, and clones with short-lived installation tokens. Install the app on the repositories Hangar may read.
+
+### Uploaded source
+
+An app without a repository keeps its source in Hangar (one copy). Upload a folder or a zip from the panel, let an AI agent send files (`app_write_files`), or push an archive from your machine:
+
+```bash
+tar czf - --exclude=node_modules --exclude=.next --exclude=.git . \
+  | curl -T - -H "Authorization: Bearer hgr_…" \
+    "https://hangar.example.com/api/apps/<app>/source/archive?deploy=1"
+```
+
+The token is an [MCP token](/docs/mcp#tokens) that is not read-only and not limited to one project. `node_modules`, build folders, `.git`, `.env` files and whatever `.gitignore` or `.hangarignore` exclude are dropped on the server too. Limits: 20 MB per file, 150 MB and 20,000 files in total. `GET …/source/archive` downloads the stored source.
+
+## How an app is built
+
+Hangar looks at the source in this order:
+
+1. **Dockerfile** in the root directory (or the build type set to Dockerfile): built as it is.
+2. **Node server**: a `package.json` with a `start` script that is not a dev server, or `next` as a dependency. Hangar writes the Dockerfile: `node:<version>-alpine` from `engines.node` (18, 20, 22 or 24; default 22), installs with the package manager of your lockfile (pnpm, yarn or npm), runs `build` if there is one and starts with `start` (`next start` for Next.js). The app listens on port 3000 (`PORT=3000`, `HOSTNAME=0.0.0.0`).
+3. **Static site with a build**: a `build` script and no real `start` (Vite, Create React App, Angular, Vue CLI, Parcel…). The output is looked for in `dist`, `build`, `out`, `public` or the folder you set.
+4. **Plain static site**: an `index.html`.
+
+There are no custom build or start command fields: commands come from your `package.json` scripts or your Dockerfile. Builds run one at a time per server, with 2 GB of memory (`HANGAR_BUILD_MEMORY`) and a 30-minute limit.
+
+## Settings
+
+- **Port** the app listens on: what you set, otherwise the image's `EXPOSE`, otherwise 3000.
+- **Health check path** (default `/`): after start, Hangar requests it on the container until it answers with a status below 500 (redirects are not followed), for up to 90 seconds.
+- **Memory limit**: default 512 MB (64 MB to 8 GB). **CPU limit** in cores (optional); it applies to workers and cron jobs too.
+- **Connection timeout** on the app's domain: 10 to 86,400 seconds; by default 1 hour with nginx and none with Caddy. WebSockets work in both modes.
+
+App, worker and job containers run with `no-new-privileges`, process and memory limits, Docker's default seccomp profile, and without the Linux capabilities web apps do not need (`NET_RAW`, `MKNOD`, `AUDIT_WRITE`, `SETFCAP`, `SETPCAP`, `SYS_CHROOT`; change with `HANGAR_APP_CAP_DROP`).
+
+## Environment
+
+**Variables**: names like `API_URL` (letters, digits, `_`), one-line values.
+
+- During the **build**, every variable reaches `RUN` steps as a BuildKit secret, so it is not stored in image layers. Variables starting with `NEXT_PUBLIC_`, `VITE_`, `PUBLIC_`, `REACT_APP_` or `NUXT_PUBLIC_` are also passed as build arguments, because frameworks inline them.
+- At **run time** the app gets them from an env file. Your own variables win over the ones links add.
+
+### Links
+
+**Settings → Links** connects the app to one Supabase project and to any number of services:
+
+- A **Supabase project** adds `SUPABASE_URL`, `SUPABASE_ANON_KEY` and `SUPABASE_PUBLISHABLE_KEY`, plus the same with the `NEXT_PUBLIC_` and `VITE_` prefixes. "Also add the secret key" adds `SUPABASE_SECRET_KEY` and `SUPABASE_SERVICE_ROLE_KEY`.
+- A **service** adds `<SLUG>_URL` and, when it is the only linked service of its kind, the usual name (`DATABASE_URL` and `POSTGRES_URL`, `MONGODB_URI` and `MONGO_URL`, or `REDIS_URL`). The app joins the service's private network: only linked apps can reach a database. App and service must be on the same server.
+
+The Variables tab shows which names come from which link.
+
+### Secret files
+
+For files such as an Apple `.p8` key or a Google service-account JSON. Choose an absolute path inside the container (for example `/run/secrets/apple.p8`; system paths such as `/proc` or `/etc/hosts` are refused). At most 20 files per app, 256 KB each. They are encrypted in the registry and **write-only**: the panel, the API and MCP only show the path, size, the start of the SHA-256 and the change time. Before every deploy, rollback and start they are written to the app's server and mounted read-only into the app, its workers and its cron jobs (not into the build). A change is applied by the next deploy.
+
+## Jobs and workers
+
+**Jobs** run commands from the app's live image, with the same environment (not available for static sites):
+
+- **Cron jobs**: a standard five-field schedule (ranges, steps, lists; `@hourly`, `@daily`, `@weekly`, `@monthly`) in a time zone you choose (default UTC). One hour limit; the last 8,000 characters of output are kept, and a failure sends a notification (event **Job failed**). **Run now** starts one at once.
+- **Workers**: always-running processes such as a queue consumer. They restart with every deploy, stop and start, and their memory counts towards the owner's quota.
+
+Names: lowercase letters, digits and `-`, up to 30 characters. Memory: default 256 MB.
+
+## Deploys
+
+A deploy is **queued**, then **building**, then **live**; the previous live one becomes **previous**. A deploy can also be **failed**, **cancelled**, **skipped**, or **waiting for checks**. Each keeps its build log. Deploys start from the panel, a push, an AI agent, a change of variables, or a rollback.
+
+**Deployment strategy** (Settings → Advanced):
+
+- **Zero downtime** (default): the new version starts next to the old one, the proxy switches once it passes the health check, then the old container is removed.
+- **Single copy**: the old version stops first (a few seconds of downtime), then the new one starts; if it fails its health check, the old one is started again. Choose this when the app runs its own scheduled work (for example charging cards every minute), so two versions never run at once.
+
+**Rollback** reuses the image of an earlier deploy; the last five are kept. For a static site the old files are used again (re-extracted from the kept image if needed).
+
+### Deploy after GitHub checks
+
+Off by default. When on, a push does not deploy at once: the deploy waits, showing the commit's checks (GitHub Actions jobs, other check runs and commit statuses) by name and state. When they all pass, exactly that commit is built, even if the branch moved on. If one fails, is cancelled or times out, the deploy is **skipped** with the reason, and nothing changes on the server.
+
+- With **Required checks** empty, every check on the commit is awaited (except Hangar's own); otherwise only those names (`test` also matches matrix jobs like `test (20)`). Up to 20 names.
+- A commit without any checks waits 2 minutes (CI can start late), then deploys. Hangar waits at most 60 minutes.
+- A newer push replaces a waiting deploy; a manual deploy cancels it.
+- GitHub Apps created before this feature need the **Checks: read** and **Commit statuses: read** permissions and the three check events added in GitHub; the panel shows what is missing.
+
+## Domains
+
+An app has a **main domain**, **redirect domains** (up to 10; for example `www.example.com` → `https://example.com`, path and query kept) and **path routes** on other apps' domains (for example `example.com/api/` served by an API app). **Send unknown domain names to this app** (one app per server) is for SaaS apps behind Cloudflare for SaaS or a wildcard DNS record. All of it is on [Domains and routing](/docs/domains).
+
+## Logs, statistics and updates
+
+**Logs** shows the live container's output. **Statistics** shows requests, 4xx, 5xx and traffic per minute over 24 hours, 7 days or 30 days (nginx mode). Once a week Hangar checks whether the app's base images (for example `node:22-alpine`) have newer builds and notifies you, so you can redeploy.
+
+## Moving an app
+
+Admins can move an app to another server: its environment (and uploaded source) is copied, the app is built and started there, then its domain and DNS follow, and the old copy is removed. The old copy serves traffic until the new one is live; if the build fails, the app stays where it was. See [Servers](/docs/servers#moving-resources).

@@ -1,0 +1,88 @@
+---
+title: Backups and restore
+description: Encrypted backups to S3-compatible storage, schedules, verification, restore drills and restoring.
+---
+
+## What is backed up, and where
+
+Backups go to any S3-compatible bucket (Cloudflare R2, AWS S3, Backblaze B2, MinIO…), encrypted on the server with [age](https://age-encryption.org/) to a **public key**. The **private key is not on the server** (unless you choose to store it for automatic verification, below), so a compromised server cannot read old backups. Hangar never deletes or overwrites anything in the bucket: every backup is a new folder. Retention is set by your bucket's **lifecycle rule**, protection against deletion by **object lock**.
+
+```text
+<project>/<YYYY-MM-DD>/<HHMMSS>Z/
+  db.dump.age       the database (pg_dump -Fc)
+  roles.sql.age     Postgres roles you created (without passwords)
+  storage.tar.age   Storage files
+  config.tar.age    .env, Hangar's override and Edge Functions (keys and settings)
+  manifest.json     sizes and versions (not encrypted, no secrets)
+_services/<service>/<YYYY-MM-DD>/<HHMMSS>Z/
+  …                 the service's dump or data volume
+_hangar/<YYYY-MM-DD>/<HHMMSS>Z/
+  hangar.tar.age    the registry (users, projects, apps, token hashes), settings,
+                    the env files of apps and services (joined servers' too),
+                    uploaded app source on the main server
+  servers/<server>/apps/<app>/source.tar.age
+                    uploaded app source on a joined server (encrypted there)
+  manifest.json     file names only
+```
+
+The `_hangar` backup is what makes [disaster recovery](/docs/disaster-recovery) possible: without it, projects can still be restored one by one, but users and settings cannot.
+
+## Setting up
+
+1. **A key pair.** In **Settings → Backups**, **Generate new key** creates the pair in your browser and downloads `hangar-backup.agekey`; the public key (`age1…`) is filled in. Or create it on your own computer:
+   ```bash
+   node tools/age-keygen.mjs ~/hangar-backup.agekey
+   ```
+   It writes the private key (mode 600) and prints only the public key. **Keep the private key in your password manager.** Every restore needs it; if it is lost, no backup can be opened.
+2. **A bucket.** For example on Cloudflare R2: create a bucket (with EU jurisdiction the endpoint is `https://<account>.eu.r2.cloudflarestorage.com`), choose a lifecycle rule and, ideally, a bucket lock shorter than the lifecycle, and create an API token with **Object Read & Write** on that bucket only.
+3. **The panel.** In **Settings → Backups** enter the endpoint, bucket, region (`auto` for R2), access key ID, secret access key and the public key; **Test connection**, then save. The settings are written to `config/backup.env` (mode 600) on the server and passed to joined servers.
+
+## Schedule
+
+- **Frequency**: off, once a day (default), every 12 hours or every 6 hours, with overrides per project and per service.
+- **Time**: when the first backup of the day runs, in UTC (the panel shows your local time); default 00:30 (`HANGAR_BACKUP_TIME_UTC`). A run missed while the server was down happens when it is back.
+- **Also back up Hangar settings** (on by default): the `_hangar` backup, daily and within the hour after the registry changes.
+- **Back up all now** runs everything at once.
+- A project is backed up before it is deleted or upgraded; if that backup fails, the deletion or upgrade does not happen.
+- `HANGAR_BACKUP_PING_URL` (for example a healthchecks.io URL) is pinged after each scheduled run, or `<url>/fail` when something failed. Failures also send a **Backup failed** notification.
+
+Apps have no data to back up; what is needed to rebuild them (repository or uploaded source, env file, secret-file key, GitHub App, addresses) is in the `_hangar` backup. Uploaded source is limited to 300 MB per app (unpacked). A joined server that is offline during a run, or source over the limit, leaves that backup **taken, incomplete**: the backup list and the notification say what is missing, and a restore then uses the code from an older backup.
+
+## Restoring
+
+A restore always creates a **new project**; the original is not changed.
+
+- **Keep the old keys and settings** (on by default, the disaster-recovery case): apps keep working with everything except the URL unchanged (keys, user passwords, files). Give it the old short name and address, and no client needs to change.
+- Off: new keys, a copy of the data (for tests or a clone).
+
+From the panel: the project's **Backups → Restore…**, or **Supabase → Restore from backup** (deleted projects too). Paste the private key; it is used for this restore only and not stored.
+
+From the command line, with the key sent on standard input (it is never printed):
+
+```bash
+docker exec -i hangar-core-1 node apps/server/src/cli.ts \
+  backup restore admin <project>/<YYYY-MM-DD>/<HHMMSS>Z "Name" <new-slug> --keep-keys < ~/hangar-backup.agekey
+```
+
+Services are restored from their **Backups** section; the backup replaces the service's data. Point-in-time recovery for projects is described in [Supabase projects](/docs/supabase#backups-and-point-in-time-recovery).
+
+## Verification
+
+**Backup verification** restores the newest backups into throwaway databases and compares row counts.
+
+- **Verify now** asks for the private key for that run.
+- **Verify automatically every Saturday** stores the private key on the server, encrypted with the server's data key, and runs on Saturdays after 03:30 UTC. This is a trade-off: someone who takes over the server can then read the backups too. Turning it off deletes the stored key.
+
+## Restore drill
+
+**Settings → Backups → Restore drill** opens the latest backup of everything, without a second server and without touching anything live, and checks it:
+
+- **Hangar registry**: downloaded, decrypted and unpacked; compared with the live registry (users, projects, apps, services, groups, addresses, channels, schema version, age). What was added after the backup shows as a warning.
+- **Supabase projects**: the database is restored into a temporary Postgres; row counts are compared with the counts taken at backup time (exactly) and with the live database (the 10 largest tables; a large drop is a warning); Storage files are unpacked and counted; the settings archive is checked for the `.env`.
+- **Services**: Postgres with `pg_restore`, MongoDB with `mongorestore`, Redis's RDB loaded into a temporary Redis (key counts compared with the live one), volume archives (Uptime Kuma, Plausible) unpacked.
+- **Apps**: everything needed to rebuild them is checked in the registry backup.
+- Items on joined servers are opened on that server (on the main server, without live comparison, if it is offline).
+
+Each item's download, decryption and restore time is measured, and the report gives an **estimated total recovery time** per server.
+
+The drill's containers have no network and no ports, have memory and CPU limits, carry a `hangar-drill-…` name and label, and are removed after each item and when the agent starts. A drill does not start if there is not enough disk space, runs one at a time (never together with a verification) and can be cancelled. The key is pasted for one run, or the stored verification key is used. A **monthly drill** (the first Sunday of the month, 04:00 UTC) can be turned on when the key is stored; failures go to the backup notification channels. The last 10 reports are kept. Agents use `hangar_restore_drill` (admin: report, start with the stored key, cancel).

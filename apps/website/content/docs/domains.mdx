@@ -1,0 +1,76 @@
+---
+title: Domains and routing
+description: Addresses, redirects, path routes, catch-all domains, certificates and Cloudflare DNS automation.
+---
+
+**Domains** in the top menu lists every address Hangar serves, one card per domain: the main addresses of apps, services and Supabase projects, redirects, projects' extra addresses and path routes. Admins see all of them; members see the addresses of their own resources and their own redirects.
+
+## Reading the list
+
+Each card reads like a sentence: `/` → Shop website, `/api/` → Shop API · forwarded as `/users`, `www.example.com` → redirects to example.com, `/old` → `https://example.org` (permanent). The card's header shows one state: quiet when everything works (a small green dot once HTTPS is ready), otherwise what is wrong (certificate pending or failed, DNS not pointing at this server) and, under **How do I fix it?**, the DNS record to add. With several servers it also names the server. DNS is checked in the background and cached for a few minutes.
+
+Filters: **All**, **Served by Hangar**, **Redirects**, **Problems**. Each row has a menu: edit, make main address, remove, add a path to this address.
+
+## Adding an address
+
+**Add address** has two steps:
+
+1. Type the address: `example.com`, `www.example.com`, or `example.com/old-page`. The form says how it reads it ("the path /old-page of the domain example.com").
+2. Choose **Show something in Hangar** (a searchable list of apps, web services and Supabase projects) or **Redirect to another address**.
+
+Hangar then decides what it becomes:
+
+- An address **without a path**, for a target with no main address: it becomes the main address.
+- An address without a path, for a target that has one: a 301 redirect to it (apps and services) or an extra address (Supabase projects). **Make main address** swaps them; the old one stays as a redirect (or an extra address).
+- An address **with a path**: a path route to an app (below).
+- **Redirect to another address**: to any `http(s)://` URL, permanent (301) or temporary (302). With **Keep the rest of the path**, the rest of the path and the query are appended (`example.com/old/a?x=1` → `https://example.org/a?x=1`); it is on by default for a whole domain and off for a path.
+
+After saving, the panel shows the DNS record to add (or "automatic in Cloudflare") and the certificate state, live.
+
+## Path routes
+
+An app can serve a path of another app's main domain on the same server. For example a static site on `example.com`, an API app on `example.com/api/` with the prefix stripped (`/api/users` reaches the app as `/users`), and a realtime app on `example.com/socket.io/` without stripping.
+
+- A path starts and ends with `/`, and cannot be `/` itself. Each path of a domain belongs to one app; an app can have up to 20.
+- Routes come before the site's own rules (a static site's `_redirects` rule for the same path is skipped). WebSockets work; the timeout is 10 to 86,400 seconds per route (default 60).
+- If the routed app is stopped, the path answers 503. If the domain's owner moves to another server, changes its address or is deleted, the route is disabled and the app's page says why.
+- When the domain is not used by any app, Hangar opens a **paths-only address**: its root answers 404, only the paths are served, and it gets a certificate and DNS like any other address. An app on the same server can later take it as its main address.
+
+Requests count in the statistics of the app that serves the path.
+
+## Redirect domains
+
+Every app (static or not) can have up to 10 **redirect domains** under **Settings → Redirect domains**, for example `www.example.com` → `https://example.com` with the path and query kept. Each gets its own certificate and, with Cloudflare, its own DNS record.
+
+A redirect target must be an `http(s)://` URL without spaces, quotes, braces, control characters or `< > \ ; $ # ^ |`, at most 2,000 characters, and not the address itself. The agent checks it again before writing it into the proxy configuration.
+
+## Catch-all: unknown domain names
+
+**Send unknown domain names to this app** (an app's **Settings → Advanced**; off by default) sends every host name that no site on the server serves to that app, which can then tell customers apart by the `Host` header. This is for SaaS apps behind Cloudflare for SaaS or a wildcard DNS record.
+
+- One app per server, and it needs a main domain.
+- No certificate can be issued for an unknown name: the app's main certificate is used, so a TLS-terminating proxy in front (Cloudflare SSL mode **Full**) is expected.
+- nginx: the app becomes the `default_server` on 80 (redirecting to HTTPS) and 443; if your nginx already has a `default_server` on that port, Hangar leaves it alone and shows an error on the app's page. Caddy: an `https://` site with `fallback_sni`; HTTPS only.
+- Without such an app, in nginx mode, unknown names are refused (444 on port 80, the TLS handshake on 443), so an unknown name never opens a random Hangar site.
+
+## Certificates
+
+Certificates come from Let's Encrypt: Caddy gets them itself; in nginx mode `hangar-nginx-sync` runs certbot with the webroot challenge. Watch Let's Encrypt's rate limits (50 certificates per registered domain per week) when you add many addresses at once. Behind Cloudflare, see [Installation → Behind Cloudflare](/docs/installation#behind-cloudflare).
+
+## DNS automation
+
+**Domains → DNS automation** connects a Cloudflare API token with **Zone: DNS edit** and **Zone: Zone read** on your zones (the panel has a link that pre-fills those permissions). The token is stored encrypted. Then, for every address Hangar serves (except the panel's own):
+
+- Hangar adds an `A` record (and `AAAA` with IPv6) pointing at the right server, proxied or not as you choose (proxied by default), with the comment "Hangar".
+- It skips names that already have a record it did not create, and names a wildcard already covers.
+- When an address is removed, only the records Hangar added are deleted. Records are re-checked every 10 minutes, so after a server's address changes they follow.
+
+The server's addresses come from `HANGAR_PUBLIC_IP` and `HANGAR_PUBLIC_IPV6`, or are detected. Cloudflare is the only DNS provider Hangar automates; with another one, add the records the panel shows.
+
+## Rules for members
+
+Members only add addresses that match the domain patterns in their quota (`*.friends.example.com` covers subdomains but not the name itself; `site.example.com` is exact) and, if allowed, the default `<slug>.<suffix>` address. Redirect targets are not limited.
+
+## API and MCP
+
+`GET/POST/PATCH/DELETE /api/domains` and the MCP tool `hangar_domains` (list, add, change, remove; `{address, redirect: "https://…", permanent, keep_path}` for redirects) do the same as the panel.

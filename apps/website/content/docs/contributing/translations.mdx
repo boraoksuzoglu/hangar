@@ -1,0 +1,46 @@
+---
+title: Translations
+description: Adding a language to the panel, the server's messages, the website and the docs.
+---
+
+English is Hangar's default language and the source of truth for every text; Turkish ships with it. Adding a language never needs changes to application logic, and partial translations are welcome: anything missing falls back to English.
+
+What is translated: the panel, the notifications and e-mails the server sends, the website and the documentation. What is **not**: logs, MCP tool names, descriptions and schemas, environment variable names, API field names, database identifiers, and content users wrote.
+
+## The panel and the server
+
+The full guide is the **Translations** section of [CONTRIBUTING.md](https://github.com/boraoksuzoglu/hangar/blob/main/CONTRIBUTING.md#translations). In short:
+
+1. Copy the English files to a folder named after the language code: `apps/panel/src/locales/en/` → `apps/panel/src/locales/<code>/` (and `apps/server/src/locales/en/` for notifications and e-mails).
+2. Translate the values; never change the keys.
+3. Register the language in `apps/panel/src/i18n/locales.ts`: its code, its name in its own language, its direction, and whether it is complete.
+4. Run `pnpm i18n:check` and fix what it reports.
+5. Open a pull request.
+
+Conventions:
+
+- **Keys** are English, feature-based and stable: `apps.deploy.failed`, not a sentence.
+- **Placeholders** use i18next syntax, `"Delete {{name}}?"`. Keep every placeholder exactly as in English; you may move it within the sentence.
+- **Plurals** use i18next suffixes based on `Intl.PluralRules`: `_one` and `_other`, plus `_zero`, `_two`, `_few` and `_many` where your language needs them. Never build plurals by joining strings.
+- **Dates, numbers and sizes** are formatted by the code with `Intl`; do not write formatted values into translations.
+- Keep product names (Hangar, Supabase, GitHub), commands, code and variable names as they are.
+- When an English text changes meaning, update or remove its translations in the same pull request.
+
+## The website and the docs
+
+The website reads its languages from one file, `apps/website/src/lib/i18n.ts`. To add one:
+
+1. Add the language to `LOCALES` there (its name in its own language, its `lang` attribute and its Open Graph locale).
+2. Copy `apps/website/src/messages/en.ts` to `<code>.ts`, translate the values, and register it in `apps/website/src/messages/index.ts`. The type checker reports any missing text.
+3. Add the Fumadocs interface strings for the language in `apps/website/src/lib/layout.shared.tsx` (search, table of contents, theme…).
+4. Translate docs pages: next to `page.mdx`, create `page.<code>.mdx` with the same front matter keys, and `meta.<code>.json` next to `meta.json` for the sidebar's section titles.
+5. Run `pnpm --filter website build`. Every page, the search index, the sitemap with `hreflang` alternates and the Open Graph images are generated for the new language.
+
+A docs page that has no translation yet is shown in English, with a note saying so; search and the sidebar stay in the reader's language. Generated pages (the MCP, endpoint, error and configuration references) are produced in every language by their generators in `apps/website/scripts/gen/`; add the new language's headings there.
+
+Docs translation rules:
+
+- Translate meaning, not words: the reader should not notice it was translated.
+- Keep code blocks, commands, file paths, environment variables and API fields as they are; translate comments in code only where they explain something to the reader.
+- Panel labels in the docs should match what the panel shows in that language.
+- Keep the same headings structure as the English page, so links with anchors keep working (anchors are made from the headings in each language).

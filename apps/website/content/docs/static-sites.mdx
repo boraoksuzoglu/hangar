@@ -1,0 +1,45 @@
+---
+title: Static sites
+description: Sites served by the proxy without a container, with _redirects, _headers, clean URLs and SPA mode.
+---
+
+When an app's build produces only files (plain HTML, a Vite or React build…), it has a domain, and the proxy mode is `nginx` or `caddy`, **no container runs**. Hangar builds once, copies the output to `$HANGAR_HOME/sites/<app>/<deploy>/`, and the proxy (the server's nginx or Hangar's Caddy) serves it directly. It uses no memory, and the panel labels it **Static · serverless**. A rollback is instant: the proxy points at the old deploy's folder again.
+
+## Defaults
+
+- HTTP redirects to HTTPS; responses are gzip-compressed and carry `X-Frame-Options: SAMEORIGIN` and `X-Content-Type-Options: nosniff`.
+- **Clean URLs** (on by default): `/about` serves `about.html`, `/about.html` redirects to `/about`, `/index.html` to `/`.
+- **Caching**: CSS, JS, images, fonts and source maps (`css js png jpg jpeg gif ico svg webp avif woff woff2 ttf eot map`) get `public, max-age=3600`; HTML and everything else `no-cache, must-revalidate`. ETags are on.
+- A missing path returns a real 404, with your `404.html` if the site has one.
+- **SPA mode** (auto, on or off): when on, unknown paths serve `index.html`. Auto turns it on for a Vite or React build without a `404.html`, or when `_redirects` contains `/* /index.html 200`.
+- Dotfiles (except `.well-known`), symbolic links, `_redirects` and `_headers` are never served.
+
+## `_redirects` and `_headers`
+
+The site's own rules come from two files at the root of the build output, in the format Netlify and Cloudflare Pages use:
+
+```text title="_redirects"
+# from          to                        [status]   (301 by default; 302, 303, 307, 308; 200 = rewrite)
+/privacy        /privacy-policy
+/blog/*         /articles/:splat          301
+/old            https://example.org/new   308
+/app/*          /app/index.html           200
+```
+
+```text title="_headers"
+# a path line (a trailing * covers everything below), then indented "Name: value" lines
+/assets/hero-frames/*
+  Cache-Control: public, max-age=31536000, immutable
+/*
+  Content-Security-Policy: default-src 'self'
+```
+
+- Redirects always apply, even when a file exists at that path; a `200` rewrite applies only when there is no file. The query string is kept.
+- Paths are exact, or end in `/*` with `:splat` in the target. A catch-all `/*` is only accepted as `/* /index.html 200` (SPA mode).
+- When several rules set the same header, the later one wins. Headers the server sets itself (such as `Content-Type`, `Content-Length` or `Content-Encoding`) cannot be overridden.
+- Unsupported or unsafe lines (paths with spaces, quotes, braces, `;`, `$` or `\`, `:name` placeholders…) are skipped with a warning in the deploy log; they can never break the server's configuration.
+- Limits: 500 redirects, 100 header paths with up to 20 headers each (300 in total), 256 KB per file, 512 characters per path, 2,048 per value.
+
+## Path routes
+
+A static site can share its domain with an API: give the API app a path route such as `example.com/api/` and the proxy sends those requests to it before the site's own rules. See [Domains and routing](/docs/domains#path-routes).

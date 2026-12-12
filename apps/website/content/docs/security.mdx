@@ -1,0 +1,37 @@
+---
+title: Security
+description: How to report a vulnerability, and the threat model in short.
+---
+
+## Reporting a vulnerability
+
+**Please do not open a public issue for security problems.** Report them privately through GitHub: [Report a vulnerability](https://github.com/boraoksuzoglu/hangar/security/advisories/new). Include what an attacker can do and what access they need first, the steps or a proof of concept, the Hangar version or commit, and the proxy mode if it matters. Never include real credentials, backups or production data.
+
+The full policy, with response times and supported versions, is in [SECURITY.md](https://github.com/boraoksuzoglu/hangar/blob/main/SECURITY.md).
+
+## The threat model in short
+
+Read this before you install Hangar or give someone access to it.
+
+- **The agent is root-equivalent**: it holds the Docker socket. It exposes a fixed list of operations on a local socket, authenticated with a token, and runs commands without a shell.
+- **The core has no Docker access**, but whoever controls the core controls what the agent does.
+- **Joined servers trust the panel completely**, and receive the backup bucket credentials.
+- **Admins are root-equivalent** on every server, through the panel and unrestricted MCP tokens.
+- **Members are isolated by Hangar's checks, not by the kernel**: they are Postgres superusers in their own projects and run their own code. Give member accounts only to people you would trust with a container on your server.
+- **A read-only MCP token can read every table** of the projects it can reach; Row Level Security does not narrow it.
+- **Backups are encrypted, not signed**: protect write access to the bucket, and use object lock and versioning.
+- **A public database bypasses your firewall** (Docker skips ufw) and has no TLS.
+- **Self-update trusts the repository**; updates are not signature-checked yet.
+
+## Hardening checklist
+
+- A server dedicated to Hangar, with the OS and Docker kept up to date.
+- HTTPS for the panel, two-step login required (consider "everyone"), and a passkey.
+- Admin accounts only for people you would give root to; members with quotas for everyone else.
+- MCP tokens with the smallest scope that works, and an expiry date.
+- Only ports 22, 80 and 443 open; no public databases.
+- Real client addresses behind a CDN or your own proxy ([trusted proxies](/docs/installation#proxy-modes)).
+- The backup private key offline; a bucket with object lock, versioning and a lifecycle rule, and a key limited to it.
+- Regular [restore drills](/docs/backups#restore-drill), and an eye on the audit log and login alerts.
+
+See also [Users and security](/docs/users-security).

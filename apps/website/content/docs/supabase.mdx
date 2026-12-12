@@ -1,0 +1,153 @@
+---
+title: Supabase projects
+description: Components, Studio, keys, Edge Functions, Auth settings, point-in-time recovery, version upgrades, copies and schema diffs.
+---
+
+Every Supabase project in Hangar is a separate copy of Supabase's official self-hosting setup (`supabase/docker`), kept as it is, with one Hangar override file. It has its own Postgres, its own services and its own address. Projects do not share a database or keys.
+
+## Creating a project
+
+Open **Supabase** and create a project:
+
+- **Project name**: 1 to 60 characters.
+- **Short name** (slug): 3 to 32 characters, lowercase letters, digits and `-`, starting with a letter. It cannot be changed later, and it is unique across projects, apps and services.
+- **Domain**: the project's address, for example `shop-db.example.com`. With a [domain suffix](/docs/installation#install) the short name alone is enough. A domain is required unless the proxy mode is `none`.
+- **Components** and, with several servers, the **server**. The form shows the estimated memory.
+
+Hangar copies the official files to `/opt/hangar/projects/<slug>`, generates fresh secrets for the project (database password, JWT secret, `anon` and `service_role` keys, the new `sb_publishable_…` and `sb_secret_…` keys and the rest) and starts it with Docker Compose. Only the API gateway publishes a port, and only on `127.0.0.1`; the proxy serves it on the project's domain.
+
+A project is **running**, **stopped** or busy (**creating**, **starting**, **stopping**, **upgrading**, **restoring**, **deleting**); when something fails it is **error** and its status message says why. Start, stop and restart are in the project's header. A stopped project uses no memory and keeps its data.
+
+## Components
+
+Postgres and the API gateway always run. These are optional:
+
+| Component             | Idle memory | What it is for                                       |
+| --------------------- | ----------- | ---------------------------------------------------- |
+| Auth                  | ~15 MB      | sign-up and sign-in                                  |
+| Data API              | ~130 MB     | `supabase.from()` (PostgREST)                        |
+| Storage               | ~85 MB      | file upload and download                             |
+| Image transformations | ~60 MB      | resizing images on the fly (imgproxy; needs Storage) |
+| Realtime              | ~245 MB     | live updates                                         |
+
+The base (Postgres and the gateway) is about 140 MB. Presets: **Database only**, **Lite** (Auth), **Standard** (Auth, Data API, Storage: the default) and **Full** (everything).
+
+Change them under **Management → Components**. Turning a component off removes its containers but keeps its data; turning it back on continues where it left off. Studio, postgres-meta and Edge Functions are not on this list: they start when they are used.
+
+When a running project has not used a component for at least 14 days (counted from request statistics, nginx mode only), Hangar suggests turning it off. Nothing is ever turned off automatically.
+
+## Keys and connection details
+
+The project's **General** page shows the project URL and the keys:
+
+- **Publishable key** and **Anon key** (the older format, for older `supabase-js` versions): safe in browsers.
+- **Secret key** and **service_role key**: server only, they bypass Row Level Security. Revealing them asks you to confirm your sign-in if it is older than 10 minutes, and is written to the audit log.
+
+```ts
+import { createClient } from '@supabase/supabase-js';
+
+const supabase = createClient('https://shop-db.example.com', 'sb_publishable_…');
+```
+
+Direct Postgres connections (port 5432) and the connection pooler are not exposed to the internet. Use the Data API, Edge Functions, or an app on the same server.
+
+## Studio
+
+**Open Studio** starts Studio (and postgres-meta) and opens it on the project's own domain. Studio has no login of its own:
+
+1. The panel hands out a one-time ticket, valid for 60 seconds.
+2. Redeeming it sets a Studio cookie for that domain, valid for 12 hours.
+3. On every Studio request the proxy asks the core (`/__hangar/studio-auth`) whether the cookie is valid and the user can still access the project, and adds the gateway credentials itself, so the Studio password never reaches the browser.
+
+Only an admin or the project's owner can open it. Studio stops after 20 idle minutes (`HANGAR_STUDIO_IDLE_MINUTES`), and postgres-meta after 15.
+
+## Edge Functions
+
+The **Edge Functions** tab lists functions and lets you create one from a template (Hello world, With the Supabase client, Webhook), edit it in the browser and **Deploy** (⌘S). **Run** calls it with the anon key, the way a browser would, and shows a `curl` example.
+
+- Files go to the project's `volumes/functions/<name>/`, and the official edge runtime is restarted. The first deploy starts the runtime; deleting the last function stops it.
+- Names: letters, digits, `_` and `-`, up to 63 characters, not starting with `_`; `main` is reserved. At most 200 files and 10 MB per function. The entry point is `index.ts`.
+- `npm:` and `jsr:` imports work. Functions get `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_DB_URL`, `SUPABASE_PUBLISHABLE_KEYS` and `SUPABASE_SECRET_KEYS`.
+- **Secrets**: names in `UPPER_SNAKE_CASE` (the `SUPABASE_` prefix is reserved), one-line values. They are stored in the project's `functions.env` (mode 600); changing them restarts the runtime.
+- **JWT verification** is one switch for the whole project (the self-hosted runtime has only one). It is on by default; turn it off for webhooks.
+- **Logs**: the runtime's recent output.
+
+The same is available to AI agents: `supabase_deploy_function`, `supabase_set_function_secrets`, `supabase_invoke_function` and the other [function tools](/docs/mcp/tools).
+
+## Auth settings
+
+**Auth settings** edits the project's GoTrue settings without Studio:
+
+- **General**: site URL, allowed redirect URLs, session (JWT) length, allow new sign-ups, e-mail and password sign-in, require e-mail confirmation, anonymous sign-ins.
+- **SMTP**: host, port, user, password, sender address and name.
+- **Social sign-in**: Google, Apple, GitHub, Microsoft (Azure), Discord and GitLab, each with a client ID and secret. The callback URL to register with the provider is shown (`https://<domain>/auth/v1/callback`). For native Google sign-in on mobile, turn on "Skip ID token nonce check".
+
+Saving recreates only the services whose settings changed (and Studio, if it was open). An invalid value rolls the change back. Passwords and secrets are write-only: the form shows whether they are set, and an empty field keeps the stored value. Changing the SMTP host, port or user clears the stored password.
+
+New projects start with e-mail confirmation **off**, because e-mail needs SMTP. After you set up SMTP, turn on **Require e-mail confirmation**.
+
+### Shared SMTP
+
+Admins can keep one SMTP account in **Settings → Email** (presets for Resend, Brevo, Amazon SES and Gmail) and apply it to selected projects, or to every new project automatically. Projects then send Auth e-mails through it.
+
+## Backups and point-in-time recovery
+
+Projects are included in the [scheduled backups](/docs/backups). A project's **Backups** tab lists its backups, takes one now, and restores one into a new project.
+
+**Point-in-time recovery (PITR)**, in the same tab once backups are set up:
+
+- Postgres archives its write-ahead log at least every five minutes; every minute the agent encrypts the new segments and uploads them to the backup bucket. A base backup is taken when PITR is turned on and then every 24 hours.
+- Turning PITR on restarts the database for a few seconds and asks you to confirm your sign-in. Turning it off keeps the archive in the bucket.
+- The tab shows the earliest moment you can return to and the newest archive.
+- **Create a copy from a moment** restores into a **new project**, next to the live one: pick the time, a short name and paste the backup private key (it is not stored). The new project keeps the source's keys. Storage files and Edge Functions come from the source as they are now, not from the chosen moment.
+
+Retention is up to your bucket's lifecycle rules; Hangar never deletes archives.
+
+## Version upgrades
+
+Each Hangar version ships one tested set of Supabase images. When a project is behind, its page says **Update available**. **Management → Version** shows the current and latest version, the image changes per service, the upstream release notes (breaking ones marked), and settings that will be added with default values.
+
+Upgrading asks you to confirm your sign-in and, when backups are set up, takes a backup first; if that backup fails, nothing is changed. Hangar then replaces the project's Supabase files with the new ones, adds new settings, pulls the images and recreates the containers. Your data (database, Storage, your functions) is not touched.
+
+- If the upgrade fails **before** the new containers start (an image cannot be pulled, a setting is invalid), Hangar puts the old files back and the project keeps running the old version.
+- **After** the new containers start there is no automatic rollback, because some services migrate the database one way. The project is marked as failed: retry, or restore the pre-upgrade backup into a new project.
+- A change of Postgres major version is not done in place: restore a backup into a new project instead.
+
+Upgrades are never automatic. Each one sends a notification (event **Supabase update**).
+
+## Copies and schema diffs
+
+**Management → Copy** creates a copy of a project on the same server: the database (with Auth users), Storage files, Edge Functions and their secrets, Auth settings and components, with **new keys**. The source keeps running. Use it for staging.
+
+**Management → Schema** compares two projects on the same server: it generates the SQL that brings the target's schema (for example the live project) in line with the source (for example the staging copy), using Supabase's own diff engine (`pg-delta`, the one behind `supabase db diff`). Only the schema changes, never the data. Applying the plan:
+
+- asks you to confirm your sign-in and to type the target's short name;
+- takes a backup first, when backups are set up;
+- needs "allow data loss" for statements that drop tables or columns;
+- only works on the database the plan was made for (plans are fingerprinted).
+
+## Resource limits and statistics
+
+**Management → Resource limit** shows each container's memory limit and CPU cap. Everyone with access can see them; only admins change them, while the project runs. Presets: **Small** (~1.5 GB in total), **Standard** (~3.5 GB) and **Large** (~7 GB). Only changed containers restart.
+
+**Statistics** shows requests, 4xx and 5xx responses per API, and database and Storage size, over 24 hours, 7 days or 30 days (kept for 30 days). Request counts come from nginx's access logs, so they are collected in nginx mode only. **Logs** shows the latest lines of each service's container.
+
+## Domains
+
+A project has a **primary domain** and any number of **extra domains**. On every project domain the proxy sends `/auth/v1`, `/rest/v1`, `/realtime/v1`, `/storage/v1`, `/functions/v1` and `/graphql/v1` to the gateway, answers 404 for `/pg`, `/mcp` and `/api/mcp`, and serves Studio (behind the gate) for everything else.
+
+When you make another domain primary, the old one stays as an extra domain unless you remove it. Update your OAuth providers' callback URLs to `https://<new domain>/auth/v1/callback`. See [Domains and routing](/docs/domains).
+
+## For AI agents
+
+The `supabase_*` [MCP tools](/docs/mcp/tools) cover what the panel does and a few things only agents use: list tables and extensions, run SQL, apply migrations (recorded like the Supabase CLI does), generate TypeScript types, security and performance advisors, Storage buckets, logs, and searching the Supabase docs.
+
+`supabase_execute_sql` runs as the `postgres` role. With `read_only` (always on for read-only tokens) it runs a single statement inside a read-only transaction as `supabase_read_only_user`: it cannot write, but it **can read every table**, and Row Level Security does not apply to it.
+
+## Moving, deleting
+
+- **Move to another server** (admin): **Management → Server**. Needs backups and the backup private key. Hangar takes a fresh backup, stops the old copy, restores it on the target with the same keys, moves the domains and removes the old copy. Writes made after that backup are lost, so expect a short downtime. If anything fails, the old copy is started again. See [Servers](/docs/servers#moving-resources).
+- **Delete**: type the short name to confirm. When backups are set up, a final backup is taken first, and the project is not deleted if it fails. Backups in the bucket stay for as long as your bucket keeps them; **Supabase → Restore from backup** can bring back deleted projects too.
+- **Change owner** (admin): checked against the new owner's quota.
+
+Moving between supabase.com and Hangar is on its own page: [Supabase Cloud](/docs/supabase-cloud).

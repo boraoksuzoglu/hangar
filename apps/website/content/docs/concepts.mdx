@@ -1,0 +1,78 @@
+---
+title: Concepts and architecture
+description: How the panel, the agent, servers and resources fit together.
+---
+
+## The pieces
+
+Hangar is one Docker image that runs as two containers on the host network, plus an optional proxy:
+
+| Process   | What it does                                                                                                                                            | Privileges                                                          |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| **core**  | The panel (a React app), the HTTP API under `/api`, the Studio gate, the MCP endpoint `/mcp`, the WebSocket for joined servers, and every scheduled job | Unprivileged user (uid 1000), **no Docker access**                  |
+| **agent** | Runs Docker, builds, `git`, backups (`rclone`, `age`, `pg_dump`) and writes proxy configuration                                                         | The only process with the Docker socket                             |
+| **proxy** | Terminates TLS and routes every address                                                                                                                 | Caddy (a Hangar container) or your nginx (with a small root helper) |
+
+The core talks to the agent over a Unix socket (mode 0660), authenticated with a shared token. The agent exposes a fixed list of operations, not a generic Docker API, and runs every command without a shell, with timeouts and output limits. If the core were compromised, an attacker could only ask for those operations.
+
+```text
+browser / AI agent ──https──▶ proxy ──▶ core (panel · API · MCP)
+                                            │ unix socket + token
+                                            ▼
+                                          agent ──▶ Docker: projects, apps, services
+```
+
+## Data
+
+- **The registry**: a SQLite database at `$HANGAR_DATA/hangar.db` (users, sessions, projects, apps, services, domains, settings, audit log). Schema changes are applied in order at start-up.
+- **The data key**: `$HANGAR_DATA/secret.key` encrypts stored secrets (authenticator secrets, notification channel secrets, app secret files) with AES-256-GCM.
+- **Project secrets** stay in each project's own `.env` file (mode 600) on the server that runs it.
+- **Settings for the processes**: `$HANGAR_HOME/hangar.env`, written by the installer ([reference](/docs/configuration)).
+
+Default paths, with `HANGAR_HOME=/opt/hangar`:
+
+```text
+/opt/hangar/
+  hangar.env          settings and generated secrets (600)
+  data/               registry, data key, uploads (core)
+  projects/<slug>/    one Supabase stack per project
+  apps/<slug>/        app source (uploads), env, secret files
+  sites/<slug>/       files of static sites, served by the proxy
+  proxy/              rendered nginx sites or the Caddyfile
+  config/             backup target, alert settings
+```
+
+## Servers
+
+The server you install Hangar on is the **main server**: it runs the panel and the registry. You can **join** more servers. A joined server runs only the agent, which dials out to the panel over `wss://<panel>/api/nodes/connect`; it needs no open port, VPN or SSH, only outgoing HTTPS. The panel then reaches every agent the same way, local or remote. See [Servers](/docs/servers).
+
+## Resources
+
+Everything Hangar runs belongs to one of four kinds, and their short names (slugs) share one namespace:
+
+| Kind             | What it is                                                                                            | Docs                                       |
+| ---------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| Supabase project | An isolated Supabase stack (its own Postgres, Auth, API, Storage…), Compose project `hangar-<slug>`   | [Supabase projects](/docs/supabase)        |
+| App              | Your code, built into an image (or files, for a static site)                                          | [Apps](/docs/apps)                         |
+| Service          | A database or cache from a template (Postgres, MongoDB, Redis)                                        | [Services](/docs/services)                 |
+| Ready-made app   | A web app from a template (Umami, Plausible, Uptime Kuma); technically a service with its own address | [Services](/docs/services#ready-made-apps) |
+
+Each resource runs on one server, has an owner, and may have addresses. Apps **link** to a Supabase project and to services: links add connection variables to the app and decide which private networks it joins.
+
+### Groups
+
+A product is often several resources: a static site, an API app serving `/api/` on the same domain, a Redis queue, a Supabase project. Put them in a **group**: the Overview map shows the group as one node per server, and the group's page draws them as an **architecture canvas**, with arrows from each consumer to what it uses (app → service, app → Supabase project, domain owner → the app serving a path, worker or cron job → its app). You can drag cards, pan and zoom; the layout is saved for everyone. Hangar suggests groups from the links it sees, but never groups anything by itself.
+
+A group is only a label: it does not change how anything runs. A resource is in at most one group, and members can be on different servers.
+
+## Users
+
+There are two roles. **Admins** see and manage everything and are never limited by quotas. **Members** see and manage only the resources they own, within the quota an admin gives them. See [Users and security](/docs/users-security).
+
+## Background work
+
+The core runs its scheduled jobs in-process: backups and point-in-time archives, backup verification and restore drills, uptime checks, host metrics, request statistics, app cron jobs, GitHub checks for gated deploys, alerts, the weekly report, cleanup and update checks. They survive restarts: interrupted deploys are re-queued and interrupted drills are recorded.
+
+## The panel
+
+The panel is the same React app in every install: light and dark themes, English and Turkish. Its design reference is [DESIGN.md](https://github.com/boraoksuzoglu/hangar/blob/main/DESIGN.md) in the repository.

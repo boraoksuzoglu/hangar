@@ -1,0 +1,67 @@
+---
+title: Using the API
+description: How the panel's HTTP API authenticates, its CSRF rule, the error format, and when to use MCP instead.
+---
+
+Everything the panel does goes through the HTTP API under `https://<panel>/api`. The [endpoint reference](/docs/api/endpoints) lists every route with the access it needs; it is generated from the server code.
+
+<Callout title="Automating Hangar?">
+  The API is shaped for the panel and may change between 0.x versions. For scripts and AI agents prefer the [MCP
+  tools](/docs/mcp/tools), which are documented, scoped by token and kept stable, or the CLI inside the core container
+  (`docker exec hangar-core-1 node apps/server/src/cli.ts`).
+</Callout>
+
+## Signing in
+
+The API uses the panel's session cookie:
+
+1. `POST /api/login` with `{"email": "…", "password": "…"}`. Without two-step login this sets the session cookie.
+2. With two-step login the answer asks for the second step (a pending cookie valid for five minutes is set): send the code with `POST /api/login/2fa`, or use a passkey through `/api/login/passkey/options` and `/api/login/passkey/verify`.
+3. `POST /api/logout` ends the session.
+
+```bash
+curl -c jar -H "X-Hangar: 1" -H "Content-Type: application/json" \
+  -d '{"email":"admin@example.com","password":"…"}' https://hangar.example.com/api/login
+curl -b jar https://hangar.example.com/api/projects
+```
+
+Sessions last 14 days and are renewed while used. Some actions also need a **recent sign-in** (marked in the reference): confirm with `POST /api/me/reauth` (password or code) or the passkey variant, then retry.
+
+Two endpoints accept a token instead of a session:
+
+- `PUT /api/apps/<app>/source/archive` (uploading an app's source) takes an MCP token: `Authorization: Bearer hgr_…` ([Apps](/docs/apps#uploaded-source)).
+- The joined servers' endpoints under `/api/nodes/` take a server token (`hgn_…`).
+
+## CSRF protection
+
+Every request that is not `GET` or `HEAD` and has no `Authorization: Bearer` header must carry
+
+```http
+X-Hangar: 1
+```
+
+and, if it has an `Origin` header, the origin must be the panel's address. Browsers cannot send that header cross-site without the panel's permission, which the API never grants (there is no CORS). Responses carry `Cache-Control: no-store`.
+
+## Errors
+
+Errors are JSON with an HTTP status of 400 or above:
+
+```json
+{
+  "code": "PROJECT_NOT_FOUND",
+  "message": "The requested project could not be found.",
+  "params": { "slug": "shop" },
+  "error": "The requested project could not be found."
+}
+```
+
+- `code` is stable and does not depend on the language. Program against it.
+- `message` is the default English text; the panel shows its own translation of `code`.
+- `params` holds the values the message is built from, when there are any.
+- `error` repeats `message`, for older clients; it stays through 0.x.
+
+Unexpected failures answer `500` with a generic code and no internal details; the details go to the server log (`sudo ./hangar logs`). The [error code reference](/docs/api/errors) lists every code.
+
+## Rate limits
+
+Sign-in attempts are limited (20 failures per address or 5 per e-mail within 15 minutes). Other endpoints are not rate limited, but long operations (creating projects, deploys, restores) run one job at a time per resource; follow their state with the matching `GET` endpoint.

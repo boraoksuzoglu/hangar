@@ -1,0 +1,47 @@
+---
+title: Introduction
+description: Hangar runs Supabase projects, apps and databases on your own servers, from one panel.
+---
+
+Hangar is an open-source control panel for your own Linux servers. It runs:
+
+- **Supabase projects**: each one an isolated stack built from Supabase's official self-hosting images, with its own address, Studio, Edge Functions and Auth settings.
+- **Apps**: websites and servers built from a Git repository or uploaded source (static sites, Vite, Next.js, Node, or any Dockerfile).
+- **Services**: Postgres, MongoDB and Redis, which your apps link to.
+- **Ready-made apps**: Umami, Plausible and Uptime Kuma.
+
+Around them it handles what every deployment needs: domains and certificates, encrypted backups with point-in-time recovery, monitoring and notifications, several servers, several users, and one [MCP](/docs/mcp) connection that lets AI agents do all of it for you.
+
+## Why Hangar
+
+- **Your servers, your data.** Everything runs in Docker on machines you control. Backups go to the S3-compatible storage you choose, encrypted before they leave the server.
+- **Supabase, unmodified.** Hangar uses Supabase's own self-hosting files and images as they are, and adds one override file. A project behaves like Supabase because it is Supabase. [Supabase Cloud](/docs/supabase-cloud) lists what differs from supabase.com.
+- **Calm operations.** Zero-downtime deploys, rollback, backups that are verified and drilled, servers that watch each other, and a recovery path for losing a whole server.
+- **Built for AI agents.** One MCP endpoint covers projects, apps, services and Hangar itself, with tokens you can limit to read-only, one project, or no deletions.
+
+## Where to go next
+
+<Cards>
+  <Card
+    title="Quick start"
+    href="/docs/quick-start"
+    description="Install Hangar and create your first project and app."
+  />
+  <Card
+    title="Installation"
+    href="/docs/installation"
+    description="Requirements, proxy modes, Cloudflare, upgrades and uninstalling."
+  />
+  <Card
+    title="Concepts"
+    href="/docs/concepts"
+    description="How the panel, the agent, servers and resources fit together."
+  />
+  <Card title="MCP" href="/docs/mcp" description="Connect Claude, Codex, Gemini, VS Code and other clients." />
+</Cards>
+
+## Status
+
+Hangar is at version 0.x: a minor version may still change behaviour. Release notes are in the [changelog](https://github.com/boraoksuzoglu/hangar/blob/main/CHANGELOG.md).
+
+Hangar is free software under the [GNU AGPL-3.0](https://github.com/boraoksuzoglu/hangar/blob/main/LICENSE). It is not affiliated with or endorsed by Supabase, Inc.

@@ -1,0 +1,159 @@
+---
+title: Installation
+description: Requirements, the installer, proxy modes, Cloudflare, security notes and uninstalling.
+---
+
+The goal of this page: someone who has never seen the repository can install Hangar on a clean server by following it. Continuous integration does exactly that on every change (`tests/ci/e2e.sh`).
+
+## Requirements
+
+- **Linux**, amd64 or arm64 (Ubuntu 22.04+ and Debian 12+ are tested), and root access.
+- **Docker Engine** with **Compose v2.24 or newer** ([install guide](https://docs.docker.com/engine/install/)). The installer refuses older Compose versions.
+- `git`, `curl` and `openssl`.
+- A **domain for the panel** (for example `hangar.example.com`) whose DNS record points at the server.
+- **Memory:** Hangar uses about 0.2 GB. A Supabase project with the default components uses about 0.7 GB idle and 0.9 GB under light load; Studio adds about 0.25 GB while it is open.
+- **Disk:** the Supabase images take about 6 GB once; an empty project about 70 MB.
+
+## Install
+
+```bash
+git clone https://github.com/boraoksuzoglu/hangar.git && cd hangar
+sudo ./install.sh
+```
+
+The installer checks the requirements, asks a few questions, writes `/opt/hangar/hangar.env` (mode 600) with freshly generated secrets, builds the image and starts Hangar. It only asks when `hangar.env` does not exist yet; every answer can also be given as an environment variable, which skips its question.
+
+| Question                                                     | Variable                       | Default                                                                               |
+| ------------------------------------------------------------ | ------------------------------ | ------------------------------------------------------------------------------------- |
+| Panel address                                                | `HANGAR_PANEL_URL`             | none (required)                                                                       |
+| Proxy: `caddy`, `nginx` or `none`                            | `HANGAR_PROXY_MODE`            | `nginx` if nginx is installed, otherwise `caddy`                                      |
+| Localhost port range for project gateways, apps and services | `HANGAR_PORT_RANGE`            | `54100-54999`                                                                         |
+| Localhost port of the panel                                  | `HANGAR_CORE_PORT`             | `54000`                                                                               |
+| Suggested address suffix for new resources                   | `HANGAR_DOMAIN_SUFFIX`         | empty                                                                                 |
+| nginx: certbot webroot                                       | `HANGAR_NGINX_ACME_WEBROOT`    | `/var/www/letsencrypt`                                                                |
+| nginx: extra includes for every site (comma-separated)       | `HANGAR_NGINX_EXTRA_INCLUDES`  | the Cloudflare real-IP snippet if `/etc/nginx/snippets/cloudflare-realip.conf` exists |
+| nginx: Let's Encrypt e-mail                                  | `HANGAR_CERTBOT_EMAIL`         | empty                                                                                 |
+| caddy: Let's Encrypt e-mail                                  | `HANGAR_CADDY_EMAIL`           | empty                                                                                 |
+| caddy: address ranges of a CDN in front (space-separated)    | `HANGAR_CADDY_TRUSTED_PROXIES` | empty                                                                                 |
+
+With a suffix such as `example.com`, a new project or app named `shop` is offered `shop.example.com`. A wildcard DNS record (`*.example.com`) pointing at the server then makes new addresses work without touching DNS.
+
+At the end the installer prints a **one-time setup link** (`https://<panel>/setup#token=…`). Open it and create the first admin; you choose the password. The link stops working once an account exists. To print it again:
+
+```bash
+sudo ./hangar setup-link
+```
+
+### Without questions
+
+Give the answers as variables and `HANGAR_YES=1`:
+
+```bash
+sudo HANGAR_PANEL_URL=https://hangar.example.com HANGAR_PROXY_MODE=caddy HANGAR_YES=1 ./install.sh
+```
+
+`HANGAR_HOME` (default `/opt/hangar`) changes where Hangar keeps its files.
+
+## Proxy modes
+
+Hangar needs a reverse proxy in front of the panel and everything it serves. Pick one with `HANGAR_PROXY_MODE`.
+
+<Tabs items={['caddy', 'nginx', 'none']}>
+<Tab value="caddy">
+
+For a **clean server**. Hangar runs Caddy as one of its own containers on ports 80 and 443; Caddy gets and renews Let's Encrypt certificates by itself. The installer stops if something else already listens on 80 or 443.
+
+- `HANGAR_CADDY_EMAIL`: e-mail for the ACME account (optional).
+- `HANGAR_CADDY_TRUSTED_PROXIES`: ranges of a CDN in front, such as Cloudflare's, so the real visitor address is used.
+- `HANGAR_CADDY_LOCAL_CERTS=true`: certificates from Caddy's own CA, for tests and private networks (browsers warn).
+
+</Tab>
+<Tab value="nginx">
+
+For a server that **already runs nginx and certbot**. Your existing sites are not touched:
+
+- Hangar adds a single file, `/etc/nginx/conf.d/hangar.conf`, which includes the sites Hangar writes under `/opt/hangar/proxy/nginx/sites/`.
+- A small root helper (`hangar-nginx-sync`, a systemd path unit) gets certificates with `certbot certonly --webroot`, installs each site, runs `nginx -t`, and reloads nginx only if the test passes. A failing change is rolled back.
+- Both nginx syntaxes for HTTP/2 (before and after 1.25.1) are handled.
+- Unknown host names are refused (444 on port 80, the TLS handshake on 443) by a `default_server` Hangar adds, unless your nginx already has one on that port. Turn it off with `HANGAR_NGINX_DEFAULT_SERVER=off`. If you add your own `default_server` later, run `sudo systemctl start hangar-nginx-sync` so Hangar removes its own.
+
+Request statistics, 5xx alerts and the savings suggestions read nginx's access logs, so they work in this mode only.
+
+</Tab>
+<Tab value="none">
+
+For running Hangar **behind your own proxy** (Traefik, your own nginx…). Hangar writes no proxy configuration: you forward the panel's domain to `127.0.0.1:54000` (the core port) yourself, and addresses for projects and apps are optional. Static sites are not served without a container in this mode.
+
+Tell Hangar the address of your proxy so it can find the real client address in `X-Forwarded-For`:
+
+```bash
+# /opt/hangar/hangar.env
+HANGAR_TRUSTED_PROXIES=127.0.0.1
+```
+
+Without it every request appears to come from the proxy, and the sign-in rate limit is shared by everybody.
+
+</Tab>
+</Tabs>
+
+## Behind Cloudflare
+
+- Use SSL mode **Full (strict)**: the origin needs a valid certificate, and both proxy modes get one from Let's Encrypt (the HTTP-01 challenge passes through Cloudflare).
+- If **Always Use HTTPS** is on, the HTTP-01 challenge cannot reach the server. In nginx mode Hangar then reuses a valid certificate nginx already serves for that name, such as a Cloudflare Origin certificate for `*.example.com`; it must be valid for at least 14 more days and match its key.
+- Keep the records **proxied** (orange cloud). This is required if your firewall only lets Cloudflare's addresses reach ports 80 and 443.
+- Cloudflare's free certificate covers **one level** of subdomain: `shop.example.com` works, `shop.hangar.example.com` does not.
+- Real visitor addresses: in nginx mode give Cloudflare's real-IP snippet as an extra include; in caddy mode put Cloudflare's ranges in `HANGAR_CADDY_TRUSTED_PROXIES`.
+- With a wildcard record (`*.example.com`), names that have their own records elsewhere (`www`, `api`…) should be listed in `HANGAR_DOMAIN_BLOCKLIST`, so nobody can use them in Hangar.
+
+### Cloudflare for SaaS
+
+If customer domains come from Cloudflare for SaaS (the fallback origin is a proxied record pointing at this server), turn on **Send unknown domain names to this app** in that app's settings (one app per server). You do not need to add each customer name to Hangar; the app reads the `Host` header. Use SSL mode **Full**, not Full (strict): Cloudflare connects with the customer's name and the origin shows the certificate of the app's main domain.
+
+## Security notes
+
+- **Docker bypasses ufw.** Hangar therefore binds every port to `127.0.0.1`; only the proxy (80/443) is reachable from outside. A service you make public on purpose is the exception.
+- Postgres and postgres-meta are never published. On project addresses, `/pg`, `/mcp` and `/api/mcp` answer 404.
+- Supabase Studio has no login of its own; Hangar's gate checks your panel session on every Studio request.
+- Only the `agent` container has the Docker socket. The panel and API (`core`) run as an unprivileged user without Docker access. The agent refuses to start without `HANGAR_AGENT_TOKEN`, which the installer generates.
+- Secrets are generated on the server; `hangar.env` and every project's `.env` are mode 600.
+- **The panel address must be `https://`.** `http://` is accepted only for `localhost`, `127.0.0.1` and `[::1]`; elsewhere both the installer and the core stop, because sign-ins, session cookies and the server join command would travel unencrypted. If you really want that, set `HANGAR_ALLOW_INSECURE_PANEL=1`.
+- The panel sends a `Content-Security-Policy`, `X-Frame-Options: DENY` and, on an https panel, `Strict-Transport-Security`, in every proxy mode.
+- **Self-update trusts the Hangar repository on GitHub**: updates are pulled and installed without signature checks.
+
+More in [Users and security](/docs/users-security) and the [security policy](https://github.com/boraoksuzoglu/hangar/blob/main/SECURITY.md).
+
+## Day to day
+
+Run these in the folder you cloned:
+
+```bash
+sudo ./hangar status          # Hangar's containers and every project
+sudo ./hangar logs            # core logs; or: ./hangar logs agent, ./hangar logs caddy
+sudo ./hangar version         # version of the checkout and of the running image
+sudo ./hangar restart
+sudo ./hangar reset-2fa user@example.com   # a user lost their second factor
+```
+
+Everything else (projects, apps, services, backups, domains, users, tokens) is done in the panel. Updating is covered in [Upgrading](/docs/upgrading); recovering a lost server in [Disaster recovery](/docs/disaster-recovery).
+
+## More servers
+
+One server is a complete Hangar. To add more, open **Settings → Servers → Add server** and run the one-line command it gives you on the new machine. See [Servers](/docs/servers).
+
+## Uninstall
+
+```bash
+sudo ./hangar down
+```
+
+This stops Hangar only. Projects, apps and services keep running, and their data stays under `/opt/hangar`. To remove everything:
+
+1. In the panel, delete the projects, apps and services (each project gets a final backup first, if backups are set up).
+2. Stop Hangar: `sudo ./hangar down`.
+3. In nginx mode, remove the helper and the include:
+   ```bash
+   sudo systemctl disable --now hangar-nginx-sync.path
+   sudo rm /etc/systemd/system/hangar-nginx-sync.service /etc/systemd/system/hangar-nginx-sync.path
+   sudo rm /etc/nginx/conf.d/hangar.conf && sudo nginx -t && sudo systemctl reload nginx
+   ```
+4. Remove the folder: `sudo rm -rf /opt/hangar`. Check that no `hangar-*` containers are left with `docker ps -a`, then remove the images you no longer need.

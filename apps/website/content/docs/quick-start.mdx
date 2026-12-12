@@ -1,0 +1,69 @@
+---
+title: Quick start
+description: From a fresh Linux server to a running Supabase project and app.
+---
+
+This page takes the shortest path. [Installation](/docs/installation) covers every option.
+
+## Before you start
+
+- A Linux server (Ubuntu 22.04+ or Debian 12+ are tested), **amd64 or arm64**, with root access.
+- [Docker Engine](https://docs.docker.com/engine/install/) with Compose **2.24 or newer**, plus `git`, `curl` and `openssl`.
+- A domain for the panel, for example `hangar.example.com`, with a DNS record pointing at the server.
+- Ports 80 and 443 reachable from the internet (for certificates and your sites).
+
+For memory, plan about 0.2 GB for Hangar itself and roughly 0.7 to 1 GB per Supabase project with the default components.
+
+<Steps>
+<Step>
+
+### Install
+
+```bash
+git clone https://github.com/boraoksuzoglu/hangar.git && cd hangar
+sudo ./install.sh
+```
+
+The installer asks for the panel address and the proxy mode. On a clean server choose **caddy**: Hangar opens ports 80 and 443 itself and gets certificates. If the server already runs nginx, choose **nginx** and Hangar adds its sites next to yours.
+
+</Step>
+<Step>
+
+### Create the first admin
+
+At the end the installer prints a **one-time setup link**. Open it and create the admin account. To see the link again later:
+
+```bash
+sudo ./hangar setup-link
+```
+
+</Step>
+<Step>
+
+### Create a Supabase project
+
+In the panel, open **Supabase** and create a project: a name, a short name (slug) and an address such as `shop-db.example.com`. Point that name at the server in DNS (the panel shows the exact record; with [Cloudflare DNS automation](/docs/domains#dns-automation) Hangar adds it for you). When the project is running, its page shows the URL and keys for `supabase-js`, and **Open Studio**.
+
+</Step>
+<Step>
+
+### Deploy an app
+
+Open **Apps**, create an app from a Git repository (for example `user/repo`) or upload a folder, give it an address, and link it to the Supabase project. Hangar builds it, adds `SUPABASE_URL` and the keys to its environment, and switches traffic over once the health check passes.
+
+</Step>
+<Step>
+
+### Set up backups
+
+Open **Settings → Backups**, enter an S3-compatible bucket and generate an encryption key pair. Keep the private key in your password manager: it is the only way to open the backups. See [Backups](/docs/backups).
+
+</Step>
+</Steps>
+
+## Next steps
+
+- Connect your AI agent: [MCP](/docs/mcp).
+- Add a second server: [Servers](/docs/servers).
+- Get notified when something breaks: [Notifications](/docs/notifications).
+- Turn on two-step login for everyone: [Users and security](/docs/users-security).

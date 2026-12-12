@@ -1,0 +1,60 @@
+---
+title: Supabase Cloud
+description: Moving projects between supabase.com and Hangar, and what differs from Supabase Cloud.
+---
+
+## Moving from supabase.com
+
+Admins can import a supabase.com project into Hangar, and export a Hangar project to supabase.com, from **Supabase → Move** (or with the MCP prompts `move_from_supabase` and `move_to_supabase`).
+
+You need:
+
+- a supabase.com **personal access token** (`sbp_…`, from Account → Access Tokens). Hangar stores it encrypted; never paste it into a chat with an AI agent, it belongs in the panel;
+- the project's **database password**, used once.
+
+### Import into Hangar
+
+The import always creates a **new** Hangar project; the supabase.com project is only read. It moves:
+
+- the database: roles, schema and data, including Auth users and Storage metadata, dumped the way the Supabase CLI does it (through supabase.com's session pooler, over IPv4);
+- Storage files;
+- Edge Functions (code and the JWT setting);
+- Auth settings.
+
+Some things cannot be exported by supabase.com, so the import ends with a to-do list:
+
+- Edge Function secret values and OAuth client secrets (imported sign-in providers start disabled until you enter them);
+- a custom SMTP server;
+- your apps must switch to the new URL and keys. Passwords keep working, but existing sessions are signed out once, because the JWT key is new.
+
+### Export to supabase.com
+
+The target must be an **existing, empty** supabase.com project with the same or a newer Postgres version. The export moves the database, Storage files, Edge Functions **with** their secrets, and Auth settings including provider secrets and SMTP. The Hangar project is not changed.
+
+Progress and logs are shown in the panel; agents follow them with `supabase_cloud_move_status`. Some SQL errors in the log are harmless ("already exists" for platform objects); errors about your own tables, functions or policies matter.
+
+## What is the same
+
+Hangar runs Supabase's official self-hosted images, so a project is Supabase:
+
+- Postgres 17 with its extensions (pgvector, pg_cron, pgmq, Vault, PostGIS…) and Row Level Security;
+- Studio: table editor, SQL editor, Auth and Storage screens;
+- Auth: e-mail and password, magic links, one-time codes, OAuth providers, multi-factor authentication;
+- the Data API (PostgREST), GraphQL, Realtime and Storage;
+- `supabase-js` and the other client libraries, with the new `sb_publishable_…` / `sb_secret_…` keys and the older `anon` / `service_role` keys.
+
+## What is different
+
+- **You bring SMTP.** Until you set it up, e-mail confirmation is off. See [Auth settings](/docs/supabase#auth-settings).
+- **Auth settings** are edited in Hangar's panel; saving restarts Auth.
+- **Studio** opens from the panel, on the project's own address, and stops when it is not used.
+- **The Supabase CLI's cloud commands** (`supabase link`, `db push`, `functions deploy`, `secrets set`) do not work against Hangar. Use the panel or the [MCP tools](/docs/mcp/tools) (`supabase_apply_migration`, `supabase_deploy_function`, `supabase_execute_sql`…).
+- **Logs Explorer** (the analytics stack) is not run. The panel shows each service's container logs; `supabase_get_logs` reads the same.
+- **Edge Functions' JWT verification** is one setting per project, not per function.
+- **Backups** are encrypted and go to your own S3-compatible bucket, on your schedule, with optional [point-in-time recovery](/docs/supabase#backups-and-point-in-time-recovery).
+- **Versions**: each Hangar version ships one tested set of Supabase images, and you upgrade each project when you choose.
+- **Direct Postgres connections** (5432) and the connection pooler are not exposed to the internet.
+
+## What is not there
+
+Branching, read replicas, region selection, and organisation billing.

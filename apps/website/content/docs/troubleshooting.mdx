@@ -1,0 +1,78 @@
+---
+title: Troubleshooting
+description: Where to look first, and fixes for the problems people run into most.
+---
+
+## Where to look
+
+- **The resource's page**: a failed project, app or service shows its status message; a deploy has its build log.
+- **The Domains page**: DNS and certificate state for every address, with the record to add.
+- **Hangar's own logs**, on the server:
+  ```bash
+  sudo ./hangar status
+  sudo ./hangar logs          # core: the panel, API, schedulers
+  sudo ./hangar logs agent    # Docker, builds, backups, proxy
+  sudo ./hangar logs caddy    # caddy mode
+  ```
+- **Settings → System** for the version, the last update's log and disk usage; **Settings → Audit log** for who changed what.
+
+## Installation and the panel
+
+| Symptom                                                                      | Cause and fix                                                                                                                                      |
+| ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The installer stops at the Compose check                                     | Compose v2.24 or newer is required. Install the Docker Compose plugin from Docker's repository.                                                    |
+| The installer stops: ports 80/443 in use (caddy mode)                        | Something else listens there (often nginx). Use `HANGAR_PROXY_MODE=nginx`, or stop the other server.                                               |
+| The installer or the core refuses an `http://` panel address                 | The panel must use `https://` except on localhost. Use a real domain, or set `HANGAR_ALLOW_INSECURE_PANEL=1` if you accept the risk.               |
+| The panel answers 404 on its own domain                                      | The core only answers to the host in `HANGAR_PANEL_URL` (except in mode `none`). Check the address and that your proxy passes the original `Host`. |
+| Lost the setup link                                                          | `sudo ./hangar setup-link` (only while no account exists).                                                                                         |
+| A user lost their second factor                                              | An admin resets it in **Settings → Users**, or `sudo ./hangar reset-2fa user@example.com`.                                                         |
+| Every sign-in appears to come from one address; the rate limit hits everyone | In mode `none` behind your own proxy, set `HANGAR_TRUSTED_PROXIES` in `hangar.env` and run `sudo ./hangar up`.                                     |
+| "Missing X-Hangar header" from a script                                      | Add `X-Hangar: 1` to requests that change something ([Using the API](/docs/api#csrf-protection)).                                                  |
+
+## Domains and certificates
+
+| Symptom                                           | Cause and fix                                                                                                                                                                              |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| "DNS is not pointing at this server"              | Add the record the Domains page shows (or connect [Cloudflare DNS automation](/docs/domains#dns-automation)). DNS changes can take a few minutes.                                          |
+| Certificate pending or failed behind Cloudflare   | **Always Use HTTPS** blocks the HTTP-01 challenge. In nginx mode, install a Cloudflare Origin certificate in nginx for that name; or turn the setting off while the certificate is issued. |
+| Cloudflare shows 525                              | SSL handshake failed: the name is not set up in Hangar (nginx refuses unknown names), or the app is a catch-all and the SSL mode is Full (strict) instead of Full.                         |
+| `shop.hangar.example.com` fails behind Cloudflare | The free certificate covers one level of subdomain. Use `shop.example.com`.                                                                                                                |
+| nginx mode: a change does not apply               | `sudo systemctl status hangar-nginx-sync` and `sudo nginx -t`. If you added your own `default_server`, run `sudo systemctl start hangar-nginx-sync` so Hangar removes its own.             |
+| Let's Encrypt refuses new certificates            | Its rate limits (50 per registered domain per week). Wait, or use a wildcard certificate.                                                                                                  |
+
+## Apps
+
+| Symptom                                                   | Cause and fix                                                                                                                                                                                                    |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The deploy fails before building                          | Hangar found no Dockerfile, no usable `package.json` scripts and no `index.html`. Check the root directory, or add a Dockerfile.                                                                                 |
+| The health check fails                                    | The app must answer the health check path with a status below 500 within 90 seconds, on the port Hangar expects (your setting, the image's `EXPOSE`, or 3000). Next.js and Node apps should listen on `0.0.0.0`. |
+| The build runs out of memory                              | Builds get 2 GB (`HANGAR_BUILD_MEMORY` in `hangar.env`).                                                                                                                                                         |
+| A push did not deploy                                     | Is **Deploy on push** on, does the push touch a **watch path**, and is the deploy waiting for GitHub checks? The deploy list says.                                                                               |
+| A private repository cannot be cloned                     | Install the GitHub App on that repository (GitHub → Settings → Applications).                                                                                                                                    |
+| A `VITE_`/`NEXT_PUBLIC_` variable is empty in the browser | These are inlined at build time: redeploy after changing them.                                                                                                                                                   |
+| An app cannot reach a database                            | Link the service to the app (Settings → Links); app and service must be on the same server.                                                                                                                      |
+| Path route disabled                                       | The domain's owner moved, changed its address or was deleted; the app's page says which.                                                                                                                         |
+
+## Supabase projects
+
+| Symptom                                       | Cause and fix                                                                                                                                            |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sign-up e-mails never arrive                  | Set up SMTP in the project's **Auth settings** (or apply the shared SMTP), then turn on e-mail confirmation.                                             |
+| OAuth sign-in fails after changing the domain | Update the provider's callback URL to `https://<new domain>/auth/v1/callback`.                                                                           |
+| Studio does not open                          | The project must be running and have a domain; only admins and the owner can open it.                                                                    |
+| Statistics are empty                          | Request counts are collected in nginx mode only.                                                                                                         |
+| An upgrade failed                             | If it failed before the new containers started, the old version is still running. Otherwise retry, or restore the pre-upgrade backup into a new project. |
+
+## Backups
+
+| Symptom                                   | Cause and fix                                                                                      |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `decryption failed (wrong private key?)`  | The key does not match. `age-keygen -y <file>` must print the `age1…` shown in Settings → Backups. |
+| A backup is "taken, incomplete"           | A joined server was offline or an app's uploaded code is over 300 MB; the notification names it.   |
+| The drill does not start: not enough disk | It needs as much free space as the largest backup, plus 5% of the disk (at least 2 GB).            |
+
+Recovering from a lost server has its own page: [Disaster recovery](/docs/disaster-recovery).
+
+## Still stuck?
+
+Search the [issues on GitHub](https://github.com/boraoksuzoglu/hangar/issues) or open one with the Hangar version (`sudo ./hangar version`), the proxy mode, and the relevant log lines, with secrets removed. Security problems go through the [security policy](/docs/security), not public issues.

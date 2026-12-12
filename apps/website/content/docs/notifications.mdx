@@ -1,0 +1,92 @@
+---
+title: Notifications
+description: Telegram, e-mail, Discord, Slack, ntfy and webhook channels, the events they receive, alerts and the weekly report.
+---
+
+**Settings → Notifications → Add channel**: choose a type, enter its settings (**Send test** tries them before you save) and tick the events it should receive. Each channel has its own events. The list shows each channel's destination, events, last delivery (with the error, if it failed), an on/off switch and **Send test**. Up to 50 channels.
+
+## Channel types
+
+| Type     | What it needs                                                                                                                    | How it looks                                                           |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Telegram | A bot token from @BotFather, then **Link chat** (the chat or group that last wrote to the bot). One bot can serve several chats. | HTML message                                                           |
+| E-mail   | Up to 20 recipients and/or **All admins**; sent through the shared SMTP in **Settings → Email**                                  | HTML and plain text                                                    |
+| Discord  | A channel webhook URL (`…/api/webhooks/<id>/<token>`)                                                                            | A card coloured by severity, with fields and a panel link              |
+| Slack    | An incoming webhook URL (`https://hooks.slack.com/…`)                                                                            | A coloured block message                                               |
+| ntfy     | A server (default `https://ntfy.sh`), a topic and an optional access token                                                       | Priority by severity (critical = 5), tags, opens the panel when tapped |
+| Webhook  | A URL and an optional signing secret                                                                                             | JSON, below                                                            |
+
+## Events
+
+New channels get the events marked ✓; you can change them per channel.
+
+| Group    | Event                                                              | Default |
+| -------- | ------------------------------------------------------------------ | ------- |
+| Server   | A server is unreachable or reconnected                             | ✓       |
+|          | A project or app is down or recovered (uptime)                     | ✓       |
+|          | Disk over 85% or memory over 90%                                   | ✓       |
+|          | A certificate or address problem                                   | ✓       |
+| Deploy   | A deploy failed                                                    | ✓       |
+|          | A deploy succeeded                                                 |         |
+|          | A cron job failed or a worker stopped                              | ✓       |
+|          | A spike of 5xx responses or error logs in an app or a Supabase API | ✓       |
+| Backup   | A backup, verification or drill failed                             | ✓       |
+|          | Backup summary                                                     |         |
+| Security | Many failed panel sign-ins                                         | ✓       |
+|          | Sign-in from a new device or network                               | ✓       |
+|          | A member reached their quota                                       | ✓       |
+| Updates  | A Supabase version upgrade finished or failed                      | ✓       |
+|          | A new Hangar version                                               | ✓       |
+|          | Newer base images for apps (weekly)                                | ✓       |
+| Report   | The weekly report                                                  | ✓       |
+
+The weekly report goes to e-mail channels by default; other channels get it only when no e-mail channel is enabled. The same alert about the same thing is not repeated within 30 minutes, so an outage does not send a message every minute.
+
+## Alerts
+
+- **5xx spike**: in the last five minutes at least 10 errors, at least 10% of requests, and three times the previous hour's rate. It ends below 5 errors or 5%. Checked every minute, from nginx's access logs (nginx mode).
+- **Log flood**: 20 or more error-like lines in a container's last 500 log lines within five minutes, with three sample lines. It ends at 5 or fewer. Checked every three minutes.
+
+Both send one message when an incident starts and one when it ends.
+
+## Weekly report
+
+Every Monday at 09:00 (`HANGAR_REPORT_HOUR`) in `HANGAR_REPORT_TZ` (default UTC): servers and what runs where, backups, pending updates, problems, last week's deploys and 5xx errors, and savings suggestions.
+
+## Webhook format
+
+```json
+{
+  "source": "hangar",
+  "panel": "https://hangar.example.com",
+  "event": "deploy_failed",
+  "severity": "critical",
+  "title": "…",
+  "body": "…",
+  "link": "https://hangar.example.com/apps/shop",
+  "fields": [{ "name": "…", "value": "…" }],
+  "text": "the full message as plain text",
+  "at": "2026-12-12T09:00:00.000Z"
+}
+```
+
+`severity` is `info`, `ok`, `warn` or `critical`; `server` is added when the event belongs to a joined server. With a signing secret, every request carries `X-Hangar-Timestamp` (Unix seconds) and `X-Hangar-Signature: sha256=<hex>`, where the signature is `HMAC-SHA256(secret, "<timestamp>.<body>")`:
+
+```js
+import crypto from 'node:crypto';
+
+function verify(secret, timestamp, body, signature) {
+  const expected = 'sha256=' + crypto.createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex');
+  return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signature));
+}
+```
+
+## Security of channels
+
+- Bot tokens, webhook URLs, access tokens and signing secrets are stored encrypted and never sent to the browser.
+- Discord, Slack, ntfy and webhook URLs must be `https://` and cannot reach this machine or a private network (localhost, 10.x, 172.16–31.x, 192.168.x, 169.254.x, 100.64/10, local IPv6 ranges, `.local` and `.internal` names), checked again after the name is resolved. The address is resolved on every delivery, Hangar connects to the checked IP, and redirects are not followed. To reach a service on your own network (say n8n on the LAN), set `HANGAR_NOTIFY_ALLOW_PRIVATE=n8n.lan,10.0.0.5` (or `true` for all) in `hangar.env`.
+- Every delivery has a 15-second timeout and is independent: a slow or failing channel does not hold up the others, and its error shows on its row.
+
+## When the main server is down
+
+The panel cannot notify about its own outage, so it gives each joined server the channels subscribed to server and downtime events (except e-mail). Joined servers then report the main server's outage, and its return, themselves. See [Servers](/docs/servers#servers-watch-each-other).

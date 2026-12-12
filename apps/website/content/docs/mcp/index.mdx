@@ -1,0 +1,202 @@
+---
+title: MCP
+description: Hangar's MCP server, tokens and their limits, and how to connect each AI client.
+---
+
+Hangar has its own [Model Context Protocol](https://modelcontextprotocol.io) server. One connection lets an AI agent work with every Supabase project, app, service and server you have, under the same rules as the panel: what a user cannot do in the panel, their token cannot do either.
+
+- **Endpoint**: `https://<panel>/mcp`, Streamable HTTP.
+- **Authentication**: `Authorization: Bearer hgr_…`. There is no OAuth flow.
+- **Tools**: `supabase_*` (projects: SQL, migrations, functions, Auth, Storage, backups, PITR, upgrades…), `app_*` (create, files, deploys, logs, env, jobs, routes…), `service_*` (databases and ready-made apps) and `hangar_*` (servers, domains, groups, uptime, notifications, the restore drill). The [tool reference](/docs/mcp/tools) is generated from the server code.
+- **Prompts**: `build_app` (build and ship an app with a Supabase backend), and for admins `move_from_supabase` and `move_to_supabase`.
+- **Skill**: `hangar-build-app`, the same end-to-end instructions as a skill, for clients that load skills (such as Claude Code).
+
+A good first request: _"What runs on my Hangar?"_ (the agent starts with `hangar_status`). Then, for example: _"Build a todo app with Supabase auth and put it on todo.example.com."_ The agent creates a Supabase project, applies a migration with Row Level Security on every table, creates an app linked to the project, uploads the code, follows the deploy and checks the address.
+
+## Tokens
+
+Create tokens in **Settings → AI → Create token**. Members can create their own; a token acts as the user who created it. The token is shown once.
+
+| Option                                                    | Effect                                                                                   |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| **Scope**: all projects and apps, or one Supabase project | A project token sees only that project's tools and gets no prompts or skills             |
+| **Read only**                                             | Only tools that change nothing; SQL runs read-only (it can still read every table)       |
+| **Block deletion**                                        | No deleting projects, apps, services, functions or buckets, and no applying schema diffs |
+| **Validity**: unlimited, 7, 30, 90 or 365 days            | The token stops working afterwards                                                       |
+
+Tokens are stored as SHA-256 hashes. Clients may also narrow a token per connection with `?project=<slug>` and `?read_only=true` on the URL. Each tool's badges in the [reference](/docs/mcp/tools) say which tokens see it.
+
+Ask the agent to confirm destructive steps with you; tools that delete something require the resource's short name again as `confirm`.
+
+## Connecting a client
+
+In the examples, replace the URL and `hgr_…` with your panel's address and token. **Settings → AI** shows the same instructions with both filled in.
+
+<Tabs items={['Claude Code', 'Claude', 'Codex', 'Gemini', 'VS Code', 'Grok Build (Cursor)', 'Devin Desktop (Windsurf)', 'Other']}>
+<Tab value="Claude Code">
+
+```bash
+claude mcp add --transport http --scope user hangar https://hangar.example.com/mcp --header "Authorization: Bearer hgr_…"
+```
+
+Type `/mcp` in Claude Code: `hangar` is listed as connected. For a team project, commit a `.mcp.json` without the token and let everyone set `HANGAR_TOKEN`:
+
+```json title=".mcp.json"
+{
+  "mcpServers": {
+    "hangar": {
+      "type": "http",
+      "url": "https://hangar.example.com/mcp",
+      "headers": { "Authorization": "Bearer ${HANGAR_TOKEN}" }
+    }
+  }
+}
+```
+
+</Tab>
+<Tab value="Claude">
+
+For claude.ai, Claude Desktop and the mobile apps. Claude connects from Anthropic's cloud, so the panel must be reachable from the internet over HTTPS on port 443.
+
+1. **Customize → Connectors → Add → Add custom connector** (on Team and Enterprise plans, the owner adds it under **Organization settings → Connectors**).
+2. URL: `https://hangar.example.com/mcp`.
+3. Authentication **API key**, **Send as** `Authorization: Bearer`, and the token. (If the dialog has **Request headers** instead: name `authorization`, value `Bearer hgr_…`.)
+4. **Add**, then **Connect**.
+
+If the panel is not reachable from the internet, Claude Desktop can use a local bridge (needs Node.js). The file is in `~/Library/Application Support/Claude/` on macOS and `%APPDATA%\Claude\` on Windows; restart Claude Desktop after saving.
+
+```json title="claude_desktop_config.json"
+{
+  "mcpServers": {
+    "hangar": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "mcp-remote",
+        "https://hangar.example.com/mcp",
+        "--header",
+        "Authorization:${AUTH_HEADER}",
+        "--no-oauth"
+      ],
+      "env": { "AUTH_HEADER": "Bearer hgr_…" }
+    }
+  }
+}
+```
+
+</Tab>
+<Tab value="Codex">
+
+The Codex CLI, the IDE extension and the app read the same file:
+
+```toml title="~/.codex/config.toml"
+[mcp_servers.hangar]
+url = "https://hangar.example.com/mcp"
+http_headers = { "Authorization" = "Bearer hgr_…" }
+
+# To keep the token out of the file, use this instead of http_headers:
+# bearer_token_env_var = "HANGAR_TOKEN"
+```
+
+Check with `codex mcp list`.
+
+</Tab>
+<Tab value="Gemini">
+
+Antigravity (for one workspace: `.agents/mcp_config.json`):
+
+```json title="~/.gemini/config/mcp_config.json"
+{
+  "mcpServers": {
+    "hangar": { "serverUrl": "https://hangar.example.com/mcp", "headers": { "Authorization": "Bearer hgr_…" } }
+  }
+}
+```
+
+Type `/mcp` in `agy` to check. Gemini CLI:
+
+```bash
+gemini mcp add --transport http --scope user --header "Authorization: Bearer hgr_…" hangar https://hangar.example.com/mcp
+```
+
+</Tab>
+<Tab value="VS Code">
+
+GitHub Copilot in VS Code, for every workspace:
+
+```json title="~/.copilot/mcp-config.json"
+{
+  "mcpServers": {
+    "hangar": {
+      "type": "http",
+      "url": "https://hangar.example.com/mcp",
+      "headers": { "Authorization": "Bearer hgr_…" }
+    }
+  }
+}
+```
+
+For one workspace use `.mcp.json` at its root, in the same format (write `Bearer ${HANGAR_TOKEN}` if it is committed). Then enable `hangar` in the tools menu of the Copilot chat. The older `.vscode/mcp.json` format still works and can prompt for the token with an `inputs` entry.
+
+</Tab>
+<Tab value="Grok Build (Cursor)">
+
+For every project add it to `~/.cursor/mcp.json` (for one project, `.cursor/mcp.json`):
+
+```json title="~/.cursor/mcp.json"
+{
+  "mcpServers": {
+    "hangar": { "url": "https://hangar.example.com/mcp", "headers": { "Authorization": "Bearer hgr_…" } }
+  }
+}
+```
+
+Then check in the MCP settings that `hangar` is on and its tools are listed.
+
+</Tab>
+<Tab value="Devin Desktop (Windsurf)">
+
+```json title="mcp_config.json"
+{
+  "mcpServers": {
+    "hangar": { "serverUrl": "https://hangar.example.com/mcp", "headers": { "Authorization": "Bearer hgr_…" } }
+  }
+}
+```
+
+The file is `~/.config/devin/mcp_config.json` on macOS and Linux and `%AppData%\devin\mcp_config.json` on Windows (`~/.codeium/windsurf/mcp_config.json` in older versions). Refresh the MCP list in Cascade.
+
+</Tab>
+<Tab value="Other">
+
+Any client that speaks Streamable HTTP needs the URL and the header. Field names differ between clients (`url`, `serverUrl` or `httpUrl`; some need `"type": "http"`):
+
+```json title="mcp.json"
+{
+  "mcpServers": {
+    "hangar": {
+      "type": "http",
+      "url": "https://hangar.example.com/mcp",
+      "headers": { "Authorization": "Bearer hgr_…" }
+    }
+  }
+}
+```
+
+Clients that only run local (stdio) servers can use the `mcp-remote` bridge shown in the Claude tab. To test the connection:
+
+```bash
+curl -s https://hangar.example.com/mcp -H "Authorization: Bearer hgr_…" \
+  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+</Tab>
+</Tabs>
+
+## Good to know
+
+- `supabase_execute_sql` with `read_only` runs one statement in a read-only transaction as a role that can read every table, bypassing Row Level Security. Treat a read-only token as able to read all data of the projects it can reach.
+- `hangar_check_url` fetches a URL from the main server, like a visitor; it only reaches public addresses. Read-only tokens cannot send POST requests with it.
+- Supabase project creation, deploys and restores take time: the tools return with a hint, and the agent follows progress with the matching status tool (`app_get_deployment`, `supabase_cloud_move_status`…).
+- The [Supabase Cloud page](/docs/supabase-cloud) covers moving projects from supabase.com with the `move_from_supabase` prompt.

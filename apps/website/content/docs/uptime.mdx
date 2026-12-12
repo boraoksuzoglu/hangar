@@ -1,0 +1,37 @@
+---
+title: Uptime and status page
+description: HTTP checks from every server, partial outages, automatic monitors and the public status page.
+---
+
+**Settings → Uptime** lists the monitors: HTTP(S) checks of any public address, including the ones Hangar serves.
+
+## Monitors
+
+- **URL** and an optional **expected word** that must appear in the response body.
+- **Interval**: 30 seconds, 1, 2, 5 or 10 minutes (default 1 minute).
+- A check passes with a status below 400 (and with 401 on Supabase's `/auth/v1/` and `/rest/v1/` paths, which require a key). It times out after 15 seconds and follows up to five redirects.
+- Monitors may only target public addresses on ports 80, 443 or 1024 and above. To watch something on a private network, set `HANGAR_UPTIME_ALLOW_PRIVATE` (`true`, or a comma-separated host list) in `hangar.env`.
+
+## Every server checks
+
+Each online server runs every check, so Hangar can tell a real outage from a network problem:
+
+- **Down**: two failures in a row from all servers.
+- **Partly reachable**: reachable from some servers but not others, three checks in a row.
+
+Down, recovered (with the duration), partly reachable and whole again are sent to the channels subscribed to the **down** event ([Notifications](/docs/notifications)). History is kept for 90 days.
+
+## Automatic monitors
+
+**Automatic monitoring** (off by default) adds a private 60-second monitor for every new Supabase project (its Auth health endpoint or the Data API), for every app on its first live deploy (its domain and health check path) and for every web service. Monitors tied to a resource follow its address when it changes.
+
+## Public status page
+
+Mark monitors **Show on the status page** and they appear on `https://<panel>/status`, a public page that needs no sign-in:
+
+- your organisation's name (`HANGAR_ORG_NAME`) and an overall state ("All systems operational", "Some systems have problems"…);
+- for each public monitor: its name, its state, since when, 90-day uptime and daily bars.
+
+URLs and error messages are never shown. A monitor that is only partly reachable shows as up. While no monitor is public, the page answers 404. The status page always follows the visitor's light or dark setting.
+
+Agents manage monitors with `hangar_uptime` (admin): list, add (`public: true` for the status page), remove.

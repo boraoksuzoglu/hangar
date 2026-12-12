@@ -1,0 +1,147 @@
+---
+title: Disaster recovery
+description: Bringing everything back from backups when a whole server is lost, and rehearsing it.
+---
+
+What to do when a server is gone for good (disk failure, closed account, deleted machine). There are two cases:
+
+- **A. The main server is lost** (the panel, the Hangar registry, and its projects, services and apps): a new server and `./hangar restore-all`.
+- **B. A joined server is lost** (the panel still works): a new join command and **Rebuild from backup** in the panel.
+
+If both are lost, do A first, then B for each joined server. What the backups contain is described in [Backups](/docs/backups).
+
+## Prepare now, while the server exists
+
+When the server goes, the panel goes with it. Keep these **outside the panel**, in your password manager:
+
+| What                                                                                                              | Why                                                                 |
+| ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| The backup bucket: endpoint, bucket, region, access key ID, secret access key (the same as in Settings → Backups) | The new server reads the backups from there                         |
+| The private key `hangar-backup.agekey` (`AGE-SECRET-KEY-1…`)                                                      | Backups open only with it; without it **no backup can be restored** |
+| Access to your DNS (for example your Cloudflare account)                                                          | To point addresses at the new server                                |
+| The panel address (`HANGAR_PANEL_URL`) and the proxy mode                                                         | The new server must be installed with the same ones                 |
+| The last restore drill report                                                                                     | How long a recovery takes and what is missing                       |
+
+Run the [restore drill](/docs/backups#restore-drill) regularly (monthly is a good rhythm; it can run by itself if the verification key is stored) and fix its warnings before you need them:
+
+- **no successful backup** or **backups off**: that project or service will not come back.
+- The **Hangar registry** backup is older than 36 hours: is "Also back up Hangar settings" on, and are the scheduled backups running?
+- **not in the backup**: things added after the last registry backup; the next scheduled backup fixes it (or **Back up all now**).
+- An app's **uploaded code not in the backup**: the code of an app without a repository is missing from the last registry backup. On a joined server, it was offline during the backup or could not send the code (the backup row says why): run **Back up all now** while it is connected. Apps whose code is larger than 300 MB are not backed up; slim them down or move them to Git.
+- An app's **secret-file key** or **GitHub App details not in the backup**: the registry backup is incomplete; update Hangar and back up again.
+
+## A. The main server is lost
+
+How long it takes: the drill report's "if the main server is lost, ~…" line (installation, DNS, downloading and unpacking the data, starting the Supabase stacks, building the apps). Data loss: whatever was written after the last backup (by default once a day; set the frequency in Settings → Backups, and use [point-in-time recovery](/docs/supabase#backups-and-point-in-time-recovery) for projects that need less).
+
+### 1. A new server
+
+- Linux (amd64 or arm64) with Docker and Compose 2.24+.
+- Disk: the unpacked size of the projects and services, the Supabase images (~6 GB) and room to spare. The drill report lists each backup's size; unpacked is roughly four times as much.
+- Memory: at least as much as the old server (about 1 GB per Supabase project).
+- Ports 80 and 443 open (only to Cloudflare's addresses if you are behind Cloudflare).
+- **Do not change DNS yet.**
+
+### 2. Install Hangar with the same panel address and proxy mode
+
+```bash
+git clone https://github.com/boraoksuzoglu/hangar.git && cd hangar
+sudo HANGAR_PANEL_URL=https://hangar.example.com HANGAR_PROXY_MODE=caddy ./install.sh
+```
+
+The panel address must be the old one: joined servers, GitHub App webhooks and sessions are tied to it. **Do not use** the setup link the installer prints; users come back from the backup.
+
+### 3. Bring everything back
+
+```bash
+sudo ./hangar restore-all     # in the same folder
+```
+
+It asks for the bucket details (the secret is not shown) and the path of the private key file. It first downloads the newest Hangar backup, shows a summary (how many users, projects, services and apps; projects without a backup; what lives on joined servers) and asks for confirmation. Then, in order:
+
+1. The registry (users, two-step login, settings, GitHub App, notification channels, the data key), the apps' env files and uploaded code are put back.
+2. Each Supabase project is restored from its latest backup **with its old keys** (same address, same anon and service keys, user passwords, files, Edge Functions).
+3. Each service is created with its old passwords and its latest backup is loaded.
+4. Each app is rebuilt (from Git or from the restored code) and its secret files are written.
+
+Every line looks like `[restore-all] project demo: ok from demo/2026-12-11/003015Z in 95s`, and it ends with `done: projects 5/5, services 3/3, apps 6/6 in 42 min`.
+
+Without questions:
+
+```bash
+sudo HANGAR_RESTORE_TARGET=/root/backup.env HANGAR_RESTORE_KEY=/root/hangar-backup.agekey HANGAR_YES=1 ./hangar restore-all
+```
+
+`backup.env` holds the lines `BACKUP_S3_ENDPOINT=`, `BACKUP_S3_BUCKET=`, `BACKUP_S3_REGION=`, `BACKUP_S3_ACCESS_KEY_ID=` and `BACKUP_S3_SECRET_ACCESS_KEY=` (the old server's `config/backup.env` works as it is). From a specific backup: `--at 2026-12-10/003012Z`. If the new server already has projects, `--force` is needed. When it finishes, the key and the bucket details are removed from the server's temporary `restore/` folder.
+
+### 4. DNS
+
+- Point the panel's address and your wildcard record (`*.example.com`, if you use one) at the new IP. With Cloudflare they can stay proxied.
+- With [DNS automation](/docs/domains#dns-automation), the records **Hangar added** follow the new IP within minutes. Records you added by hand are yours to change.
+- For every address the Domains page still marks as "DNS not pointing at this server", add the record it shows.
+
+### 5. Certificates
+
+Once DNS points at the new server, Caddy (caddy mode) or `hangar-nginx-sync` (nginx mode) gets the Let's Encrypt certificates; the Domains page turns green. If Cloudflare's **Always Use HTTPS** is on and you use nginx mode, install the Cloudflare Origin certificate again ([Behind Cloudflare](/docs/installation#behind-cloudflare)). With many addresses, mind Let's Encrypt's weekly limits.
+
+### 6. Joined servers
+
+They reconnect by themselves: they dial the panel's address and their keys are in the registry. Once DNS points at the new server, **Settings → Servers** shows them as connected. Their projects, services and apps never stopped; env files they are missing are put back when they connect (kept under `$HANGAR_HOME/restore/servers/` on the main server until then). If a joined server is lost too, continue with B.
+
+### 7. Check
+
+- Sign in with your old account (two-step login works as before).
+- Compare `/opt/hangar/hangar.env.from-backup` with the new `hangar.env` (for example `HANGAR_DOMAIN_BLOCKLIST`, `HANGAR_TRUSTED_PROXIES`); copy what differs and run `sudo ./hangar up`.
+- Are all projects, services and apps running? A failed one's status message says why.
+- Open an app's and a Supabase project's address (agents: `hangar_check_url`).
+- **Settings → Backups → Back up all now**, then **Start drill**: do the new server's backups open too?
+- GitHub App webhooks go to the panel's address; if it is unchanged there is nothing to do.
+
+## B. A joined server is lost
+
+The main server (and the panel) still works. How long it takes: the drill report's "if `<server>` is lost, ~…" line.
+
+1. **A new machine**: Linux with Docker, as much disk and memory as the old one.
+2. In the panel: **Settings → Backups → Rebuild a lost server**, then **New join command** on the server's row. A new token is issued for the same server and the old one stops working at once (if the old machine ever comes back, it cannot connect). The command is shown once.
+3. Run the command on the new machine (`curl -fsSL https://<panel>/api/nodes/install.sh | sudo sh -s -- hgn_…`). After a few minutes the row says **connected**; the backup settings come from the main server by themselves.
+4. **Rebuild from backup**: paste the private key and start. The server must be empty (it does not start if those projects or services are running there). In order:
+   - the env files of this server's apps and services, from the newest Hangar backup;
+   - the newest uploaded code of each app without a repository (stored next to the registry backups, decrypted on this server);
+   - each Supabase project from its latest backup, with its old keys;
+   - each service with its old passwords and its latest backup;
+   - each app rebuilt (from Git or the restored code).
+
+   The window shows the progress line by line and ends with `done: projects 1/1, services 2/2, apps 3/3`. The key is used for this run only and not stored.
+
+5. **DNS**: point the addresses on that server at the new machine (the DNS automation page lists each server's IP; records Hangar added follow by themselves).
+6. **Certificates**: as in A.5.
+7. **Check**: as in A.7. An app logged as `no uploaded code in the backups` had no code in any registry backup: upload it again (`app_write_files` or an archive) and deploy.
+
+## How long does it take?
+
+The drill really downloads, decrypts and restores every item into a temporary container, and measures it. Its **estimated total recovery time**, per server, adds up:
+
+- installation and DNS: ~30 minutes for the main server, ~20 for a joined one;
+- data: the measured download, decryption and restore times, plus ~4 minutes per Supabase project (the stack starts twice) and ~1 minute per service;
+- apps: each one's last successful build time (3 minutes if unknown).
+
+The total is for losing every server at once; for a single server, read its own line. The real time depends on the download speed and the new server's power, and the first installation also downloads the Docker images.
+
+## Rehearsing
+
+- **Main server**: without renting a server, install Hangar from scratch on a throwaway Docker-in-Docker machine (`HANGAR_PROXY_MODE=none`), run `restore-all`, and compare the registry with the live one. Before the restored core starts, turn off notification channels, scheduled backups and the Cloudflare connection in the copy, or it will write backups to the live bucket, send alerts and change DNS.
+- **Joined server**: run a joined server as a temporary Docker-in-Docker container on the main server (`docker run -d --privileged … docker:dind`, the join command inside with `HANGAR_PROXY_MODE=none`), put a few services, a Supabase project and an app on it and back up. Delete the container with its volumes, connect a fresh one with a new join command, run **Rebuild from backup**, and compare keys, rows and files. Remove the rehearsal resources, the server and the container afterwards.
+
+The registry backup is taken by the main process. Do not start a separate `node` process in the core container to run a backup by hand: it is not connected to the joined servers and leaves an incomplete registry backup. Use **Back up all now** in the panel.
+
+## Troubleshooting
+
+| Symptom                                               | Cause and fix                                                                                                                                                                                    |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `decryption failed (wrong private key?)`              | The wrong key. Its public key (`age-keygen -y <file>`) must equal the `age1…` in Settings → Backups.                                                                                             |
+| `this Hangar already has … project(s)`                | The server is not empty. If you are sure it is the right server, add `--force`.                                                                                                                  |
+| `no Hangar backup (_hangar/…) in this bucket`         | The registry was never backed up ("Also back up Hangar settings" was off). Projects can still be restored one by one (Supabase → Restore from backup), but users and settings must be recreated. |
+| A project failed to restore                           | Its status message says why. If disk or memory ran out, make room and restore it from its Backups tab under a new short name.                                                                    |
+| A service says it had no backup and was created empty | There was no backup of that service: no data, old passwords.                                                                                                                                     |
+| An app does not build                                 | Read the deploy log; for a private repository, check that the GitHub App installation is still valid.                                                                                            |
+| The drill says there is not enough disk space         | A drill needs as much free space as the largest backup, plus 5% of the disk (at least 2 GB).                                                                                                     |

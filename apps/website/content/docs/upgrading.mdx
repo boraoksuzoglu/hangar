@@ -1,0 +1,56 @@
+---
+title: Upgrading
+description: Updating Hangar itself, the Supabase version of each project, and the base images of apps.
+---
+
+Three things have versions in Hangar, and each is upgraded on its own.
+
+## Hangar
+
+Hangar uses [semantic versions](https://semver.org/) (`0.x` for now: a minor version may change behaviour, a patch only fixes things). The version is in the `VERSION` file; release notes are in the [changelog](https://github.com/boraoksuzoglu/hangar/blob/main/CHANGELOG.md).
+
+### From the panel
+
+**Settings → System → Version** shows the running version and commit, when the last update ran and its log, **Check**, and, when there is one, the new version with **What's new** and an **Update** button. Projects, apps and services keep running while Hangar updates. Joined servers follow the main server to the same version by themselves.
+
+A daily check notifies the admins (event **Hangar update**) when a new version is available.
+
+### Update channels
+
+- **Latest (main)**, the default: follows every commit on `main`. "What's new" lists the new commits grouped by area, with a compare link on GitHub.
+- **Stable releases**: follows release tags `vX.Y.Z` only (pre-releases are skipped) and shows the notes of every version in between.
+
+The channel is chosen in the panel. Until it is, `HANGAR_UPDATE_CHANNEL=stable` in `hangar.env` sets the default. No token is needed for a public repository; an install that updates from a private fork reads it through the [GitHub App](/docs/apps#private-repositories-and-the-github-app).
+
+Either way an update is a fast-forward of the checkout on the server (to `origin/main` or to the tag) followed by a rebuild.
+
+<Callout type="warn">
+  Self-update trusts the Hangar repository on GitHub: updates are not signature-checked. If that is not acceptable,
+  follow a fork you control.
+</Callout>
+
+### From the command line
+
+In the folder you cloned:
+
+```bash
+git pull
+sudo ./hangar update
+sudo ./hangar version   # checkout and running image
+```
+
+### Cleanup
+
+Every Sunday (from 02:00 UTC) Hangar removes unused Hangar images, the build cache and old build logs (the newest 30 per app are kept). **Settings → System → Disk and cleanup** shows the result.
+
+## Supabase versions
+
+Each Hangar version ships one tested set of Supabase images (`supabase-versions.yaml`). Projects are **not** upgraded automatically: when a project is behind, its page shows **Update available**, and you upgrade it under **Management → Version** (or with the MCP tool `supabase_upgrade`). The upgrade shows the plan first, takes a backup, and keeps your data. Details: [Supabase projects → Version upgrades](/docs/supabase#version-upgrades).
+
+## App base images
+
+Once a week (Mondays) Hangar compares the base images of live apps (for example `node:22-alpine`) with the registry. When one has a newer build, you get one **App updates** notification; redeploy the app to pick it up. Static sites are not included. Admins can check right away from the Apps page.
+
+## Releases
+
+Maintainers cut releases with `scripts/release.sh`: see [Releasing](/docs/contributing/releasing).

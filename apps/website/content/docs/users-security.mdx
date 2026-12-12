@@ -1,0 +1,85 @@
+---
+title: Users and security
+description: Admins and members, invites, two-step login with passkeys, trusted networks, login alerts, the audit log and quotas.
+---
+
+## Roles
+
+- **Admin**: sees and manages everything, including servers, backups, notifications, DNS, users and the audit log. Admins are never limited by quotas.
+- **Member**: sees and manages only their own Supabase projects, apps and services, within their quota. Members cannot see servers, backup settings, notifications, DNS, the audit log or other users, and cannot move resources between servers.
+
+## Inviting people
+
+**Settings → Users → Invite** (admins, after confirming their sign-in) creates an invitation link (`https://<panel>/invite#token=…`), valid for 7 days, for you to send. Hangar does not e-mail it. The new member gets the **default quota**.
+
+## Passwords and sessions
+
+- Passwords are 10 to 200 characters, stored with scrypt.
+- Sign-in attempts are limited: 20 failures per address or 5 per e-mail within 15 minutes. Repeated failures send a **Security** notification.
+- Sessions last 14 days and are renewed while you use them. Cookies are `__Host-` prefixed, HttpOnly and `SameSite=Lax`, and Secure on an https panel.
+- Every API request that changes something must carry the `X-Hangar: 1` header, and its `Origin`, if present, must be the panel's ([Using the API](/docs/api)).
+
+## Two-step login
+
+Under **Account**, each user can add:
+
+- **Passkeys** (WebAuthn): used as the second step, or to sign in without a password.
+- An **authenticator app** (TOTP, six-digit codes; each code works once).
+- **Recovery codes**: 10 single-use codes, which can be regenerated.
+
+Five wrong codes lock two-step login for 15 minutes and send a notification. A user who lost every second factor is reset by an admin in **Settings → Users**, or on the server with `sudo ./hangar reset-2fa user@example.com`.
+
+**Settings → Security → Who must use two-step login**: **admins** (the default), **everyone**, or **no one**. A user who must use it but has not set it up can only set it up until they do.
+
+### Trusted networks
+
+Sign-ins from **trusted IP addresses** (up to 20 entries; the widest allowed range is /16 for IPv4 and /48 for IPv6) skip the second step. Every change to the list sends a notification. Behind your own proxy, set [`HANGAR_TRUSTED_PROXIES`](/docs/installation#proxy-modes) so Hangar sees real client addresses.
+
+### Remembered devices
+
+"Remember this device for 30 days" skips the second step on that browser. **Account → Forget all devices and sign out other sessions** undoes it.
+
+## Confirming sensitive actions
+
+Sensitive actions (deleting things, moving them, revealing secret keys, creating MCP tokens, inviting users, restoring backups, changing notification channels, DNS or SMTP…) ask you to confirm your sign-in when it is older than 10 minutes: with your password, a passkey or a code. This is skipped on a trusted network and for users without a second factor.
+
+## Login alerts
+
+A sign-in from a device or network (a /24 for IPv4, a /48 for IPv6) not seen in the last 180 days sends a **New sign-in** notification and is written to the audit log. A user's very first sign-in is only recorded.
+
+## Audit log
+
+**Settings → Audit log** (admins) records sign-ins, two-step login and security settings, and changes to projects, apps, services, domains, DNS, backups, drills, users, invites, servers, quotas, notifications and MCP actions, with who, when and from which address. Filters: Sign-ins, Security, Supabase, Apps, Services, AI, Users, System, Notifications. Entries are kept for 365 days.
+
+## Quotas: sharing a server
+
+Each member can have a quota (**Settings → Users → Quota**, API `PUT /api/users/<id>/quota`, MCP `hangar_user_quota`). Presets:
+
+| Preset | Projects | Apps | Services | Memory | CPU per resource | Disk   |
+| ------ | -------- | ---- | -------- | ------ | ---------------- | ------ |
+| Small  | 1        | 2    | 2        | 1 GB   | 1                | 10 GB  |
+| Medium | 2        | 5    | 5        | 4 GB   | 2                | 40 GB  |
+| Large  | 5        | 10   | 10       | 8 GB   | 4                | 100 GB |
+
+Or a custom one; an empty field means no limit. The **default quota** applies to members who accept an invitation; a member without a quota is unlimited.
+
+- **Count**: Supabase projects, apps and services.
+- **Memory**: the total of running resources. An app counts its memory limit and its workers (a static site counts nothing); a service its size; a Supabase project an estimate from its components. Stopped resources do not count; starting one again needs room.
+- **CPU**: cores per resource (also the default for new resources) and, optionally, in total.
+- **Servers**: all, or selected ones. Creating and moving only target those.
+- **Domains**: any, or only matching patterns (`*.friends.example.com` covers subdomains, not the name itself; `site.example.com` is exact), and optionally the default `<slug>.<suffix>` address.
+- **Disk (soft limit)**: Docker volumes have no portable hard disk quota. Hangar measures each resource's disk every 10 minutes and, above the limit, refuses new resources, copies, restores and deploys (rollbacks still work). Running resources keep running and can keep writing.
+
+The quota applies to the resource's **owner**, whoever makes the change (the member, an admin, an AI token or a GitHub push). Every refusal is written to the audit log and notifies the admins (**Quota**). Members see their usage under **Account**; agents get it from `hangar_status`. The panel, the API, MCP, uploads, copies, restores, size changes and moves all go through the same checks.
+
+<Callout type="warn">
+  Members' containers run in separate networks, with memory and process limits and `no-new-privileges`, and their
+  databases are closed to the outside. But **all containers share the server's kernel**, and a member runs the code they
+  deploy on your server, and is a Postgres superuser in their own projects. Sharing a server suits people you trust (a
+  team, friends, client projects); it is not a strong isolation boundary against strangers.
+</Callout>
+
+## More
+
+- How Hangar is built to limit damage (the core without Docker access, the agent's closed list of operations, encrypted secrets) is described in [Concepts](/docs/concepts) and [Installation → Security notes](/docs/installation#security-notes).
+- To report a vulnerability, follow the [security policy](/docs/security).

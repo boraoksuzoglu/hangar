@@ -1,0 +1,60 @@
+---
+title: Servers
+description: Joining servers with one command, running resources anywhere, moving them, and servers that watch each other.
+---
+
+Hangar is complete on one server. When you want more room, or to keep things apart, join more servers to the same panel.
+
+## Joining a server
+
+Admins open **Settings → Servers → Add server** and give the server a name (lowercase letters, digits and `-`; `main` and `local` are reserved). The panel shows a one-line command, **once**:
+
+```bash
+curl -fsSL https://hangar.example.com/api/nodes/install.sh | sudo sh -s -- hgn_…
+```
+
+Run it on the new machine (Linux with Docker and Compose 2.24+). It downloads Hangar from your panel (GitHub is not needed), builds it on that machine and starts only the agent. The agent then **dials out** to the panel over `wss://<panel>/api/nodes/connect`:
+
+- no open port, VPN or firewall change is needed on the joined server, only outgoing HTTPS;
+- the token is stored on the panel only as a hash; removing a server revokes it at once;
+- ARM and x86 servers can be mixed (each builds its own image);
+- the panel keeps the connection alive (every 25 seconds, which also keeps Cloudflare from closing it) and marks a server offline after 75 seconds of silence.
+
+When the panel is updated, joined servers update themselves to the same version.
+
+<Callout type="warn">
+  A joined server trusts the panel completely: whoever controls the main server controls the joined ones. Protect the
+  main server accordingly.
+</Callout>
+
+## Using several servers
+
+When you create a project, app or service, pick its server (in the panel, or `server` in the MCP tools). Its address is routed to that server (and the Cloudflare record follows, with [DNS automation](/docs/domains#dns-automation)). Supabase projects run on any server, with Studio, backups, PITR and their MCP tools working there.
+
+- An app must be on the same server as the services it links to.
+- An app can link to a Supabase project on another server only if that project has a domain.
+- Uptime checks run from every server.
+- The Overview map shows each server as its own hub; click one to zoom in.
+
+## Moving resources
+
+Admins move projects, apps and services from the resource's page. The source server must be online, one move runs at a time per resource, and the owner's quota must allow the target server.
+
+- **Apps** move without downtime: the environment (and uploaded source) is copied, the app is built and started on the target, then its domain and DNS follow and the old copy is removed. If the build fails, the app stays where it was. Apps with **Send unknown domain names to this app** need a free slot on the target.
+- **Services and Supabase projects** move through a backup: backups must be set up and you paste the backup private key. Hangar takes a fresh backup, stops the old copy, restores it on the target with the same keys and passwords, moves the address and removes the old copy. Writes made after that backup are lost, so there is downtime while the restore runs. If anything fails, the old copy is started again. Apps that use a moved service move with it.
+
+## Removing a server
+
+**Remove from panel** works once no project, app or service is left on the server; its token stops working at once.
+
+## Servers watch each other
+
+- If a joined server stays disconnected for more than 3 minutes (`HANGAR_SERVER_GRACE_MS`), the panel sends a **Server unreachable** notification, with a reminder every 6 hours, and another when it reconnects.
+- If the **main** server goes away, the panel cannot send anything. So the panel gives every joined server the notification channels subscribed to server and downtime events (Telegram, Discord, Slack, ntfy and webhooks; not e-mail, since joined servers have no SMTP). A joined server that loses both the WebSocket and the panel's address for 3 minutes reports the outage itself, and reports again when the main server is back, with the duration.
+
+## Lost a server?
+
+- A **joined** server: **Settings → Backups → Rebuild a lost server** issues a new join command for the same server (the old token is revoked) and, once the new machine is connected, rebuilds its projects, services and apps from the backups.
+- The **main** server: `./hangar restore-all` on a new machine.
+
+Both are described step by step in [Disaster recovery](/docs/disaster-recovery).

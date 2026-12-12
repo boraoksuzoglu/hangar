@@ -428,10 +428,15 @@ export async function upgradeProject(slug: string) {
   const dir = projectDir(slug);
   return withLock(slug, async () => {
     const report: string[] = [];
-    const studio = await studioRunning(slug);
     const fresh = !plan.incomplete;
+    // Whether Studio runs is read through Compose, i.e. from the project's
+    // files. A fresh upgrade reads it before anything changes; a retry
+    // repairs the files of the interrupted attempt first (installFiles), as
+    // Compose may not even read a half-installed mix of old and new files.
+    let studio = fresh ? await studioRunning(slug) : false;
     try {
       report.push(...(await installFiles(dir, fresh)));
+      if (!fresh) studio = await studioRunning(slug);
     } catch (e) {
       // Nothing has run on the new files yet: a fresh attempt puts the old ones back.
       if (fresh && existsSync(path.join(dir, MARKER))) {

@@ -272,7 +272,14 @@ export async function proxyStatus(): Promise<Record<string, { state: string; mes
   const nodes = await import('./nodes.ts');
   for (const s of nodes.listServers()) {
     if (!s.online) continue;
-    Object.assign(main, await nodes.agentOn(s.id, 'GET', '/proxy/status', undefined, 30_000).catch(() => ({})));
+    const theirs = (await nodes.agentOn(s.id, 'GET', '/proxy/status', undefined, 30_000).catch(() => ({}))) as Record<
+      string,
+      { state: string; message: string; at: string }
+    >;
+    // A domain that just moved between servers: the newest result counts
+    // (the old server's entry goes once its proxy dropped the site).
+    for (const [k, v] of Object.entries(theirs))
+      if (!main[k] || !(Date.parse(main[k].at) > Date.parse(v.at))) main[k] = v;
   }
   return main;
 }

@@ -15,8 +15,10 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation } from 'react-router';
-import { api } from './api.ts';
+import { useTranslation } from 'react-i18next';
+import { api, errorText } from './api.ts';
 import { glow } from './theme.tsx';
+import { foldSearch, memParts } from './i18n/format.ts';
 
 export function Logo({ size = 28 }: { size?: number }) {
   // A unique gradient id per logo: a copy inside a hidden (display: none)
@@ -73,11 +75,12 @@ export function Button({ variant = 'secondary', loading, className = '', childre
 }
 
 export function Spinner({ size = 14 }: { size?: number }) {
+  const { t } = useTranslation('common');
   return (
     <span
       className="inline-block animate-spin rounded-full border-2 border-current border-t-transparent opacity-70"
       style={{ width: size, height: size }}
-      aria-label="Yükleniyor"
+      aria-label={t('loading')}
     />
   );
 }
@@ -143,17 +146,20 @@ export function StateIcon({ name, size = 20 }: { name: StateIconName; size?: num
  */
 export function Loading({
   variant = 'page',
-  label = 'Yükleniyor…',
+  label: labelProp,
   count,
   card = false,
   className = '',
 }: {
   variant?: 'page' | 'section' | 'cards' | 'rows';
+  /** Defaults to "Loading…". */
   label?: string;
   count?: number;
   card?: boolean;
   className?: string;
 }) {
+  const { t } = useTranslation('common');
+  const label = labelProp ?? t('loading');
   if (card && variant !== 'cards')
     return (
       <Card className={`loading-in p-5 ${className}`}>
@@ -309,16 +315,18 @@ export function EmptyState({
 export function ErrorState({
   error,
   onRetry,
-  title = 'Yüklenemedi',
+  title,
   size = 'page',
   className = '',
 }: {
   error: string;
   onRetry?: () => void;
+  /** Defaults to "Couldn't load". */
   title?: string;
   size?: 'page' | 'compact';
   className?: string;
 }) {
+  const { t } = useTranslation('common');
   const compact = size === 'compact';
   const body = (
     <div
@@ -330,12 +338,14 @@ export function ErrorState({
       >
         <StateIcon name="alert" size={compact ? 16 : 20} />
       </span>
-      <div className={compact ? 'text-sm font-medium' : 'text-[15px] font-semibold tracking-tight'}>{title}</div>
+      <div className={compact ? 'text-sm font-medium' : 'text-[15px] font-semibold tracking-tight'}>
+        {title ?? t('loadFailed')}
+      </div>
       <p className={`mt-1 max-w-md break-words text-muted ${compact ? 'text-xs' : 'text-sm'}`}>{error}</p>
       {onRetry && (
         <div className={compact ? 'mt-3' : 'mt-5'}>
           <Button onClick={onRetry} className={compact ? '!px-3 !py-1 !text-[13px]' : ''}>
-            Tekrar dene
+            {t('actions.retry')}
           </Button>
         </div>
       )}
@@ -448,19 +458,22 @@ export function LogBox({
   );
 }
 
-const STATUS: Record<string, { label: string; color: string; pulse?: boolean }> = {
-  running: { label: 'Çalışıyor', color: 'var(--ok)' },
-  creating: { label: 'Oluşturuluyor', color: 'var(--warn)', pulse: true },
-  starting: { label: 'Başlatılıyor', color: 'var(--warn)', pulse: true },
-  stopping: { label: 'Durduruluyor', color: 'var(--warn)', pulse: true },
-  stopped: { label: 'Durdu', color: 'var(--idle)' },
-  deleting: { label: 'Siliniyor', color: 'var(--bad)', pulse: true },
-  restoring: { label: 'Geri yükleniyor', color: 'var(--warn)', pulse: true },
-  upgrading: { label: 'Güncelleniyor', color: 'var(--warn)', pulse: true },
-  error: { label: 'Hata', color: 'var(--bad)' },
-};
+// The common resource states; the label is common:status.<state>.
+const STATUS = {
+  running: { color: 'var(--ok)' },
+  creating: { color: 'var(--warn)', pulse: true },
+  starting: { color: 'var(--warn)', pulse: true },
+  stopping: { color: 'var(--warn)', pulse: true },
+  stopped: { color: 'var(--idle)' },
+  deleting: { color: 'var(--bad)', pulse: true },
+  restoring: { color: 'var(--warn)', pulse: true },
+  upgrading: { color: 'var(--warn)', pulse: true },
+  error: { color: 'var(--bad)' },
+} satisfies Record<string, { color: string; pulse?: boolean }>;
+type KnownStatus = keyof typeof STATUS;
+const isKnownStatus = (s: string): s is KnownStatus => Object.hasOwn(STATUS, s);
 export function statusColor(status: string) {
-  return STATUS[status]?.color ?? 'var(--idle)';
+  return isKnownStatus(status) ? STATUS[status].color : 'var(--idle)';
 }
 export function Dot({ color, pulse = false, size = 8 }: { color: string; pulse?: boolean; size?: number }) {
   return (
@@ -501,10 +514,13 @@ export function StatusPill({
   );
 }
 export function StatusBadge({ status }: { status: string }) {
-  const s = STATUS[status] ?? { label: status, color: 'var(--idle)' };
+  const { t } = useTranslation('common');
+  // An unknown state (a newer server) shows as it is.
+  if (!isKnownStatus(status)) return <StatusPill color="var(--idle)">{status}</StatusPill>;
+  const s: { color: string; pulse?: boolean } = STATUS[status];
   return (
     <StatusPill color={s.color} pulse={s.pulse}>
-      {s.label}
+      {t(`status.${status}`)}
     </StatusPill>
   );
 }
@@ -567,11 +583,7 @@ export function Tabs({ children }: { children: ReactNode }) {
 }
 
 const sectionSlug = (t: string) =>
-  t
-    .toLocaleLowerCase('tr')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/ı/g, 'i')
+  foldSearch(t)
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
 
@@ -600,7 +612,7 @@ export function SettingsSection({
   children?: ReactNode;
 } & Omit<HTMLAttributes<HTMLElement>, 'title' | 'children'>) {
   const inNav = useContext(InSideNav);
-  // Inside a side navigation that lists sections by itself (Ayarlar), a
+  // Inside a side navigation that lists sections by itself (Settings), a
   // section with a plain-text title gets an id from it and is listed.
   const navLabel = typeof title === 'string' ? title : undefined;
   if (inNav && navLabel && !rest.id) rest = { ...rest, id: `s-${sectionSlug(navLabel)}` };
@@ -647,7 +659,7 @@ export function SettingsStack({ children }: { children: ReactNode }) {
   );
 }
 
-// Section navigation of Ayarlar and the detail pages (project, app,
+// Section navigation of Settings and the detail pages (project, app,
 // service). Wide screens (lg+): a sticky list on the left, grouped under
 // quiet labels, the active item marked by an accent bar on a hairline rail.
 // Narrow screens: one quiet text row above the content that scrolls
@@ -767,6 +779,7 @@ export function SideNavLayout({
   autoSections?: boolean;
   children: ReactNode;
 }) {
+  const { t } = useTranslation('common');
   const { pathname } = useLocation();
   const [own, setSub] = useState<SideNavItem[] | null>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -804,7 +817,7 @@ export function SideNavLayout({
       </button>
     );
   const dot = (it: SideNavItem) =>
-    it.dot && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--warn)]" title="Kaydedilmemiş değişiklik" />;
+    it.dot && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--warn)]" title={t('sideNav.unsaved')} />;
 
   // Wide: the list on the left. Nested: a page's own sections under its item.
   const sideItem = (it: SideNavItem, nested = false) => {
@@ -860,7 +873,7 @@ export function SideNavLayout({
                     <li key={it.to ?? it.anchor}>
                       {sideItem(it)}
                       {!!sub?.length && routeActive(pathname, it) && (
-                        <ul aria-label={`${it.label} bölümleri`} className="pb-1">
+                        <ul aria-label={t('sideNav.sections', { label: it.label })} className="pb-1">
                           {sub.filter(listed).map((x) => (
                             <li key={x.anchor}>{sideItem(x, true)}</li>
                           ))}
@@ -904,6 +917,7 @@ export function CopyField({
   secret?: boolean;
   onReveal?: () => Promise<void>;
 }) {
+  const { t } = useTranslation('common');
   const [busy, setBusy] = useState(false);
   const hidden = secret && value === null;
   return (
@@ -923,7 +937,7 @@ export function CopyField({
             }
           }}
         >
-          Göster
+          {t('actions.show')}
         </Button>
       ) : (
         <CopyButton value={value ?? ''} />
@@ -932,18 +946,20 @@ export function CopyField({
   );
 }
 
-/** A "Kopyala" button that says "Kopyalandı" for a moment. */
+/** A "Copy" button that says "Copied" for a moment. */
 export function CopyButton({
   value,
-  label = 'Kopyala',
+  label,
   variant = 'secondary',
   className = '',
 }: {
   value: string | (() => string);
+  /** Defaults to "Copy". */
   label?: string;
   variant?: BtnVariant;
   className?: string;
 }) {
+  const { t } = useTranslation('common');
   const [copied, setCopied] = useState(false);
   return (
     <Button
@@ -958,7 +974,7 @@ export function CopyButton({
         setTimeout(() => setCopied(false), 1500);
       }}
     >
-      {copied ? 'Kopyalandı' : label}
+      {copied ? t('actions.copied') : (label ?? t('actions.copy'))}
     </Button>
   );
 }
@@ -991,6 +1007,7 @@ export function SecretInput({
   inputClassName?: string;
   revealable?: boolean;
 } & Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'type' | 'className'>) {
+  const { t } = useTranslation('common');
   const [shown, setShown] = useState(false);
   return (
     <span className={`relative block min-w-0 ${className}`}>
@@ -1014,9 +1031,9 @@ export function SecretInput({
           type="button"
           onClick={() => setShown(!shown)}
           disabled={rest.disabled}
-          aria-label={shown ? 'Değeri gizle' : 'Değeri göster'}
+          aria-label={shown ? t('secret.hideValue') : t('secret.showValue')}
           aria-pressed={shown}
-          title={shown ? 'Gizle' : 'Göster'}
+          title={shown ? t('actions.hide') : t('actions.show')}
           className="absolute top-1/2 right-1.5 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-control-sm text-muted transition outline-none hover:bg-surface-3 hover:text-strong focus-visible:ring-4 focus-visible:ring-[var(--focus-ring)] disabled:opacity-40"
         >
           <svg
@@ -1049,6 +1066,7 @@ export function Modal({
   title: string;
   children: ReactNode;
 }) {
+  const { t } = useTranslation('common');
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -1077,7 +1095,7 @@ export function Modal({
           <button
             className="grid h-8 w-8 shrink-0 place-items-center rounded-control-sm text-muted transition hover:bg-surface-4 hover:text-strong"
             onClick={onClose}
-            aria-label="Kapat"
+            aria-label={t('actions.close')}
           >
             ✕
           </button>
@@ -1097,7 +1115,7 @@ export function Modal({
 export type AskOptions = {
   title: string;
   body?: ReactNode;
-  /** The confirm button's text (default "Onayla"). */
+  /** The confirm button's text (default "Confirm"). */
   confirm?: string;
   /** false: an ordinary action (primary button) rather than a destructive one. */
   danger?: boolean;
@@ -1121,6 +1139,7 @@ export function RunActions({
   stopped,
   busy = false,
   restart = true,
+  kind,
   noun,
   stopNote,
   onDone,
@@ -1131,22 +1150,23 @@ export function RunActions({
   /** Something is in progress (creating, deploying…): nothing can be pressed. */
   busy?: boolean;
   restart?: boolean;
-  /** "Proje", "Uygulama", "Servis": for the stop question. */
-  noun: string;
-  /** What stopping means for it (defaults to "bellek kullanmaz, veriler korunur"). */
+  /** What is stopped, for the stop question ("Stop this project?"). */
+  kind?: 'project' | 'app' | 'service';
+  /** @deprecated Use `kind`. A translated noun for "Stop {{noun}}?". */
+  noun?: string;
+  /** What stopping means for it (defaults to "uses no memory; its data is kept"). */
   stopNote?: string;
   onDone: () => void;
 }) {
+  const { t } = useTranslation('common');
   const [doing, setDoing] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const act = async (a: 'start' | 'restart' | 'stop') => {
     if (a === 'stop') {
       const ok = await ask({
-        title: `${noun} durdurulsun mu?`,
-        body:
-          stopNote ??
-          'Durunca erişilemez olur; bellek kullanmaz, veriler korunur. İstediğin zaman yeniden başlatabilirsin.',
-        confirm: 'Durdur',
+        title: kind ? t(`runActions.stopTitle.${kind}`) : t('runActions.stopTitleNoun', { noun: noun ?? '' }),
+        body: stopNote ?? t('runActions.stopNote'),
+        confirm: t('actions.stop'),
       });
       if (!ok) return;
     }
@@ -1156,7 +1176,7 @@ export function RunActions({
       await api(`${path}/${a}`, { method: 'POST' });
       onDone();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     } finally {
       setDoing(null);
     }
@@ -1167,17 +1187,17 @@ export function RunActions({
       <div className="flex flex-wrap items-center justify-end gap-2">
         {stopped && (
           <Button variant="primary" onClick={() => act('start')} loading={doing === 'start'} disabled={off}>
-            Başlat
+            {t('actions.start')}
           </Button>
         )}
         {running && restart && (
           <Button onClick={() => act('restart')} loading={doing === 'restart'} disabled={off}>
-            Yeniden başlat
+            {t('actions.restart')}
           </Button>
         )}
         {running && (
           <Button onClick={() => act('stop')} loading={doing === 'stop'} disabled={off}>
-            Durdur
+            {t('actions.stop')}
           </Button>
         )}
       </div>
@@ -1187,6 +1207,7 @@ export function RunActions({
 }
 
 export function ConfirmHost() {
+  const { t } = useTranslation('common');
   const [cur, setCur] = useState<AskOptions | null>(null);
   const resolver = useRef<((ok: boolean) => void) | null>(null);
   useEffect(() => {
@@ -1212,7 +1233,7 @@ export function ConfirmHost() {
           {cur.body && <div className="text-sm leading-relaxed text-muted">{cur.body}</div>}
           <div className="flex flex-wrap justify-end gap-2">
             <Button type="button" onClick={() => close(false)}>
-              Vazgeç
+              {t('actions.cancel')}
             </Button>
             <Button
               type="button"
@@ -1220,7 +1241,7 @@ export function ConfirmHost() {
               variant={cur.danger === false ? 'primary' : 'danger'}
               onClick={() => close(true)}
             >
-              {cur.confirm ?? 'Onayla'}
+              {cur.confirm ?? t('actions.confirm')}
             </Button>
           </div>
         </div>
@@ -1242,9 +1263,9 @@ export function useLeaveWarning(on: boolean) {
 /**
  * Sticky bar at the bottom of the viewport while a form has unsaved changes
  * (and for a few seconds after a save). Rendered at the page root, like
- * Modal. Kaydet submits the form `formId` or calls `onSave`; `alt` is a
- * second way to save beside it (e.g. "Yalnızca kaydet" next to "Kaydet ve
- * deploy et"). Leaving the page with unsaved changes asks first.
+ * Modal. Save submits the form `formId` or calls `onSave`; `alt` is a
+ * second way to save beside it (e.g. "Save only" next to "Save and
+ * deploy"). Leaving the page with unsaved changes asks first.
  */
 export function SaveBar({
   dirty,
@@ -1254,7 +1275,7 @@ export function SaveBar({
   changed = [],
   formId,
   onSave,
-  saveLabel = 'Kaydet',
+  saveLabel,
   saveDisabled = false,
   alt,
   onReset,
@@ -1263,15 +1284,17 @@ export function SaveBar({
   busy: boolean;
   error: string | null;
   saved: string | null;
-  /** What changed, shown under the title ("Kaynak · Gelişmiş", variable names…). */
+  /** What changed, shown under the title ("Source · Advanced", variable names…). */
   changed?: string[];
   formId?: string;
   onSave?: () => void;
+  /** Defaults to "Save". */
   saveLabel?: string;
   saveDisabled?: boolean;
   alt?: { label: string; onClick: () => void };
   onReset: () => void;
 }) {
+  const { t } = useTranslation('common');
   useLeaveWarning(dirty);
   const [shownSaved, setShownSaved] = useState<string | null>(saved);
   useEffect(() => {
@@ -1298,7 +1321,7 @@ export function SaveBar({
             <div className="min-w-0 flex-1 basis-44">
               <div className="flex items-center gap-2 text-sm font-medium">
                 <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--warn)] shadow-[0_0_10px_color-mix(in_srgb,var(--warn)_var(--glow-strength),transparent)]" />
-                Kaydedilmemiş değişiklikler
+                {t('saveBar.unsaved')}
               </div>
               {error ? (
                 <div className="text-xs text-[var(--bad-text)]">{error}</div>
@@ -1308,7 +1331,7 @@ export function SaveBar({
             </div>
             <div className="flex flex-wrap justify-end gap-2">
               <Button type="button" variant="ghost" onClick={onReset} disabled={busy}>
-                Vazgeç
+                {t('actions.cancel')}
               </Button>
               {alt && (
                 <Button type="button" onClick={alt.onClick} disabled={busy || saveDisabled}>
@@ -1323,7 +1346,7 @@ export function SaveBar({
                 loading={busy}
                 disabled={saveDisabled}
               >
-                {saveLabel}
+                {saveLabel ?? t('actions.save')}
               </Button>
             </div>
           </>
@@ -1530,7 +1553,7 @@ export function usePoll<T>(fn: () => Promise<T>, ms: number, deps: unknown[] = [
           setError(null);
         }
       } catch (e) {
-        if (alive) setError((e as Error).message);
+        if (alive) setError(errorText(e));
       }
       if (alive && ms > 0) timer = setTimeout(run, ms);
     };
@@ -1552,20 +1575,21 @@ export const KIND_COLOR = { supabase: '#338ced', app: '#e76624', service: '#00a8
 // (Umami, Plausible, Uptime Kuma…) is a ready-made web app: the panel lists
 // it with the apps and opens it under /apps/ready/<slug>. Every other
 // category (databases, queues, caches, storage…) is a service: infrastructure
-// the apps use behind the scenes, under Servisler. A new template lands in the
+// the apps use behind the scenes, under Services. A new template lands in the
 // right place by its service.json alone.
 export const isReadyApp = (x: { category?: string | null } | null | undefined) => x?.category === 'app';
 export const readyAppPath = (slug: string) => `/apps/ready/${slug}`;
 export const servicePath = (x: { slug: string; category?: string | null }) =>
   isReadyApp(x) ? readyAppPath(x.slug) : `/services/${x.slug}`;
-/** The small "hazır" (ready-made) badge on a ready-made app. */
+/** The small "ready-made" badge on a ready-made app. */
 export function ReadyBadge() {
+  const { t } = useTranslation('common');
   return (
     <span
       className="rounded-pill border border-[var(--line)] bg-surface-2 px-2 py-1 text-[11px] text-[var(--text)]/80"
-      title="Hazır uygulama: tek tıkla kurulur, Hangar günceller ve yedekler."
+      title={t('readyBadge.title')}
     >
-      hazır
+      {t('readyBadge.label')}
     </span>
   );
 }
@@ -1661,10 +1685,8 @@ export function KindIcon({ kind, size = 16 }: { kind: 'supabase' | 'app' | 'serv
   );
 }
 
-export const splitMem = (b: number | null | undefined): [string, string] => {
-  if (b == null || !b) return ['—', ''];
-  return b >= 1024 ** 3 ? [(b / 1024 ** 3).toFixed(2), 'GB'] : [String(Math.round(b / 1024 ** 2)), 'MB'];
-};
+/** Memory as [number, unit] for the big number of an entity card; ['—', ''] for none. */
+export const splitMem = (b: number | null | undefined): [string, string] => (b ? memParts(b) : ['—', '']);
 
 /** "Which server" for a new app or service; renders nothing on a single-server Hangar. */
 // A member with a quota sees only the servers it allows (mainAllowed false:
@@ -1678,6 +1700,7 @@ export function ServerPicker({
   onChange: (v: string) => void;
   hint?: string;
 }) {
+  const { t } = useTranslation('common');
   const { data } = usePoll(
     () =>
       api<{ main: string; mainAllowed?: boolean; servers: { name: string; online: boolean; arch: string | null }[] }>(
@@ -1700,7 +1723,7 @@ export function ServerPicker({
     })),
   ];
   return (
-    <Field label="Sunucu" hint={hint} group>
+    <Field label={t('serverPicker.label')} hint={hint} group>
       <div className="flex flex-wrap gap-1.5">
         {opts.map((o) => (
           <button

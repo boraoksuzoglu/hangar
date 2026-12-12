@@ -122,7 +122,7 @@ test('restore-all: the first start after install keeps the "restoring" rows for 
 });
 
 test('interrupted moves: a message per resource, apps back on their server, leftovers known', async () => {
-  const { writeMove, readMoves, leftoverOf, leftoverGone } = await import('./move-journal.ts');
+  const { writeMove, readMoves, leftoverOf, leftoverGone, keptOn, keptCopy } = await import('./move-journal.ts');
   const db = new DatabaseSync(':memory:');
   db.exec(`
     CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -228,7 +228,7 @@ test('interrupted moves: a message per resource, apps back on their server, left
   assert.match(svc.db1.status_message, /unfinished copy on eu-2 is removed by the next move there/);
   assert.equal(svc.db2.status, 'running', 'it runs on the target');
   assert.match(svc.db2.status_message, /^Moved to eu-2, but a restart of Hangar interrupted the end of the move/);
-  assert.match(svc.db2.status_message, /old copy on main may still be there/);
+  assert.match(svc.db2.status_message, /The original is kept on main, stopped, until you remove it\./);
   assert.match(svc.db2.status_message, /move them to eu-2 \(web3\)/);
   const p1 = db.prepare(`SELECT status, status_message FROM projects WHERE slug = 'p1'`).get() as {
     status: string;
@@ -243,18 +243,25 @@ test('interrupted moves: a message per resource, apps back on their server, left
   );
   assert.equal((db.prepare('SELECT server_id FROM route_hosts').get() as { server_id: number | null }).server_id, null);
 
-  // Leftovers: the unfinished copy of db1 on server 7 is Hangar's; db2's old
-  // copy on the main server too; nothing else.
+  // The unfinished copy of db1 on server 7 is a leftover a later move may
+  // remove (it never served anything). db2's original on the main server is
+  // kept: no move removes it, only an admin.
   assert.equal(leftoverOf(db, 'service', 'db1', 7)?.id, 'm1');
   assert.equal(leftoverOf(db, 'service', 'db1', null), undefined);
-  assert.equal(leftoverOf(db, 'service', 'db2', null)?.id, 'm2');
+  assert.equal(leftoverOf(db, 'service', 'db2', null), undefined, 'a kept original is no leftover');
   assert.equal(leftoverOf(db, 'service', 'db2', 7), undefined);
+  assert.equal(keptOn(db, 'service', 'db2', null)?.id, 'm2');
+  assert.deepEqual(keptCopy(readMoves(db).find((x) => x.id === 'm2')!), {
+    server: null,
+    serverName: 'main',
+    role: 'original',
+  });
+  assert.equal(keptOn(db, 'service', 'db1', 7), undefined, 'an unfinished copy is not kept');
   assert.equal(leftoverOf(db, 'project', 'p1', 7), undefined, 'nothing was made there');
   assert.equal(leftoverOf(db, 'service', 'other', 7), undefined);
-  leftoverGone(db, leftoverOf(db, 'service', 'db1', 7)!, 7);
-  leftoverGone(db, leftoverOf(db, 'service', 'db2', null)!, null);
+  leftoverGone(db, leftoverOf(db, 'service', 'db1', 7)!);
   assert.equal(leftoverOf(db, 'service', 'db1', 7), undefined);
-  assert.equal(leftoverOf(db, 'service', 'db2', null), undefined);
+  assert.equal(keptOn(db, 'service', 'db2', null)?.id, 'm2', 'still kept');
   // Nothing left to reconcile.
   assert.deepEqual(reconcileOnBoot(db).moves, []);
 });
@@ -276,7 +283,7 @@ test('a service restore cut off by a restart says where the data from before it 
 });
 
 test('interrupted app move: a deploy that went live before the restart keeps the app on the target', async () => {
-  const { writeMove, readMoves, leftoverOf } = await import('./move-journal.ts');
+  const { writeMove, readMoves, leftoverOf, keptOn } = await import('./move-journal.ts');
   const db = new DatabaseSync(':memory:');
   db.exec(`
     CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -332,9 +339,55 @@ test('interrupted app move: a deploy that went live before the restart keeps the
     ],
   );
   const moves = Object.fromEntries(readMoves(db).map((m) => [m.id, m]));
-  assert.match(moves.a1.message ?? '', /^Moved to eu-2; a restart of Hangar interrupted removing the old copy on main/);
+  assert.match(
+    moves.a1.message ?? '',
+    /^Moved to eu-2; a restart of Hangar interrupted the end of the move\. The original is kept on main \(it may still be running there\) until you remove it\./,
+  );
   assert.match(moves.a2.message ?? '', /the app stays on main/);
-  // The old copy of the app that moved is Hangar's to remove later.
-  assert.equal(leftoverOf(db, 'app', 'live-there', null)?.id, 'a1');
+  // The original of the app that moved is kept (an admin removes it); the
+  // unfinished copy of the other is a leftover the next move there removes.
+  assert.equal(keptOn(db, 'app', 'live-there', null)?.id, 'a1');
+  assert.equal(leftoverOf(db, 'app', 'live-there', null), undefined);
   assert.equal(leftoverOf(db, 'app', 'still-building', 7)?.id, 'a2');
+});
+
+test('interrupted moves: the registry placement decides whether it switched (journal and placement disagree)', async () => {
+  const { writeMove, readMoves, keptOn } = await import('./move-journal.ts');
+  const db = new DatabaseSync(':memory:');
+  db.exec(`
+    CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE projects (id INTEGER PRIMARY KEY, slug TEXT, status TEXT, status_message TEXT NOT NULL DEFAULT '', server_id INTEGER);
+    CREATE TABLE services (id INTEGER PRIMARY KEY, slug TEXT, status TEXT, status_message TEXT NOT NULL DEFAULT '', server_id INTEGER);
+    CREATE TABLE backups (id INTEGER PRIMARY KEY, status TEXT, message TEXT NOT NULL DEFAULT '', finished_at TEXT);
+  `);
+  // A core from before the switch was one transaction: the registry already
+  // points at the target, the journal says it did not switch.
+  db.prepare(
+    `INSERT INTO services (slug, status, server_id) VALUES ('ahead', 'restoring', 7), ('behind', 'restoring', NULL)`,
+  ).run();
+  const base = {
+    kind: 'service' as const,
+    fromName: 'main',
+    toName: 'eu-2',
+    from: null,
+    to: 7,
+    status: 'running' as const,
+    phase: 'switch',
+    created: true,
+    sourceStopped: true,
+    sourceDeleted: false,
+    stoppedApps: [] as string[],
+    marked: true,
+  };
+  writeMove(db, { ...base, id: 's1', slug: 'ahead', switched: false, startedAt: '2026-12-01T00:00:01Z' });
+  // And the other way round.
+  writeMove(db, { ...base, id: 's2', slug: 'behind', switched: true, startedAt: '2026-12-01T00:00:02Z' });
+  reconcileOnBoot(db);
+  const moves = Object.fromEntries(readMoves(db).map((m) => [m.id, m]));
+  assert.equal(moves.s1.switched, true);
+  assert.match(moves.s1.message ?? '', /^Moved to eu-2, but a restart of Hangar interrupted/);
+  assert.equal(keptOn(db, 'service', 'ahead', null)?.id, 's1', 'its original is kept on main');
+  assert.equal(moves.s2.switched, false);
+  assert.match(moves.s2.message ?? '', /It is still on main\./);
+  assert.equal(keptOn(db, 'service', 'behind', null), undefined);
 });

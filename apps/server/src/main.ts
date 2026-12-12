@@ -1174,6 +1174,27 @@ api.post('/services/:slug/move', adminOnly, async (c) => {
   if (!s) throw new HttpError(404, 'SERVICE_NOT_FOUND');
   return c.json(await (await import('./move.ts')).moveService(c.get('user'), s, await body(c)), 202);
 });
+// What moves keep: the original on the old server (stopped) until an admin
+// removes it, or the moved copy after "start the original again".
+api.get('/moves/kept', adminOnly, async (c) => {
+  const kind = c.req.query('kind');
+  return c.json({
+    kept: (await import('./move.ts')).keptCopies({
+      kind: kind === 'app' || kind === 'service' || kind === 'project' ? kind : undefined,
+      slug: c.req.query('slug') || undefined,
+    }),
+  });
+});
+api.delete('/moves/:id/kept', adminOnly, async (c) => {
+  fresh(c);
+  const b = await body(c);
+  return c.json(await (await import('./move.ts')).removeKept(c.get('user'), c.req.param('id') ?? '', b.confirm));
+});
+api.post('/moves/:id/start-original', adminOnly, async (c) => {
+  fresh(c);
+  const b = await body(c);
+  return c.json(await (await import('./move.ts')).startOriginal(c.get('user'), c.req.param('id') ?? '', b.confirm));
+});
 
 api.delete('/projects/:slug', async (c) => {
   const p = projectForUser(c.get('user'), c.req.param('slug'));

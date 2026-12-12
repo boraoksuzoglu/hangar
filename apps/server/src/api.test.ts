@@ -225,6 +225,9 @@ const staticPrepares: { slug: string; image: string }[] = [];
 // Secret files sent to the agent before deploys and (re)starts; container actions.
 const secretFileWrites: { slug: string; files: { path: string; content: string }[] }[] = [];
 const containerActions: string[] = [];
+// Moves: originals marked on the main server (agent receipts.ts) and removals by mark.
+const mainMarks = new Map<string, string>();
+const mainOriginDeletes: { path: string; body: any }[] = [];
 // Moves: what service backups were asked for, and a service that will not start again.
 const serviceBackupBodies: { slug: string; body: any }[] = [];
 let svcStartFails = false;
@@ -254,6 +257,21 @@ before(async () => {
     };
     let m: RegExpExecArray | null;
     if (url === '/health') return send({ ok: true });
+    if ((m = /^\/origins\/(apps|services|projects)\/([^/]+)$/.exec(url))) {
+      mainMarks.set(`${m[1]}:${m[2]}`, body.mark);
+      return send({ marked: body.mark });
+    }
+    // Removing a kept original: only the folder that carries that move's mark.
+    if (
+      req.method === 'DELETE' &&
+      body.origin !== undefined &&
+      (m = /^\/(apps|services|projects)\/([^/]+)$/.exec(url))
+    ) {
+      mainOriginDeletes.push({ path: url, body });
+      if (mainMarks.get(`${m[1]}:${m[2]}`) !== body.origin)
+        return send({ error: 'this copy is not the original that move kept', code: 'MOVE_ORIGIN_MISMATCH' }, 409);
+      mainMarks.delete(`${m[1]}:${m[2]}`);
+    }
     if (url === '/backups') return send({ slugs: [...bucketOnly.keys()] });
     if ((m = /^\/backups\/([^/]+)$/.exec(url)) && bucketOnly.has(m[1]))
       return send({
@@ -9282,6 +9300,12 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   let restoreFails = false;
   let nodePitrFails = false;
   let nodePitrOn = false;
+  // An older agent there: it does not answer `strict: true` to a move's restore.
+  let nodeNotStrict = false;
+  // A restore on the target that waits (the fence is tested meanwhile).
+  let restoreHold: Promise<void> | null = null;
+  const restoreBodies: any[] = [];
+  const nodeMarks = new Map<string, string>();
   const ws = new WebSocket(`ws://127.0.0.1:${CORE_PORT}/api/nodes/connect`);
   const welcome = new Promise<void>((ok) => {
     ws.onmessage = (ev) => {
@@ -9292,6 +9316,27 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
       if (m.method === 'DELETE') deleteBodies.push({ path: m.path, body: m.body });
       let status = 200;
       let body: any = {};
+      const mk = /^\/origins\/(apps|services|projects)\/([^/]+)$/.exec(m.path);
+      const byMark =
+        m.method === 'DELETE' && m.body?.origin !== undefined
+          ? /^\/(apps|services|projects)\/([^/]+)$/.exec(m.path)
+          : null;
+      if (mk) {
+        nodeMarks.set(`${mk[1]}:${mk[2]}`, m.body.mark);
+        ws.send(JSON.stringify({ t: 'res', id: m.id, status, body: { marked: m.body.mark } }));
+        return;
+      }
+      if (byMark && nodeMarks.get(`${byMark[1]}:${byMark[2]}`) !== m.body.origin) {
+        ws.send(
+          JSON.stringify({
+            t: 'res',
+            id: m.id,
+            status: 409,
+            body: { error: 'not the original', code: 'MOVE_ORIGIN_MISMATCH' },
+          }),
+        );
+        return;
+      }
       const res = /^\/(services|projects)\/([^/]+)(\/restore)?$/.exec(m.path);
       const app = /^\/apps\/([^/]+)\/deploy$/.exec(m.path);
       let bk: RegExpExecArray | null;
@@ -9330,9 +9375,12 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
         if (m.method === 'DELETE') nodeHas.delete(key);
         body = { slug: res[2], exists: nodeHas.has(key), containers: [], services: [] };
       } else if (res && res[3]) {
-        if (res[1] === 'projects') nodeHas.add(`projects:${res[2]}`);
+        if (res[1] === 'projects') {
+          nodeHas.add(`projects:${res[2]}`);
+          restoreBodies.push(m.body);
+        }
         if (restoreFails) [status, body] = [500, { error: 'restore failed: disk full' }];
-        else body = { report: ['restored'] };
+        else body = { report: ['restored'], ...(m.body.strict && !nodeNotStrict ? { strict: true } : {}) };
       } else if (app && nodeDeployFails) [status, body] = [500, { error: 'build failed' }];
       else if (app)
         body = {
@@ -9352,7 +9400,9 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
       else if (/\/secret-files$/.test(m.path)) body = { count: 0, hash: '' };
       else if ((bk = /^\/services\/([^/]+)\/backup$/.exec(m.path)))
         body = { prefix: `_services/${bk[1]}/2026-12-10/010000Z`, objects: { 'db.dump.age': 1 } };
-      ws.send(JSON.stringify({ t: 'res', id: m.id, status, body }));
+      const reply = () => ws.send(JSON.stringify({ t: 'res', id: m.id, status, body }));
+      if (res && res[3] && restoreHold) void restoreHold.then(reply);
+      else reply();
     };
   });
   ws.onopen = () =>
@@ -9529,8 +9579,8 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   reg.prepare(`UPDATE deployments SET status = 'cancelled' WHERE id = ?`).run(busy);
 
   // The service moves but its app's deploy on the target fails: the app
-  // stays (stopped) on the main server, and so does the original service
-  // until the app has followed.
+  // stays (stopped) on the main server, and the original service stays
+  // there too, stopped and marked with the move's id. No move removes it.
   restoreFails = false;
   nodeDeployFails = true;
   const ok = agentCalls.length;
@@ -9545,10 +9595,12 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   assert.equal(half.status, 'failed', JSON.stringify(half));
   assert.deepEqual(half.waitingApps, ['mvapp']);
   assert.equal(half.sourceDeleted, false);
+  assert.equal(half.marked, true);
+  assert.equal(mainMarks.get('services:mvdb'), half.id, 'the original carries the move id');
   assert.equal(svcRow('mvdb').server_id, nodeId);
   assert.match(
     svcRow('mvdb').status_message,
-    /old copy of the service on Main server is kept, stopped, until they have/,
+    /The original of the service is kept on Main server, stopped; it can be removed once that is sorted out\./,
   );
   assert.equal(appRow('mvapp').server_id, null);
   assert.equal(appRow('mvapp').status, 'stopped');
@@ -9560,27 +9612,115 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
     frozen.join('\n'),
   );
   assert.ok(!frozen.includes('DELETE /services/mvdb'), 'the original stays');
+  // The original's port stays held while it is kept (nobody else can take it).
+  const heldPort = half.ports.a;
+  assert.ok(
+    reg
+      .prepare('SELECT 1 FROM port_reservations WHERE port = ? AND until > ?')
+      .get(heldPort, Date.now() + 365 * 86400_000),
+    'port held',
+  );
 
-  // The app follows on its own: now the original goes.
+  // Shown as kept, with what it waits for; removing it is refused meanwhile.
+  const kept = async (q: string) => (await call(`/api/moves/kept${q}`, { cookie: admin })).json.kept;
+  let k = await kept('?kind=service&slug=mvdb');
+  assert.equal(k.length, 1);
+  assert.equal(k[0].id, half.id);
+  assert.equal(k[0].role, 'original');
+  assert.equal(k[0].server, 'Main server');
+  assert.equal(k[0].stopped, true);
+  assert.deepEqual(k[0].removeBlockers, [
+    { code: 'MOVE_KEPT_APPS_BEHIND', params: { apps: 'mvapp', server: 'Main server' } },
+  ]);
+  assert.equal((await call('/api/moves/kept', { cookie: member })).status, 403);
+  const removeKept = (id: string, confirm: string, cookie = admin) =>
+    call(`/api/moves/${id}/kept`, { method: 'DELETE', cookie, body: { confirm } });
+  const startOriginal = (id: string, confirm: string) =>
+    call(`/api/moves/${id}/start-original`, { method: 'POST', cookie: admin, body: { confirm } });
+  assert.equal((await removeKept(half.id, 'mvdb', member)).status, 403);
+  r = await removeKept(half.id, 'wrong');
+  assert.equal(r.status, 400, r.text);
+  assert.equal(r.json.code, 'MOVE_KEPT_CONFIRM_MISMATCH');
+  r = await removeKept(half.id, 'mvdb');
+  assert.equal(r.status, 409, r.text);
+  assert.equal(r.json.code, 'MOVE_KEPT_APPS_BEHIND');
+  assert.ok(!agentCalls.includes('DELETE /services/mvdb'), 'nothing removed');
+
+  // The app follows on its own: the original service is still kept (only an
+  // admin removes it), and the app's own original stops on the main server.
   const follow = agentCalls.length;
+  const actionsBefore = containerActions.length;
   r = await call('/api/apps/mvapp/move', { method: 'POST', cookie: admin, body: { server: 'mvnode' } });
   assert.equal(r.status, 202, r.text);
-  await waitFor(() => moves().find((x: { id: string }) => x.id === half.id).sourceDeleted === true, 20_000);
+  const appMove = () => moves().find((x: { kind: string; slug: string }) => x.kind === 'app' && x.slug === 'mvapp');
+  await waitFor(() => appMove()?.status === 'done' && appMove()?.sourceStopped === true, 20_000);
   assert.equal(svcRow('mvdb').server_id, nodeId);
   assert.equal(svcRow('mvdb').status, 'running');
   assert.equal(appRow('mvapp').server_id, nodeId);
   assert.equal(appRow('mvapp').status, 'live');
-  assert.ok(agentCalls.slice(follow).includes('DELETE /services/mvdb'), 'old service copy removed');
-  assert.ok(agentCalls.slice(ok).includes('DELETE /apps/mvapp'), 'old app copy removed');
+  await waitFor(() => moves().find((x: { id: string }) => x.id === half.id).waitingApps.length === 0);
+  assert.ok(!agentCalls.slice(follow).includes('DELETE /services/mvdb'), 'the original service is kept');
+  assert.ok(!agentCalls.slice(ok).includes('DELETE /apps/mvapp'), 'the original app is kept');
+  assert.ok(containerActions.slice(actionsBefore).includes('mvapp stop'), 'the original app stopped');
+  assert.match(appMove().message, /The original is kept on Main server, stopped, until you remove it\./);
+  assert.equal(mainMarks.get('apps:mvapp'), appMove().id);
   // Same passwords there: its .env went along and the agent created it from it.
   assert.equal(createBodies.at(-1).restoreEnv, true);
   assert.match(nodeEnv.get('mvdb') ?? '', /^POSTGRES_PASSWORD=pw-mvdb$/m);
+  k = await kept('?kind=service&slug=mvdb');
+  assert.deepEqual(k[0].removeBlockers, [], 'nothing depends on it any more');
+  // Neither can be started again: the app did not move with this service
+  // move, and the app's own original needs its service on the main server.
+  assert.deepEqual(k[0].startBlockers, [{ code: 'MOVE_ORIGINAL_APPS_CANNOT_RETURN', params: { apps: 'mvapp' } }]);
+  r = await startOriginal(half.id, 'mvdb');
+  assert.equal(r.status, 409, r.text);
+  assert.equal(r.json.code, 'MOVE_ORIGINAL_APPS_CANNOT_RETURN');
+  const appKept = (await kept('?kind=app&slug=mvapp'))[0];
+  assert.deepEqual(appKept.startBlockers, [
+    { code: 'MOVE_ORIGINAL_SERVICES_ELSEWHERE', params: { services: 'mvdb', server: 'Main server' } },
+  ]);
 
-  // Back to the main server, where an interrupted move had left a copy
-  // (its journal record vouches for it): that copy goes first.
+  // Moving it back onto its kept original is refused: remove it (or start it) first.
+  r = await call('/api/services/mvdb/move', { method: 'POST', cookie: admin, body: { server: 'main', identity: KEY } });
+  assert.equal(r.status, 409, r.text);
+  assert.equal(r.json.code, 'MOVE_DESTINATION_KEPT');
+  // (its app's original is kept there too)
+  assert.deepEqual(r.json.params, { slug: 'mvapp', server: 'Main server' });
+
+  // "Remove original": only the folder carrying the move's mark goes. A copy
+  // that replaced it under the same name (no mark) is refused by the agent.
+  mainMarks.set('apps:mvapp', 'app-mvapp-someone-else');
+  r = await removeKept(appKept.id, 'mvapp');
+  assert.equal(r.status, 409, r.text);
+  assert.equal(r.json.code, 'MOVE_ORIGIN_MISMATCH');
+  assert.equal((await kept('?kind=app&slug=mvapp')).length, 1, 'still kept');
+  mainMarks.set('apps:mvapp', appKept.id);
+  r = await removeKept(appKept.id, 'mvapp');
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual(mainOriginDeletes.at(-1), { path: '/apps/mvapp', body: { origin: appKept.id } });
+  r = await removeKept(half.id, 'mvdb');
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual(mainOriginDeletes.at(-1), { path: '/services/mvdb', body: { confirm: 'mvdb', origin: half.id } });
+  assert.equal(moves().find((x: { id: string }) => x.id === half.id).sourceDeleted, true);
+  assert.deepEqual(await kept('?slug=mvdb'), []);
+  assert.ok(!reg.prepare('SELECT 1 FROM port_reservations WHERE port = ?').get(heldPort), 'its port is free again');
+  r = await removeKept(half.id, 'mvdb');
+  assert.equal(r.status, 404);
+  assert.equal(r.json.code, 'MOVE_KEPT_NOT_FOUND');
+  const audits = (
+    reg.prepare(`SELECT action, target FROM audit WHERE action LIKE '%.move.remove_kept'`).all() as {
+      action: string;
+      target: string;
+    }[]
+  ).map((x) => `${x.action} ${x.target}`);
+  assert.deepEqual(audits.sort(), ['app.move.remove_kept mvapp', 'service.move.remove_kept mvdb']);
+
+  // Back to the main server, where an interrupted move had left its
+  // unfinished copy (its journal record and receipt vouch for it): that copy
+  // goes first. The app goes with the service.
   const journal = moves();
   journal.unshift({
-    id: 'leftover',
+    id: 'leftover-mvdb-k1-aaaaaa',
     kind: 'service',
     slug: 'mvdb',
     from: nodeId,
@@ -9594,23 +9734,80 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
     sourceStopped: true,
     sourceDeleted: false,
     stoppedApps: [],
+    receipts: true,
     startedAt: new Date().toISOString(),
   });
   reg.prepare(`UPDATE kv SET value = ? WHERE key = 'moves'`).run(JSON.stringify(journal));
   fakeServices.set('mvdb', { template: 'postgres', port: 55555, public: false, url: '' });
   const back = agentCalls.length;
+  const backN = seenN.length;
   r = await call('/api/services/mvdb/move', { method: 'POST', cookie: admin, body: { server: 'main', identity: KEY } });
   assert.equal(r.status, 202, r.text);
-  await waitFor(() => moves()[0].status !== 'running', 20_000);
-  assert.equal(moves()[0].status, 'done', JSON.stringify(moves()[0]));
+  const backMove = () =>
+    moves().find(
+      (x: { id: string; kind: string; to: number | null }) =>
+        x.kind === 'service' && x.to === null && x.id !== 'leftover-mvdb-k1-aaaaaa',
+    );
+  await waitFor(() => backMove()?.status === 'done', 20_000);
   const backCalls = agentCalls.slice(back);
   assert.ok(
     backCalls.indexOf('DELETE /services/mvdb') < backCalls.indexOf('POST /services/mvdb'),
     backCalls.join('\n'),
   );
-  assert.equal(moves().find((x: { id: string }) => x.id === 'leftover').created, false);
+  assert.equal(moves().find((x: { id: string }) => x.id === 'leftover-mvdb-k1-aaaaaa').created, false);
   assert.equal(svcRow('mvdb').server_id, null);
   await waitFor(() => appRow('mvapp').server_id === null && appRow('mvapp').status === 'live', 20_000);
+  const bm = backMove();
+  assert.equal(nodeMarks.get('services:mvdb'), bm.id);
+  assert.ok(
+    !seenN.slice(backN).some((c) => c === 'DELETE /services/mvdb' || c === 'DELETE /apps/mvapp'),
+    'originals kept on mvnode',
+  );
+  k = await kept('?slug=mvapp');
+  assert.equal(k.length, 1);
+  assert.equal(k[0].withService, 'mvdb', 'it moved with the service');
+  assert.equal(k[0].server, 'mvnode');
+
+  // The move turned out wrong: "Start original again". The moved copies
+  // stop on the main server (kept), Hangar points at the originals on
+  // mvnode again, and they start there. The app went along with the service.
+  k = await kept('?kind=service&slug=mvdb');
+  assert.deepEqual(k[0].startBlockers, []);
+  const svcPortOnMain = svcRow('mvdb').port;
+  const appOnMain = appMove();
+  const rev = agentCalls.length;
+  seenN.length = 0;
+  r = await startOriginal(bm.id, 'mvdb');
+  assert.equal(r.status, 200, r.text);
+  const revCalls = agentCalls.slice(rev);
+  assert.ok(
+    revCalls.some((c) => /^POST \/apps\/mvapp\/containers\/.*\/stop$/.test(c)),
+    revCalls.join('\n'),
+  );
+  assert.ok(revCalls.includes('POST /services/mvdb/actions/stop'), 'the moved copy stops');
+  assert.ok(!revCalls.some((c) => c.startsWith('DELETE')), 'nothing removed');
+  assert.ok(seenN.includes('POST /services/mvdb/actions/start'), seenN.join('\n'));
+  assert.ok(
+    seenN.some((c) => /^POST \/apps\/mvapp\/containers\/.*\/start$/.test(c)),
+    'its app starts there',
+  );
+  assert.equal(svcRow('mvdb').server_id, nodeId);
+  assert.equal(svcRow('mvdb').status, 'running');
+  assert.equal(appRow('mvapp').server_id, nodeId);
+  assert.equal(appRow('mvapp').status, 'live');
+  assert.ok(appOnMain);
+  k = await kept('?slug=mvdb');
+  assert.equal(k.length, 1);
+  assert.equal(k[0].role, 'copy');
+  assert.equal(k[0].server, 'Main server');
+  assert.equal(k[0].startBlockers, null);
+  // The copy on the main server keeps its port until it is removed.
+  assert.ok(reg.prepare('SELECT 1 FROM port_reservations WHERE port = ?').get(svcPortOnMain));
+  r = await removeKept(bm.id, 'mvdb');
+  assert.equal(r.status, 200, r.text);
+  assert.ok(agentCalls.slice(rev).includes('DELETE /services/mvdb'));
+  assert.deepEqual(await kept('?slug=mvdb'), []);
+  assert.equal((await kept('?slug=mvapp')).length, 0, "the app's copy went with it");
 
   // A project stops completely before its backup (its database alone runs
   // for the dump); a copy on the target that is not Hangar's is refused.
@@ -9643,14 +9840,44 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   assert.equal(r.status, 409, r.text);
   assert.equal(r.json.code, 'MOVE_PITR_UNKNOWN');
   assert.ok(!agentCalls.slice(pUnknown).some((c) => /mvproj\/(actions|backup)/.test(c)));
+  // An agent there that cannot accept a move's restore strictly: the move
+  // stops before the switch, the project stays and starts again.
+  nodeNotStrict = true;
+  r = await pmove();
+  assert.equal(r.status, 202, r.text);
+  await waitFor(() => moves()[0].status !== 'running', 20_000);
+  nodeNotStrict = false;
+  assert.equal(moves()[0].status, 'failed');
+  assert.match(moves()[0].message, /cannot check a move's restore strictly; update Hangar on that server/);
+  assert.equal(
+    (reg.prepare(`SELECT server_id FROM projects WHERE slug = 'mvproj'`).get() as { server_id: number | null })
+      .server_id,
+    null,
+  );
+  assert.ok(!nodeHas.has('projects:mvproj'), 'the copy it made goes');
+  assert.equal(restoreBodies.at(-1).strict, true);
+  // While it moves (its restore on the target takes a while), nothing else
+  // may start, stop or change it: the source stays stopped.
+  let letGo = () => {};
+  restoreHold = new Promise<void>((ok) => (letGo = ok));
   // Restored on the target, but the target's proxy does not take its
   // address, and PITR cannot be turned on there: the original stays
-  // (stopped) until a later sync confirms the address and PITR runs there.
+  // (stopped); it can only be removed once a later sync confirms the
+  // address and PITR runs there.
   nodeProxyFails = true;
   nodePitrFails = true;
   const pOk = agentCalls.length;
   r = await pmove();
   assert.equal(r.status, 202, r.text);
+  await waitFor(() => restoreBodies.length >= 2 && moves()[0].phase === 'restore');
+  for (const act of ['start', 'restart', 'stop']) {
+    const x = await call(`/api/projects/mvproj/actions/${act}`, { method: 'POST', cookie: admin });
+    assert.equal(x.status, 409, x.text);
+    assert.equal(x.json.code, 'PROJECT_BUSY');
+  }
+  assert.ok(!agentCalls.slice(pOk).includes('POST /projects/mvproj/actions/start'), 'the source was not reopened');
+  restoreHold = null;
+  letGo();
   await waitFor(() => moves()[0].status !== 'running', 20_000);
   const pm = moves()[0];
   assert.equal(pm.status, 'failed', JSON.stringify(pm));
@@ -9661,9 +9888,15 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   assert.match(
     (reg.prepare(`SELECT status_message FROM projects WHERE slug = 'mvproj'`).get() as { status_message: string })
       .status_message,
-    /its address did not follow yet: the proxy on mvnode did not take the change .*kept, stopped, until it does\. Point-in-time recovery could not be turned on on mvnode: .*backup storage unreachable.* earlier archive period/,
+    /its address did not follow yet: the proxy on mvnode did not take the change .*\. Point-in-time recovery could not be turned on on mvnode: .*backup storage unreachable.* earlier archive period.* The original is kept on Main server, stopped; it can be removed once the address follows and point-in-time recovery runs there\./,
   );
-  // The proxy works again; the next settling (here: after an app's deletion) removes it.
+  k = await kept('?kind=project&slug=mvproj');
+  assert.deepEqual(
+    k[0].removeBlockers.map((b: { code: string }) => b.code),
+    ['MOVE_KEPT_PROXY', 'MOVE_KEPT_PITR'],
+  );
+  // The proxy works again; a later settling (here: after an app's deletion)
+  // sees it. Still nothing is removed by itself.
   nodeProxyFails = false;
   assert.equal(
     (
@@ -9680,18 +9913,22 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
     (await call('/api/apps/mvtmp', { method: 'DELETE', cookie: admin, body: { confirm: 'mvtmp' } })).status,
     200,
   );
-  // The address followed, but PITR does not run on the target yet: still kept.
+  // The address followed, but PITR does not run on the target yet: still
+  // kept, and removing it is refused until it does.
   await waitFor(() => moves().find((x: { id: string }) => x.id === pm.id).waitingProxy === false, 20_000);
-  assert.equal(moves().find((x: { id: string }) => x.id === pm.id).sourceDeleted, false);
-  assert.ok(!agentCalls.slice(pOk).includes('DELETE /projects/mvproj'));
-  // Turned on there (with its base): then the original goes.
+  assert.ok(!agentCalls.slice(pOk).includes('DELETE /projects/mvproj'), 'still kept');
+  r = await removeKept(pm.id, 'mvproj');
+  assert.equal(r.status, 409, r.text);
+  assert.equal(r.json.code, 'MOVE_KEPT_PITR');
+  assert.deepEqual(r.json.params, { server: 'mvnode' });
+  // Turned on there (with its base): it can be removed now, but nothing
+  // removes it by itself.
   nodePitrFails = false;
   assert.equal(
     (await call('/api/projects/mvproj/pitr', { method: 'PUT', cookie: admin, body: { enabled: true } })).status,
     200,
   );
-  await waitFor(() => moves().find((x: { id: string }) => x.id === pm.id).sourceDeleted === true, 20_000);
-  assert.ok(agentCalls.slice(pOk).includes('DELETE /projects/mvproj'), 'then it goes');
+  assert.ok(!agentCalls.slice(pOk).includes('DELETE /projects/mvproj'), 'still kept');
   const pCalls = agentCalls.slice(pOk);
   const stopAt = pCalls.indexOf('POST /projects/mvproj/actions/stop');
   assert.ok(stopAt >= 0 && stopAt < pCalls.indexOf('POST /projects/mvproj/backup'), pCalls.join('\n'));
@@ -9699,6 +9936,9 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
     (reg.prepare(`SELECT server_id FROM projects WHERE slug = 'mvproj'`).get() as { server_id: number }).server_id,
     nodeId,
   );
+  r = await removeKept(pm.id, 'mvproj');
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual(mainOriginDeletes.at(-1), { path: '/projects/mvproj', body: { confirm: 'mvproj', origin: pm.id } });
 
   reg.prepare(`DELETE FROM projects WHERE slug = 'mvproj'`).run();
   reg.prepare(`DELETE FROM apps WHERE slug = 'mvapp'`).run();

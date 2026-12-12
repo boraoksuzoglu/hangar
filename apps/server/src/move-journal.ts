@@ -1,8 +1,14 @@
 // A durable record of every move between servers (move.ts), kept in kv
 // "moves". A move runs in the core's memory; the record says how far it got,
 // so that after a restart of the core the half-done move is not forgotten
-// (reconcileMoves, at boot) and a copy it left on a server is known to be
-// Hangar's own (leftoverOf): only such a copy may be removed by a later move.
+// (reconcileMoves, at boot), a running move fences its resource for every
+// other operation (runningMove), and a copy it left on a server is known to
+// be Hangar's own:
+// - leftoverOf: the unfinished copy of a move that never switched to it
+//   (it never served anything); the next move there removes it.
+// - keptCopy: the original a move switched away from (kept, stopped, until
+//   an admin removes it or starts it again), or the moved copy a "start the
+//   original again" left on the target. Nothing removes these by itself.
 //
 // No imports of the live database: the functions take it, so recover.ts and
 // the tests can use them on any database.
@@ -36,17 +42,34 @@ export type MoveRecord = {
   // Apps stopped for the write freeze of a service move.
   stoppedApps: string[];
   // A service move whose apps did not all follow: the ones still on `from`.
-  // Its original there is kept until this is empty (move.ts settleMoves).
+  // Its original there cannot be removed until this is empty (move.ts
+  // settleMoves, removeKept).
   waitingApps?: string[];
   // Switched, but the proxy had not taken its address over: the original on
-  // `from` is kept until a later sync confirms it (move.ts settleMoves).
+  // `from` cannot be removed until a later sync confirms it (move.ts
+  // settleMoves; an app's original keeps serving until then).
   waitingProxy?: boolean;
   // Switched, but point-in-time recovery (on at `from`) could not be turned
-  // on at `to`: the original is kept until it runs there (move.ts settleMoves).
+  // on at `to`: the original cannot be removed until it runs there (move.ts
+  // settleMoves, removeKept).
   waitingPitr?: boolean;
-  // App moves: the app's ports on `from`, and the deployment that builds it on `to`.
+  // The original's ports on `from` (an app's two; a service's port and a
+  // project's gateway port as `a`), held for it while it is kept.
   ports?: { a: number | null; b: number | null };
+  // The copy's ports on `to`, held for it while it is kept there after a
+  // "start the original again".
+  targetPorts?: { a: number | null; b: number | null };
+  // App moves: the deployment that builds it on `to`, and what ran on `from`.
   deploymentId?: number;
+  prev?: { deployment: number | null; active: number | null };
+  // The original on `from` carries the move's id as its mark (agent
+  // receipts.ts markOrigin): only that folder can be removed in its name.
+  marked?: boolean;
+  // An app move made by a service move (that move's id): it goes back with it.
+  parent?: string;
+  // "Start the original again": the registry points at `from` again; the
+  // copy on `to` is kept, stopped.
+  reverted?: boolean;
   startedAt: string;
   finishedAt?: string;
   message?: string;
@@ -65,11 +88,14 @@ export function readMoves(db: DatabaseSync): MoveRecord[] {
   }
 }
 
+// A record that still vouches for a copy on a server is never dropped.
+const matters = (r: MoveRecord) => r.status === 'running' || !!keptCopy(r) || (r.created && !r.switched);
+
 function writeAll(db: DatabaseSync, all: MoveRecord[]) {
-  const running = all.filter((r) => r.status === 'running');
-  const finished = all.filter((r) => r.status !== 'running').slice(0, KEEP_FINISHED);
-  // Newest first; records with a leftover copy stay as long as they matter.
-  const keep = [...running, ...finished].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  const kept = all.filter(matters);
+  const finished = all.filter((r) => !matters(r)).slice(0, KEEP_FINISHED);
+  // Newest first.
+  const keep = [...kept, ...finished].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   db.prepare('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(
     KEY,
     JSON.stringify(keep),
@@ -101,10 +127,10 @@ export function writeMove(db: DatabaseSync, r: MoveRecord) {
 }
 
 /**
- * The finished move whose copy of this resource is on `server`, if Hangar
- * left one there: a destination it created and never switched to, or an
- * original it switched away from and could not delete. Anything else on
- * that server with this name is not Hangar's to remove.
+ * The finished move whose unfinished copy of this resource is on `server`:
+ * a destination it created (marked with its receipt) and never switched to,
+ * so it never served anything. A later move there may remove it. Anything
+ * else on that server with this name is not Hangar's to remove.
  */
 export function leftoverOf(db: DatabaseSync, kind: MoveKind, slug: string, server: number | null) {
   return readMoves(db).find(
@@ -112,15 +138,43 @@ export function leftoverOf(db: DatabaseSync, kind: MoveKind, slug: string, serve
       r.kind === kind &&
       r.slug === slug &&
       r.status !== 'running' &&
-      ((same(r.to, server) && r.created && !r.switched) || (same(r.from, server) && r.switched && !r.sourceDeleted)),
+      same(r.to, server) &&
+      r.created &&
+      !r.switched &&
+      !r.reverted,
   );
 }
 
-/** A leftover copy was removed: the record no longer vouches for one. */
-export function leftoverGone(db: DatabaseSync, r: MoveRecord, server: number | null) {
-  if (same(r.to, server) && !r.switched) r.created = false;
-  else r.sourceDeleted = true;
+/** The unfinished copy was removed: the record no longer vouches for one. */
+export function leftoverGone(db: DatabaseSync, r: MoveRecord) {
+  r.created = false;
   writeMove(db, r);
+}
+
+export type KeptCopy = { server: number | null; serverName: string; role: 'original' | 'copy' };
+
+/**
+ * The copy a finished move keeps on a server: the original it switched away
+ * from (until an admin removes it, or starts it again), or, after "start the
+ * original again", the moved copy on the target. Null when it keeps none.
+ */
+export function keptCopy(r: MoveRecord): KeptCopy | null {
+  if (r.status === 'running') return null;
+  if (r.switched && !r.sourceDeleted) return { server: r.from, serverName: r.fromName, role: 'original' };
+  if (r.reverted && r.created) return { server: r.to, serverName: r.toName, role: 'copy' };
+  return null;
+}
+
+/** Moves that keep a copy (of one resource, or all), newest first. */
+export function keptMoves(db: DatabaseSync, kind?: MoveKind, slug?: string): MoveRecord[] {
+  return readMoves(db).filter(
+    (r) => (!kind || r.kind === kind) && (slug === undefined || r.slug === slug) && !!keptCopy(r),
+  );
+}
+
+/** The move that keeps a copy of this resource on `server`, if one does. */
+export function keptOn(db: DatabaseSync, kind: MoveKind, slug: string, server: number | null) {
+  return keptMoves(db, kind, slug).find((r) => same(keptCopy(r)!.server, server));
 }
 
 function deploymentStatus(db: DatabaseSync, id: number | undefined): string | null {
@@ -140,8 +194,15 @@ const TABLE: Record<Exclude<MoveKind, 'app'>, 'services' | 'projects'> = {
   project: 'projects',
 };
 
+// "Start the original again" (move.ts startOriginal) cut off by a restart.
+function revertText(r: MoveRecord): string {
+  const where = r.switched ? r.toName : r.fromName;
+  return `Starting the original on ${r.fromName} again was interrupted by a restart of Hangar (step: ${r.phase}). Hangar points at the copy on ${where}: check that it runs there and start it if needed.`;
+}
+
 function interruptedText(r: MoveRecord): string {
   const step = `step: ${r.phase}`;
+  if (r.phase.startsWith('revert')) return revertText(r);
   if (!r.switched) {
     const parts = [
       `Moving to ${r.toName} was interrupted by a restart of Hangar (${step}). It is still on ${r.fromName}.`,
@@ -155,7 +216,7 @@ function interruptedText(r: MoveRecord): string {
   const parts = [
     `Moved to ${r.toName}, but a restart of Hangar interrupted the end of the move (${step}). Check that it runs there.`,
   ];
-  if (!r.sourceDeleted) parts.push(`The old copy on ${r.fromName} may still be there (stopped).`);
+  if (!r.sourceDeleted) parts.push(`The original is kept on ${r.fromName}, stopped, until you remove it.`);
   if (r.phase === 'apps' && r.stoppedApps.length)
     parts.push(`Its apps may not have followed: move them to ${r.toName} (${r.stoppedApps.join(', ')}).`);
   return parts.join(' ');
@@ -168,12 +229,35 @@ function interruptedText(r: MoveRecord): string {
  * to do. An app move cut off during its deploy goes back to its old server
  * in the registry (its old container never stopped).
  */
+/** Where the registry has a service or project now (undefined: not there, or no such table). */
+function placement(db: DatabaseSync, kind: Exclude<MoveKind, 'app'>, slug: string): number | null | undefined {
+  try {
+    const row = db.prepare(`SELECT server_id FROM ${TABLE[kind]} WHERE slug = ?`).get(slug) as
+      { server_id: number | null } | undefined;
+    return row ? (row.server_id ?? null) : undefined;
+  } catch {
+    return undefined; // a bare test database
+  }
+}
+
 export function reconcileMoves(db: DatabaseSync): MoveRecord[] {
   const out: MoveRecord[] = [];
   for (const r of readMoves(db).filter((x) => x.status === 'running')) {
     r.status = 'interrupted';
     r.finishedAt = new Date().toISOString();
-    if (r.kind === 'app') {
+    if (r.kind !== 'app') {
+      // The registry's placement is the truth (the switch and its journal
+      // step are one transaction; records from before that may disagree).
+      const at = placement(db, r.kind, r.slug);
+      if (at !== undefined && !same(r.from, r.to)) {
+        if (same(at, r.to)) r.switched = true;
+        else if (same(at, r.from)) r.switched = false;
+      }
+    }
+    if (r.kind === 'app' && r.phase.startsWith('revert')) {
+      // Its switch back is one transaction: the registry is either way whole.
+      r.message = revertText(r);
+    } else if (r.kind === 'app') {
       // Its deploy on `to` went live before the restart: it is there now.
       if (r.phase === 'deploy' && deploymentStatus(db, r.deploymentId) === 'live') r.phase = 'cleanup';
       if (r.phase !== 'cleanup' && r.ports) {
@@ -191,7 +275,7 @@ export function reconcileMoves(db: DatabaseSync): MoveRecord[] {
         r.switched = false;
         r.message = `Moving to ${r.toName} was interrupted by a restart of Hangar; the app stays on ${r.fromName}. A copy on ${r.toName} may be left: the next move there replaces it.`;
       } else
-        r.message = `Moved to ${r.toName}; a restart of Hangar interrupted removing the old copy on ${r.fromName}.`;
+        r.message = `Moved to ${r.toName}; a restart of Hangar interrupted the end of the move. The original is kept on ${r.fromName}${r.sourceStopped ? ', stopped,' : ' (it may still be running there)'} until you remove it.`;
     } else {
       r.message = interruptedText(r);
       db.prepare(`UPDATE ${TABLE[r.kind]} SET status_message = ? WHERE slug = ?`).run(r.message, r.slug);

@@ -1,1 +1,42 @@
-{}
+{
+  "title": "Kullanıcılar",
+  "desc": "Üyeler yalnızca kendi projelerini, uygulamalarını ve servislerini görür; yöneticiler her şeyi görür ve kotaya tabi değildir.",
+  "defaultQuota": "Varsayılan kota",
+  "quota": "Kota",
+  "quotaOf": "Kota · {{email}}",
+  "you": "{{role}} (sen)",
+  "roleOf": "{{email}} rolü",
+  "empty": "Henüz başka üye yok",
+  "emptyHint": "Ekip arkadaşlarını davet et; her üye yalnızca kendi kaynaklarını görür.",
+  "measureDisk": "Disk kullanımını ölç",
+  "reset2fa": {
+    "label": "2FA sıfırla",
+    "confirmTitle": "{{email}} için iki adımlı giriş sıfırlansın mı?",
+    "confirmBody": "Tüm doğrulama yöntemleri ve kurtarma kodları silinir, oturumları kapanır."
+  },
+  "defaults": {
+    "line": "Yeni üyelerin kotası: <v>{{quota}}</v>.",
+    "custom": "özel",
+    "unlimited": "sınırsız",
+    "presets": {
+      "small": "Küçük",
+      "medium": "Orta",
+      "large": "Büyük"
+    },
+    "title": "Yeni üyeler için varsayılan kota",
+    "desc": "Daveti kabul eden yeni üyeler bu kotayla başlar. Mevcut üyeler değişmez."
+  },
+  "invite": {
+    "open": "+ Davet et",
+    "title": "Kullanıcı davet et",
+    "email": "E-posta",
+    "role": "Rol",
+    "roleMember": "Üye · yalnızca kendi projeleri",
+    "roleAdmin": "Yönetici · tüm projeler ve kullanıcılar",
+    "memberHint": "Üye, varsayılan kotayla başlar; sonra Kota düğmesinden değiştirilir.",
+    "submit": "Bağlantı oluştur",
+    "created": "Bağlantıyı davet ettiğin kişiye ilet. Tek kullanımlıktır, 7 gün geçerlidir.",
+    "pending": "Davet bekliyor · {{role}}",
+    "cancel": "Daveti iptal et"
+  }
+}

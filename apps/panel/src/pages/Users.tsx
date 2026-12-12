@@ -1,6 +1,6 @@
-// i18n-pending: settings-users — strings here are not translated yet; translate them, then delete this line.
 import { useState, type FormEvent } from 'react';
-import { api } from '../api.ts';
+import { Trans, useTranslation } from 'react-i18next';
+import { api, errorText } from '../api.ts';
 import { useAppState } from '../App.tsx';
 import {
   ask,
@@ -24,6 +24,7 @@ type Invite = { email: string; role: string; expires_at: number };
 type Data = { users: Row[]; invites: Invite[]; defaults: Quota | null } & QuotaMeta;
 
 export function UsersPage() {
+  const { t } = useTranslation(['settings-users', 'common']);
   const { state } = useAppState();
   const { data, error, reload } = usePoll(() => api<Data>('/users'), 0);
   const [open, setOpen] = useState(false);
@@ -39,25 +40,28 @@ export function UsersPage() {
       await fn();
       reload();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorText(e));
     }
   };
 
-  const roleName = (r: string) => (r === 'admin' ? 'Yönetici' : 'Üye');
+  const roleName = (r: string) => (r === 'admin' ? t('common:roles.admin') : t('common:roles.member'));
+  // The server sends Turkish preset labels; name the preset by its id instead.
+  const defaultsName = (d: Quota | null) =>
+    !d ? t('defaults.unlimited') : d.preset === 'custom' ? t('defaults.custom') : t(`defaults.presets.${d.preset}`);
   return (
     <SettingsStack>
       <SettingsSection
         wide
         plain
-        title="Kullanıcılar"
-        desc="Üyeler yalnızca kendi projelerini, uygulamalarını ve servislerini görür; yöneticiler her şeyi görür ve kotaya tabi değildir."
+        title={t('title')}
+        desc={t('desc')}
         aside={
           <>
             <Button onClick={() => setEditing('defaults')} disabled={!data}>
-              Varsayılan kota
+              {t('defaultQuota')}
             </Button>
             <Button variant="primary" onClick={() => setOpen(true)}>
-              + Davet et
+              {t('invite.open')}
             </Button>
           </>
         }
@@ -75,20 +79,22 @@ export function UsersPage() {
                 >
                   <div className="min-w-0">
                     <div className="truncate text-sm font-medium">{u.email}</div>
-                    {u.id === state.user?.id && <div className="text-xs text-muted">{roleName(u.role)} (sen)</div>}
+                    {u.id === state.user?.id && (
+                      <div className="text-xs text-muted">{t('you', { role: roleName(u.role) })}</div>
+                    )}
                   </div>
                   <div>
                     {u.id !== state.user?.id && (
                       <select
-                        aria-label={`${u.email} rolü`}
+                        aria-label={t('roleOf', { email: u.email })}
                         className="!py-1.5 text-sm md:w-full"
                         value={u.role}
                         onChange={(e) =>
                           act(() => api(`/users/${u.id}`, { method: 'PATCH', body: { role: e.target.value } }))
                         }
                       >
-                        <option value="member">Üye</option>
-                        <option value="admin">Yönetici</option>
+                        <option value="member">{t('common:roles.member')}</option>
+                        <option value="admin">{t('common:roles.admin')}</option>
                       </select>
                     )}
                   </div>
@@ -98,7 +104,7 @@ export function UsersPage() {
                   <div className="-ml-3 flex flex-wrap gap-1 md:ml-0 md:justify-end">
                     {u.role === 'member' && (
                       <Button variant="ghost" onClick={() => setEditing(u.id)}>
-                        Kota
+                        {t('quota')}
                       </Button>
                     )}
                     {u.id !== state.user?.id && (
@@ -107,22 +113,24 @@ export function UsersPage() {
                           variant="ghost"
                           onClick={async () =>
                             (await ask({
-                              title: `${u.email} için iki adımlı giriş sıfırlansın mı?`,
-                              body: 'Tüm doğrulama yöntemleri ve kurtarma kodları silinir, oturumları kapanır.',
-                              confirm: '2FA sıfırla',
+                              title: t('reset2fa.confirmTitle', { email: u.email }),
+                              body: t('reset2fa.confirmBody'),
+                              confirm: t('reset2fa.label'),
                             })) && act(() => api(`/users/${u.id}/reset-2fa`, { method: 'POST' }))
                           }
                         >
-                          2FA sıfırla
+                          {t('reset2fa.label')}
                         </Button>
                         <Button
                           variant="ghost"
                           onClick={async () =>
-                            (await ask({ title: `${u.email} silinsin mi?`, confirm: 'Sil' })) &&
-                            act(() => api(`/users/${u.id}`, { method: 'DELETE' }))
+                            (await ask({
+                              title: t('common:confirm.delete', { name: u.email }),
+                              confirm: t('common:actions.delete'),
+                            })) && act(() => api(`/users/${u.id}`, { method: 'DELETE' }))
                           }
                         >
-                          Sil
+                          {t('common:actions.delete')}
                         </Button>
                       </>
                     )}
@@ -135,16 +143,16 @@ export function UsersPage() {
                   className="grid items-center gap-x-4 gap-y-1 px-5 py-3.5 text-muted md:grid-cols-[minmax(0,1.3fr)_9rem_minmax(0,2fr)_auto]"
                 >
                   <div className="truncate text-sm">{i.email}</div>
-                  <div className="text-sm">Davet bekliyor · {roleName(i.role)}</div>
+                  <div className="text-sm">{t('invite.pending', { role: roleName(i.role) })}</div>
                   <div className="text-xs">
-                    {i.role === 'member' ? (data.defaults ? 'Varsayılan kota' : 'Sınırsız') : ''}
+                    {i.role === 'member' ? (data.defaults ? t('defaultQuota') : t('common:values.unlimited')) : ''}
                   </div>
                   <div className="-ml-3 md:ml-0 md:text-right">
                     <Button
                       variant="ghost"
                       onClick={() => act(() => api(`/invites/${encodeURIComponent(i.email)}`, { method: 'DELETE' }))}
                     >
-                      Daveti iptal et
+                      {t('invite.cancel')}
                     </Button>
                   </div>
                 </div>
@@ -153,9 +161,9 @@ export function UsersPage() {
                 <EmptyState
                   size="compact"
                   icon="user"
-                  title="Henüz başka üye yok"
-                  description="Ekip arkadaşlarını davet et; her üye yalnızca kendi kaynaklarını görür."
-                  action={{ label: '+ Davet et', onClick: () => setOpen(true) }}
+                  title={t('empty')}
+                  description={t('emptyHint')}
+                  action={{ label: t('invite.open'), onClick: () => setOpen(true) }}
                 />
               )}
             </Card>
@@ -163,15 +171,12 @@ export function UsersPage() {
           {data && (
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-sm text-muted">
-                Yeni üyelerin kotası:{' '}
-                <span className="text-[var(--text)]">
-                  {data.defaults
-                    ? data.defaults.preset === 'custom'
-                      ? 'özel'
-                      : data.presets[data.defaults.preset].label
-                    : 'sınırsız'}
-                </span>
-                .
+                <Trans
+                  t={t}
+                  i18nKey="defaults.line"
+                  values={{ quota: defaultsName(data.defaults) }}
+                  components={{ v: <span className="text-[var(--text)]" /> }}
+                />
               </p>
               {data.users.some((u) => u.quota?.diskGb != null) && (
                 <Button
@@ -183,7 +188,7 @@ export function UsersPage() {
                     setMeasuring(false);
                   }}
                 >
-                  Disk kullanımını ölç
+                  {t('measureDisk')}
                 </Button>
               )}
             </div>
@@ -194,15 +199,11 @@ export function UsersPage() {
       <Modal
         open={editing !== null && !!data}
         onClose={() => setEditing(null)}
-        title={editing === 'defaults' ? 'Yeni üyeler için varsayılan kota' : `Kota · ${editRow?.email ?? ''}`}
+        title={editing === 'defaults' ? t('defaults.title') : t('quotaOf', { email: editRow?.email ?? '' })}
       >
         {data && editing !== null && (
           <div className="space-y-4">
-            {editing === 'defaults' && (
-              <p className="text-sm text-muted">
-                Daveti kabul eden yeni üyeler bu kotayla başlar. Mevcut üyeler değişmez.
-              </p>
-            )}
+            {editing === 'defaults' && <p className="text-sm text-muted">{t('defaults.desc')}</p>}
             {editRow?.usage && <UsageLine v={editRow} />}
             <QuotaEditor
               initial={editing === 'defaults' ? data.defaults : (editRow?.quota ?? null)}
@@ -232,6 +233,7 @@ export function UsersPage() {
 }
 
 function InviteModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { t } = useTranslation(['settings-users', 'common']);
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('member');
   const [url, setUrl] = useState<string | null>(null);
@@ -250,44 +252,39 @@ function InviteModal({ open, onClose }: { open: boolean; onClose: () => void }) 
     try {
       setUrl((await api<{ url: string }>('/users/invite', { method: 'POST', body: { email, role } })).url);
     } catch (err) {
-      setError((err as Error).message);
+      setError(errorText(err));
     } finally {
       setBusy(false);
     }
   };
   return (
-    <Modal open={open} onClose={close} title="Kullanıcı davet et">
+    <Modal open={open} onClose={close} title={t('invite.title')}>
       {url ? (
         <div className="space-y-4">
-          <Notice tone="ok">Bağlantıyı davet ettiğin kişiye ilet. Tek kullanımlıktır, 7 gün geçerlidir.</Notice>
+          <Notice tone="ok">{t('invite.created')}</Notice>
           <CopyField value={url} />
           <div className="flex justify-end">
-            <Button onClick={close}>Tamam</Button>
+            <Button onClick={close}>{t('common:actions.ok')}</Button>
           </div>
         </div>
       ) : (
         <form className="space-y-4" onSubmit={submit}>
-          <Field label="E-posta">
+          <Field label={t('invite.email')}>
             <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus />
           </Field>
-          <Field
-            label="Rol"
-            hint={
-              role === 'member' ? 'Üye, varsayılan kotayla başlar; sonra Kota düğmesinden değiştirilir.' : undefined
-            }
-          >
+          <Field label={t('invite.role')} hint={role === 'member' ? t('invite.memberHint') : undefined}>
             <select value={role} onChange={(e) => setRole(e.target.value)}>
-              <option value="member">Üye · yalnızca kendi projeleri</option>
-              <option value="admin">Yönetici · tüm projeler ve kullanıcılar</option>
+              <option value="member">{t('invite.roleMember')}</option>
+              <option value="admin">{t('invite.roleAdmin')}</option>
             </select>
           </Field>
           <ErrorBox error={error} />
           <div className="flex justify-end gap-2">
             <Button type="button" onClick={close}>
-              Vazgeç
+              {t('common:actions.cancel')}
             </Button>
             <Button variant="primary" type="submit" loading={busy}>
-              Bağlantı oluştur
+              {t('invite.submit')}
             </Button>
           </div>
         </form>

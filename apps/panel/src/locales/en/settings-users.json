@@ -1,1 +1,42 @@
-{}
+{
+  "title": "Users",
+  "desc": "Members see only their own projects, apps and services. Admins see everything and have no quota.",
+  "defaultQuota": "Default quota",
+  "quota": "Quota",
+  "quotaOf": "Quota · {{email}}",
+  "you": "{{role}} (you)",
+  "roleOf": "Role of {{email}}",
+  "empty": "No other members yet",
+  "emptyHint": "Invite your teammates. Each member sees only their own resources.",
+  "measureDisk": "Measure disk usage",
+  "reset2fa": {
+    "label": "Reset 2FA",
+    "confirmTitle": "Reset two-step sign-in for {{email}}?",
+    "confirmBody": "This deletes all their sign-in methods and recovery codes and signs them out."
+  },
+  "defaults": {
+    "line": "Quota for new members: <v>{{quota}}</v>.",
+    "custom": "custom",
+    "unlimited": "unlimited",
+    "presets": {
+      "small": "Small",
+      "medium": "Medium",
+      "large": "Large"
+    },
+    "title": "Default quota for new members",
+    "desc": "New members start with this quota when they accept their invite. Existing members don't change."
+  },
+  "invite": {
+    "open": "+ Invite",
+    "title": "Invite a user",
+    "email": "Email",
+    "role": "Role",
+    "roleMember": "Member · only their own projects",
+    "roleAdmin": "Admin · all projects and users",
+    "memberHint": "Members start with the default quota; change it later with the Quota button.",
+    "submit": "Create link",
+    "created": "Send this link to the person you're inviting. It works once and is valid for 7 days.",
+    "pending": "Invite pending · {{role}}",
+    "cancel": "Cancel invite"
+  }
+}

@@ -1,0 +1,3 @@
+# Links without a language prefix go to the English pages.
+/docs /en/docs/ 301
+/docs/* /en/docs/:splat 301

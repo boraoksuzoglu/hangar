@@ -32,11 +32,11 @@ const ACTION: Record<(typeof TRANSIENT_STATUSES)[number], string> = {
 };
 
 // An upgrade may have stopped before, during or after the agent swapped the
-// files: starting the project shows which version runs, and the upgrade
-// accepts a retry from there (upgrades.ts).
+// files: a retry (upgrades.ts) puts every file of the new version in place
+// again, keeping the copy of the old ones taken by the first attempt.
 const NEXT: Partial<Record<string, string>> = {
   upgrading:
-    'Start or restart it, then run the upgrade again; if it does not start, restore the backup taken before the upgrade into a new project.',
+    'Run the upgrade again: it finishes putting the new files in place and starts it. If it does not start, restore the backup taken before the upgrade into a new project.',
 };
 
 const message = (status: string) =>

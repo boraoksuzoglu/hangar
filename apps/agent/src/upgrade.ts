@@ -324,15 +324,23 @@ async function restoreSnapshot(dir: string) {
   await fs.rm(rb, { recursive: true, force: true });
 }
 
+// Each file is copied next to its place and renamed over it: a crash leaves
+// a file either old or new, never half written.
+async function copyAtomic(src: string, dest: string) {
+  const tmp = `${dest}.hangar-new`;
+  await fs.copyFile(src, tmp);
+  const st = await fs.stat(src);
+  await fs.chmod(tmp, st.mode & 0o111 ? 0o755 : 0o644);
+  await fs.rename(tmp, dest);
+}
+
 async function installShipped(dir: string, files: string[]) {
   for (const rel of files) {
     const dest = path.join(dir, rel);
     await fs.mkdir(path.dirname(dest), { recursive: true, mode: 0o755 });
-    await fs.copyFile(path.join(UPSTREAM, rel), dest);
-    const st = await fs.stat(dest);
-    await fs.chmod(dest, st.mode & 0o111 ? 0o755 : 0o644);
+    await copyAtomic(path.join(UPSTREAM, rel), dest);
   }
-  await fs.copyFile(path.join(TEMPLATES, 'supabase/hangar.override.yml'), path.join(dir, 'hangar.override.yml'));
+  await copyAtomic(path.join(TEMPLATES, 'supabase/hangar.override.yml'), path.join(dir, 'hangar.override.yml'));
   const add = await envAdditions(dir);
   if (add.length) {
     const text = await fs.readFile(path.join(dir, '.env'), 'utf8');
@@ -340,6 +348,36 @@ async function installShipped(dir: string, files: string[]) {
       mode: 0o600,
     });
   }
+}
+
+/**
+ * Puts the shipped release's files in place. A fresh upgrade keeps a copy of
+ * the old ones first (the snapshot), then sets the marker, then installs. A
+ * retry (the marker is there) keeps that snapshot, which still holds the
+ * files from before the first attempt, and installs again whatever still
+ * differs from the shipped release: an attempt cut off half-way through the
+ * copy left some files old, and those must not run under the new version.
+ * The result is checked file by file; anything still different is an error.
+ */
+export async function installFiles(dir: string, fresh: boolean): Promise<string[]> {
+  const report: string[] = [];
+  const files = await differingFiles(dir);
+  const envAdded = (await envAdditions(dir)).map((e) => e.key);
+  if (fresh) {
+    await snapshot(dir, [...files, 'hangar.override.yml']);
+    await fs.writeFile(path.join(dir, MARKER), JSON.stringify(await templateVersion()), { mode: 0o600 });
+  }
+  if (fresh || files.length || envAdded.length) await installShipped(dir, files);
+  const left = await differingFiles(dir);
+  if (left.length)
+    throw new AgentError(
+      500,
+      `NOT_STARTED: ${left.length} Supabase file(s) could not be replaced: ${left.slice(0, 5).join(', ')}`,
+    );
+  if (fresh) report.push(`${files.length} Supabase files replaced`);
+  else if (files.length) report.push(`${files.length} Supabase files from the interrupted attempt replaced again`);
+  if (envAdded.length) report.push(`new settings: ${envAdded.join(', ')}`);
+  return report;
 }
 
 const studioRunning = async (slug: string) =>
@@ -353,15 +391,16 @@ export async function upgradeProject(slug: string) {
   return withLock(slug, async () => {
     const report: string[] = [];
     const studio = await studioRunning(slug);
-    // A retry after a failed start: the files are already the new ones.
     const fresh = !plan.incomplete;
-    if (fresh) {
-      const files = await differingFiles(dir);
-      await snapshot(dir, [...files, 'hangar.override.yml']);
-      await fs.writeFile(path.join(dir, MARKER), JSON.stringify(plan.available), { mode: 0o600 });
-      await installShipped(dir, files);
-      report.push(`${files.length} Supabase files replaced`);
-      if (plan.envAdded.length) report.push(`new settings: ${plan.envAdded.join(', ')}`);
+    try {
+      report.push(...(await installFiles(dir, fresh)));
+    } catch (e) {
+      // Nothing has run on the new files yet: a fresh attempt puts the old ones back.
+      if (fresh && existsSync(path.join(dir, MARKER))) {
+        await restoreSnapshot(dir);
+        await fs.rm(path.join(dir, MARKER), { force: true });
+      }
+      throw e instanceof AgentError ? e : new AgentError(500, `NOT_STARTED: ${(e as Error).message}`);
     }
 
     // Download and check the config first: the old containers keep running.

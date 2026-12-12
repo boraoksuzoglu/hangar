@@ -67,3 +67,39 @@ test('upgrade notes between two releases come from the shipped upgrades.json', (
   assert.equal(notesBetween(manifest, '0.8.6', '0.8.6').length, 0);
   assert.ok(notesBetween(manifest, null, '0.8.6').some((n) => n.version === '0.6.0' && n.breaking));
 });
+
+test('an upgrade retried after a cut-off copy installs the rest and keeps the first snapshot', async () => {
+  const { installFiles } = await import('./upgrade.ts');
+  const upstream = path.resolve(import.meta.dirname, '../../../templates/supabase/upstream');
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync((await import('node:os')).tmpdir()), 'hangar-upgrade-'));
+  try {
+    fs.cpSync(upstream, dir, { recursive: true });
+    fs.copyFileSync(path.join(upstream, '.env.example'), path.join(dir, '.env'));
+    const compose = path.join(dir, 'docker-compose.yml');
+    const shipped = fs.readFileSync(path.join(upstream, 'docker-compose.yml'), 'utf8');
+    // The project runs an older generation of one file.
+    fs.writeFileSync(compose, '# the old generation\n');
+    const first = await installFiles(dir, true);
+    assert.match(first.join(' '), /1 Supabase files replaced/);
+    assert.equal(fs.readFileSync(compose, 'utf8'), shipped);
+    const old = path.join(dir, '.hangar/previous/files/docker-compose.yml');
+    assert.equal(fs.readFileSync(old, 'utf8'), '# the old generation\n');
+    assert.ok(fs.existsSync(path.join(dir, '.hangar/upgrading')));
+
+    // The agent died half-way through the copy: one file is old again, one is missing.
+    fs.writeFileSync(compose, '# half written\n');
+    fs.rmSync(path.join(dir, 'volumes/db/roles.sql'));
+    const retry = await installFiles(dir, false);
+    assert.match(retry.join(' '), /2 Supabase files from the interrupted attempt replaced again/);
+    assert.equal(fs.readFileSync(compose, 'utf8'), shipped);
+    assert.ok(fs.existsSync(path.join(dir, 'volumes/db/roles.sql')));
+    // The way back still holds the files from before the first attempt.
+    assert.equal(fs.readFileSync(old, 'utf8'), '# the old generation\n');
+    assert.deepEqual(
+      fs.readdirSync(dir).filter((f) => f.endsWith('.hangar-new')),
+      [],
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

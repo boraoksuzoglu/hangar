@@ -32,6 +32,7 @@ import * as nodes from './nodes.ts';
 import * as quota from './quotas.ts';
 import { leftoverGone, leftoverOf, writeMove, type MoveKind, type MoveRecord } from './move-journal.ts';
 import { log } from '../../agent/src/log.ts';
+import { parseEnv } from '../../agent/src/project-env.ts';
 
 const label = (id: number | null) => nodes.serverName(id) ?? nodes.mainLabel();
 const moving = new Set<string>();
@@ -282,6 +283,32 @@ async function waitDeploy(id: number) {
 
 // ---------------- services ----------------
 
+// A service's .env holds its passwords and keys (the database password its
+// apps use, Plausible's and Umami's keys that encrypt their data). The copy
+// on the target starts with the same ones; only its port and address are
+// the target's own.
+async function serviceEnv(server: number | null, slug: string): Promise<string | null> {
+  const r = await nodes.agentOn<{ services?: Record<string, string> }>(
+    server,
+    'POST',
+    '/backup/env-files',
+    { services: [slug] },
+    60_000,
+  );
+  return r.services?.[slug] ?? null;
+}
+
+/** Names whose values must be the same on the target (its template's secrets, anything named like one). */
+export function changedSecrets(before: string, after: string, templateSecrets: string[] = []): string[] {
+  const a = parseEnv(before);
+  const b = parseEnv(after);
+  const names = new Set([
+    ...templateSecrets,
+    ...[...a.keys()].filter((k) => /PASSWORD|PASSWD|SECRET|TOKEN|_KEY(_|$)|VAULT/.test(k)),
+  ]);
+  return [...names].filter((k) => a.has(k) && b.get(k) !== a.get(k)).sort();
+}
+
 function identityOf(input: { identity?: unknown }) {
   if (typeof input.identity !== 'string' || !input.identity.includes('AGE-SECRET-KEY-1'))
     throw new HttpError(400, 'MOVE_BACKUP_KEY_REQUIRED');
@@ -310,6 +337,8 @@ export async function moveService(user: User, s: S.Service, input: { server?: un
   // Every app that follows must be able to (its other services, its project,
   // the catch-all, its owner's servers): checked before anything changes.
   for (const a of apps) await checkAppMove(user, a, to, s.slug);
+  const env = await serviceEnv(from, s.slug);
+  if (!env) throw new HttpError(409, 'MOVE_SERVICE_ENV_MISSING', { server: label(from) });
   const left = await destination('service', s.slug, to);
   const done = once(`service:${s.slug}`);
   const r = begin('service', s.slug, from, to);
@@ -341,6 +370,15 @@ export async function moveService(user: User, s: S.Service, input: { server?: un
       const size = cur.size ?? undefined;
       const mode = cur.mode ?? undefined;
       step(r, 'create');
+      // Its .env goes to the target first; the agent creates the copy from it.
+      const put = await nodes.agentOn<{ services?: Record<string, string> }>(
+        to,
+        'PUT',
+        '/restore/env-files',
+        { services: { [s.slug]: env } },
+        60_000,
+      );
+      if (put.services?.[s.slug] !== 'staged') throw new Error(`its .env could not be put on ${label(to)}`);
       await createOnTarget(r, () =>
         nodes.agentOn(
           to,
@@ -354,10 +392,17 @@ export async function moveService(user: User, s: S.Service, input: { server?: un
             mode,
             ...(s.cpus ? { cpus: String(s.cpus) } : {}),
             url: s.domain ? `https://${s.domain}` : `http://127.0.0.1:${port}`,
+            restoreEnv: true,
           },
           30 * 60_000,
         ),
       );
+      // The same passwords and keys there, or the move stops (the original is kept).
+      const changed = changedSecrets(env, (await serviceEnv(to, s.slug)) ?? '', Object.keys(t.secrets ?? {}));
+      if (changed.length)
+        throw new Error(
+          `the copy on ${label(to)} did not keep its passwords and keys (${changed.join(', ')}); update Hangar on that server`,
+        );
       step(r, 'restore');
       await nodes.agentOn(to, 'POST', `/services/${s.slug}/restore`, { source: b.prefix, identity }, 6 * 3600_000);
       db.prepare('UPDATE services SET server_id = ?, port = ? WHERE id = ?').run(to, port, s.id);

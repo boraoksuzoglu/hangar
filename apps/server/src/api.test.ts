@@ -64,6 +64,9 @@ const fakeServices = new Map<
   }
 >();
 const sizeCalls: { slug: string; body: any }[] = [];
+// Fake agent: services' .env texts (moves keep them) and staged ones.
+const mainEnv = new Map<string, string>();
+const mainStaged = new Map<string, string>();
 const sizes = (main: string, mbs: number[]) =>
   ['small', 'medium', 'large'].map((id, i) => ({
     id,
@@ -454,7 +457,28 @@ before(async () => {
     if (/\/functions-logs/.test(url)) return send({ text: 'booted\n' });
     if (url === '/service-templates') return send({ templates: serviceTemplates });
     if (url === '/services') return send({ services: [...fakeServices.keys()] });
+    // A service's .env (its passwords) for a move; staged ones become the .env on create.
+    if (url === '/backup/env-files' && req.method === 'POST')
+      return send({
+        apps: {},
+        services: Object.fromEntries(
+          ((body.services ?? []) as string[])
+            .filter((x) => fakeServices.has(x))
+            .map((x) => [x, mainEnv.get(x) ?? `POSTGRES_PASSWORD=pw-${x}\nHANGAR_PORT=${fakeServices.get(x)!.port}\n`]),
+        ),
+      });
+    if (url === '/restore/env-files' && req.method === 'PUT') {
+      for (const [x, text] of Object.entries((body.services ?? {}) as Record<string, string>)) mainStaged.set(x, text);
+      return send({
+        apps: {},
+        services: Object.fromEntries(Object.keys(body.services ?? {}).map((x) => [x, 'staged'])),
+      });
+    }
     if ((m = /^\/services\/([^/]+)$/.exec(url))) {
+      if (req.method === 'POST' && body.restoreEnv && mainStaged.has(m[1])) {
+        mainEnv.set(m[1], mainStaged.get(m[1])!);
+        mainStaged.delete(m[1]);
+      }
       if (req.method === 'POST')
         fakeServices.set(m[1], {
           template: body.template,
@@ -9010,6 +9034,10 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   const seenN: string[] = [];
   const nodeHas = new Set<string>();
   const nodeProxy: Record<string, { state: string; message: string; at: string }> = {};
+  const nodeEnv = new Map<string, string>();
+  const nodeStaged = new Map<string, string>();
+  const createBodies: any[] = [];
+  let nodeIgnoresEnv = false;
   let restoreFails = false;
   const ws = new WebSocket(`ws://127.0.0.1:${CORE_PORT}/api/nodes/connect`);
   const welcome = new Promise<void>((ok) => {
@@ -9024,8 +9052,27 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
       const app = /^\/apps\/([^/]+)\/deploy$/.exec(m.path);
       let bk: RegExpExecArray | null;
       if (m.path.startsWith('/ports/')) body = { free: true };
+      else if (m.path === '/restore/env-files') {
+        for (const [x, text] of Object.entries((m.body.services ?? {}) as Record<string, string>))
+          nodeStaged.set(x, text);
+        body = { apps: {}, services: Object.fromEntries(Object.keys(m.body.services ?? {}).map((x) => [x, 'staged'])) };
+      } else if (m.path === '/backup/env-files')
+        body = {
+          apps: {},
+          services: Object.fromEntries(
+            ((m.body.services ?? []) as string[]).filter((x) => nodeEnv.has(x)).map((x) => [x, nodeEnv.get(x)]),
+          ),
+        };
       else if (res && !res[3]) {
         const key = `${res[1]}:${res[2]}`;
+        if (m.method === 'POST' && res[1] === 'services') {
+          createBodies.push(m.body);
+          // An agent that ignores the staged .env makes new passwords.
+          const staged = m.body.restoreEnv && !nodeIgnoresEnv ? nodeStaged.get(res[2]) : undefined;
+          nodeEnv.set(res[2], staged ?? `POSTGRES_PASSWORD=fresh-${Math.random()}\n`);
+          nodeStaged.delete(res[2]);
+        }
+        if (m.method === 'DELETE' && res[1] === 'services') nodeEnv.delete(res[2]);
         if (m.method === 'POST') nodeHas.add(key);
         if (m.method === 'DELETE') nodeHas.delete(key);
         body = { slug: res[2], exists: nodeHas.has(key), containers: [], services: [] };
@@ -9179,6 +9226,19 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   assert.match(svcRow('mvdb').status_message, /did not start again on Main server: start it there/);
   reg.prepare(`UPDATE services SET status = 'running' WHERE slug = 'mvdb'`).run();
 
+  // A target agent that makes new passwords instead of taking the old ones:
+  // the move stops before the switch and the original stays.
+  restoreFails = false;
+  nodeIgnoresEnv = true;
+  r = await move({});
+  assert.equal(r.status, 202, r.text);
+  await waitFor(() => svcRow('mvdb').status !== 'restoring');
+  nodeIgnoresEnv = false;
+  assert.equal(svcRow('mvdb').status, 'running');
+  assert.equal(svcRow('mvdb').server_id, null);
+  assert.match(svcRow('mvdb').status_message, /did not keep its passwords and keys \(POSTGRES_PASSWORD\)/);
+  assert.ok(!nodeHas.has('services:mvdb'), 'the copy it made goes');
+
   // It works: service on the target, the app follows and runs there, the
   // old copies go.
   restoreFails = false;
@@ -9194,6 +9254,9 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   assert.equal(appRow('mvapp').status, 'live');
   assert.ok(agentCalls.slice(ok).includes('DELETE /services/mvdb'), 'old service copy removed');
   assert.ok(agentCalls.slice(ok).includes('DELETE /apps/mvapp'), 'old app copy removed');
+  // Same passwords there: its .env went along and the agent created it from it.
+  assert.equal(createBodies.at(-1).restoreEnv, true);
+  assert.match(nodeEnv.get('mvdb') ?? '', /^POSTGRES_PASSWORD=pw-mvdb$/m);
 
   // Back to the main server, where an interrupted move had left a copy
   // (its journal record vouches for it): that copy goes first.

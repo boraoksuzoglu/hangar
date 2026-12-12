@@ -273,6 +273,8 @@ export async function createService(slug: string, input: CreateServiceInput) {
       await waitHttp(input.port, m.web.health ?? '/', 180_000).catch((e) => warnings.push((e as Error).message));
     if (m.setup === 'umami' && !input.restoreEnv)
       await umamiSetup(slug).catch((e) => warnings.push(`Umami admin password not set: ${(e as Error).message}`));
+    // The staged copy of the old passwords is used up (it is in the .env now).
+    if (restored) await fs.rm(path.dirname(staged), { recursive: true, force: true });
     return { ...(await serviceStatus(slug)), warnings };
   });
 }

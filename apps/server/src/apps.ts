@@ -720,7 +720,7 @@ export function enqueueDeploy(
   rollbackOf?: number,
   opts: { skipQuota?: boolean; pin?: { commit: string; note: string }; move?: boolean } = {},
 ): Deployment {
-  if (moveHolds.has(a.id) && !opts.move) throw new HttpError(409, 'MOVE_IN_PROGRESS');
+  if (moveHolds.has(a.id) && !opts.move) throw new HttpError(409, 'APP_MOVING');
   // New builds need disk: the owner's soft disk limit (rollbacks reuse an image).
   if (!opts.skipQuota && trigger !== 'rollback') quota.checkDisk(userId ? ({ id: userId } as User) : null, a.owner_id);
   // A newer queued deploy of the same app replaces older queued ones.

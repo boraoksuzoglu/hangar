@@ -51,6 +51,8 @@ export type Template = {
   tuning?: string[];
   // Named volumes of its compose.yml (agents before the group canvas send none).
   volumes?: { name: string; service: string; path: string }[];
+  // Generated passwords and keys: .env name -> kind (kept when it moves).
+  secrets?: Record<string, string>;
 };
 
 export type SizePreset = { id: string; label: string; hint: string; containers: Record<string, number>; mb: number };

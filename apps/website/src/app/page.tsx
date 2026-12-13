@@ -10,7 +10,7 @@ export const metadata: Metadata = pageMetadata({
   path: '',
   title: t.meta.title,
   description: t.meta.description,
-  image: '/og/home.png',
+  image: '/og-home.png',
   absoluteTitle: true,
 });
 

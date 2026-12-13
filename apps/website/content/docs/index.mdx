@@ -1,23 +1,37 @@
 ---
 title: Introduction
-description: Hangar runs Supabase projects, apps and databases on your own servers, from one panel.
+description: Self-hosted Supabase with the supabase.com experience. Every project in one panel, and one MCP connection for your AI agents.
 ---
 
-Hangar is an open-source control panel for your own Linux servers. It runs:
-
-- **Supabase projects**: each one an isolated stack built from Supabase's official self-hosting images, with its own address, Studio, Edge Functions and Auth settings.
-- **Apps**: websites and servers built from a Git repository or uploaded source (static sites, Vite, Next.js, Node, or any Dockerfile).
-- **Services**: Postgres, MongoDB and Redis, which your apps link to.
-- **Ready-made apps**: Umami, Plausible and Uptime Kuma.
-
-Around them it handles what every deployment needs: domains and certificates, encrypted backups with point-in-time recovery, monitoring and notifications, several servers, several users, and one [MCP](/docs/mcp) connection that lets AI agents do all of it for you.
+Hangar is an open-source control panel for running Supabase on your own servers.
 
 ## Why Hangar
 
-- **Your servers, your data.** Everything runs in Docker on machines you control. Backups go to the S3-compatible storage you choose, encrypted before they leave the server.
-- **Supabase, unmodified.** Hangar uses Supabase's own self-hosting files and images as they are, and adds one override file. A project behaves like Supabase because it is Supabase. [Supabase Cloud](/docs/supabase-cloud) lists what differs from supabase.com.
-- **Calm operations.** Zero-downtime deploys, rollback, backups that are verified and drilled, servers that watch each other, and a recovery path for losing a whole server.
-- **Built for AI agents.** One MCP endpoint covers projects, apps, services and Hangar itself, with tokens you can limit to read-only, one project, or no deletions.
+Tools like Coolify and Dokploy make it easy to deploy a self-hosted Supabase. Running it afterwards is the hard part. Each project is a separate Docker Compose stack with its own Studio, and secrets, domains, backups and upgrades are up to you. A second project means doing all of it again.
+
+Hangar was built to make self-hosted Supabase feel like supabase.com:
+
+- **Every Supabase project in one panel.** Create a project in one click. Hangar generates its secrets, gives it a domain with a certificate, and lists it next to all your other projects, on all your servers.
+- **One MCP connection for all of them.** AI agents create projects, run SQL, apply migrations, deploy Edge Functions and read logs, across every project, through one [MCP](/docs/mcp) endpoint. Tokens can be read-only, limited to one project, or barred from deleting.
+- **What supabase.com does for you, on your servers.** Encrypted backups to your own S3 bucket, point-in-time recovery, restore drills, version upgrades with a backup first, project copies and schema diffs. Projects move between your servers, and between [supabase.com and Hangar](/docs/supabase-cloud) in both directions.
+- **No subscription, no lock-in.** Your hardware, your data, no per-project fee. Hangar is free software under the AGPL-3.0.
+
+Hangar also adds things the official setup does not have:
+
+- **Only the parts a project needs.** Choose each project's components (Auth, Data API, Storage, image transformations, Realtime). A database-only project idles at about 140 MB of memory.
+- **Studio on demand.** Studio, postgres-meta and Edge Functions start when they are used, and Studio stops after 20 idle minutes. Ten projects do not keep ten Studios in memory.
+- **Studio behind your login.** Studio opens from the panel on the project's own domain. Only the project's owner or an admin gets in, and the Studio password never reaches the browser.
+- **Supabase, unmodified.** Projects run Supabase's own self-hosting files and images as they are, with one override file. A project behaves like Supabase because it is Supabase. [Comparison with Supabase](/docs/supabase-comparison) puts Hangar next to the official setup and supabase.com.
+
+## Not only Supabase
+
+Supabase projects rarely run alone, so Hangar runs what sits next to them, from the same panel and the same MCP connection:
+
+- **Apps**: websites and servers from a Git repository or uploaded source (static sites, Vite, Next.js, Node, or any Dockerfile), with zero-downtime deploys and rollback.
+- **Services**: Postgres, MongoDB and Redis, which your apps link to.
+- **Ready-made apps**: Umami, Plausible and Uptime Kuma.
+
+Around all of them it handles domains and certificates, monitoring and notifications, uptime checks, several servers that watch each other, a recovery path for losing a whole server, and several users with their own quotas.
 
 ## Where to go next
 

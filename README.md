@@ -8,6 +8,17 @@ Hangar runs several isolated Supabase projects on one server, much like supabase
 - Every project is its own stack, with its own Postgres and services.
 - The panel, the provisioner and the MCP server are in this repository.
 
+### Why Hangar
+
+Tools like Coolify and Dokploy make it easy to deploy a self-hosted Supabase. Running many of them is the hard part: every project is its own stack with its own Studio, and secrets, domains, backups and upgrades are up to you. Hangar gives self-hosted Supabase the supabase.com experience:
+
+- every Supabase project, on every server, in one panel;
+- one MCP connection that lets AI agents manage all of them;
+- backups, point-in-time recovery and upgrades handled for you;
+- your hardware and your data, with no subscription and no per-project fee.
+
+It also runs what sits next to your projects (apps, Postgres, Redis, MongoDB), so it is not only for Supabase.
+
 > **Status:** Hangar is young (0.x). It runs real workloads, but expect rough edges, and read [Security considerations](#security-considerations) before you install it.
 
 ## Key features

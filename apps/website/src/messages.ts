@@ -7,7 +7,7 @@ export const t = {
   meta: {
     title: 'Hangar: run Supabase, apps and databases on your own servers',
     description:
-      'Hangar is an open-source control panel for your own Linux servers. It runs Supabase projects, apps and databases, with encrypted backups, point-in-time recovery and one MCP connection for AI agents.',
+      'Hangar is an open-source control panel for self-hosted Supabase: every project in one panel, one MCP connection for AI agents, encrypted backups and point-in-time recovery, and your apps and databases next to them, on your own servers.',
     ogAlt: 'Hangar: self-hosted Supabase projects, apps and services',
     docsSuffix: 'Hangar docs',
   },
@@ -28,7 +28,7 @@ export const t = {
     eyebrow: 'Open source · Self-hosted · AGPL-3.0',
     titleA: 'Self-host your stack',
     titleB: 'in one calm hangar.',
-    lead: 'Hangar runs Supabase projects, apps and databases on your own servers. One panel to deploy, route, back up and recover them, and one MCP connection that lets your AI agents do the same.',
+    lead: 'Hangar gives self-hosted Supabase the supabase.com experience: every project in one panel, and one MCP connection that lets your AI agents manage them all. Your apps and databases run next to them, on your own servers.',
     primary: 'Get started',
     secondary: 'View on GitHub',
     installLabel: 'Install on a Linux server',

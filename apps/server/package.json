@@ -13,7 +13,7 @@
     "@modelcontextprotocol/server": "^2.4.0",
     "@simplewebauthn/server": "14.1.0",
     "@supabase/mcp-server-supabase": "0.21.0",
-    "hono": "~4.13.24",
+    "hono": "~5.0.1",
     "i18next": "^27.2.12",
     "nodemailer": "^10.6.5",
     "ws": "^8.23.2",

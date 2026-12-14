@@ -20,6 +20,15 @@ updates:
     groups:
       npm-minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # The types follow the supported runtime, Node 24 (package.json engines),
+      # so they move with it, not ahead of it.
+      - dependency-name: '@types/node'
+        update-types: [version-update:semver-major]
+      # TypeScript 7 (the Go compiler) breaks typescript-eslint and the i18n
+      # check, which use the compiler API. Move once typescript-eslint supports it.
+      - dependency-name: typescript
+        update-types: [version-update:semver-major]
 
   - package-ecosystem: github-actions
     directories:

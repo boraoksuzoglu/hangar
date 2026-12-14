@@ -10,12 +10,12 @@
   },
   "dependencies": {
     "@hono/node-server": "~2.1.11",
-    "@modelcontextprotocol/server": "^2.4.0",
-    "@simplewebauthn/server": "14.1.0",
+    "@modelcontextprotocol/server": "^2.5.0",
+    "@simplewebauthn/server": "14.2.0",
     "@supabase/mcp-server-supabase": "0.21.0",
     "hono": "~4.13.24",
     "i18next": "^27.2.12",
-    "nodemailer": "^10.6.5",
+    "nodemailer": "^10.6.6",
     "ws": "^8.23.2",
     "zod": "^4.6.7"
   },

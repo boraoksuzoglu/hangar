@@ -591,7 +591,7 @@ function OwnCodeForm({
               setSlugTouched(true);
               setSlug(e.target.value.toLowerCase());
             }}
-            pattern="[a-z][a-z0-9-]{1,30}[a-z0-9]"
+            pattern="[a-z][a-z0-9\-]{1,30}[a-z0-9]"
             required
           />
         </Field>

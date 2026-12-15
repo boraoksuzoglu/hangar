@@ -78,6 +78,12 @@ async function authConfig(p: Project) {
     email_signup: bool(s.ENABLE_EMAIL_SIGNUP),
     email_confirmation_required: !bool(s.ENABLE_EMAIL_AUTOCONFIRM),
     anonymous_signins: bool(s.ENABLE_ANONYMOUS_USERS),
+    manual_linking: bool(s.ENABLE_MANUAL_LINKING),
+    google_skip_nonce_check: bool(s.EXTERNAL_SKIP_NONCE_CHECK),
+    // Empty in projects that never set them: Auth's defaults.
+    email_otp_expiry_seconds: Number(s.MAILER_OTP_EXP) || 86_400,
+    email_otp_length: Number(s.MAILER_OTP_LENGTH) || 6,
+    audit_log_in_database: !bool(s.AUDIT_LOG_DISABLE_POSTGRES),
     jwt_expiry_seconds: Number(s.JWT_EXPIRY) || null,
     smtp: {
       host: s.SMTP_HOST,
@@ -101,6 +107,18 @@ async function authConfig(p: Project) {
         ];
       }),
     ),
+  };
+}
+
+function mailTemplatesView(r: { templates: P.MailTemplate[] }, type = '') {
+  const list = r.templates.filter((t) => !type || t.type === type);
+  if (!list.length) throw new HttpError(400, 'MAIL_TEMPLATE_UNKNOWN', { template: type });
+  return {
+    // Their own text when not customized; the defaults themselves are left out.
+    templates: list.map(({ default_subject: _s, default_body: _b, variables, ...t }) => ({
+      ...t,
+      variables: variables.map((v) => `{{ .${v} }}`),
+    })),
   };
 }
 
@@ -524,7 +542,7 @@ commit;`,
       name: 'supabase_get_auth_config',
       title: 'Get Auth settings',
       description:
-        "The project's Auth settings: site URL, allowed redirect URLs, sign-up, e-mail confirmation, anonymous sign-ins, JWT expiry, SMTP and OAuth providers (secrets are only reported as set or not).",
+        "The project's Auth settings: site URL, allowed redirect URLs, sign-up, e-mail confirmation, anonymous sign-ins, account linking, e-mail code length and lifetime, JWT expiry, SMTP and OAuth providers (secrets are only reported as set or not). The e-mails' texts: supabase_get_email_templates.",
       input: { type: 'object', properties: { project: projectArg } },
       read: true,
       projectScoped: true,
@@ -534,7 +552,7 @@ commit;`,
       name: 'supabase_update_auth_config',
       title: 'Update Auth settings',
       description:
-        'Changes Auth settings; only the fields given change. For an app at https://app.example.com set site_url to it and add "https://app.example.com/**" to redirect_urls, or e-mail links and OAuth sign-in will not come back to the app. E-mail confirmation needs working SMTP (use_shared_smtp applies Hangar\'s shared SMTP). Auth restarts for a few seconds.',
+        'Changes Auth settings; only the fields given change. For an app at https://app.example.com set site_url to it and add "https://app.example.com/**" to redirect_urls, or e-mail links and OAuth sign-in will not come back to the app. E-mail confirmation needs working SMTP (use_shared_smtp applies Hangar\'s shared SMTP). To let anonymous users keep their account by linking Google or Apple (linkIdentity), turn on manual_linking and the provider. Auth restarts for a few seconds.',
       input: {
         type: 'object',
         properties: {
@@ -549,6 +567,24 @@ commit;`,
           email_signup: { type: 'boolean' },
           email_confirmation_required: { type: 'boolean' },
           anonymous_signins: { type: 'boolean' },
+          manual_linking: {
+            type: 'boolean',
+            description:
+              'Signed-in users, anonymous ones too, may link another sign-in method with linkIdentity() and remove one with unlinkIdentity().',
+          },
+          google_skip_nonce_check: {
+            type: 'boolean',
+            description: 'For native Google sign-in on iOS, whose SDK puts its own nonce in the ID token.',
+          },
+          email_otp_expiry_seconds: {
+            type: 'integer',
+            description: 'How long e-mail links and codes work (default 86400; 3600 on supabase.com).',
+          },
+          email_otp_length: { type: 'integer', description: 'Digits of an e-mail code, 6 to 10.' },
+          audit_log_in_database: {
+            type: 'boolean',
+            description: 'Whether Auth also writes its events to auth.audit_log_entries (default true).',
+          },
           jwt_expiry_seconds: { type: 'integer' },
           use_shared_smtp: { type: 'boolean', description: "Apply Hangar's shared SMTP (Hangar settings → E-mail)." },
           smtp: {
@@ -565,7 +601,7 @@ commit;`,
           providers: {
             type: 'object',
             description:
-              'e.g. {"google": {"enabled": true, "client_id": "…", "secret": "…"}}. Providers: google, github, apple, azure, discord, gitlab. Callback URL to register at the provider: <project url>/auth/v1/callback.',
+              'e.g. {"google": {"enabled": true, "client_id": "…", "secret": "…"}}. Providers: google, github, apple, azure, discord, gitlab. client_id takes several IDs separated by commas (web first, then iOS and Android). Apple needs no secret when only native sign-in (ID tokens) is used. Callback URL to register at the provider: <project url>/auth/v1/callback.',
             additionalProperties: {
               type: 'object',
               properties: { enabled: { type: 'boolean' }, client_id: { type: 'string' }, secret: { type: 'string' } },
@@ -583,6 +619,11 @@ commit;`,
         if (a.email_signup !== undefined) v.ENABLE_EMAIL_SIGNUP = !!a.email_signup;
         if (a.email_confirmation_required !== undefined) v.ENABLE_EMAIL_AUTOCONFIRM = !a.email_confirmation_required;
         if (a.anonymous_signins !== undefined) v.ENABLE_ANONYMOUS_USERS = !!a.anonymous_signins;
+        if (a.manual_linking !== undefined) v.ENABLE_MANUAL_LINKING = !!a.manual_linking;
+        if (a.google_skip_nonce_check !== undefined) v.EXTERNAL_SKIP_NONCE_CHECK = !!a.google_skip_nonce_check;
+        if (a.email_otp_expiry_seconds !== undefined) v.MAILER_OTP_EXP = Number(a.email_otp_expiry_seconds);
+        if (a.email_otp_length !== undefined) v.MAILER_OTP_LENGTH = Number(a.email_otp_length);
+        if (a.audit_log_in_database !== undefined) v.AUDIT_LOG_DISABLE_POSTGRES = !a.audit_log_in_database;
         if (a.jwt_expiry_seconds !== undefined) v.JWT_EXPIRY = Number(a.jwt_expiry_seconds);
         if (a.smtp && typeof a.smtp === 'object') {
           const m = {
@@ -606,6 +647,53 @@ commit;`,
         if (a.use_shared_smtp === true) await smtp.applyToProject(ctx.user, p);
         if (Object.keys(v).length) await P.writeSettings(ctx.user, p, v);
         return authConfig(p);
+      },
+    },
+
+    {
+      name: 'supabase_get_email_templates',
+      title: 'Get Auth e-mail templates',
+      description:
+        "The e-mails Auth sends: subject, HTML body, the variables each one can use and whether it differs from Auth's own text. Sign-in e-mails: confirmation, invite, magic_link, email_change, recovery, reauthentication. Security notices, sent only while enabled: password_changed, email_changed, phone_changed, identity_linked, identity_unlinked, mfa_factor_enrolled, mfa_factor_unenrolled.",
+      input: {
+        type: 'object',
+        properties: { project: projectArg, type: { type: 'string', description: 'Only this e-mail.' } },
+      },
+      read: true,
+      projectScoped: true,
+      run: async (a, ctx) => mailTemplatesView(await P.readMailTemplates(running(a, ctx)), str(a.type)),
+    },
+    {
+      name: 'supabase_update_email_templates',
+      title: 'Update Auth e-mail templates',
+      description:
+        'Changes the subject and HTML body of the e-mails Auth sends, and turns security notices on or off; only the fields given change. Go template syntax: {{ .ConfirmationURL }} is the link, {{ .Token }} the code to type in, {{ .Data.name }} a field of the user metadata; supabase_get_email_templates lists the variables of each e-mail. A template that does not parse or uses an unknown variable is refused. An empty string puts back the default. E-mails need working SMTP. Auth restarts for a few seconds.',
+      input: {
+        type: 'object',
+        properties: {
+          project: projectArg,
+          templates: {
+            type: 'object',
+            description:
+              'e.g. {"confirmation": {"subject": "Welcome", "body": "<h2>Your code: {{ .Token }}</h2>"}, "identity_linked": {"enabled": true}}',
+            additionalProperties: {
+              type: 'object',
+              properties: {
+                subject: { type: 'string' },
+                body: { type: 'string', description: 'HTML, at most 256 KB.' },
+                enabled: { type: 'boolean', description: 'Security notices only.' },
+              },
+            },
+          },
+        },
+        required: ['templates'],
+      },
+      projectScoped: true,
+      run: async (a, ctx) => {
+        const r = await P.writeMailTemplates(ctx.user, running(a, ctx), a.templates);
+        return {
+          templates: mailTemplatesView(r).templates.filter((t) => Object.hasOwn(a.templates, t.type)),
+        };
       },
     },
 

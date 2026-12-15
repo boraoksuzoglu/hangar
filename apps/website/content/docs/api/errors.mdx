@@ -152,6 +152,13 @@ Generated from the error catalog in the server code. `code` never changes with t
 | `LOGIN_EXPIRED` | Time is up; sign in again with your email and password. |
 | `LOGIN_INVALID` | Incorrect email or password. |
 | `LOGIN_RATE_LIMITED` | Too many failed attempts. Try again in 15 minutes. |
+| `MAIL_BODY_INVALID` | E-mail template "&#123;&#123;template&#125;&#125;": the body must be text of at most &#123;&#123;maxKb&#125;&#125; KB. |
+| `MAIL_SUBJECT_INVALID` | E-mail template "&#123;&#123;template&#125;&#125;": the subject must be one line of at most &#123;&#123;max&#125;&#125; characters. |
+| `MAIL_TEMPLATES_REQUIRED` | No e-mail template to change was given. |
+| `MAIL_TEMPLATE_BROKEN` | E-mail template "&#123;&#123;template&#125;&#125;" has a mistake: &#123;&#123;detail&#125;&#125; |
+| `MAIL_TEMPLATE_NO_SWITCH` | "&#123;&#123;template&#125;&#125;" is always sent; only security notices can be turned on and off. |
+| `MAIL_TEMPLATE_UNKNOWN` | Unknown e-mail template: &#123;&#123;template&#125;&#125; |
+| `MAIL_TEMPLATE_UNKNOWN_VARIABLE` | E-mail template "&#123;&#123;template&#125;&#125;" cannot use &#123;&#123;variable&#125;&#125;. Available: &#123;&#123;allowed&#125;&#125; |
 | `MCP_ACTION_LIST_SET` | The action must be list or set. |
 | `MCP_ACTION_LIST_SET_DELETE` | The action must be list, set or delete. |
 | `MCP_APP_ACTION_INVALID` | The action must be stop, start or restart. |

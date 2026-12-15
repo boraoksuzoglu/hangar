@@ -79,8 +79,10 @@ import {
   proxyStatus,
   publicUrl,
   localAddress,
+  readMailTemplates,
   readSettings,
   syncProxy,
+  writeMailTemplates,
   writeSettings,
   addDomain,
   extraDomains,
@@ -1231,6 +1233,15 @@ api.get('/projects/:slug/settings', async (c) => {
 api.patch('/projects/:slug/settings', async (c) => {
   const p = projectForUser(c.get('user'), c.req.param('slug'));
   return c.json({ settings: await writeSettings(c.get('user'), p, await body(c)) });
+});
+
+api.get('/projects/:slug/mail-templates', async (c) =>
+  c.json(await readMailTemplates(projectForUser(c.get('user'), c.req.param('slug')))),
+);
+
+api.put('/projects/:slug/mail-templates', async (c) => {
+  const p = projectForUser(c.get('user'), c.req.param('slug'));
+  return c.json(await writeMailTemplates(c.get('user'), p, (await body(c)).templates));
 });
 
 api.get('/projects/:slug/logs/:service', async (c) => {

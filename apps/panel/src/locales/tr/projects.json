@@ -42,6 +42,7 @@
     "stats": "İstatistik",
     "configuration": "Yapılandırma",
     "auth": "Auth ayarları",
+    "emails": "E-posta şablonları",
     "manage": "Yönetim"
   },
   "studio": {
@@ -93,28 +94,118 @@
       "emailSignin": "E-posta + şifre ile giriş",
       "confirmEmail": "E-posta onayı iste",
       "confirmEmailHint": "Kullanıcı e-postasını onaylamadan giriş yapamaz. SMTP gerekir.",
-      "anonymous": "Anonim girişler"
+      "anonymous": "Anonim girişler",
+      "linking": "Hesap bağlama",
+      "linkingHint": "Giriş yapmış kullanıcılar, misafirler de dahil, hesabına Google, Apple gibi giriş yöntemleri ekleyebilir (linkIdentity) ve kaldırabilir.",
+      "auditLog": "Auth olay kaydını veritabanında tut",
+      "auditLogHint": "Girişler ve diğer olaylar auth.audit_log_entries tablosuna yazılır. Kapalıyken yalnızca Auth’un kendi loguna yazılır, tablo büyümez."
     },
     "smtp": {
-      "desc": "Onay, şifre sıfırlama ve magic link e-postaları için.",
+      "desc": "Onay, şifre sıfırlama ve magic link e-postaları için. Metinleri: <link>E-posta şablonları</link>.",
       "port": "Port",
       "user": "Kullanıcı",
       "password": "Şifre",
       "passwordSaved": "Kayıtlı. Değiştirmek için yenisini yaz; sunucu, port ya da kullanıcı değişirse yeniden girilmeli.",
       "from": "Gönderen adresi",
-      "fromName": "Gönderen adı"
+      "fromName": "Gönderen adı",
+      "otpExpiry": "Bağlantı ve kodların süresi (saniye)",
+      "otpExpiryHint": "E-postadaki bağlantı ya da kod ne kadar geçerli kalsın.",
+      "otpLength": "Kod uzunluğu (hane)",
+      "otpLengthHint": "6 ile 10 arası."
     },
     "social": {
       "desc": "Sağlayıcıdaki callback adresi: <code>{{url}}</code>",
-      "appleHint": "Client ID: Services ID ya da bundle ID. Secret: Apple’ın ürettiği JWT.",
+      "appleHint": "Client ID: Services ID ya da bundle ID. Secret: Apple’ın ürettiği JWT; yalnızca yerel (native) giriş kullanıyorsan gerekmez.",
       "clientId": "Client ID",
       "secret": "Secret",
       "secretSaved": "Kayıtlı. Değiştirmek için yenisini yaz.",
-      "skipNonce": "ID token nonce kontrolünü atla",
-      "skipNonceHint": "Mobilde yerel Google girişi için genelde gerekir."
+      "skipNonce": "Google ID token için nonce kontrolünü atla",
+      "skipNonceHint": "iOS’ta yerel Google girişi için genelde gerekir.",
+      "clientIdHint": "Birden fazlaysa virgülle ayır, önce web olan (sonra iOS, Android)."
     },
     "notSet": "Henüz girilmedi.",
     "saved": "Kaydedildi, Auth yeniden başlatıldı."
+  },
+  "emails": {
+    "signin": {
+      "title": "Giriş e-postaları",
+      "desc": "Kayıt, giriş ve hesap değişikliklerinde Auth’un gönderdiği e-postalar. Konusunu ve içeriğini değiştirmek için birini aç."
+    },
+    "security": {
+      "title": "Güvenlik bildirimleri",
+      "desc": "Kullanıcıya hesabındaki bir değişikliği haber verir. Yalnızca açtıkların gönderilir."
+    },
+    "noSmtp": "Bu projede henüz SMTP sunucusu yok, bu yüzden e-posta gönderilmez. <link>SMTP’yi ayarla</link>",
+    "customized": "Özelleştirildi",
+    "send": "Gönder: {{name}}",
+    "back": "← Tüm e-postalar",
+    "subject": "Konu",
+    "body": "İçerik (HTML)",
+    "view": "Görünüm",
+    "edit": "Düzenle",
+    "preview": "Önizleme",
+    "previewHint": "Örnek değerlerle. Başka sitelerdeki görseller burada yüklenmez, e-postada yüklenir. <code>{{block}}</code> bloklarının iki tarafı da gösterilir.",
+    "variables": "Kullanabileceğin değişkenler (kopyalamak için tıkla)",
+    "copied": "Kopyalandı",
+    "reset": "Varsayılana dön",
+    "resetTitle": "Varsayılan metne dönülsün mü?",
+    "resetBody": "Kaydettiğinde bu e-posta için yazdığın konu ve içerik silinir.",
+    "saved": "Kaydedildi, Auth yeniden başlatıldı.",
+    "unknown": "Böyle bir e-posta yok.",
+    "types": {
+      "confirmation": {
+        "name": "Kayıt onayı",
+        "desc": "Yeni kayıttan sonra adresi onaylamak için."
+      },
+      "invite": {
+        "name": "Davet",
+        "desc": "Bir kullanıcıyı davet ettiğinde."
+      },
+      "magic_link": {
+        "name": "Magic link ya da kod",
+        "desc": "Şifresiz giriş."
+      },
+      "email_change": {
+        "name": "E-posta adresi değişikliği",
+        "desc": "Yeni adresi onaylamak için; misafir kullanıcı e-posta eklediğinde de gider."
+      },
+      "recovery": {
+        "name": "Şifre sıfırlama",
+        "desc": "Kullanıcı şifresini unuttuğunda."
+      },
+      "reauthentication": {
+        "name": "Doğrulama kodu",
+        "desc": "Yeni şifre gibi hassas bir değişiklikten önce istenir."
+      },
+      "password_changed": {
+        "name": "Şifre değişti",
+        "desc": "Şifre değiştirildikten sonra."
+      },
+      "email_changed": {
+        "name": "E-posta adresi değişti",
+        "desc": "E-posta adresi değiştirildikten sonra."
+      },
+      "phone_changed": {
+        "name": "Telefon numarası değişti",
+        "desc": "Telefon numarası değiştirildikten sonra."
+      },
+      "identity_linked": {
+        "name": "Giriş yöntemi bağlandı",
+        "desc": "Google ya da Apple gibi bir hesap bağlandıktan sonra."
+      },
+      "identity_unlinked": {
+        "name": "Giriş yöntemi kaldırıldı",
+        "desc": "Bağlı bir hesap kaldırıldıktan sonra."
+      },
+      "mfa_factor_enrolled": {
+        "name": "İki adımlı yöntem eklendi",
+        "desc": "İki adımlı giriş yöntemi eklendikten sonra."
+      },
+      "mfa_factor_unenrolled": {
+        "name": "İki adımlı yöntem kaldırıldı",
+        "desc": "İki adımlı giriş yöntemi kaldırıldıktan sonra."
+      }
+    }
   },
   "logs": {
     "desc": "Bileşenin son {{n}} satırı.",

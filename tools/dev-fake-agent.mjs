@@ -9,6 +9,8 @@ const services = new Map();
 const apps = new Set();
 const fns = new Map(); // `${project}/${name}` -> { version, files, updated }
 const fnSecrets = new Set(['STRIPE_SECRET_KEY']);
+const settings = {}; // project slug -> saved .env values
+const mails = {}; // project slug -> e-mail templates
 const features = {}; // project slug -> components
 let verifyJwt = true;
 // Stable pseudo-random memory per name (dev only).
@@ -20,6 +22,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 const tplDir = new URL('../templates/services', import.meta.url).pathname;
 const { sizingOf } = await import('../apps/agent/src/service-sizes.ts');
+const { mailTemplateViews, mergeTemplates } = await import('../apps/agent/src/mail-templates.ts');
 const { composeVolumes } = await import('../apps/agent/src/compose-volumes.ts');
 const templates = fs
   .readdirSync(tplDir)
@@ -415,6 +418,18 @@ http
     }
     if (url === '/backup/status') return send({ configured: true, bucket: 'demo' });
     // Stage 10 screens.
+    if ((m = /^\/projects\/([^/]+)\/mail-templates$/.exec(url))) {
+      try {
+        if (req.method === 'PUT') mails[m[1]] = mergeTemplates(mails[m[1]] ?? {}, body.templates);
+      } catch (e) {
+        return send({ error: e.message, code: e.code, params: e.params }, e.status);
+      }
+      return send(mailTemplateViews(mails[m[1]] ?? {}));
+    }
+    if ((m = /^\/projects\/([^/]+)\/settings$/.exec(url))) {
+      settings[m[1]] = { ...settings[m[1]], ...body.values };
+      return send({});
+    }
     if ((m = /^\/projects\/([^/]+)\/limits$/.exec(url))) {
       globalThis.lim ??= {};
       if (req.method === 'PUT') Object.assign(globalThis.lim, body.memory ?? {}, { cpus: body.cpus });
@@ -539,17 +554,22 @@ http
         Object.fromEntries(
           body.keys.map((k) => [
             k,
-            /ENABLED|DISABLE|ENABLE_/.test(k)
-              ? 'false'
-              : k === 'JWT_EXPIRY'
-                ? '3600'
-                : /SECRET|PASS/.test(k)
-                  ? ''
-                  : `demo-${k.toLowerCase()}`,
+            settings[m[1]]?.[k] !== undefined
+              ? settings[m[1]][k]
+              : /ENABLED|DISABLE|ENABLE_|SKIP_/.test(k)
+                ? 'false'
+                : k === 'SMTP_HOST'
+                  ? 'supabase-mail'
+                  : /^MAILER_OTP/.test(k)
+                    ? ''
+                    : k === 'JWT_EXPIRY'
+                      ? '3600'
+                      : /SECRET|PASS/.test(k)
+                        ? ''
+                        : `demo-${k.toLowerCase()}`,
           ]),
         ),
       );
-    if (/\/settings$/.test(url)) return send({});
     if ((m = /^\/apps\/([^/]+)\/deploy$/.exec(url))) {
       apps.add(m[1]);
       await new Promise((r) => setTimeout(r, 4000));

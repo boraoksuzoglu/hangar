@@ -14,6 +14,7 @@ import { AgentError, projectDir, status, componentEnv, componentsOf, upgradeComp
 import { spawnLogged } from './backup.ts';
 import { stampNewProject } from './upgrade.ts';
 import { WRITABLE_KEYS } from './settings.ts';
+import { copyMailTemplates } from './mail-templates.ts';
 import { agentConfig } from './config.ts';
 import { readVaultKey, vaultUnreadable, writeVaultKey } from './vault-key.ts';
 
@@ -207,6 +208,8 @@ export async function cloneProject(
         );
         report.push(`${fns.length} edge function(s) copied`);
       }
+      const mails = await copyMailTemplates(src, dst);
+      if (mails) report.push(`${mails} Auth e-mail template(s) copied`);
 
       await runOk('docker', ['compose', 'up', '-d', '--wait', '--wait-timeout', '300'], {
         cwd: dst,

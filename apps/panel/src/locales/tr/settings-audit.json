@@ -67,6 +67,7 @@
     "projectRestart": "Projeyi yeniden başlattı",
     "projectDelete": "Projeyi sildi",
     "projectSettings": "Proje ayarlarını değiştirdi",
+    "projectMailTemplates": "Auth e-posta şablonlarını değiştirdi",
     "projectOwner": "Proje sahibini değiştirdi",
     "projectRestore": "Yedekten geri yükleme başlattı",
     "projectRestoreFailed": "Geri yükleme başarısız",

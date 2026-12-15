@@ -163,7 +163,7 @@ Every address Hangar serves, grouped by host: main domains of apps, Supabase pro
 
 ## Supabase projects (`supabase_*`)
 
-39 tools.
+41 tools.
 
 ### supabase_list_projects
 
@@ -341,7 +341,7 @@ Recent logs of one of the project's services: api (gateway), postgres, auth, sto
 
 **Get Auth settings** · `read` `project token`
 
-The project's Auth settings: site URL, allowed redirect URLs, sign-up, e-mail confirmation, anonymous sign-ins, JWT expiry, SMTP and OAuth providers (secrets are only reported as set or not).
+The project's Auth settings: site URL, allowed redirect URLs, sign-up, e-mail confirmation, anonymous sign-ins, account linking, e-mail code length and lifetime, JWT expiry, SMTP and OAuth providers (secrets are only reported as set or not). The e-mails' texts: supabase_get_email_templates.
 
 | Name | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -351,7 +351,7 @@ The project's Auth settings: site URL, allowed redirect URLs, sign-up, e-mail co
 
 **Update Auth settings** · `project token`
 
-Changes Auth settings; only the fields given change. For an app at https://app.example.com set site_url to it and add "https://app.example.com/**" to redirect_urls, or e-mail links and OAuth sign-in will not come back to the app. E-mail confirmation needs working SMTP (use_shared_smtp applies Hangar's shared SMTP). Auth restarts for a few seconds.
+Changes Auth settings; only the fields given change. For an app at https://app.example.com set site_url to it and add "https://app.example.com/**" to redirect_urls, or e-mail links and OAuth sign-in will not come back to the app. E-mail confirmation needs working SMTP (use_shared_smtp applies Hangar's shared SMTP). To let anonymous users keep their account by linking Google or Apple (linkIdentity), turn on manual_linking and the provider. Auth restarts for a few seconds.
 
 | Name | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -362,10 +362,37 @@ Changes Auth settings; only the fields given change. For an app at https://app.e
 | `email_signup` | `boolean` |  |  |
 | `email_confirmation_required` | `boolean` |  |  |
 | `anonymous_signins` | `boolean` |  |  |
+| `manual_linking` | `boolean` |  | Signed-in users, anonymous ones too, may link another sign-in method with linkIdentity() and remove one with unlinkIdentity(). |
+| `google_skip_nonce_check` | `boolean` |  | For native Google sign-in on iOS, whose SDK puts its own nonce in the ID token. |
+| `email_otp_expiry_seconds` | `integer` |  | How long e-mail links and codes work (default 86400; 3600 on supabase.com). |
+| `email_otp_length` | `integer` |  | Digits of an e-mail code, 6 to 10. |
+| `audit_log_in_database` | `boolean` |  | Whether Auth also writes its events to auth.audit_log_entries (default true). |
 | `jwt_expiry_seconds` | `integer` |  |  |
 | `use_shared_smtp` | `boolean` |  | Apply Hangar's shared SMTP (Hangar settings → E-mail). |
 | `smtp` | `object {host, port, user, password, sender_email, sender_name}` |  |  |
-| `providers` | `object` |  | e.g. &#123;"google": &#123;"enabled": true, "client_id": "…", "secret": "…"&#125;&#125;. Providers: google, github, apple, azure, discord, gitlab. Callback URL to register at the provider: &lt;project url&gt;/auth/v1/callback. |
+| `providers` | `object` |  | e.g. &#123;"google": &#123;"enabled": true, "client_id": "…", "secret": "…"&#125;&#125;. Providers: google, github, apple, azure, discord, gitlab. client_id takes several IDs separated by commas (web first, then iOS and Android). Apple needs no secret when only native sign-in (ID tokens) is used. Callback URL to register at the provider: &lt;project url&gt;/auth/v1/callback. |
+
+### supabase_get_email_templates
+
+**Get Auth e-mail templates** · `read` `project token`
+
+The e-mails Auth sends: subject, HTML body, the variables each one can use and whether it differs from Auth's own text. Sign-in e-mails: confirmation, invite, magic_link, email_change, recovery, reauthentication. Security notices, sent only while enabled: password_changed, email_changed, phone_changed, identity_linked, identity_unlinked, mfa_factor_enrolled, mfa_factor_unenrolled.
+
+| Name | Type | Required | Description |
+| --- | --- | --- | --- |
+| `project` | `string` |  | Supabase project slug (from supabase_list_projects). |
+| `type` | `string` |  | Only this e-mail. |
+
+### supabase_update_email_templates
+
+**Update Auth e-mail templates** · `project token`
+
+Changes the subject and HTML body of the e-mails Auth sends, and turns security notices on or off; only the fields given change. Go template syntax: &#123;&#123; .ConfirmationURL &#125;&#125; is the link, &#123;&#123; .Token &#125;&#125; the code to type in, &#123;&#123; .Data.name &#125;&#125; a field of the user metadata; supabase_get_email_templates lists the variables of each e-mail. A template that does not parse or uses an unknown variable is refused. An empty string puts back the default. E-mails need working SMTP. Auth restarts for a few seconds.
+
+| Name | Type | Required | Description |
+| --- | --- | --- | --- |
+| `project` | `string` |  | Supabase project slug (from supabase_list_projects). |
+| `templates` | `object` | yes | e.g. &#123;"confirmation": &#123;"subject": "Welcome", "body": "&lt;h2&gt;Your code: &#123;&#123; .Token &#125;&#125;&lt;/h2&gt;"&#125;, "identity_linked": &#123;"enabled": true&#125;&#125; |
 
 ### supabase_list_functions
 

@@ -14,6 +14,7 @@ import { AddressesSection } from './Addresses.tsx';
 import { UpgradeSection } from './Upgrade.tsx';
 import { FunctionsTab } from './Functions.tsx';
 import { LimitsSection } from './Limits.tsx';
+import { EmailTemplates } from './EmailTemplates.tsx';
 import { StatsTab } from './Stats.tsx';
 import { SchemaDiffSection } from './SchemaDiff.tsx';
 import { GroupPicker, type GroupRef } from '../Groups.tsx';
@@ -80,6 +81,7 @@ export function ProjectPage() {
       label: t('nav.configuration'),
       items: [
         { label: t('nav.auth'), to: `${base}/auth` },
+        { label: t('nav.emails'), to: `${base}/emails` },
         { label: t('nav.manage'), to: `${base}/danger` },
       ],
     },
@@ -137,6 +139,7 @@ export function ProjectPage() {
         <Routes>
           <Route index element={<Overview d={data} reload={reload} />} />
           <Route path="auth" element={<AuthSettings slug={slug} />} />
+          <Route path="emails/:type?" element={<EmailTemplates slug={slug} />} />
           <Route path="functions" element={<FunctionsTab p={p} />} />
           <Route path="stats" element={<StatsTab path={`/projects/${slug}`} />} />
           <Route path="backups" element={<ProjectBackups p={p} />} />
@@ -321,7 +324,7 @@ const PROVIDERS: { key: string; name: string }[] = [
 // Which section of the Auth page a setting is in (the save bar says what changed).
 type AuthSection = 'general' | 'smtp' | 'social';
 const sectionOf = (k: string): AuthSection =>
-  k.startsWith('SMTP_')
+  k.startsWith('SMTP_') || k.startsWith('MAILER_')
     ? 'smtp'
     : k === 'EXTERNAL_SKIP_NONCE_CHECK' || PROVIDERS.some((p) => k.startsWith(`${p.key}_`))
       ? 'social'
@@ -420,9 +423,30 @@ function AuthSettings({ slug }: { slug: string }) {
             onChange={(x) => set('ENABLE_ANONYMOUS_USERS', x)}
             label={t('auth.general.anonymous')}
           />
+          <Toggle
+            checked={bool('ENABLE_MANUAL_LINKING')}
+            onChange={(x) => set('ENABLE_MANUAL_LINKING', x)}
+            label={t('auth.general.linking')}
+            hint={t('auth.general.linkingHint')}
+          />
+          <Toggle
+            checked={!bool('AUDIT_LOG_DISABLE_POSTGRES')}
+            onChange={(x) => set('AUDIT_LOG_DISABLE_POSTGRES', !x)}
+            label={t('auth.general.auditLog')}
+            hint={t('auth.general.auditLogHint')}
+          />
         </Section>
 
-        <Section title={t('auth.sections.smtp')} desc={t('auth.smtp.desc')}>
+        <Section
+          title={t('auth.sections.smtp')}
+          desc={
+            <Trans
+              t={t}
+              i18nKey="auth.smtp.desc"
+              components={{ link: <Link className="underline" to={`/projects/${slug}/emails`} /> }}
+            />
+          }
+        >
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label={t('common:fields.server')}>
               <input
@@ -457,6 +481,25 @@ function AuthSettings({ slug }: { slug: string }) {
             <Field label={t('auth.smtp.fromName')}>
               <input value={str('SMTP_SENDER_NAME')} onChange={(e) => set('SMTP_SENDER_NAME', e.target.value)} />
             </Field>
+            <Field label={t('auth.smtp.otpExpiry')} hint={t('auth.smtp.otpExpiryHint')}>
+              <input
+                type="number"
+                min={60}
+                value={str('MAILER_OTP_EXP')}
+                onChange={(e) => set('MAILER_OTP_EXP', e.target.value)}
+                placeholder="86400"
+              />
+            </Field>
+            <Field label={t('auth.smtp.otpLength')} hint={t('auth.smtp.otpLengthHint')}>
+              <input
+                type="number"
+                min={6}
+                max={10}
+                value={str('MAILER_OTP_LENGTH')}
+                onChange={(e) => set('MAILER_OTP_LENGTH', e.target.value)}
+                placeholder="6"
+              />
+            </Field>
           </div>
         </Section>
 
@@ -481,7 +524,10 @@ function AuthSettings({ slug }: { slug: string }) {
               />
               {bool(`${pr.key}_ENABLED`) && (
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label={t('auth.social.clientId')}>
+                  <Field
+                    label={t('auth.social.clientId')}
+                    hint={['GOOGLE', 'APPLE'].includes(pr.key) ? t('auth.social.clientIdHint') : undefined}
+                  >
                     <input
                       value={str(`${pr.key}_CLIENT_ID`)}
                       onChange={(e) => set(`${pr.key}_CLIENT_ID`, e.target.value)}

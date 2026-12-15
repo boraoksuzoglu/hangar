@@ -862,6 +862,23 @@ async function pitrAtSource(slug: string, from: number | null): Promise<boolean>
   return st?.enabled === true;
 }
 
+/** How many customized Auth e-mails the move has to bring along (an older Hangar there has none). */
+async function mailsAtSource(slug: string, from: number | null): Promise<number> {
+  try {
+    const r = await nodes.agentOn<{ templates?: { customized: boolean; enabled?: boolean }[] }>(
+      from,
+      'GET',
+      `/projects/${slug}/mail-templates`,
+      undefined,
+      120_000,
+    );
+    return (r?.templates ?? []).filter((t) => t.customized || t.enabled).length;
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 404) return 0;
+    throw e;
+  }
+}
+
 /** A move's original waits until PITR runs on the target: does it now (on, with a base of its own period)? */
 async function pitrEstablished(r: MoveRecord): Promise<boolean> {
   const st = await nodes
@@ -886,6 +903,7 @@ export async function moveProject(user: User, p: Project, input: { server?: unkn
   if (!p.domain) throw new HttpError(400, 'MOVE_PROJECT_NO_DOMAIN');
   const left = await destination('project', p.slug, to);
   const pitrOn = await pitrAtSource(p.slug, from);
+  const mails = await mailsAtSource(p.slug, from);
   // The checks above awaited: read it again, with no await from here to the
   // journal record (the fence).
   const now = getProject(p.slug);
@@ -922,7 +940,7 @@ export async function moveProject(user: User, p: Project, input: { server?: unkn
       // required and every counted row must be back, failed rules on Auth,
       // Storage and Vault tables fail it, and Vault's secrets must decrypt.
       const res = await createOnTarget(r, (receipt) =>
-        nodes.agentOn<{ report: string[]; strict?: boolean }>(
+        nodes.agentOn<{ report: string[]; strict?: boolean; mailTemplates?: number }>(
           to,
           'POST',
           `/projects/${p.slug}/restore`,
@@ -932,6 +950,10 @@ export async function moveProject(user: User, p: Project, input: { server?: unkn
       );
       if (res.strict !== true)
         throw new Error(`Hangar on ${label(to)} cannot check a move's restore strictly; update Hangar on that server`);
+      if (mails && res.mailTemplates !== mails)
+        throw new Error(
+          `Hangar on ${label(to)} did not bring back the ${mails} customized Auth e-mail(s); update Hangar on that server`,
+        );
       const extra = (
         db.prepare('SELECT domain FROM project_domains WHERE project_id = ?').all(p.id) as { domain: string }[]
       ).map((x) => x.domain);

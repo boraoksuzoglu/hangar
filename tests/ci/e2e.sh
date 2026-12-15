@@ -200,12 +200,26 @@ rc() { # slug url mode
     node:24-alpine node restore-check.mjs "$3"
 }
 check "seed demo2" rc demo2 "https://demo2.$D" seed
+# Account linking, a provider and a customized e-mail reach Auth, and come back with the backup.
+api PATCH /projects/demo2/settings '{"ENABLE_MANUAL_LINKING":true,"GOOGLE_ENABLED":true,"GOOGLE_CLIENT_ID":"web, ios"}' >/dev/null
+api PUT /projects/demo2/mail-templates '{"templates":{"recovery":{"subject":"Reset for $5","body":"<b>{{ .Token }}</b>"}}}' >/dev/null
+auth_settings() { # slug
+  local env
+  env="$(docker exec "hangar-$1-auth-1" env)"
+  grep -qx 'GOTRUE_SECURITY_MANUAL_LINKING_ENABLED=true' <<<"$env" &&
+    grep -qx 'GOTRUE_EXTERNAL_GOOGLE_ENABLED=true' <<<"$env" &&
+    grep -qx 'GOTRUE_EXTERNAL_GOOGLE_CLIENT_ID=web,ios' <<<"$env" &&
+    grep -qx 'GOTRUE_MAILER_SUBJECTS_RECOVERY=Reset for $5' <<<"$env" &&
+    [ "$(docker exec "hangar-$1-auth-1" sh -c 'wget -qO- "$GOTRUE_MAILER_TEMPLATES_RECOVERY"')" = '<b>{{ .Token }}</b>' ]
+}
+check "account linking, Google and an e-mail template reach Auth" auth_settings demo2
 out="$(cli backup run admin demo2 || true)"; echo "$out"
 SOURCE="$(echo "$out" | awk '{print $4}')"
 check "backup ok" bash -c "[[ '$out' == *': ok '* ]]"
 check "restore (keep keys)" bash -c "docker exec -i hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts backup restore admin '$SOURCE' Restored restored --keep-keys < '$KEY' | tee /dev/stderr | grep -q ': running'"
 sleep 3
 check "restored data + same user" rc restored "https://restored.$D" verify
+check "restored Auth settings and e-mail template" auth_settings restored
 check "delete with final backup" bash -c "docker exec hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts project delete admin restored | grep -q deleted"
 
 step "a move's strict restore acceptance (Auth user, Storage file, Vault secret, table with RLS)"
@@ -298,6 +312,7 @@ sleep 70
 check "pitr restore to $T_MID" bash -c "docker exec -i hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts pitr restore admin demo2 '$T_MID' 'Demo2 once' demo2-once < '$KEY' | tee /dev/stderr | grep -q ': running'"
 check "pitr: only the first row" bash -c "[ \"\$(docker exec hangar-demo2-once-db-1 psql -U supabase_admin -d postgres -tAc 'select count(*) from public.pitr_t where v = 1')\" = 1 ] && [ \"\$(docker exec hangar-demo2-once-db-1 psql -U supabase_admin -d postgres -tAc 'select count(*) from public.pitr_t')\" = 1 ]"
 check "pitr: the Vault secret reads back" test "$(pgq demo2-once "select decrypted_secret from vault.decrypted_secrets where name = 'e2e_secret'")" = 'e2e vault value'
+check "pitr: Auth settings and e-mail template on the copy" auth_settings demo2-once
 check "pitr: live project untouched" bash -c "[ \"\$(docker exec hangar-demo2-db-1 psql -U supabase_admin -d postgres -tAc 'select count(*) from public.pitr_t')\" = 2 ]"
 cli project delete admin demo2-once --no-backup >/dev/null
 cli pitr disable admin demo2 >/dev/null
@@ -359,6 +374,7 @@ for _ in $(seq 1 30); do
   [ "$(curl -s --cacert "$CA" -o /dev/null -w '%{http_code}' "https://demo2.$D/auth/v1/health" || true)" != 000 ] && break
   sleep 2
 done
+check "dr: Auth settings and e-mail template are back" auth_settings demo2
 mkdir -p "$HANGAR_HOME/.cache" && cp -a "$WORK/e2e-tools" "$HANGAR_HOME/.cache/e2e"
 check "dr: demo2 data and its user (same keys)" rc demo2 "https://demo2.$D" verify
 check "dr: service data back" bash -c "[ \"\$(docker exec hangar-svc-drdb psql -U app -d app -tAc 'select v from t')\" = 'dr ok' ]"

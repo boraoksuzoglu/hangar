@@ -7,7 +7,25 @@ version can change things). The panel shows this file in its system
 settings, so entries are short and written for the people who run Hangar.
 How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/releasing/).
 
-## [Unreleased]
+## [0.2.0] - Unreleased
+
+### Added
+
+- **Account linking** for Supabase projects (Auth settings): signed-in users, anonymous guests included, can link Google, Apple and other sign-in methods to their account with `linkIdentity()` and keep their data.
+- **Auth e-mail templates:** change the subject and HTML of every e-mail a project's Auth sends, with a preview, and turn on security notices (password changed, sign-in method linked…). A template with a mistake is refused when you save it. They are part of backups, copies and moves.
+- More Auth settings: how long e-mail links and codes work, how many digits a code has, and whether Auth keeps its event log in the database.
+- MCP: `supabase_get_email_templates` and `supabase_update_email_templates`; `supabase_update_auth_config` also takes the settings above.
+- Moving a project from or to supabase.com also moves these settings, the e-mail templates and the extra Google and Apple client IDs.
+
+### Changed
+
+- Google and Apple take several client IDs separated by commas (web, iOS, Android), and Apple works without a secret when you only use native sign-in.
+- "Skip the nonce check" is now for Google ID tokens only.
+
+### Fixed
+
+- **Social sign-in (Google, Apple, GitHub, Microsoft, Discord, GitLab) had no effect:** the settings were saved but never reached Auth. An existing project takes them over the next time you save its Auth settings, so check that only the providers you want are on.
+- The name fields of new projects, apps and restores check the format again.
 
 ## [0.1.0] - 2026-12-12
 

@@ -67,6 +67,7 @@
     "projectRestart": "Restarted a project",
     "projectDelete": "Deleted a project",
     "projectSettings": "Changed project settings",
+    "projectMailTemplates": "Changed the Auth e-mail templates",
     "projectOwner": "Changed the project owner",
     "projectRestore": "Started a restore from backup",
     "projectRestoreFailed": "Restore failed",

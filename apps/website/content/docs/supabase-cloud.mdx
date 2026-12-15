@@ -19,17 +19,17 @@ The import always creates a **new** Hangar project; the supabase.com project is 
 - the database: roles, schema and data, including Auth users and Storage metadata, dumped the way the Supabase CLI does it (through supabase.com's session pooler, over IPv4);
 - Storage files;
 - Edge Functions (code and the JWT setting);
-- Auth settings.
+- Auth settings and e-mail templates.
 
 Some things cannot be exported by supabase.com, so the import ends with a to-do list:
 
-- Edge Function secret values and OAuth client secrets (imported sign-in providers start disabled until you enter them);
+- Edge Function secret values and OAuth client secrets (imported sign-in providers start disabled until you enter them; one that has no secret there, such as Apple for native sign-in only, stays on);
 - a custom SMTP server;
 - your apps must switch to the new URL and keys. Passwords keep working, but existing sessions are signed out once, because the JWT key is new.
 
 ### Export to supabase.com
 
-The target must be an **existing, empty** supabase.com project with the same or a newer Postgres version. The export moves the database, Storage files, Edge Functions **with** their secrets, and Auth settings including provider secrets and SMTP. The Hangar project is not changed.
+The target must be an **existing, empty** supabase.com project with the same or a newer Postgres version. The export moves the database, Storage files, Edge Functions **with** their secrets, and Auth settings including provider secrets, SMTP and e-mail templates. The Hangar project is not changed.
 
 Progress and logs are shown in the panel; agents follow them with `supabase_cloud_move_status`. Some SQL errors in the log are harmless ("already exists" for platform objects); errors about your own tables, functions or policies matter.
 

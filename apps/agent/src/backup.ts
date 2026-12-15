@@ -43,6 +43,7 @@ import {
 } from './vault-key.ts';
 import { validateServers, withPrivateDir, writeServerEnvTree } from './envfiles.ts';
 import { agentConfig } from './config.ts';
+import { countMailTemplates, mailProfiles, syncMailTemplates } from './mail-templates.ts';
 
 const TEMPLATES = agentConfig().templates;
 export const REMOTE = 'hb';
@@ -497,6 +498,7 @@ export async function backupProject(slug: string) {
         'hangar.override.yml',
         ...(existsSync(path.join(dir, 'functions.env')) ? ['functions.env'] : []),
         ...(existsSync(path.join(dir, 'volumes/functions')) ? ['volumes/functions'] : []),
+        ...(existsSync(path.join(dir, 'mail-templates')) ? ['mail-templates'] : []),
       ];
       const config = spawnLogged('tar', ['-C', dir, '--exclude=volumes/functions/main', '-cf', '-', ...configFiles]);
       config.child.stdin!.end();
@@ -514,6 +516,7 @@ export async function backupProject(slug: string) {
         objects,
         // Restore and verification hold the backup to this (vaultKeyDeclared).
         vaultKey: vaultKey !== null,
+        mailTemplates: await countMailTemplates(dir),
         encryption: { tool: 'age', recipient },
         supabase: { ...supabaseVersionInfo(), project: await projectVersion(slug).catch(() => null) },
       };
@@ -904,13 +907,13 @@ async function restoreCounts(s3: S3, idFile: string, source: string): Promise<Re
 async function restoreManifest(
   s3: S3,
   source: string,
-): Promise<{ objects: Record<string, number>; counts?: unknown; vaultKey?: unknown }> {
+): Promise<{ objects: Record<string, number>; counts?: unknown; vaultKey?: unknown; mailTemplates?: unknown }> {
   const r = await run('rclone', ['cat', `${REMOTE}:${s3.bucket}/${source}/manifest.json`], {
     timeoutMs: 120_000,
     env: rcloneEnv(s3),
   });
   if (r.code !== 0) throw new Error(`cannot read the backup's manifest: ${tail(r.stderr, 2)}`);
-  let man: { objects?: unknown; counts?: unknown; vaultKey?: unknown };
+  let man: { objects?: unknown; counts?: unknown; vaultKey?: unknown; mailTemplates?: unknown };
   try {
     man = JSON.parse(r.stdout);
   } catch {
@@ -972,9 +975,8 @@ export async function restoreProject(slug: string, input: RestoreInput) {
       // Vault's key, when the manifest says the backup has it: read and
       // checked before anything is made (a declared key that is missing or
       // not valid fails the restore; the bucket's listing is not asked).
-      const vaultKey = vaultKeyDeclared(await restoreManifest(s3, input.source))
-        ? await declaredVaultKey(s3, idFile, input.source)
-        : null;
+      const manifest = await restoreManifest(s3, input.source);
+      const vaultKey = vaultKeyDeclared(manifest) ? await declaredVaultKey(s3, idFile, input.source) : null;
       await fs.mkdir(path.dirname(dir), { recursive: true, mode: 0o700 });
       await fs.mkdir(dir, { mode: 0o700 });
       await writeReceipt(dir, receipt);
@@ -1008,6 +1010,8 @@ export async function restoreProject(slug: string, input: RestoreInput) {
               COMPOSE_PROJECT_NAME: `hangar-${slug}`,
               POOLER_TENANT_ID: slug,
               STUDIO_DEFAULT_PROJECT: slug,
+              // On again once the templates are here (syncMailTemplates).
+              COMPOSE_PROFILES: mailProfiles(parseEnv(old), false),
             });
             report.push('kept the original keys and settings');
           } finally {
@@ -1197,8 +1201,8 @@ export async function restoreProject(slug: string, input: RestoreInput) {
         );
         report.push('storage files restored');
 
-        // Edge Functions and their secrets (backups from before they were
-        // included simply have none).
+        // Edge Functions and their secrets, the Auth e-mail templates (backups
+        // from before they were included simply have none).
         await download(
           s3,
           idFile,
@@ -1211,6 +1215,7 @@ export async function restoreProject(slug: string, input: RestoreInput) {
             '-',
             'volumes/functions',
             'functions.env',
+            'mail-templates',
           ]),
           true,
         );
@@ -1245,6 +1250,13 @@ export async function restoreProject(slug: string, input: RestoreInput) {
           }
           report.push(`${fns.length} edge function(s) restored`);
         }
+        const mails = await syncMailTemplates(dir);
+        // Older backups do not say how many they have.
+        if (typeof manifest.mailTemplates === 'number' && manifest.mailTemplates !== mails) {
+          const text = `${mails} of ${manifest.mailTemplates} Auth e-mail template(s) restored`;
+          if (input.strict) throw new Error(text);
+          report.push(`warning: ${text}`);
+        } else if (mails) report.push(`${mails} Auth e-mail template(s) restored`);
 
         await runOk('docker', ['compose', 'up', '-d', '--wait', '--wait-timeout', '300'], {
           cwd: dir,
@@ -1254,6 +1266,7 @@ export async function restoreProject(slug: string, input: RestoreInput) {
           slug,
           report,
           warnings: restored.warnings.slice(0, 10).join('\n'),
+          mailTemplates: mails,
           ...(input.strict ? { strict: true } : {}),
         };
       } catch (e) {

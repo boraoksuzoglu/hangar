@@ -63,6 +63,7 @@ import {
 } from './pitr-plan.ts';
 import { stampNewProject } from './upgrade.ts';
 import { agentConfig } from './config.ts';
+import { copyMailTemplates } from './mail-templates.ts';
 import { log } from './log.ts';
 import { VAULT_KEY_OBJECT, captureVaultKey, readVaultKey, vaultUnreadable, writeVaultKey } from './vault-key.ts';
 
@@ -933,6 +934,8 @@ export async function pitrRestore(
           STUDIO_DEFAULT_PROJECT: target,
         });
         await fs.writeFile(path.join(dst, '.env'), env, { mode: 0o600 });
+        // Before anything starts: this .env may already turn their file server on.
+        await copyMailTemplates(src, dst);
 
         const data = dataDir(target);
         await fs.mkdir(data, { recursive: true });
@@ -1096,7 +1099,7 @@ export async function pitrRestore(
           ]);
         if (existsSync(path.join(src, 'functions.env')))
           await runOk('cp', ['-a', path.join(src, 'functions.env'), path.join(dst, 'functions.env')]);
-        report.push('Storage files and Edge Functions copied from the source as they are now');
+        report.push('Storage files, Edge Functions and Auth e-mail templates copied from the source as they are now');
 
         if (!vaultKey) await runOk('docker', ['compose', 'restart', 'db'], { cwd: dst, timeoutMs: 300_000 });
         await runOk('docker', ['compose', 'up', '-d', '--wait', '--wait-timeout', '300'], {

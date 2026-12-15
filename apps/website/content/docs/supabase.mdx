@@ -78,13 +78,35 @@ The same is available to AI agents: `supabase_deploy_function`, `supabase_set_fu
 
 **Auth settings** edits the project's GoTrue settings without Studio:
 
-- **General**: site URL, allowed redirect URLs, session (JWT) length, allow new sign-ups, e-mail and password sign-in, require e-mail confirmation, anonymous sign-ins.
-- **SMTP**: host, port, user, password, sender address and name.
-- **Social sign-in**: Google, Apple, GitHub, Microsoft (Azure), Discord and GitLab, each with a client ID and secret. The callback URL to register with the provider is shown (`https://<domain>/auth/v1/callback`). For native Google sign-in on mobile, turn on "Skip ID token nonce check".
+- **General**: site URL, allowed redirect URLs, session (JWT) length, allow new sign-ups, e-mail and password sign-in, require e-mail confirmation, anonymous sign-ins, account linking, and whether Auth also writes its event log to `auth.audit_log_entries`.
+- **SMTP**: host, port, user, password, sender address and name; how long e-mail links and codes work (24 hours unless you change it) and how many digits a code has (6 to 10).
+- **Social sign-in**: Google, Apple, GitHub, Microsoft (Azure), Discord and GitLab, each with a client ID and secret. The callback URL to register with the provider is shown (`https://<domain>/auth/v1/callback`). Google and Apple take several client IDs separated by commas: the web one first, then iOS and Android. Apple needs no secret if you only use native sign-in. For native Google sign-in on iOS, turn on "Skip the nonce check for Google ID tokens".
 
 Saving recreates only the services whose settings changed (and Studio, if it was open). An invalid value rolls the change back. Passwords and secrets are write-only: the form shows whether they are set, and an empty field keeps the stored value. Changing the SMTP host, port or user clears the stored password.
 
 New projects start with e-mail confirmation **off**, because e-mail needs SMTP. After you set up SMTP, turn on **Require e-mail confirmation**.
+
+### Account linking
+
+With **Account linking** on, a signed-in user can add another sign-in method to the same account. The usual case is a guest who started with an anonymous sign-in and now wants to keep their data: turn on **Anonymous sign-ins**, **Account linking** and the provider, then call this in your app:
+
+```ts
+await supabase.auth.linkIdentity({ provider: 'google' });
+```
+
+The user keeps the same ID, so their rows stay theirs, and is no longer anonymous. `unlinkIdentity()` removes a method again. With linking off, Auth answers `manual_linking_disabled`.
+
+### E-mail templates
+
+**E-mail templates** lists the e-mails Auth sends: confirm sign-up, invite, magic link or code, change e-mail address, reset password and the verification code. Open one to change its subject and HTML, and see it with sample values in **Preview**. **Security notices** tell users about a change to their account (password, e-mail address, phone number, linked sign-in methods, two-step sign-in); only the ones you turn on are sent.
+
+- Templates use Auth's own syntax: `{{ .ConfirmationURL }}` is the link, `{{ .Token }}` the code, `{{ .Data.name }}` a field of the user's metadata. Each e-mail's page lists the variables it can use.
+- A template that does not parse or uses an unknown variable is refused when you save it. Auth itself would quietly send its default text, or a link without an address.
+- **Back to default** returns to Auth's own text. An e-mail you did not change follows the Supabase version the project runs.
+- Auth reads the HTML over HTTP, so a project with a changed body runs one more small container, `mail-templates` (about 2 MB of memory), that only the project's own containers can reach.
+- They are included in backups, copies and moves. AI agents use `supabase_get_email_templates` and `supabase_update_email_templates`.
+
+E-mails need SMTP.
 
 ### Shared SMTP
 
@@ -135,7 +157,7 @@ Upgrades are never automatic. Each one sends a notification (event **Supabase up
 
 ## Copies and schema diffs
 
-**Management → Copy** creates a copy of a project on the same server: the database (with Auth users), Storage files, Edge Functions and their secrets, Auth settings and components, with **new keys** (Vault's root key excepted: the copy gets the source's, so that Vault's secrets stay readable). The source keeps running. Use it for staging.
+**Management → Copy** creates a copy of a project on the same server: the database (with Auth users), Storage files, Edge Functions and their secrets, Auth settings, e-mail templates and components, with **new keys** (Vault's root key excepted: the copy gets the source's, so that Vault's secrets stay readable). The source keeps running. Use it for staging.
 
 **Management → Schema** compares two projects on the same server: it generates the SQL that brings the target's schema (for example the live project) in line with the source (for example the staging copy), using Supabase's own diff engine (`pg-delta`, the one behind `supabase db diff`). Only the schema changes, never the data. Applying the plan:
 

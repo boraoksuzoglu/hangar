@@ -17,6 +17,7 @@
 #       imgproxy  -> image transformations
 #       functions -> Edge Functions
 #       pooler    -> Supavisor
+#       mail      -> serves the customized Auth e-mail templates to Auth
 #   - Asymmetric (ES256) JWT keys and sb_publishable_/sb_secret_ keys are on.
 #   - Memory limits and log rotation on every service.
 
@@ -53,6 +54,74 @@ services:
       # Extra project domains (Hangar "additional addresses"): Auth may build
       # e-mail links for requests that arrive on them.
       GOTRUE_MAILER_EXTERNAL_HOSTS: ${HANGAR_EXTERNAL_HOSTS:-}
+      # Signed-in users (anonymous ones too) may link Google, Apple… to their
+      # account with linkIdentity().
+      GOTRUE_SECURITY_MANUAL_LINKING_ENABLED: ${ENABLE_MANUAL_LINKING:-false}
+      # E-mail codes and links: how long they work (seconds), digits of a code.
+      GOTRUE_MAILER_OTP_EXP: ${MAILER_OTP_EXP:-86400}
+      GOTRUE_MAILER_OTP_LENGTH: ${MAILER_OTP_LENGTH:-6}
+      # true: auth.audit_log_entries gets no new rows (Auth's own log keeps them).
+      GOTRUE_AUDIT_LOG_DISABLE_POSTGRES: ${AUDIT_LOG_DISABLE_POSTGRES:-false}
+      # Social sign-in (upstream ships these commented out).
+      GOTRUE_EXTERNAL_GOOGLE_ENABLED: ${GOOGLE_ENABLED:-false}
+      GOTRUE_EXTERNAL_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOTRUE_EXTERNAL_GOOGLE_SECRET: ${GOOGLE_SECRET:-}
+      GOTRUE_EXTERNAL_GOOGLE_REDIRECT_URI: ${API_EXTERNAL_URL}/callback
+      # Google's iOS SDK puts its own nonce in the ID token.
+      GOTRUE_EXTERNAL_GOOGLE_SKIP_NONCE_CHECK: ${EXTERNAL_SKIP_NONCE_CHECK:-false}
+      GOTRUE_EXTERNAL_APPLE_ENABLED: ${APPLE_ENABLED:-false}
+      GOTRUE_EXTERNAL_APPLE_CLIENT_ID: ${APPLE_CLIENT_ID:-}
+      GOTRUE_EXTERNAL_APPLE_SECRET: ${APPLE_SECRET:-}
+      GOTRUE_EXTERNAL_APPLE_REDIRECT_URI: ${API_EXTERNAL_URL}/callback
+      GOTRUE_EXTERNAL_GITHUB_ENABLED: ${GITHUB_ENABLED:-false}
+      GOTRUE_EXTERNAL_GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GOTRUE_EXTERNAL_GITHUB_SECRET: ${GITHUB_SECRET:-}
+      GOTRUE_EXTERNAL_GITHUB_REDIRECT_URI: ${API_EXTERNAL_URL}/callback
+      GOTRUE_EXTERNAL_AZURE_ENABLED: ${AZURE_ENABLED:-false}
+      GOTRUE_EXTERNAL_AZURE_CLIENT_ID: ${AZURE_CLIENT_ID:-}
+      GOTRUE_EXTERNAL_AZURE_SECRET: ${AZURE_SECRET:-}
+      GOTRUE_EXTERNAL_AZURE_REDIRECT_URI: ${API_EXTERNAL_URL}/callback
+      GOTRUE_EXTERNAL_DISCORD_ENABLED: ${DISCORD_ENABLED:-false}
+      GOTRUE_EXTERNAL_DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:-}
+      GOTRUE_EXTERNAL_DISCORD_SECRET: ${DISCORD_SECRET:-}
+      GOTRUE_EXTERNAL_DISCORD_REDIRECT_URI: ${API_EXTERNAL_URL}/callback
+      GOTRUE_EXTERNAL_GITLAB_ENABLED: ${GITLAB_ENABLED:-false}
+      GOTRUE_EXTERNAL_GITLAB_CLIENT_ID: ${GITLAB_CLIENT_ID:-}
+      GOTRUE_EXTERNAL_GITLAB_SECRET: ${GITLAB_SECRET:-}
+      GOTRUE_EXTERNAL_GITLAB_REDIRECT_URI: ${API_EXTERNAL_URL}/callback
+    # Subjects and addresses of the customized e-mail templates, and which
+    # security notices are on (written by the agent: mail-templates.ts).
+    env_file:
+      - path: ./mail-templates/auth.env
+        required: false
+    depends_on:
+      mail-templates:
+        condition: service_healthy
+        required: false
+
+  # Auth reads a template's body only over HTTP, so a project with customized
+  # bodies runs this file server (about 2 MB of memory) on its own network.
+  mail-templates:
+    image: busybox:1.37.0
+    profiles: ["mail"]
+    restart: unless-stopped
+    command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./mail-templates/html:/www:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health.txt"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+      start_interval: 1s
+    logging: *logging
+    mem_limit: 32m
+    cpus: ${HANGAR_CPUS:-0}
 
   rest:
     profiles: ["rest"]

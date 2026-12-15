@@ -54,6 +54,7 @@ import { verifyProjectBackup, verifyServiceBackup } from './verify.ts';
 import { backupAppSources, restoreAppSources, serverRestoreFromBackup } from './app-sources.ts';
 import { drillBegin, drillCancel, drillEnd, drillItem, drillPreflight, drillRegistry, drillSweep } from './drill.ts';
 import { getLimits, setLimits } from './limits.ts';
+import { mailTemplates, writeMailTemplates } from './mail-templates.ts';
 import { resourceDisk } from './disk.ts';
 import { projectSizes, readRequests } from './stats.ts';
 import { runJob, syncWorkers, workerLogs, workerStatus } from './jobs.ts';
@@ -167,6 +168,8 @@ route('DELETE', '/projects/:slug', async (p, b) => {
 route('POST', '/projects/:slug/actions/:act', async (p) => action(p.slug, p.act));
 route('POST', '/projects/:slug/values', async (p, b) => readValues(p.slug, b?.keys ?? []));
 route('PATCH', '/projects/:slug/settings', async (p, b) => writeSettings(p.slug, b?.values ?? {}));
+route('GET', '/projects/:slug/mail-templates', async (p) => mailTemplates(p.slug));
+route('PUT', '/projects/:slug/mail-templates', async (p, b) => writeMailTemplates(p.slug, b?.templates));
 route('PUT', '/projects/:slug/domains', async (p, b) => setDomains(p.slug, b?.publicUrl, b?.extraHosts));
 route('GET', '/projects/:slug/logs/:service', async (p, _b, u) => ({
   text: await logs(

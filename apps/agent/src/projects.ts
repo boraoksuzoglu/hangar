@@ -52,7 +52,7 @@ async function composeOk(slug: string, args: string[], timeoutMs = 600_000) {
   return r.stdout;
 }
 
-async function readEnvFile(slug: string): Promise<string> {
+export async function readEnvFile(slug: string): Promise<string> {
   try {
     return await fs.readFile(path.join(projectDir(slug), '.env'), 'utf8');
   } catch {
@@ -220,7 +220,7 @@ export const DEFAULT_COMPONENTS: Record<Component, boolean> = {
   imgproxy: false,
   realtime: false,
 };
-const OTHER_PROFILES = ['functions', 'pooler']; // kept as they are
+const OTHER_PROFILES = ['functions', 'pooler', 'mail']; // kept as they are
 
 const profilesOf = (env: Map<string, string>) =>
   (env.get('COMPOSE_PROFILES') ?? '')
@@ -352,15 +352,15 @@ export async function readValues(slug: string, keys: string[]) {
   return out;
 }
 
-// Recreate only the services whose configuration changed.
-async function applyEnv(slug: string, values: Record<string, string>) {
+// Recreate only the services whose configuration changed. `undo` puts back
+// what the caller changed besides .env, before a rollback starts the old one.
+export async function applyEnv(slug: string, values: Record<string, string>, undo?: () => Promise<void>) {
   const text = await readEnvFile(slug);
   // Hangar's own layer follows the installed Hangar version (the upstream
   // Supabase copy stays as the project was created until it is upgraded).
-  await fs.copyFile(
-    path.join(TEMPLATES, 'supabase/hangar.override.yml'),
-    path.join(projectDir(slug), 'hangar.override.yml'),
-  );
+  const layer = path.join(projectDir(slug), 'hangar.override.yml');
+  const oldLayer = await fs.readFile(layer).catch(() => null);
+  await fs.copyFile(path.join(TEMPLATES, 'supabase/hangar.override.yml'), layer);
   await writeEnvFile(slug, patchEnv(text, values));
   try {
     await composeOk(slug, ['up', '-d', '--wait', '--wait-timeout', '300']);
@@ -368,8 +368,11 @@ async function applyEnv(slug: string, values: Record<string, string>) {
     if (st.services.some((s) => s.service === 'studio' && s.state === 'running'))
       await composeOk(slug, ['--profile', 'studio', 'up', '-d', 'studio']);
   } catch (e) {
-    // Roll back the file so a bad value does not stick.
+    // Roll back the files so a bad value does not stick. The old layer too: a
+    // newer one can give settings an effect they did not have before.
     await writeEnvFile(slug, text);
+    if (oldLayer) await fs.writeFile(layer, oldLayer);
+    await undo?.();
     await compose(slug, ['up', '-d']);
     throw e;
   }

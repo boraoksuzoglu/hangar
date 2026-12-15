@@ -1,4 +1,4 @@
-// The code editor of Edge Functions: CodeMirror 6 with TypeScript / JSX /
+// The code editor of Edge Functions and e-mail templates: CodeMirror 6 with TypeScript / JSX /
 // JSON highlighting, bracket matching, search and auto-indent. Loaded on
 // demand (lazy) so the rest of the panel does not carry it. Its colours come
 // from the theme variables (--syn-*), so it follows the light/dark theme.
@@ -105,6 +105,7 @@ const theme = EditorView.theme({
 
 const language = (file: string): Extension => {
   if (/\.json$/i.test(file)) return json();
+  if (/\.html$/i.test(file)) return []; // e-mail templates: plain text
   return javascript({ typescript: !/\.jsx?$|\.mjs$/i.test(file), jsx: /\.[jt]sx$/i.test(file) });
 };
 

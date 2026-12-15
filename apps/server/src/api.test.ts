@@ -10,6 +10,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { compareSemver, groupCommits, parseChangelog, sectionsBetween, stableReleases } from './releases.ts';
+import { mailTemplateViews, mergeTemplates } from '../../agent/src/mail-templates.ts';
+import type { AgentError } from '../../agent/src/projects.ts';
 
 const CORE_PORT = 54980;
 const AGENT_PORT = 54981;
@@ -152,6 +154,7 @@ const proxyRefuses = new Set<string>();
 let proxyRev = 0;
 const proxyStaleReads = new Map<string, number>();
 let proxyStatusReads = 0;
+const mailStores: Record<string, Parameters<typeof mailTemplateViews>[0]> = {};
 const settingsCalls: { slug: string; values: Record<string, string> }[] = [];
 const cloudCalls: { method: string; url: string; body: any }[] = [];
 const migrationCalls: { url: string; body: any }[] = [];
@@ -624,6 +627,16 @@ before(async () => {
       settingsCalls.push({ slug: m[1], values: body.values });
       return send({ ok: true });
     }
+    // The agent's own checks and texts, without its files and containers.
+    if ((m = /^\/projects\/([^/]+)\/mail-templates$/.exec(url))) {
+      try {
+        if (req.method === 'PUT') mailStores[m[1]] = mergeTemplates(mailStores[m[1]] ?? {}, body.templates);
+      } catch (e) {
+        const { message, code, params, status } = e as AgentError;
+        return send({ error: message, code, params }, status);
+      }
+      return send(mailTemplateViews(mailStores[m[1]] ?? {}));
+    }
     if (/^\/projects\/([^/]+)\/clone$/.test(url)) {
       created.add(body.target);
       return send({ slug: body.target, report: ['new keys', 'database copied (3 auth users)'] });
@@ -953,6 +966,20 @@ before(async () => {
                 jwt_exp: 3600,
                 external_google_enabled: true,
                 external_google_client_id: 'gid',
+                external_google_additional_client_ids: 'gid-ios,gid-android',
+                external_google_skip_nonce_check: true,
+                // Native sign-in only: no secret to ask for.
+                external_apple_enabled: true,
+                external_apple_client_id: 'com.example.app',
+                external_apple_secret: '',
+                security_manual_linking_enabled: true,
+                mailer_otp_exp: 3600,
+                mailer_otp_length: 6,
+                mailer_subjects_confirmation: 'Welcome to Example',
+                mailer_templates_confirmation_content: '<p>{{ .Token }}</p>',
+                mailer_templates_recovery_content: '<a href="{{ .Nope }}">x</a>',
+                mailer_notifications_identity_linked_enabled: true,
+                mailer_templates_identity_linked_notification_content: '<p>{{ .Provider }}</p>',
                 smtp_host: null,
               }
             : {},
@@ -1479,6 +1506,57 @@ test('projects: create, isolation between users, keys, settings', async () => {
   );
   await patch({ SMTP_SENDER_NAME: 'Demo 2' });
   assert.deepEqual(lastSettings(), { SMTP_SENDER_NAME: 'Demo 2' });
+
+  // Account linking, and several client IDs written with spaces.
+  await patch({ ENABLE_MANUAL_LINKING: true, GOOGLE_CLIENT_ID: ' web-id, ios-id ,' });
+  assert.deepEqual(lastSettings(), { ENABLE_MANUAL_LINKING: 'true', GOOGLE_CLIENT_ID: 'web-id,ios-id' });
+});
+
+test('Auth e-mail templates: read, change, refuse a mistake, MCP, not for others', async () => {
+  const path = '/api/projects/demo/mail-templates';
+  const put = (templates: unknown) => call(path, { method: 'PUT', cookie: member, body: { templates } });
+  const first = (await call(path, { cookie: member })).json.templates;
+  assert.equal(first.length, 13);
+  assert.ok(first.every((t: { customized: boolean }) => !t.customized));
+
+  const ok = await put({ confirmation: { subject: 'Welcome', body: '<p>{{ .Token }}</p>' } });
+  assert.equal(ok.status, 200, ok.text);
+  const conf = ok.json.templates.find((t: { type: string }) => t.type === 'confirmation');
+  assert.equal(conf.customized, true);
+  assert.equal(conf.subject, 'Welcome');
+
+  const bad = await put({ confirmation: { body: '<a href="{{ .ConfirmationUrl }}">' } });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.json.code, 'MAIL_TEMPLATE_UNKNOWN_VARIABLE', bad.text);
+  assert.match(bad.json.message, /\{\{ \.ConfirmationUrl \}\}.*\{\{ \.ConfirmationURL \}\}/);
+  assert.equal((await put({})).json.code, 'MAIL_TEMPLATES_REQUIRED');
+
+  assert.notEqual((await call('/api/projects/adminproj/mail-templates', { cookie: member })).status, 200);
+
+  const tok = (await call('/api/mcp/tokens', { method: 'POST', cookie: member, body: { name: 'mails' } })).json.token;
+  const tool = async (name: string, args: object) => {
+    const r = (await mcp(tok, 'tools/call', { name, arguments: { project: 'demo', ...args } })).json.result;
+    return { error: r.isError === true, text: r.content[0].text as string };
+  };
+  const one = await tool('supabase_get_email_templates', { type: 'confirmation' });
+  assert.equal(JSON.parse(one.text).templates[0].subject, 'Welcome');
+  assert.doesNotMatch(one.text, /default_body/);
+  const set = await tool('supabase_update_email_templates', {
+    templates: { confirmation: { subject: '', body: '' }, identity_linked: { enabled: true } },
+  });
+  assert.ok(!set.error, set.text);
+  assert.deepEqual(
+    JSON.parse(set.text).templates.map((t: { type: string; customized: boolean; enabled?: boolean }) => [
+      t.type,
+      t.customized,
+      t.enabled,
+    ]),
+    [
+      ['confirmation', false, undefined],
+      ['identity_linked', false, true],
+    ],
+  );
+  assert.ok((await tool('supabase_update_email_templates', { templates: { confirmation: { body: '{{' } } })).error);
 });
 
 test('studio gate', async () => {
@@ -4791,8 +4869,19 @@ test('migration: token, import from supabase.com, export, MCP tools and prompts'
   assert.deepEqual(migrationCalls.find((c) => c.url.endsWith('/load'))!.body.endpoint, { project: 'cloud-app' });
   const auth = settingsCalls.filter((x) => x.slug === 'cloud-app').at(-1)!.values;
   assert.equal(auth.SITE_URL, 'https://app.example.org');
-  assert.equal(auth.GOOGLE_CLIENT_ID, 'gid');
+  assert.equal(auth.GOOGLE_CLIENT_ID, 'gid,gid-ios,gid-android');
   assert.equal(auth.GOOGLE_ENABLED, 'false', 'no secret yet, so off');
+  assert.equal(auth.APPLE_ENABLED, 'true', 'no secret there either: works as it is');
+  assert.ok(!job.todo.some((t: string) => /Apple/.test(t)));
+  assert.equal(auth.ENABLE_MANUAL_LINKING, 'true');
+  assert.equal(auth.EXTERNAL_SKIP_NONCE_CHECK, 'true');
+  assert.equal(auth.MAILER_OTP_EXP, '3600');
+  // E-mail templates come along; one with a mistake is left out and noted.
+  assert.deepEqual(mailStores['cloud-app'], {
+    confirmation: { subject: 'Welcome to Example', body: '<p>{{ .Token }}</p>' },
+    identity_linked: { body: '<p>{{ .Provider }}</p>', enabled: true },
+  });
+  assert.ok(job.todo.some((t: string) => /"recovery" was not taken over/.test(t)));
   assert.ok(job.todo.some((t: string) => /STRIPE_KEY/.test(t)));
   assert.ok(job.todo.some((t: string) => /Google/.test(t)));
 
@@ -4816,6 +4905,13 @@ test('migration: token, import from supabase.com, export, MCP tools and prompts'
   const patch = cloudCalls.find((c) => c.method === 'PATCH' && c.url.endsWith('/config/auth'))!;
   assert.equal(patch.body.site_url, 'value-of-SITE_URL');
   assert.equal('jwt_exp' in patch.body, false, 'non-numeric values are skipped');
+  // The notice is on there already, so only the texts are sent.
+  const mails = cloudCalls.filter((c) => c.method === 'PATCH' && c.url.endsWith('/config/auth')).at(-1)!.body;
+  assert.deepEqual(mails, {
+    mailer_subjects_confirmation: 'Welcome to Example',
+    mailer_templates_confirmation_content: '<p>{{ .Token }}</p>',
+    mailer_templates_identity_linked_notification_content: '<p>{{ .Provider }}</p>',
+  });
   fakeSecrets.clear();
 
   // A load that dies half-way (psql killed) fails the move; it is never "done".
@@ -10292,6 +10388,20 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   assert.equal(r.status, 409, r.text);
   assert.equal(r.json.code, 'MOVE_PITR_UNKNOWN');
   assert.ok(!agentCalls.slice(pUnknown).some((c) => /mvproj\/(actions|backup)/.test(c)));
+  // Customized Auth e-mails an older Hangar there does not bring back: the same.
+  mailStores.mvproj = { recovery: { subject: 'Reset it' } };
+  r = await pmove();
+  assert.equal(r.status, 202, r.text);
+  await waitFor(() => moves()[0].status !== 'running', 20_000);
+  delete mailStores.mvproj;
+  assert.equal(moves()[0].status, 'failed');
+  assert.match(moves()[0].message, /did not bring back the 1 customized Auth e-mail/);
+  assert.equal(
+    (reg.prepare(`SELECT server_id FROM projects WHERE slug = 'mvproj'`).get() as { server_id: number | null })
+      .server_id,
+    null,
+  );
+  await waitFor(async () => (await call('/api/projects/mvproj', { cookie: admin })).json.project.status === 'running');
   // An agent there that cannot accept a move's restore strictly: the move
   // stops before the switch, the project stays and starts again.
   nodeNotStrict = true;

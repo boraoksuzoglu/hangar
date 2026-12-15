@@ -42,6 +42,7 @@
     "stats": "Stats",
     "configuration": "Configuration",
     "auth": "Auth settings",
+    "emails": "Email templates",
     "manage": "Manage"
   },
   "studio": {
@@ -93,28 +94,118 @@
       "emailSignin": "Sign-in with email and password",
       "confirmEmail": "Require email confirmation",
       "confirmEmailHint": "Users can't sign in until they confirm their email. Needs SMTP.",
-      "anonymous": "Anonymous sign-ins"
+      "anonymous": "Anonymous sign-ins",
+      "linking": "Account linking",
+      "linkingHint": "Signed-in users, guests included, can add Google, Apple and other sign-in methods to their account (linkIdentity) and remove them.",
+      "auditLog": "Keep the Auth event log in the database",
+      "auditLogHint": "Sign-ins and other events go to auth.audit_log_entries. Off: only to Auth's own log, so the table stops growing."
     },
     "smtp": {
-      "desc": "For confirmation, password reset and magic link emails.",
+      "desc": "For confirmation, password reset and magic link emails. Their texts: <link>Email templates</link>.",
       "port": "Port",
       "user": "Username",
       "password": "Password",
       "passwordSaved": "Saved. Type a new one to change it; enter it again if the server, port or username changes.",
       "from": "Sender address",
-      "fromName": "Sender name"
+      "fromName": "Sender name",
+      "otpExpiry": "Lifetime of links and codes (seconds)",
+      "otpExpiryHint": "How long an email link or code works.",
+      "otpLength": "Code length (digits)",
+      "otpLengthHint": "6 to 10."
     },
     "social": {
       "desc": "Callback URL for the provider: <code>{{url}}</code>",
-      "appleHint": "Client ID: the Services ID or bundle ID. Secret: the JWT that Apple generates.",
+      "appleHint": "Client ID: the Services ID or bundle ID. Secret: the JWT that Apple generates; not needed if you only use native sign-in.",
       "clientId": "Client ID",
       "secret": "Secret",
       "secretSaved": "Saved. Type a new one to change it.",
-      "skipNonce": "Skip the ID token nonce check",
-      "skipNonceHint": "Usually needed for native Google sign-in on mobile."
+      "skipNonce": "Skip the nonce check for Google ID tokens",
+      "skipNonceHint": "Usually needed for native Google sign-in on iOS.",
+      "clientIdHint": "Separate several with commas, the web one first (then iOS, Android)."
     },
     "notSet": "Not set yet.",
     "saved": "Saved. Auth restarted."
+  },
+  "emails": {
+    "signin": {
+      "title": "Sign-in emails",
+      "desc": "The emails Auth sends for sign-up, sign-in and account changes. Open one to change its subject and content."
+    },
+    "security": {
+      "title": "Security notices",
+      "desc": "Tells users about a change to their account. Only the ones you turn on are sent."
+    },
+    "noSmtp": "This project has no SMTP server yet, so no email is sent. <link>Set up SMTP</link>",
+    "customized": "Customized",
+    "send": "Send: {{name}}",
+    "back": "← All emails",
+    "subject": "Subject",
+    "body": "Content (HTML)",
+    "view": "View",
+    "edit": "Edit",
+    "preview": "Preview",
+    "previewHint": "With sample values. Images from other sites do not load here, but they do in the email. Both sides of an <code>{{block}}</code> are shown.",
+    "variables": "Variables you can use (click to copy)",
+    "copied": "Copied",
+    "reset": "Back to default",
+    "resetTitle": "Put back the default text?",
+    "resetBody": "Your subject and content for this email are removed when you save.",
+    "saved": "Saved. Auth restarted.",
+    "unknown": "There is no such email.",
+    "types": {
+      "confirmation": {
+        "name": "Confirm sign-up",
+        "desc": "After a new sign-up, to confirm the address."
+      },
+      "invite": {
+        "name": "Invite",
+        "desc": "When you invite a user."
+      },
+      "magic_link": {
+        "name": "Magic link or code",
+        "desc": "Sign-in without a password."
+      },
+      "email_change": {
+        "name": "Change email address",
+        "desc": "To confirm a new address; also when a guest adds an email."
+      },
+      "recovery": {
+        "name": "Reset password",
+        "desc": "When a user forgot their password."
+      },
+      "reauthentication": {
+        "name": "Verification code",
+        "desc": "Asked for before a sensitive change, such as a new password."
+      },
+      "password_changed": {
+        "name": "Password changed",
+        "desc": "After the password was changed."
+      },
+      "email_changed": {
+        "name": "Email address changed",
+        "desc": "After the email address was changed."
+      },
+      "phone_changed": {
+        "name": "Phone number changed",
+        "desc": "After the phone number was changed."
+      },
+      "identity_linked": {
+        "name": "Sign-in method linked",
+        "desc": "After an account such as Google or Apple was linked."
+      },
+      "identity_unlinked": {
+        "name": "Sign-in method removed",
+        "desc": "After a linked account was removed."
+      },
+      "mfa_factor_enrolled": {
+        "name": "Two-step method added",
+        "desc": "After a two-step sign-in method was added."
+      },
+      "mfa_factor_unenrolled": {
+        "name": "Two-step method removed",
+        "desc": "After a two-step sign-in method was removed."
+      }
+    }
   },
   "logs": {
     "desc": "The last {{n}} lines of the component.",

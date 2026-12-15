@@ -20,7 +20,19 @@ function gatewayUrl(p: Project) {
   return `https://${p.domain}`;
 }
 import { decrypt, encrypt } from './security.ts';
-import { createProject, getProject, projectKeys, publicUrl, waitForJob, writeSettings } from './projects.ts';
+import {
+  createProject,
+  getProject,
+  projectKeys,
+  publicUrl,
+  readMailTemplates,
+  settingValues,
+  splitList,
+  waitForJob,
+  writeMailTemplates,
+  writeSettings,
+  type MailTemplate,
+} from './projects.ts';
 import { HttpError } from './errors.ts';
 import { config } from './config.ts';
 import * as fns from './functions.ts';
@@ -288,11 +300,54 @@ const AUTH_MAP: [string, string, 'str' | 'bool' | 'num'][] = [
   ['ENABLE_EMAIL_SIGNUP', 'external_email_enabled', 'bool'],
   ['ENABLE_EMAIL_AUTOCONFIRM', 'mailer_autoconfirm', 'bool'],
   ['ENABLE_ANONYMOUS_USERS', 'external_anonymous_users_enabled', 'bool'],
+  ['ENABLE_MANUAL_LINKING', 'security_manual_linking_enabled', 'bool'],
+  ['EXTERNAL_SKIP_NONCE_CHECK', 'external_google_skip_nonce_check', 'bool'],
+  ['MAILER_OTP_EXP', 'mailer_otp_exp', 'num'],
+  ['MAILER_OTP_LENGTH', 'mailer_otp_length', 'num'],
   ...PROVIDERS.flatMap((p): [string, string, 'str' | 'bool'][] => [
     [`${p}_CLIENT_ID`, `external_${p.toLowerCase()}_client_id`, 'str'],
     [`${p}_ENABLED`, `external_${p.toLowerCase()}_enabled`, 'bool'],
   ]),
 ];
+// supabase.com keeps the first client ID and the others (iOS, Android) apart.
+const MORE_CLIENT_IDS = ['GOOGLE', 'APPLE'];
+const moreIds = (pr: string) => `external_${pr.toLowerCase()}_additional_client_ids`;
+
+// An e-mail template's fields there: the security notices carry a suffix.
+const mailFields = (t: Pick<MailTemplate, 'type' | 'security'>) => {
+  const name = t.security ? `${t.type}_notification` : t.type;
+  return {
+    subject: `mailer_subjects_${name}`,
+    body: `mailer_templates_${name}_content`,
+    enabled: `mailer_notifications_${t.type}_enabled`,
+  };
+};
+
+/** The project's e-mail templates from supabase.com; one Hangar refuses is left out and noted. */
+async function importMailTemplates(user: User, p: Project, cfg: Record<string, unknown>, todo: string[]) {
+  const input: Record<string, Record<string, unknown>> = {};
+  for (const t of (await readMailTemplates(p)).templates) {
+    const f = mailFields(t);
+    const c: Record<string, unknown> = {};
+    if (typeof cfg[f.subject] === 'string') c.subject = cfg[f.subject];
+    if (typeof cfg[f.body] === 'string') c.body = cfg[f.body];
+    if (t.security && typeof cfg[f.enabled] === 'boolean') c.enabled = cfg[f.enabled];
+    if (Object.keys(c).length) input[t.type] = c;
+  }
+  while (Object.keys(input).length) {
+    try {
+      await writeMailTemplates(user, p, input);
+      return Object.keys(input).length;
+    } catch (e) {
+      const bad = e instanceof HttpError && e.code.startsWith('MAIL_') ? String(e.params?.template ?? '') : '';
+      if (!(bad in input)) throw e;
+      delete input[bad];
+      todo.push(`The e-mail template "${bad}" was not taken over: ${(e as Error).message} Enter it in the panel.`);
+    }
+  }
+  return 0;
+}
+
 const SMTP_MAP: [string, string][] = [
   ['SMTP_ADMIN_EMAIL', 'smtp_admin_email'],
   ['SMTP_HOST', 'smtp_host'],
@@ -498,8 +553,15 @@ export async function startImport(
       if (v === null || v === undefined) continue;
       values[env] = type === 'bool' ? String(!!v) : String(v);
     }
+    for (const pr of MORE_CLIENT_IDS) {
+      const more = cfg[moreIds(pr)];
+      if (typeof more === 'string' && more)
+        values[`${pr}_CLIENT_ID`] = [values[`${pr}_CLIENT_ID`], more].filter(Boolean).join(',');
+    }
     for (const pr of PROVIDERS) {
-      if (values[`${pr}_ENABLED`] === 'true') {
+      // Without a secret there it is used with ID tokens only (native sign-in), which works as it is.
+      const secret = cfg[`external_${pr.toLowerCase()}_secret`];
+      if (values[`${pr}_ENABLED`] === 'true' && secret !== '' && secret !== null) {
         values[`${pr}_ENABLED`] = 'false';
         job.todo.push(
           `${pr[0] + pr.slice(1).toLowerCase()} sign-in: enter the client secret in the Auth settings and turn the provider on; supabase.com does not export the secret. Add ${publicUrl(p)}/auth/v1/callback as a callback URL at the provider.`,
@@ -512,6 +574,13 @@ export async function startImport(
       );
     await writeSettings(user, p, values);
     log('Auth settings moved.', 'ok');
+    try {
+      const n = await importMailTemplates(user, p, cfg, job.todo);
+      if (n) log(`Auth e-mail templates moved: ${n}`, 'ok');
+    } catch (e) {
+      log(`The Auth e-mail templates could not be moved: ${(e as Error).message}`, 'warn');
+      job.todo.push("Enter the Auth e-mail templates in the project's E-mail templates page.");
+    }
 
     job.todo.push(
       `Change the URL and keys in your apps: URL ${publicUrl(p)}, the anon/publishable key is on the project's Connect tab. Users' passwords still work; open sessions are signed out once because of the new JWT key.`,
@@ -632,15 +701,25 @@ export async function startExport(
     }
 
     log('Moving the Auth settings…');
-    const env = await agent<Record<string, string>>('POST', `/projects/${p.slug}/values`, {
-      keys: [...AUTH_MAP.map(([k]) => k), ...SMTP_MAP.map(([k]) => k), ...PROVIDERS.map((x) => `${x}_SECRET`)],
-    });
+    const env = await settingValues(p.slug, [
+      ...AUTH_MAP.map(([k]) => k),
+      ...SMTP_MAP.map(([k]) => k),
+      ...PROVIDERS.map((x) => `${x}_SECRET`),
+    ]);
+    // What an earlier use of the target left there is replaced too.
+    const there = await sb<Record<string, unknown>>('GET', `/projects/${ref}/config/auth`);
     const patch: Record<string, unknown> = {};
     for (const [k, field, type] of AUTH_MAP) {
       const v = env[k];
       if (v === undefined || v === '') continue;
       if (type === 'num' && !Number.isFinite(Number(v))) continue;
       patch[field] = type === 'bool' ? v === 'true' : type === 'num' ? Number(v) : v;
+    }
+    for (const pr of MORE_CLIENT_IDS) {
+      const [first, ...more] = splitList(env[`${pr}_CLIENT_ID`] ?? '');
+      if (!more.length && !there[moreIds(pr)]) continue;
+      if (first) patch[`external_${pr.toLowerCase()}_client_id`] = first;
+      patch[moreIds(pr)] = more.join(',');
     }
     for (const pr of PROVIDERS)
       if (env[`${pr}_SECRET`] && !/^fake_/.test(env[`${pr}_SECRET`]))
@@ -656,6 +735,23 @@ export async function startExport(
     } catch (e) {
       log(`Some Auth settings could not be moved: ${(e as Error).message}`, 'warn');
       job.todo.push('Check the settings in supabase.com → Authentication.');
+    }
+    // On their own: supabase.com may refuse them without your own SMTP there.
+    const mails: Record<string, unknown> = {};
+    try {
+      for (const t of (await readMailTemplates(p)).templates) {
+        const f = mailFields(t);
+        if (t.subject !== t.default_subject) mails[f.subject] = t.subject;
+        if (t.body !== t.default_body) mails[f.body] = t.body;
+        if (t.security && !!t.enabled !== !!there[f.enabled]) mails[f.enabled] = !!t.enabled;
+      }
+      if (Object.keys(mails).length) {
+        await sb('PATCH', `/projects/${ref}/config/auth`, mails);
+        log('Auth e-mail templates moved.', 'ok');
+      }
+    } catch (e) {
+      log(`The Auth e-mail templates could not be moved: ${(e as Error).message}`, 'warn');
+      job.todo.push('Enter the e-mail templates in supabase.com → Authentication → Emails.');
     }
     for (const pr of PROVIDERS)
       if (patch[`external_${pr.toLowerCase()}_enabled`] === true)

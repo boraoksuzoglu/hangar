@@ -14,6 +14,10 @@ export const WRITABLE_KEYS = new Set<string>([
   'ENABLE_EMAIL_SIGNUP',
   'ENABLE_EMAIL_AUTOCONFIRM',
   'ENABLE_ANONYMOUS_USERS',
+  'ENABLE_MANUAL_LINKING',
+  'MAILER_OTP_EXP',
+  'MAILER_OTP_LENGTH',
+  'AUDIT_LOG_DISABLE_POSTGRES',
   'SMTP_ADMIN_EMAIL',
   'SMTP_HOST',
   'SMTP_PORT',
@@ -46,10 +50,15 @@ export const READABLE_KEYS = new Set<string>([
 export function validateSetting(key: string, value: string): string | null {
   if (/[\r\n']/.test(value)) return `${key}: must be one line without single quotes`;
   if (value.length > 4000) return `${key}: too long`;
-  if (/_ENABLED$|^DISABLE_SIGNUP$|^ENABLE_|^EXTERNAL_SKIP_NONCE_CHECK$/.test(key) && !/^(true|false)$/.test(value))
+  if (
+    /_ENABLED$|^DISABLE_SIGNUP$|^ENABLE_|^EXTERNAL_SKIP_NONCE_CHECK$|^AUDIT_LOG_DISABLE_/.test(key) &&
+    !/^(true|false)$/.test(value)
+  )
     return `${key}: must be true or false`;
-  if (/^(JWT_EXPIRY|SMTP_PORT|PGRST_DB_MAX_ROWS)$/.test(key) && value !== '' && !/^\d{1,9}$/.test(value))
+  if (/^(JWT_EXPIRY|SMTP_PORT|PGRST_DB_MAX_ROWS|MAILER_OTP_EXP)$/.test(key) && value !== '' && !/^\d{1,9}$/.test(value))
     return `${key}: must be a number`;
+  // Auth would quietly use 6 for anything else.
+  if (key === 'MAILER_OTP_LENGTH' && value !== '' && !/^([6-9]|10)$/.test(value)) return `${key}: must be 6 to 10`;
   if (key === 'SITE_URL' && value && !/^https?:\/\/\S+$/.test(value)) return 'SITE_URL: must be an http(s) URL';
   return null;
 }

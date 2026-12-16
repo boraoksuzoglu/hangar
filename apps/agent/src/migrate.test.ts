@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadResult } from './migrate.ts';
+import { compareGrants, lacking, loadResult } from './migrate.ts';
 
 test('loadResult: SQL errors are counted, the load goes on', () => {
   const r = loadResult(
@@ -30,4 +30,24 @@ test('loadResult: the database password never shows', () => {
   );
   const r = loadResult([], 'ERROR:  bad s3cret-pw\n', 's3cret-pw');
   assert.equal(r.sample[0], 'ERROR:  bad ***');
+});
+
+test('lacking: entries the other side does not have, each as often as it is there', () => {
+  assert.deepEqual(lacking(['a', 'b', 'b'], ['b', 'c']), ['a', 'b']);
+  assert.deepEqual(lacking([], ['a']), []);
+});
+
+test('compareGrants: more and fewer permissions than the source', () => {
+  const a = 'table public.notes: SELECT to authenticated\ntable public.notes: INSERT to authenticated\n';
+  assert.deepEqual(compareGrants(a, a), { extra: 0, missing: 0, sample: [] });
+  const r = compareGrants(a, 'table public.notes: SELECT to authenticated\ntable public.notes: SELECT to anon\n');
+  assert.deepEqual(r, {
+    extra: 1,
+    missing: 1,
+    sample: ['table public.notes: SELECT to anon', 'table public.notes: INSERT to authenticated'],
+  });
+  // MAINTAIN is new in Postgres 17: no difference when the source is older.
+  const pg17 = `${a}table public.notes: MAINTAIN to authenticated\n`;
+  assert.equal(compareGrants(a, pg17).extra, 0);
+  assert.equal(compareGrants(pg17, a).missing, 1);
 });

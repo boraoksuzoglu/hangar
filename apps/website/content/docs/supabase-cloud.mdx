@@ -17,11 +17,20 @@ You need:
 The import always creates a **new** Hangar project; the supabase.com project is only read. It moves:
 
 - the database: roles, schema and data, including Auth users and Storage metadata, dumped the way the Supabase CLI does it (through supabase.com's session pooler, over IPv4);
+- what you keep in Supabase's own schemas, which that dump leaves out: access rules (RLS) on Storage and Realtime, triggers on `auth.users` and the Storage tables, event triggers, scheduled jobs (`pg_cron`), Vault secrets and the list of applied migrations;
 - Storage files;
 - Edge Functions (code and the JWT setting);
 - Auth settings and e-mail templates.
 
-Some things cannot be exported by supabase.com, so the import ends with a to-do list:
+At the end Hangar compares the new project with the source: every item above, and **who may read, change and run what** in your schemas. A difference is shown as a warning and in the to-do list. The new project starts with the source's default privileges too, not with wider ones.
+
+Scheduled jobs arrive **switched off**, because the source still runs them and both would send the same e-mails or calls. Turn them on when your apps use the new project:
+
+```sql
+select cron.alter_job(jobid, active := true) from cron.job where jobname = 'nightly';
+```
+
+The to-do list also names functions, database webhooks and scheduled jobs that still contain the old project's address. The rest of it is what supabase.com does not export:
 
 - Edge Function secret values and OAuth client secrets (imported sign-in providers start disabled until you enter them; one that has no secret there, such as Apple for native sign-in only, stays on);
 - a custom SMTP server;
@@ -29,7 +38,7 @@ Some things cannot be exported by supabase.com, so the import ends with a to-do 
 
 ### Export to supabase.com
 
-The target must be an **existing, empty** supabase.com project with the same or a newer Postgres version. The export moves the database, Storage files, Edge Functions **with** their secrets, and Auth settings including provider secrets, SMTP and e-mail templates. The Hangar project is not changed.
+The target must be an **existing, empty** supabase.com project with the same or a newer Postgres version. The export moves the database (with the same extras and the same comparison), Storage files, Edge Functions **with** their secrets, and Auth settings including provider secrets, SMTP and e-mail templates. The Hangar project is not changed.
 
 Progress and logs are shown in the panel; agents follow them with `supabase_cloud_move_status`. Some SQL errors in the log are harmless ("already exists" for platform objects); errors about your own tables, functions or policies matter.
 

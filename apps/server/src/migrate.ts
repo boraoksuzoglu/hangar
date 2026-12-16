@@ -433,13 +433,68 @@ async function copyObjects(
   return failed.length;
 }
 
-function loadReport(r: { errors: number; sample: string[] }, log: (t: string, tone?: Step['tone']) => void) {
-  if (!r.errors) return log('Database loaded, no errors.', 'ok');
-  log(
-    `Database loaded with ${r.errors} SQL errors. Most are "already exists" errors and usually harmless. The first ones:`,
-    'warn',
-  );
-  for (const s of r.sample.slice(0, 8)) log(s, 'warn');
+// What the agent found by comparing the target with the source (apps/agent/src/migrate.ts).
+type Carried = 'policies' | 'triggers' | 'eventTriggers' | 'jobs' | 'secrets' | 'history';
+type LoadResult = {
+  errors: number;
+  sample: string[];
+  moved?: Record<Carried, number>;
+  missing?: Record<Carried, string[]>;
+  jobs?: string[];
+  oldAddress?: string[];
+  grants?: { extra: number; missing: number; sample: string[] };
+};
+const CARRIED: Record<Carried, string> = {
+  policies: 'access rules on Storage, Realtime and Auth tables',
+  triggers: 'triggers on Auth, Storage and Realtime tables',
+  eventTriggers: 'event triggers',
+  jobs: 'scheduled jobs',
+  secrets: 'Vault secrets',
+  history: 'applied migrations',
+};
+const some = (list: string[]) =>
+  list.slice(0, 20).join(', ') + (list.length > 20 ? ` and ${list.length - 20} more` : '');
+
+function loadReport(r: LoadResult, log: (t: string, tone?: Step['tone']) => void, todo: string[]) {
+  if (!r.errors) log('Database loaded, no errors.', 'ok');
+  else {
+    log(
+      `Database loaded with ${r.errors} SQL errors. Most are "already exists" errors and usually harmless. The first ones:`,
+      'warn',
+    );
+    for (const s of r.sample.slice(0, 8)) log(s, 'warn');
+  }
+  if (!r.moved || !r.missing || !r.grants) {
+    log('The server runs an older Hangar, so the copy was not compared with the source.', 'warn');
+    todo.push(
+      "Update Hangar on the project's server and move again: the older version leaves out access rules on Storage, triggers on auth.users, scheduled jobs and Vault, and can give more permissions than the source has.",
+    );
+    return;
+  }
+  const keys = Object.keys(CARRIED) as Carried[];
+  const moved = keys.filter((k) => r.moved![k]).map((k) => `${r.moved![k]} ${CARRIED[k]}`);
+  if (moved.length) log(`Also moved: ${moved.join(', ')}.`, 'ok');
+  for (const k of keys)
+    if (r.missing[k].length) {
+      log(`Not moved, ${CARRIED[k]}: ${some(r.missing[k])}`, 'warn');
+      todo.push(`Add these ${CARRIED[k]} by hand; they could not be moved: ${some(r.missing[k])}`);
+    }
+  const g = r.grants;
+  if (g.extra || g.missing) {
+    log(
+      `Permissions differ from the source: ${g.extra} more and ${g.missing} fewer. Such as: ${g.sample.join('; ')}`,
+      'warn',
+    );
+    todo.push(
+      `Check who may read and change your tables and run your functions before you use the new project: it has ${g.extra} permissions more and ${g.missing} fewer than the source.`,
+    );
+  } else log('Permissions are the same as on the source.', 'ok');
+  if (r.jobs?.length)
+    todo.push(
+      `Scheduled jobs were moved switched off, because the source still runs them: ${some(r.jobs)}. When your apps use the new project, turn each on in the SQL editor: select cron.alter_job(jobid, active := true) from cron.job where jobname = '…';`,
+    );
+  if (r.oldAddress?.length)
+    todo.push(`These still contain the old project's address; change it: ${some(r.oldAddress)}`);
 }
 
 // ---- supabase.com -> Hangar ----
@@ -488,7 +543,7 @@ export async function startImport(
       p.server_id ?? null,
       'POST',
       `/migrations/${job.id}/dump`,
-      { endpoint: remote },
+      { endpoint: remote, address: `${ref}.supabase.co` },
       6 * 3600_000,
     );
     log(
@@ -509,6 +564,7 @@ export async function startImport(
         6 * 3600_000,
       ),
       log,
+      job.todo,
     );
 
     log('Copying Storage files…');
@@ -646,7 +702,7 @@ export async function startExport(
       p.server_id ?? null,
       'POST',
       `/migrations/${job.id}/dump`,
-      { endpoint: { project: p.slug } },
+      { endpoint: { project: p.slug }, ...(p.domain ? { address: p.domain } : {}) },
       6 * 3600_000,
     );
     log(
@@ -661,6 +717,7 @@ export async function startExport(
         await import('./nodes.ts')
       ).agentOn(p.server_id ?? null, 'POST', `/migrations/${job.id}/load`, { endpoint: remote }, 6 * 3600_000),
       log,
+      job.todo,
     );
 
     log('Copying Storage files…');

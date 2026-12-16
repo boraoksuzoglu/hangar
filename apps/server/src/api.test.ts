@@ -1560,10 +1560,20 @@ test('log retention: off by default, admins set it, every server is cleaned at o
   await waitFor(() => logCleanups.length === 1);
   assert.deepEqual(logCleanups, [{ days: 30 }]);
   await waitFor(async () => (await call('/api/system', { cookie: admin })).json.logs?.lines === 7);
+  // Changed while a clean-up is running: it is done once more with the new number.
+  let go = () => {};
+  agentHold = { call: 'POST /maintenance/logs', until: new Promise<void>((r) => (go = r)) };
+  await put(60);
+  await waitFor(() => agentCalls.filter((c) => c === 'POST /maintenance/logs').length === 2);
+  await put(7);
+  agentHold = null;
+  go();
+  await waitFor(() => logCleanups.length === 3);
+  assert.deepEqual(logCleanups, [{ days: 30 }, { days: 60 }, { days: 7 }]);
   // Keeping everything again deletes nothing.
   assert.equal((await put(0)).status, 200);
   assert.equal(await days(), 0);
-  assert.equal(logCleanups.length, 1);
+  assert.equal(logCleanups.length, 3);
 });
 
 test('Auth e-mail templates: read, change, refuse a mistake, MCP, not for others', async () => {

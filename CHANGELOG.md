@@ -17,6 +17,10 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 - `hangar_status` shows a limited token only its own things and the servers they are on, without the quota.
 
+### Fixed
+
+- Changing how long logs are kept while a clean-up was running did nothing until the next night. The clean-up runs once more now, with the new number.
+
 ### Security
 
 - Turning on "pass the secret key" for an app now needs access to the linked Supabase project.

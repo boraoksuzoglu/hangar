@@ -441,8 +441,13 @@ export async function setLogDays(user: User, days: unknown) {
 // Every server once a day; one that is not connected is done when it is back.
 // Runs without a limit too: projects have their own for Auth's events.
 let cleaningLogs = false;
-export async function cleanLogs(now = false) {
-  if (cleaningLogs) return;
+let cleanAgain = false;
+export async function cleanLogs(now = false): Promise<void> {
+  // A run under way may have started with the old number of days: one more after it.
+  if (cleaningLogs) {
+    cleanAgain ||= now;
+    return;
+  }
   cleaningLogs = true;
   try {
     const nodes = await import('./nodes.ts');
@@ -461,6 +466,10 @@ export async function cleanLogs(now = false) {
     }
   } finally {
     cleaningLogs = false;
+  }
+  if (cleanAgain) {
+    cleanAgain = false;
+    await cleanLogs(true);
   }
 }
 

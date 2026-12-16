@@ -210,7 +210,8 @@ logs_clean() {
   api PUT /system/log-retention '{"days":1}'
   for _ in $(seq 1 30); do
     out="$(api GET /system | sed -n 's/.*"logs":\({[^}]*}\).*/\1/p')"
-    [ -n "$out" ] && break
+    # Not the result of the nightly run, which had no limit yet.
+    grep -q '"containers":[1-9]' <<<"$out" && break
     sleep 2
   done
   echo "$out"

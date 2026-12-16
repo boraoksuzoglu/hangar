@@ -576,11 +576,21 @@ const migrations: string[] = [
   CREATE TRIGGER mcp_scope_server AFTER DELETE ON servers BEGIN
     DELETE FROM mcp_token_scopes WHERE kind = 'server' AND ref_id = OLD.id; END;
   `,
+  // 36: apps name their Supabase project by slug, and keep the name when the
+  // project is deleted. A new project that takes the name must not hand its
+  // keys to them, unless they are its owner's (deleted and restored) or an
+  // admin's, who reaches every project anyway.
+  `
+  CREATE TRIGGER app_link_new_project AFTER INSERT ON projects BEGIN
+    UPDATE apps SET supabase_project = NULL, supabase_secret = 0
+    WHERE supabase_project = NEW.slug AND owner_id IS NOT NEW.owner_id
+      AND NOT EXISTS (SELECT 1 FROM users WHERE id = apps.owner_id AND role = 'admin'); END;
+  `,
 ];
 
 // Bump with every new migration: a deleted or reordered entry then fails at
 // startup instead of silently skipping or repeating schema changes.
-const LATEST = 35;
+const LATEST = 36;
 if (migrations.length !== LATEST)
   throw new Error(`db.ts has ${migrations.length} migrations, expected ${LATEST}: migrations are append-only`);
 

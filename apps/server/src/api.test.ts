@@ -10868,6 +10868,58 @@ test('ports: resources created at the same time never get the same port', async 
   await call('/api/apps/portrace-b', { method: 'DELETE', cookie: admin, body: { confirm: 'portrace-b' } });
 });
 
+test("a new project with a deleted one's name is not linked to other people's apps", async () => {
+  const reg = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
+  const user = (email: string, role: string) =>
+    Number(
+      reg.prepare(`INSERT INTO users (email, password_hash, role) VALUES (?, 'x', ?)`).run(email, role).lastInsertRowid,
+    );
+  const [ann, ben, boss] = [
+    user('ln-ann@example.com', 'member'),
+    user('ln-ben@example.com', 'member'),
+    user('ln-boss@example.com', 'admin'),
+  ];
+  let port = 54870;
+  const app = (slug: string, owner: number) =>
+    reg
+      .prepare(
+        `INSERT INTO apps (port_a, port_b, slug, name, owner_id, repo_url, status, supabase_project, supabase_secret) VALUES (?, ?, ?, ?, ?, '', 'live', 'ln-shared', 1)`,
+      )
+      .run(port++, port++, slug, slug, owner);
+  app('ln-a', ann);
+  app('ln-b', ben);
+  app('ln-c', boss);
+  const links = () =>
+    Object.fromEntries(
+      (
+        reg
+          .prepare(`SELECT slug, supabase_project AS p, supabase_secret AS s FROM apps WHERE slug LIKE 'ln-%'`)
+          .all() as {
+          slug: string;
+          p: string | null;
+          s: number;
+        }[]
+      ).map((r) => [r.slug, `${r.p} ${r.s}`]),
+    );
+  const create = (owner: number) =>
+    reg
+      .prepare(
+        `INSERT INTO projects (slug, name, gw_port, owner_id, status) VALUES ('ln-shared', 'x', 54869, ?, 'running')`,
+      )
+      .run(owner);
+  // Ben takes the name: Ann's app loses the link with the secret key, Ben's and the admin's keep it.
+  create(ben);
+  assert.deepEqual(links(), { 'ln-a': 'null 0', 'ln-b': 'ln-shared 1', 'ln-c': 'ln-shared 1' });
+  // Deleted and made again by its owner (a restore): still linked.
+  reg.prepare(`DELETE FROM projects WHERE slug = 'ln-shared'`).run();
+  create(ben);
+  assert.equal(links()['ln-b'], 'ln-shared 1');
+  reg.prepare(`DELETE FROM projects WHERE slug = 'ln-shared'`).run();
+  reg.prepare(`DELETE FROM apps WHERE slug LIKE 'ln-%'`).run();
+  reg.prepare(`DELETE FROM users WHERE email LIKE 'ln-%'`).run();
+  reg.close();
+});
+
 test('MCP token scopes: chosen projects, apps, services, groups and servers, and nothing around them', async () => {
   const reg = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
   const adminId = (reg.prepare(`SELECT id FROM users WHERE email = 'admin@example.com'`).get() as { id: number }).id;

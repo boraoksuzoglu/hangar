@@ -26,12 +26,14 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ### Security
 
+- **Moving from supabase.com could give more permissions than the source had:** tables and functions got Hangar's default grants on top, so `anon` could read columns or call functions it could not before (row level security stayed on). The move keeps the source's permissions now and compares them at the end. If you moved a project with 0.1.0, check its grants or move it again.
 - **Auth had no limit per visitor:** passwords and 6-digit e-mail codes could be tried without end. The limits of supabase.com are on now. Existing projects get them with **Update** on their page, or the next time their Auth settings are saved. Behind Cloudflare or another CDN, the server must know the visitors' real addresses (see the installation guide), or they share one limit.
 
 ### Fixed
 
 - **Social sign-in (Google, Apple, GitHub, Microsoft, Discord, GitLab) had no effect:** the settings were saved but never reached Auth. An existing project takes them over with **Update** on its page or the next time you save its Auth settings, so check that only the providers you want are on.
 - Caddy mode: projects and apps always get the visitor's real address in `X-Real-IP`; a visitor could send a made-up one before.
+- Moving from or to supabase.com left out, without saying so, access rules on Storage and Realtime, triggers on `auth.users`, event triggers, scheduled jobs, Vault secrets and the applied migrations. They are moved now (scheduled jobs switched off), and anything that could not be is in the to-do list, together with functions and jobs that still use the old address.
 - The name fields of new projects, apps and restores check the format again.
 
 ## [0.1.0] - 2026-12-12

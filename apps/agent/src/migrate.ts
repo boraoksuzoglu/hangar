@@ -4,6 +4,12 @@
 // data (Auth users and Storage rows included) with triggers off. The
 // platform-managed schemas are created by the target's own services.
 //
+// Those scripts leave out what a user keeps in the platform's schemas: the
+// rules on Storage, a trigger on auth.users, scheduled jobs, Vault, the
+// applied migrations. templates/migrate/*.sql (Hangar's own) carries them, and
+// the target is compared with the source at the end: what is missing and any
+// difference in who may do what is in the result, never silent.
+//
 // Dumps run in the Supabase Postgres image (same pg_dump as the projects),
 // into $HANGAR_HOME/migrations/<id>/.
 
@@ -167,12 +173,86 @@ async function withEnv<T>(env: Record<string, string>, fn: (args: string[]) => P
   }
 }
 
-// roles.sql, schema.sql and data.sql of the endpoint.
-export async function dumpDatabase(id: string, ep: Endpoint) {
-  return using(id, () => dump(id, ep));
+// The schemas of INTERNAL_SCHEMAS as a pattern for the .sql files.
+const INTERNAL_RE = `^(${INTERNAL_SCHEMAS.map((s) => s.replace('*', '.*')).join('|')})$`;
+
+/** Runs one of Hangar's .sql files on the endpoint; its output goes to `out` in the work dir, or is returned. */
+async function runSql(id: string, ep: Endpoint, script: string, vars: Record<string, string> = {}, out = '') {
+  await fs.copyFile(path.join(SCRIPTS, script), path.join(workDir(id), 'scripts', script));
+  return runFile(id, ep, script, vars, out);
 }
 
-async function dump(id: string, ep: Endpoint) {
+/** The same for a file that is in the work dir's scripts already. */
+async function runFile(id: string, ep: Endpoint, script: string, vars: Record<string, string> = {}, out = '') {
+  const dir = workDir(id);
+  const { net, env } = await connect(ep);
+  const args = Object.keys(vars).map((k) => `-v ${k}="$VAR_${k}"`);
+  const extra = Object.fromEntries(Object.entries(vars).map(([k, v]) => [`VAR_${k}`, v]));
+  const image = await pgImage();
+  const r = await withEnv({ ...env, ...extra }, (e) =>
+    run(
+      'docker',
+      [
+        'run',
+        '--rm',
+        ...net,
+        '-v',
+        `${dir}:/w`,
+        ...e,
+        '--entrypoint',
+        'bash',
+        image,
+        '-c',
+        `psql -XqtA ${args.join(' ')} -f /w/scripts/${script}${out ? ` > /w/${out}` : ''}`,
+      ],
+      { timeoutMs: 30 * 60_000 },
+    ),
+  );
+  if (r.code !== 0) throw new AgentError(502, `${script}: ${tail(r.stderr, 4).replaceAll(env.PGPASSWORD, '***')}`);
+  return r.stdout;
+}
+
+// Names only (inventory.sql).
+type Inventory = Record<
+  'policies' | 'triggers' | 'eventTriggers' | 'jobs' | 'secrets' | 'history' | 'oldJobs' | 'oldCode',
+  string[]
+>;
+const CARRIED = ['policies', 'triggers', 'eventTriggers', 'jobs', 'secrets', 'history'] as const;
+const inventory = async (id: string, ep: Endpoint, address = '') =>
+  JSON.parse(await runSql(id, ep, 'inventory.sql', { address, internal: INTERNAL_RE })) as Inventory;
+
+/** The entries of `want` that `have` lacks (each as often as it is there). */
+export function lacking(want: string[], have: string[]): string[] {
+  const left = new Map<string, number>();
+  for (const x of have) left.set(x, (left.get(x) ?? 0) + 1);
+  return want.filter((x) => {
+    const n = left.get(x) ?? 0;
+    left.set(x, n - 1);
+    return n <= 0;
+  });
+}
+
+/** Grants on the target that the source does not have, and the other way round. */
+export function compareGrants(source: string, target: string) {
+  const lines = (t: string) => t.split('\n').filter(Boolean);
+  let [a, b] = [lines(source), lines(target)];
+  // Postgres 17's own MAINTAIN: an older source has no such grant to compare.
+  if (!a.some((l) => l.includes(': MAINTAIN to ')))
+    [a, b] = [a, b].map((x) => x.filter((l) => !l.includes(': MAINTAIN to ')));
+  const extra = lacking(b, a);
+  const missing = lacking(a, b);
+  return { extra: extra.length, missing: missing.length, sample: [...extra.slice(0, 5), ...missing.slice(0, 5)] };
+}
+
+// roles.sql, schema.sql and data.sql of the endpoint, and what those leave
+// out (history.sql, extras.sql). `address`: the source's host name, looked
+// for in functions, webhooks and scheduled jobs.
+export async function dumpDatabase(id: string, ep: Endpoint, address = '') {
+  if (address && !/^[a-z0-9.-]{1,253}$/i.test(address)) throw new AgentError(400, 'invalid address');
+  return using(id, () => dump(id, ep, address));
+}
+
+async function dump(id: string, ep: Endpoint, address: string) {
   const dir = workDir(id);
   await fs.mkdir(path.join(dir, 'scripts'), { recursive: true, mode: 0o700 });
   // The scripts live in the agent's image; docker mounts host paths, and the
@@ -200,6 +280,7 @@ async function dump(id: string, ep: Endpoint) {
       script: 'dump_data.sh',
       extra: { INCLUDED_SCHEMAS: '*', EXCLUDED_SCHEMAS: DATA_EXCLUDED.join('|') },
     },
+    { file: 'history.sql', script: 'dump_history.sh', extra: {} },
   ];
   const sizes: Record<string, number> = {};
   for (const s of steps) {
@@ -227,6 +308,10 @@ async function dump(id: string, ep: Endpoint) {
     if (r.code !== 0) throw new AgentError(502, `${s.file}: ${tail(r.stderr, 6).replace(env.PGPASSWORD, '***')}`);
     sizes[s.file] = (await fs.stat(path.join(dir, s.file))).size;
   }
+  await runSql(id, ep, 'extras.sql', {}, 'extras.sql');
+  await runSql(id, ep, 'grants.sql', { internal: INTERNAL_RE }, 'grants.txt');
+  const found = await inventory(id, ep, address);
+  await fs.writeFile(path.join(dir, 'inventory.json'), JSON.stringify(found), { mode: 0o600 });
   return { sizes };
 }
 
@@ -249,18 +334,56 @@ export function loadResult(failures: string[], stderr: string, secret = '') {
 // harmless, e.g. "already exists"); they are counted and the first ones
 // returned. A process that fails is an error (loadResult).
 export async function loadDatabase(id: string, ep: Endpoint) {
-  return using(id, () => load(id, ep));
+  return using(id, async () => {
+    const dir = workDir(id);
+    for (const f of [
+      'roles.sql',
+      'schema.sql',
+      'data.sql',
+      'history.sql',
+      'extras.sql',
+      'grants.txt',
+      'inventory.json',
+    ])
+      if (!existsSync(path.join(dir, f))) throw new AgentError(400, `${f} is missing; dump first`);
+    await connect(ep);
+    // The target's default privileges would widen every grant (defaults.sql):
+    // off for the load, back on whatever happens.
+    await runSql(id, ep, 'defaults.sql', { part: 'off' }, 'defaults-off.sql');
+    const on = await runSql(id, ep, 'defaults.sql', { part: 'on' });
+    await fs.writeFile(path.join(dir, 'scripts', 'defaults-on.sql'), on, { mode: 0o600 });
+    let result;
+    try {
+      result = await load(id, ep);
+    } finally {
+      await runFile(id, ep, 'defaults-on.sql');
+    }
+    const want = JSON.parse(await fs.readFile(path.join(dir, 'inventory.json'), 'utf8')) as Inventory;
+    const have = await inventory(id, ep);
+    return {
+      ...result,
+      moved: Object.fromEntries(CARRIED.map((k) => [k, want[k].length - lacking(want[k], have[k]).length])),
+      missing: Object.fromEntries(CARRIED.map((k) => [k, lacking(want[k], have[k])])),
+      jobs: want.jobs.filter((x) => have.jobs.includes(x)),
+      oldAddress: [...want.oldCode, ...want.oldJobs],
+      grants: compareGrants(
+        await fs.readFile(path.join(dir, 'grants.txt'), 'utf8'),
+        await runSql(id, ep, 'grants.sql', { internal: INTERNAL_RE }),
+      ),
+    };
+  });
 }
+
+// In this order; the data with triggers off, the rest after it.
+const LOAD = ['defaults-off.sql', 'roles.sql', 'schema.sql', 'data.sql', 'history.sql', 'extras.sql'];
+const TRIGGERS_OFF = 'SET session_replication_role = replica';
 
 async function load(id: string, ep: Endpoint) {
   const dir = workDir(id);
-  for (const f of ['roles.sql', 'schema.sql', 'data.sql'])
-    if (!existsSync(path.join(dir, f))) throw new AgentError(400, `${f} is missing; dump first`);
   if (ep && 'project' in ep) {
-    await connect(ep);
     const cat = spawnLogged('sh', [
       '-c',
-      `cat "${dir}/roles.sql" "${dir}/schema.sql"; echo "SET session_replication_role = replica;"; cat "${dir}/data.sql"`,
+      LOAD.map((f) => `${f === 'data.sql' ? `echo "${TRIGGERS_OFF};"; ` : ''}cat "${dir}/${f}"`).join(' && '),
     ]);
     const psql = spawnLogged(
       'docker',
@@ -293,14 +416,7 @@ async function load(id: string, ep: Endpoint) {
           '-q',
           '-v',
           'ON_ERROR_STOP=0',
-          '-f',
-          '/w/roles.sql',
-          '-f',
-          '/w/schema.sql',
-          '-c',
-          'SET session_replication_role = replica',
-          '-f',
-          '/w/data.sql',
+          ...LOAD.flatMap((f) => [...(f === 'data.sql' ? ['-c', TRIGGERS_OFF] : []), '-f', `/w/${f}`]),
         ],
         { timeoutMs: 3 * 3600_000 },
       ),

@@ -159,10 +159,14 @@ const settingsCalls: { slug: string; values: Record<string, string> }[] = [];
 const cloudCalls: { method: string; url: string; body: any }[] = [];
 const migrationCalls: { url: string; body: any }[] = [];
 // What the fake agent's database load answers ('killed': psql died half-way).
-let migrationLoad: { errors: number; sample: string[] } | 'killed' = {
-  errors: 1,
-  sample: ['ERROR:  role "x" already exists'],
+const compared = {
+  moved: { policies: 2, triggers: 1, eventTriggers: 0, jobs: 1, secrets: 0, history: 3 },
+  missing: { policies: [], triggers: [], eventTriggers: [], jobs: [], secrets: ['api_key'], history: [] },
+  jobs: ['nightly'],
+  oldAddress: ['function public.call_old'],
+  grants: { extra: 2, missing: 0, sample: ['table public.notes: SELECT to anon'] },
 };
+let migrationLoad: object | 'killed' = { errors: 1, sample: ['ERROR:  role "x" already exists'], ...compared };
 let backupTarget: Record<string, unknown> | null = null;
 // Registry backups (bodies sent to /backup/hangar) and, after restore-all,
 // the joined servers' env files kept on the main server.
@@ -4868,6 +4872,13 @@ test('migration: token, import from supabase.com, export, MCP tools and prompts'
   const dump = migrationCalls.find((c) => c.url.endsWith('/dump'))!;
   assert.equal(dump.body.endpoint.host, 'aws-0-eu-central-1.pooler.supabase.com');
   assert.equal(dump.body.endpoint.port, 5432, 'session pooler');
+  assert.equal(dump.body.address, `${CLOUD_REF}.supabase.co`);
+  // What the comparison with the source found is in the to-do list.
+  const todo = job.todo.join('\n');
+  assert.match(todo, /2 permissions more and 0 fewer/);
+  assert.match(todo, /Vault secrets by hand.*api_key/);
+  assert.match(todo, /switched off.*nightly/);
+  assert.match(todo, /old project's address.*public\.call_old/);
   assert.deepEqual(migrationCalls.find((c) => c.url.endsWith('/load'))!.body.endpoint, { project: 'cloud-app' });
   const auth = settingsCalls.filter((x) => x.slug === 'cloud-app').at(-1)!.values;
   assert.equal(auth.SITE_URL, 'https://app.example.org');
@@ -4890,7 +4901,13 @@ test('migration: token, import from supabase.com, export, MCP tools and prompts'
   assert.ok(job.todo.some((t: string) => /Google/.test(t)));
 
   // Export the imported project back; the cloud target reports empty.
-  migrationLoad = { errors: 0, sample: [] };
+  migrationLoad = {
+    ...compared,
+    errors: 0,
+    sample: [],
+    missing: { ...compared.missing, secrets: [] },
+    grants: { extra: 0, missing: 0, sample: [] },
+  };
   fakeSecrets.set('STRIPE_KEY', 'sk_live_x');
   const exp = await call('/api/migrate/export', {
     method: 'POST',
@@ -4933,7 +4950,22 @@ test('migration: token, import from supabase.com, export, MCP tools and prompts'
   }
   assert.equal(job.status, 'failed', JSON.stringify(job.steps));
   assert.match(job.error, /did not finish/);
-  migrationLoad = { errors: 1, sample: ['ERROR:  role "x" already exists'] };
+  // An older Hangar on the server does not compare: not a clean move either.
+  migrationLoad = { errors: 0, sample: [] };
+  job = (
+    await call('/api/migrate/export', {
+      method: 'POST',
+      cookie: admin,
+      body: { project: 'cloud-app', ref: CLOUD_REF, dbPassword: 'pw' },
+    })
+  ).json.job;
+  for (let i = 0; i < 100 && job.status === 'running'; i++) {
+    await new Promise((x) => setTimeout(x, 100));
+    job = (await call(`/api/migrate/jobs/${job.id}`, { cookie: admin })).json.job;
+  }
+  assert.equal(job.status, 'partial', JSON.stringify(job.steps));
+  assert.ok(job.todo.some((t: string) => /Update Hangar on the project's server/.test(t)));
+  migrationLoad = { errors: 1, sample: ['ERROR:  role "x" already exists'], ...compared };
 
   // MCP: admin token sees the migration tools and the prompts.
   const tok = (await call('/api/mcp/tokens', { method: 'POST', cookie: admin, body: { name: 'mig' } })).json.token;

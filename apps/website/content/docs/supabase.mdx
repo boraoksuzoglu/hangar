@@ -78,7 +78,7 @@ The same is available to AI agents: `supabase_deploy_function`, `supabase_set_fu
 
 **Auth settings** edits the project's GoTrue settings without Studio:
 
-- **General**: site URL, allowed redirect URLs, session (JWT) length, allow new sign-ups, e-mail and password sign-in, require e-mail confirmation, anonymous sign-ins, account linking, and whether Auth also writes its event log to `auth.audit_log_entries`.
+- **General**: site URL, allowed redirect URLs, session (JWT) length, allow new sign-ups, e-mail and password sign-in, require e-mail confirmation, anonymous sign-ins, account linking, and whether Auth also writes its event log to `auth.audit_log_entries`, and for how many days events are kept there (empty: all of them).
 - **SMTP**: host, port, user, password, sender address and name; how long e-mail links and codes work (24 hours unless you change it) and how many digits a code has (6 to 10).
 - **Social sign-in**: Google, Apple, GitHub, Microsoft (Azure), Discord and GitLab, each with a client ID and secret. The callback URL to register with the provider is shown (`https://<domain>/auth/v1/callback`). Google and Apple take several client IDs separated by commas: the web one first, then iOS and Android. Apple needs no secret if you only use native sign-in. For native Google sign-in on iOS, turn on "Skip the nonce check for Google ID tokens".
 

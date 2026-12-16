@@ -99,7 +99,9 @@
       "linking": "Hesap bağlama",
       "linkingHint": "Giriş yapmış kullanıcılar, misafirler de dahil, hesabına Google, Apple gibi giriş yöntemleri ekleyebilir (linkIdentity) ve kaldırabilir.",
       "auditLog": "Auth olay kaydını veritabanında tut",
-      "auditLogHint": "Girişler ve diğer olaylar auth.audit_log_entries tablosuna yazılır. Kapalıyken yalnızca Auth’un kendi loguna yazılır, tablo büyümez."
+      "auditLogHint": "Girişler ve diğer olaylar auth.audit_log_entries tablosuna yazılır. Kapalıyken yalnızca Auth’un kendi loguna yazılır, tablo büyümez.",
+      "auditDays": "Şundan eski olayları sil (gün)",
+      "auditDaysHint": "Boşsa hepsi saklanır. Hangar eski satırları her gece siler."
     },
     "smtp": {
       "desc": "Onay, şifre sıfırlama ve magic link e-postaları için. Metinleri: <link>E-posta şablonları</link>.",

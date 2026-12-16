@@ -43,6 +43,21 @@ sudo ./hangar version   # checkout and running image
 
 Every Sunday (from 02:00 UTC) Hangar removes unused Hangar images, the build cache and old build logs (the newest 30 per app are kept). **Settings → System → Disk and cleanup** shows the result.
 
+### Keeping logs
+
+Logs can contain visitors' IP addresses. **Settings → System → Keeping logs** deletes container log lines older than the number of days you choose, every night (from 03:00 UTC) on every server, and once right after you save. It is off by default. Nothing is restarted, lines written meanwhile are kept, and containers that are not Hangar's are never touched.
+
+| Log                                                                 | How long it is kept                                                                               |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Container logs (projects, apps, services, Hangar itself)            | 30 MB per container; with **Keeping logs** also at most the days you choose                       |
+| Auth's event log in a project's database (`auth.audit_log_entries`) | Without end; set the days, or turn it off, in the project's **Auth settings**                     |
+| Requests to your projects and apps                                  | nginx mode: emptied every minute, only counts are kept for the statistics. Caddy mode: not logged |
+| Hangar's own audit log (who did what in the panel, with IP address) | 365 days                                                                                          |
+
+- Lines are deleted inside the log file, so the space comes back when Docker rotates it.
+- It works with Docker's `json-file` logs, which Hangar sets up. Containers with another log driver are left as they are, and the page says how many.
+- nginx's own error log belongs to the server: see its `logrotate` settings.
+
 ## Supabase versions
 
 Each Hangar version ships one tested set of Supabase images (`supabase-versions.yaml`). Projects are **not** upgraded automatically: when a project is behind, its page shows **Update available**, and you upgrade it under **Management → Version** (or with the MCP tool `supabase_upgrade`). The upgrade shows the plan first, takes a backup, and keeps your data. Details: [Supabase projects → Version upgrades](/docs/supabase#version-upgrades).

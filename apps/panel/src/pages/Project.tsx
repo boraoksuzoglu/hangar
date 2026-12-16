@@ -446,6 +446,17 @@ function AuthSettings({ slug }: { slug: string }) {
             label={t('auth.general.auditLog')}
             hint={t('auth.general.auditLogHint')}
           />
+          {!bool('AUDIT_LOG_DISABLE_POSTGRES') && (
+            <Field label={t('auth.general.auditDays')} hint={t('auth.general.auditDaysHint')}>
+              <input
+                type="number"
+                min={1}
+                max={3650}
+                value={str('HANGAR_AUTH_LOG_DAYS')}
+                onChange={(e) => set('HANGAR_AUTH_LOG_DAYS', e.target.value)}
+              />
+            </Field>
+          )}
         </Section>
 
         <Section

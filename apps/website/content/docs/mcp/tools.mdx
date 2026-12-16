@@ -367,6 +367,7 @@ Changes Auth settings; only the fields given change. For an app at https://app.e
 | `email_otp_expiry_seconds` | `integer` |  | How long e-mail links and codes work (default 86400; 3600 on supabase.com). |
 | `email_otp_length` | `integer` |  | Digits of an e-mail code, 6 to 10. |
 | `audit_log_in_database` | `boolean` |  | Whether Auth also writes its events to auth.audit_log_entries (default true). |
+| `audit_log_keep_days` | `integer` |  | Hangar deletes events older than this from auth.audit_log_entries once a day (1 to 3650; 0: keep all, the default). |
 | `jwt_expiry_seconds` | `integer` |  |  |
 | `rate_limits` | `object {emails_per_hour, signups_and_codes, verifications, token_refreshes, anonymous_signins_per_hour}` |  | Only the ones given change. A visitor is an IP address: requests from an app's own server count as one visitor. |
 | `use_shared_smtp` | `boolean` |  | Apply Hangar's shared SMTP (Hangar settings → E-mail). |

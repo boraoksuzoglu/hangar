@@ -14,7 +14,8 @@ test('auth settings: every writable key is passed on by a compose file', () => {
     .filter((l) => !/^\s*#/.test(l))
     .join('\n');
   assert.deepEqual(
-    [...WRITABLE_KEYS].filter((k) => !new RegExp(`\\$\\{${k}[:}]`).test(used)),
+    // The days Hangar itself keeps Auth's events (log-retention.ts).
+    [...WRITABLE_KEYS].filter((k) => k !== 'HANGAR_AUTH_LOG_DAYS' && !new RegExp(`\\$\\{${k}[:}]`).test(used)),
     [],
   );
 });

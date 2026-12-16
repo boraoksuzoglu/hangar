@@ -142,6 +142,7 @@
   "LOGIN_EXPIRED": "Time is up; sign in again with your email and password.",
   "LOGIN_INVALID": "Incorrect email or password.",
   "LOGIN_RATE_LIMITED": "Too many failed attempts. Try again in 15 minutes.",
+  "LOG_RETENTION_DAYS_INVALID": "The number of days must be between 0 (keep) and {{max}}.",
   "MAIL_BODY_INVALID": "E-mail template \"{{template}}\": the body must be text of at most {{maxKb}} KB.",
   "MAIL_SUBJECT_INVALID": "E-mail template \"{{template}}\": the subject must be one line of at most {{max}} characters.",
   "MAIL_TEMPLATES_REQUIRED": "No e-mail template to change was given.",

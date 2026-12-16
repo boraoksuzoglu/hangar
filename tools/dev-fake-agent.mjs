@@ -418,6 +418,16 @@ http
     }
     if (url === '/backup/status') return send({ configured: true, bucket: 'demo' });
     // Stage 10 screens.
+    if (url === '/maintenance/logs')
+      return send({
+        containers: 8,
+        lines: body.days ? 12345 : 0,
+        bytes: 2e6,
+        otherDriver: 0,
+        authEvents: 0,
+        problems: [],
+        at: new Date().toISOString(),
+      });
     if ((m = /^\/projects\/([^/]+)\/mail-templates$/.exec(url))) {
       try {
         if (req.method === 'PUT') mails[m[1]] = mergeTemplates(mails[m[1]] ?? {}, body.templates);

@@ -407,6 +407,63 @@ export function lastCleanup(server = 0): CleanupResult | null {
   return raw ? (JSON.parse(raw) as CleanupResult) : null;
 }
 
+// ---- old log lines (the agent's log-retention.ts) ----
+
+type LogCleanup = {
+  containers: number;
+  lines: number;
+  bytes: number;
+  otherDriver: number;
+  authEvents: number;
+  problems: string[];
+  at: string;
+};
+const MAX_LOG_DAYS = 3650;
+
+/** Container logs are kept for this many days; 0: only limited by size. */
+export const logDays = () => Number(kvGet('log_retention_days') ?? 0) || 0;
+
+export function lastLogCleanup(server = 0): LogCleanup | null {
+  const raw = kvGet(`log_cleanup_last:${server}`);
+  return raw ? (JSON.parse(raw) as LogCleanup) : null;
+}
+
+export async function setLogDays(user: User, days: unknown) {
+  if (!Number.isInteger(days) || (days as number) < 0 || (days as number) > MAX_LOG_DAYS)
+    throw new HttpError(400, 'LOG_RETENTION_DAYS_INVALID', { max: MAX_LOG_DAYS });
+  kvSet('log_retention_days', String(days));
+  audit(user.id, 'hangar.log_retention', '', String(days));
+  // What is too old already goes now, not tomorrow.
+  if (days) void cleanLogs(true).catch((e) => log.error('maintenance', `log clean-up: ${(e as Error).message}`));
+  return { days: logDays() };
+}
+
+// Every server once a day; one that is not connected is done when it is back.
+// Runs without a limit too: projects have their own for Auth's events.
+let cleaningLogs = false;
+export async function cleanLogs(now = false) {
+  if (cleaningLogs) return;
+  cleaningLogs = true;
+  try {
+    const nodes = await import('./nodes.ts');
+    const day = new Date().toISOString().slice(0, 10);
+    const servers = nodes.listServers().filter((s) => s.online);
+    for (const id of [null, ...servers.map((s) => s.id)]) {
+      const key = `log_cleanup_day:${id ?? 0}`;
+      if (!now && kvGet(key) === day) continue;
+      kvSet(key, day);
+      try {
+        const r = await nodes.agentOn<LogCleanup>(id, 'POST', '/maintenance/logs', { days: logDays() }, 60 * 60_000);
+        kvSet(`log_cleanup_last:${id ?? 0}`, JSON.stringify(r));
+      } catch (e) {
+        log.error('maintenance', `log clean-up on ${nodes.serverName(id) ?? 'main'}: ${(e as Error).message}`);
+      }
+    }
+  } finally {
+    cleaningLogs = false;
+  }
+}
+
 export type DiskUsage = {
   docker: { type: string; total: number; active: number; bytes: number; reclaimable: number }[];
   disk: { total: number; free: number } | null;
@@ -429,6 +486,7 @@ export function startMaintenance() {
         .then((r) => log.info('maintenance', `weekly cleanup: freed ${Math.round(r.freed / 1024 ** 2)} MB`))
         .catch((e) => log.error('maintenance', `weekly cleanup: ${(e as Error).message}`));
     }
+    if (now.getUTCHours() >= 3) await cleanLogs();
     if (kvGet('update_check_day') !== day && now.getUTCHours() >= 6 && !inRehearsal()) {
       kvSet('update_check_day', day);
       try {

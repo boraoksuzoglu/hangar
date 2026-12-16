@@ -15,6 +15,7 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 - **Auth e-mail templates:** change the subject and HTML of every e-mail a project's Auth sends, with a preview, and turn on security notices (password changed, sign-in method linked…). A template with a mistake is refused when you save it. They are part of backups, copies and moves.
 - More Auth settings: how long e-mail links and codes work, how many digits a code has, and whether Auth keeps its event log in the database.
 - **Rate limits** in Auth settings (and over MCP): e-mails per hour for the project, and sign-ups, codes tried, sign-ins and anonymous sign-ins per visitor.
+- **Keeping logs** (Settings → System): delete container log lines older than a number of days, every night on every server, without restarting anything. Off by default. Auth's event log has its own limit in each project's Auth settings.
 - MCP: `supabase_get_email_templates` and `supabase_update_email_templates`; `supabase_update_auth_config` also takes the settings above.
 - Moving a project from or to supabase.com also moves these settings, the e-mail templates and the extra Google and Apple client IDs.
 

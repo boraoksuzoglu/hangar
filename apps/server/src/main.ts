@@ -1814,6 +1814,7 @@ api.get('/system', adminOnly, async (c) => {
       upToDate: !!s.info.commit && s.info.commit === version?.commit,
       disk: s.online ? await maint.diskUsage(s.id).catch(() => null) : null,
       cleanup: maint.lastCleanup(s.id),
+      logs: maint.lastLogCleanup(s.id),
     })),
   );
   return c.json({
@@ -1822,6 +1823,8 @@ api.get('/system', adminOnly, async (c) => {
     update: maint.lastCheck(),
     disk,
     cleanup: maint.lastCleanup(),
+    logDays: maint.logDays(),
+    logs: maint.lastLogCleanup(),
     mainName: nodes.mainName() || null, // null: not named (the panel says "Main server")
     servers,
   });
@@ -1829,6 +1832,9 @@ api.get('/system', adminOnly, async (c) => {
 api.post('/system/update-check', adminOnly, async (c) => c.json(await maint.checkForUpdates()));
 api.put('/system/update-channel', adminOnly, async (c) =>
   c.json(maint.setUpdateChannel(c.get('user'), (await body(c)).channel)),
+);
+api.put('/system/log-retention', adminOnly, async (c) =>
+  c.json(await maint.setLogDays(c.get('user'), (await body(c)).days)),
 );
 // CHANGELOG.md of the running version (the panel renders it).
 api.get('/system/changelog', adminOnly, (c) => c.json({ version: runningVersion(), text: runningChangelog() }));

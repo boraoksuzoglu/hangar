@@ -327,10 +327,8 @@ export async function applyUpdate(input: { token?: string; tag?: string }) {
   return { started: true, to: st.behind[0], target: st.target };
 }
 
-// Runs `./hangar update` from the (new) source, outside this container.
-async function startUpdater(firstLine: string) {
-  // The image Hangar runs from (the agent uses the host network, so its
-  // hostname is the server's: find it by its compose labels instead).
+/** The image this agent runs, for a short-lived container of Hangar's own code. */
+export async function hangarImage(): Promise<string> {
   const self = await run(
     'docker',
     [
@@ -352,14 +350,17 @@ async function startUpdater(firstLine: string) {
     ? (await run('docker', ['inspect', '--format', '{{.Image}}', id], { timeoutMs: 20_000 })).stdout.trim()
     : '';
   const candidates = [running, `hangar:${agentConfig().imageTag}`, 'hangar:local'].filter(Boolean);
-  let image = '';
-  for (const c of candidates) {
-    if ((await run('docker', ['image', 'inspect', '--format', '{{.Id}}', c], { timeoutMs: 20_000 })).code === 0) {
-      image = c;
-      break;
-    }
-  }
-  if (!image) throw new AgentError(500, 'could not start the updater: no Hangar image found');
+  for (const c of candidates)
+    if ((await run('docker', ['image', 'inspect', '--format', '{{.Id}}', c], { timeoutMs: 20_000 })).code === 0)
+      return c;
+  throw new AgentError(500, 'no Hangar image found');
+}
+
+// Runs `./hangar update` from the (new) source, outside this container.
+async function startUpdater(firstLine: string) {
+  // The image Hangar runs from (the agent uses the host network, so its
+  // hostname is the server's: find it by its compose labels instead).
+  const image = await hangarImage();
   // A stopped updater left behind (e.g. started by hand without --rm) would block the name.
   await run('docker', ['rm', 'hangar-updater'], { timeoutMs: 20_000 });
   await fs.writeFile(UPDATE_LOG(), firstLine);

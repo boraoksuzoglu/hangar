@@ -96,5 +96,19 @@
       "buildCache": "Docker build önbelleği",
       "buildLogs": "Eski build logları"
     }
+  },
+  "logs": {
+    "title": "Kayıtların saklanması",
+    "desc": "Proje, uygulama ve servislerin konteyner kayıtlarında ziyaretçilerin IP adresleri bulunabilir. Docker bunları yalnızca boyutla sınırlar (her biri 30 MB); sakin bir konteyner onları aylarca tutabilir.",
+    "label": "Şundan eski satırları sil",
+    "off": "Hiçbir zaman (boyutla sınırlı)",
+    "days_one": "{{n}} gün",
+    "days_other": "{{n}} gün",
+    "hint": "Her gece bütün sunucularda ve kaydettiğinde bir kez çalışır. Hiçbir şey yeniden başlatılmaz. Sunucudaki diğer konteynerlere dokunulmaz. Auth olay kaydının ayarı her projede ayrıdır.",
+    "last": "Son çalışma: <b>{{time}}</b> · {{lines}} satır silindi",
+    "problems": "Bazı kayıtlar temizlenemedi:",
+    "otherDriver": "{{n}} konteyner başka bir Docker kayıt sürücüsü kullanıyor, olduğu gibi bırakıldı.",
+    "askTitle": "{{days}}den eski kayıtlar silinsin mi?",
+    "askBody": "Bütün sunucularda, Hangar’ın çalıştırdığı her şey için. Geri alınamaz. Daha yeni satırlar kalır."
   }
 }

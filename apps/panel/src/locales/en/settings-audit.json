@@ -104,6 +104,7 @@
     "backupVerify": "Started a backup verification",
     "backupVerifySettings": "Changed the backup verification setting",
     "hangarRestoreAll": "Started disaster recovery",
+    "hangarLogRetention": "Changed how long logs are kept",
     "dnsCloudflare": "Changed the Cloudflare DNS connection",
     "dnsRecord": "Automatic DNS record",
     "migrationToken": "Changed the supabase.com access token",

@@ -18,6 +18,7 @@ export const WRITABLE_KEYS = new Set<string>([
   'MAILER_OTP_EXP',
   'MAILER_OTP_LENGTH',
   'AUDIT_LOG_DISABLE_POSTGRES',
+  'HANGAR_AUTH_LOG_DAYS',
   'RATE_LIMIT_EMAIL_SENT',
   'RATE_LIMIT_OTP',
   'RATE_LIMIT_VERIFY',
@@ -65,6 +66,8 @@ export function validateSetting(key: string, value: string): string | null {
   // 0 would block everyone; empty is Auth's default.
   if (key.startsWith('RATE_LIMIT_') && value !== '' && !/^[1-9]\d{0,6}$/.test(value))
     return `${key}: must be a number from 1 to 9999999`;
+  if (key === 'HANGAR_AUTH_LOG_DAYS' && value !== '' && !(/^[1-9]\d{0,3}$/.test(value) && Number(value) <= 3650))
+    return `${key}: must be a number of days from 1 to 3650`;
   // Auth would quietly use 6 for anything else.
   if (key === 'MAILER_OTP_LENGTH' && value !== '' && !/^([6-9]|10)$/.test(value)) return `${key}: must be 6 to 10`;
   if (key === 'SITE_URL' && value && !/^https?:\/\/\S+$/.test(value)) return 'SITE_URL: must be an http(s) URL';

@@ -96,5 +96,19 @@
       "buildCache": "Docker build cache",
       "buildLogs": "Old build logs"
     }
+  },
+  "logs": {
+    "title": "Keeping logs",
+    "desc": "Container logs of your projects, apps and services can contain visitors’ IP addresses. Docker limits them only by size (30 MB each), so a quiet one can keep them for months.",
+    "label": "Delete lines older than",
+    "off": "Never (limited by size)",
+    "days_one": "{{n}} day",
+    "days_other": "{{n}} days",
+    "hint": "Runs every night on every server, and once when you save. Nothing is restarted. Other containers on the server are not touched. Auth’s event log has its own setting in each project.",
+    "last": "Last run: <b>{{time}}</b> · {{lines}} lines deleted",
+    "problems": "Some logs could not be cleaned:",
+    "otherDriver": "{{n}} container(s) use another Docker log driver and are left as they are.",
+    "askTitle": "Delete log lines older than {{days}}?",
+    "askBody": "On every server, for everything Hangar runs. This cannot be undone. Newer lines stay."
   }
 }

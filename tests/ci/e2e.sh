@@ -199,6 +199,27 @@ check "mcp" docker run --rm --network host -v "$SRC/tests/e2e/mcp.mjs:/t/mcp.mjs
   -v "$HANGAR_HOME/data/.ci-all:/t/all:ro" -v "$HANGAR_HOME/data/.ci-ro:/t/ro:ro" -e NODE_EXTRA_CA_CERTS=/ca.crt \
   -e MCP_URL="$PANEL/mcp" -e MCP_TOKEN_FILE=/t/all -e MCP_RO_TOKEN_FILE=/t/ro -e PROJECTS=demo,demo2 --user 0 node:24-alpine node /t/mcp.mjs
 
+step "keeping logs: the nightly clean-up, run once"
+# Sees Hangar's containers and no others; nothing here is a day old, so no line goes.
+events() { docker exec hangar-demo-db-1 psql -U supabase_admin -d postgres -XqtAc "select count(*) from auth.audit_log_entries where payload->>'ci' = '$1'"; }
+logs_clean() {
+  local out=""
+  api PATCH /projects/demo/settings '{"HANGAR_AUTH_LOG_DAYS":2}' >/dev/null
+  docker exec hangar-demo-db-1 psql -U supabase_admin -d postgres -XqtAc "insert into auth.audit_log_entries (id, payload, created_at) values (gen_random_uuid(), '{\"ci\":\"old\"}', now() - interval '3 days'), (gen_random_uuid(), '{\"ci\":\"new\"}', now() - interval '1 day')"
+  docker run -d --name ci-not-hangar --log-driver json-file node:24-alpine sleep 600 >/dev/null
+  api PUT /system/log-retention '{"days":1}'
+  for _ in $(seq 1 30); do
+    out="$(api GET /system | sed -n 's/.*"logs":\({[^}]*}\).*/\1/p')"
+    [ -n "$out" ] && break
+    sleep 2
+  done
+  echo "$out"
+  docker rm -f ci-not-hangar >/dev/null
+  grep -q '"containers":[1-9]' <<<"$out" && grep -q '"problems":\[\]' <<<"$out" && grep -q '"lines":0,' <<<"$out"
+}
+check "log clean-up runs on the real log files" logs_clean
+check "Auth events older than the project's limit are deleted, newer ones stay" test "$(events old)/$(events new)" = 0/1
+
 step "backup -> restore into a new project"
 umask 077
 printf 'E2E_EMAIL=restore@%s\nE2E_PASSWORD=%s\n' "$D" "$(openssl rand -hex 16)" > "$WORK/cred.env"

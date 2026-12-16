@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { api, errorText, fmtBytes } from '../api.ts';
-import { formatDate, formatList } from '../i18n/format.ts';
+import { formatDate, formatList, formatNumber } from '../i18n/format.ts';
 import {
+  ask,
   Button,
   Dot,
   ErrorBox,
+  Field,
   LoadGate,
   LogBox,
   Modal,
@@ -58,6 +60,7 @@ type Disk = {
   docker: { type: string; total: number; active: number; bytes: number; reclaimable: number }[];
   disk: { total: number; free: number } | null;
 };
+type LogCleanup = { lines: number; otherDriver: number; problems: string[]; at: string };
 type JoinedServer = {
   id: number;
   name: string;
@@ -67,6 +70,7 @@ type JoinedServer = {
   upToDate: boolean;
   disk: Disk | null;
   cleanup: Cleanup | null;
+  logs?: LogCleanup | null;
 };
 type System = {
   version: Version | null;
@@ -74,6 +78,8 @@ type System = {
   update: Check | null;
   disk: Disk | null;
   cleanup: Cleanup | null;
+  logDays?: number; // 0: kept, only limited by size
+  logs?: LogCleanup | null;
   mainName?: string | null; // null: the main server has no name of its own
   servers?: JoinedServer[];
 };
@@ -249,7 +255,93 @@ export function SystemPage() {
           </Notice>
         ),
       )}
+      <LogsSection data={data} reload={reload} />
     </SettingsStack>
+  );
+}
+
+const LOG_DAYS = [7, 14, 30, 60, 90, 180, 365];
+
+/** For how many days container logs are kept, on every server. */
+function LogsSection({ data, reload }: { data: System; reload: () => void }) {
+  const { t } = useTranslation(['settings-system', 'common']);
+  const saved = data.logDays ?? 0;
+  const [days, setDays] = useState(saved);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const label = (n: number) => t('logs.days', { count: n, n: formatNumber(n) });
+  const save = async () => {
+    // Keeping longer, or everything, deletes nothing.
+    const deletes = days > 0 && (saved === 0 || days < saved);
+    if (
+      deletes &&
+      !(await ask({
+        title: t('logs.askTitle', { days: label(days) }),
+        body: t('logs.askBody'),
+        confirm: t('common:actions.delete'),
+      }))
+    )
+      return;
+    setBusy(true);
+    setErr(null);
+    try {
+      await api('/system/log-retention', { method: 'PUT', body: { days } });
+      reload();
+    } catch (e) {
+      setErr(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const main = data.mainName ?? t('disk.mainServer');
+  const runs = [{ name: main, r: data.logs }, ...(data.servers ?? []).map((s) => ({ name: s.name, r: s.logs }))];
+  return (
+    <Section title={t('logs.title')} desc={t('logs.desc')}>
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="min-w-56 flex-1">
+          <Field label={t('logs.label')}>
+            <select value={days} onChange={(e) => setDays(Number(e.target.value))}>
+              <option value={0}>{t('logs.off')}</option>
+              {[...new Set([...LOG_DAYS, ...(saved ? [saved] : [])])]
+                .sort((a, b) => a - b)
+                .map((n) => (
+                  <option key={n} value={n}>
+                    {label(n)}
+                  </option>
+                ))}
+            </select>
+          </Field>
+        </div>
+        <Button variant="primary" onClick={save} loading={busy} disabled={days === saved}>
+          {t('common:actions.save')}
+        </Button>
+      </div>
+      <p className="text-xs text-muted">{t('logs.hint')}</p>
+      <ErrorBox error={err} />
+      {saved > 0 &&
+        runs.map(
+          ({ name, r }) =>
+            r && (
+              <div key={name} className="space-y-1 text-xs text-muted">
+                <div>
+                  {runs.length > 1 && `${name} · `}
+                  <Trans
+                    t={t}
+                    i18nKey="logs.last"
+                    values={{ time: when(r.at), lines: formatNumber(r.lines) }}
+                    components={{ b: <b /> }}
+                  />
+                </div>
+                {r.otherDriver > 0 && <div>{t('logs.otherDriver', { n: formatNumber(r.otherDriver) })}</div>}
+                {r.problems.length > 0 && (
+                  <div className="text-[var(--warn-text)]">
+                    {t('logs.problems')} {r.problems.join(' · ')}
+                  </div>
+                )}
+              </div>
+            ),
+        )}
+    </Section>
   );
 }
 

@@ -54,6 +54,7 @@ import { verifyProjectBackup, verifyServiceBackup } from './verify.ts';
 import { backupAppSources, restoreAppSources, serverRestoreFromBackup } from './app-sources.ts';
 import { drillBegin, drillCancel, drillEnd, drillItem, drillPreflight, drillRegistry, drillSweep } from './drill.ts';
 import { getLimits, setLimits } from './limits.ts';
+import { cleanLogs } from './log-retention.ts';
 import { mailTemplates, writeMailTemplates } from './mail-templates.ts';
 import { resourceDisk } from './disk.ts';
 import { projectSizes, readRequests } from './stats.ts';
@@ -298,6 +299,7 @@ route('GET', '/maintenance/disk', async () => diskUsage());
 // Disk use per project / app / service (the panel's soft disk quota).
 route('GET', '/disk/usage', async () => resourceDisk());
 route('POST', '/maintenance/cleanup', async () => cleanup());
+route('POST', '/maintenance/logs', async (_p, b) => cleanLogs(b ?? {}));
 route('GET', '/hangar/version', async () => versionInfo());
 route('POST', '/hangar/update-check', async (_p, b) => checkUpdates(b ?? {}));
 route('POST', '/hangar/update', async (_p, b) => applyUpdate(b ?? {}));

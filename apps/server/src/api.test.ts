@@ -154,6 +154,7 @@ const proxyRefuses = new Set<string>();
 let proxyRev = 0;
 const proxyStaleReads = new Map<string, number>();
 let proxyStatusReads = 0;
+const logCleanups: unknown[] = [];
 const mailStores: Record<string, Parameters<typeof mailTemplateViews>[0]> = {};
 const settingsCalls: { slug: string; values: Record<string, string> }[] = [];
 const cloudCalls: { method: string; url: string; body: any }[] = [];
@@ -630,6 +631,10 @@ before(async () => {
     if ((m = /^\/projects\/([^/]+)\/settings$/.exec(url))) {
       settingsCalls.push({ slug: m[1], values: body.values });
       return send({ ok: true });
+    }
+    if (url === '/maintenance/logs') {
+      logCleanups.push(body);
+      return send({ containers: 1, lines: 7, bytes: 1, otherDriver: 0, authEvents: 0, problems: [], at: 'now' });
     }
     // The agent's own checks and texts, without its files and containers.
     if ((m = /^\/projects\/([^/]+)\/mail-templates$/.exec(url))) {
@@ -1516,6 +1521,29 @@ test('projects: create, isolation between users, keys, settings', async () => {
   // Account linking, and several client IDs written with spaces.
   await patch({ ENABLE_MANUAL_LINKING: true, GOOGLE_CLIENT_ID: ' web-id, ios-id ,' });
   assert.deepEqual(lastSettings(), { ENABLE_MANUAL_LINKING: 'true', GOOGLE_CLIENT_ID: 'web-id,ios-id' });
+});
+
+test('log retention: off by default, admins set it, every server is cleaned at once', async () => {
+  const days = async () => (await call('/api/system', { cookie: admin })).json.logDays;
+  const put = (d: unknown, cookie = admin) =>
+    call('/api/system/log-retention', { method: 'PUT', cookie, body: { days: d } });
+  assert.equal(await days(), 0);
+  assert.equal((await put(30, member)).status, 403);
+  for (const bad of [-1, 1.5, '30', 3651, null]) {
+    const r = await put(bad);
+    assert.equal(r.status, 400, String(bad));
+    assert.equal(r.json.code, 'LOG_RETENTION_DAYS_INVALID');
+  }
+  assert.ok(!agentCalls.includes('POST /maintenance/logs'), 'nothing is deleted without a limit');
+  assert.equal((await put(30)).status, 200);
+  assert.equal(await days(), 30);
+  await waitFor(() => logCleanups.length === 1);
+  assert.deepEqual(logCleanups, [{ days: 30 }]);
+  await waitFor(async () => (await call('/api/system', { cookie: admin })).json.logs?.lines === 7);
+  // Keeping everything again deletes nothing.
+  assert.equal((await put(0)).status, 200);
+  assert.equal(await days(), 0);
+  assert.equal(logCleanups.length, 1);
 });
 
 test('Auth e-mail templates: read, change, refuse a mistake, MCP, not for others', async () => {

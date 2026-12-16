@@ -99,7 +99,9 @@
       "linking": "Account linking",
       "linkingHint": "Signed-in users, guests included, can add Google, Apple and other sign-in methods to their account (linkIdentity) and remove them.",
       "auditLog": "Keep the Auth event log in the database",
-      "auditLogHint": "Sign-ins and other events go to auth.audit_log_entries. Off: only to Auth's own log, so the table stops growing."
+      "auditLogHint": "Sign-ins and other events go to auth.audit_log_entries. Off: only to Auth's own log, so the table stops growing.",
+      "auditDays": "Delete events older than (days)",
+      "auditDaysHint": "Empty: keep all. Hangar deletes older rows every night."
     },
     "smtp": {
       "desc": "For confirmation, password reset and magic link emails. Their texts: <link>Email templates</link>.",

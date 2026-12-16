@@ -104,6 +104,7 @@
     "backupVerify": "Yedek doğrulaması başlattı",
     "backupVerifySettings": "Yedek doğrulama ayarını değiştirdi",
     "hangarRestoreAll": "Felaket kurtarma başlattı",
+    "hangarLogRetention": "Kayıtların saklanma süresini değiştirdi",
     "dnsCloudflare": "Cloudflare DNS bağlantısını değiştirdi",
     "dnsRecord": "Otomatik DNS kaydı",
     "migrationToken": "supabase.com erişim anahtarını değiştirdi",

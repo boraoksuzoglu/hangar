@@ -142,6 +142,7 @@
   "LOGIN_EXPIRED": "Süre doldu; e-posta ve şifreyle tekrar giriş yap.",
   "LOGIN_INVALID": "E-posta veya şifre hatalı.",
   "LOGIN_RATE_LIMITED": "Çok fazla hatalı deneme. 15 dakika sonra tekrar dene.",
+  "LOG_RETENTION_DAYS_INVALID": "Gün sayısı 0 (sakla) ile {{max}} arasında olmalı.",
   "MAIL_BODY_INVALID": "\"{{template}}\" e-posta şablonu: gövde en fazla {{maxKb}} KB metin olmalı.",
   "MAIL_SUBJECT_INVALID": "\"{{template}}\" e-posta şablonu: konu tek satır ve en fazla {{max}} karakter olmalı.",
   "MAIL_TEMPLATES_REQUIRED": "Değiştirilecek e-posta şablonu verilmedi.",

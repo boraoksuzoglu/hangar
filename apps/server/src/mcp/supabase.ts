@@ -93,6 +93,8 @@ async function authConfig(p: Project) {
     email_otp_expiry_seconds: Number(s.MAILER_OTP_EXP) || 86_400,
     email_otp_length: Number(s.MAILER_OTP_LENGTH) || 6,
     audit_log_in_database: !bool(s.AUDIT_LOG_DISABLE_POSTGRES),
+    // null: kept without end.
+    audit_log_keep_days: Number(s.HANGAR_AUTH_LOG_DAYS) || null,
     rate_limits: Object.fromEntries(RATE_LIMITS.map(([name, env, def]) => [name, Number(s[env]) || def])),
     jwt_expiry_seconds: Number(s.JWT_EXPIRY) || null,
     smtp: {
@@ -595,6 +597,11 @@ commit;`,
             type: 'boolean',
             description: 'Whether Auth also writes its events to auth.audit_log_entries (default true).',
           },
+          audit_log_keep_days: {
+            type: 'integer',
+            description:
+              'Hangar deletes events older than this from auth.audit_log_entries once a day (1 to 3650; 0: keep all, the default).',
+          },
           jwt_expiry_seconds: { type: 'integer' },
           rate_limits: {
             type: 'object',
@@ -643,6 +650,8 @@ commit;`,
         if (a.email_otp_length !== undefined) v.MAILER_OTP_LENGTH = Number(a.email_otp_length);
         if (a.audit_log_in_database !== undefined) v.AUDIT_LOG_DISABLE_POSTGRES = !a.audit_log_in_database;
         if (a.jwt_expiry_seconds !== undefined) v.JWT_EXPIRY = Number(a.jwt_expiry_seconds);
+        if (a.audit_log_keep_days !== undefined)
+          v.HANGAR_AUTH_LOG_DAYS = Number(a.audit_log_keep_days) === 0 ? '' : Number(a.audit_log_keep_days);
         if (a.rate_limits && typeof a.rate_limits === 'object')
           for (const [name, env] of RATE_LIMITS)
             if (a.rate_limits[name] !== undefined) v[env] = Number(a.rate_limits[name]);

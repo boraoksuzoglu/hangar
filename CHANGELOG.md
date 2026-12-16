@@ -9,6 +9,8 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-16
+
 ### Fixed
 
 - Moving from supabase.com: Edge Functions uploaded with the Supabase CLI were refused ("invalid file name: /tmp/user_fn_…"). They are taken over with their shared files now, and one that still cannot be is in the to-do list.

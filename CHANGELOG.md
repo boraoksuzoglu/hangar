@@ -9,6 +9,8 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-16
+
 ### Security
 
 - A new Supabase project with the name of a deleted one is no longer linked to apps of other members that used the old one: their next deploy got the new project's keys. Links that came about this way before this version stay; check the apps linked to a project if several people use your Hangar.

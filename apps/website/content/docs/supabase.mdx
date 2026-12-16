@@ -67,6 +67,7 @@ The **Edge Functions** tab lists functions and lets you create one from a templa
 
 - Files go to the project's `volumes/functions/<name>/`, and the official edge runtime is restarted. The first deploy starts the runtime; deleting the last function stops it.
 - Names: letters, digits, `_` and `-`, up to 63 characters, not starting with `_`; `main` is reserved. At most 200 files and 10 MB per function. The entry point is `index.ts`.
+- Import maps: a `deno.json`, `deno.jsonc` or `import_map.json` at the top or beside the entry point is used. The runtime itself reads only a `deno.json` at the top, so for the others Hangar adds one with the same content.
 - `npm:` and `jsr:` imports work. Functions get `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_DB_URL`, `SUPABASE_PUBLISHABLE_KEYS` and `SUPABASE_SECRET_KEYS`.
 - **Secrets**: names in `UPPER_SNAKE_CASE` (the `SUPABASE_` prefix is reserved), one-line values. They are stored in the project's `functions.env` (mode 600); changing them restarts the runtime.
 - **JWT verification** is one switch for the whole project (the self-hosted runtime has only one). It is on by default; turn it off for webhooks.

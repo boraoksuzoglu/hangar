@@ -36,6 +36,7 @@ import {
 import { HttpError } from './errors.ts';
 import { config } from './config.ts';
 import * as fns from './functions.ts';
+import { functionFiles } from './function-files.ts';
 import { log as logger } from '../../agent/src/log.ts';
 
 const API = config.supabaseApi;
@@ -584,20 +585,22 @@ export async function startImport(
     const list2 = await platform.functions!.listEdgeFunctions(ref);
     if (list2.length) {
       log(`Taking ${list2.length} Edge Functions…`);
+      const failed: string[] = [];
       for (const f of list2) {
         try {
           const full = await platform.functions!.getEdgeFunction(ref, f.slug);
           const r = await fns.deployFunction(user, p, f.slug, {
-            files: full.files,
-            entrypoint: full.entrypoint_path ?? 'index.ts',
-            importMapPath: full.import_map_path,
+            ...functionFiles(full),
             verifyJwt: full.verify_jwt ?? true,
           });
           log(`Function ${f.slug}: v${r.version} is live`, 'ok');
         } catch (e) {
           log(`Function ${f.slug} could not be taken: ${(e as Error).message}`, 'warn');
+          failed.push(f.slug);
         }
       }
+      if (failed.length)
+        job.todo.push(`Deploy these Edge Functions yourself; they could not be taken: ${some(failed)}`);
     }
     const secrets = (await sb<{ name: string }[]>('GET', `/projects/${ref}/secrets`))
       .map((s) => s.name)

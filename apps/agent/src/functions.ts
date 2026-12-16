@@ -196,6 +196,61 @@ export type DeployInput = {
   verifyJwt?: boolean;
 };
 
+// JSON with comments and trailing commas (deno.jsonc), strings left alone.
+const jsonc = (text: string) =>
+  JSON.parse(
+    text
+      .replace(/"(?:[^"\\]|\\.)*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m) => (m[0] === '"' ? m : ' '))
+      .replace(/"(?:[^"\\]|\\.)*"|,(?=\s*[}\]])/g, (m) => (m[0] === '"' ? m : '')),
+  ) as Record<string, unknown>;
+
+/**
+ * The runtime reads only a deno.json at the top of the function's folder. One
+ * beside a nested entry point (the Supabase CLI makes it, with a "_shared"
+ * folder next to it) or an import_map.json would be ignored and the function
+ * would not start: this is the same configuration for the top, its relative
+ * paths rewritten. null: nothing to add.
+ */
+export function topConfig(files: { name: string; content: string }[], entry: string, importMapPath?: string) {
+  const get = (n: string) => files.find((f) => f.name === path.posix.normalize(n));
+  if (get('deno.json') || get('deno.jsonc')) return null;
+  const near = ['deno.json', 'deno.jsonc', 'import_map.json'].map((n) => path.posix.join(path.posix.dirname(entry), n));
+  const file = [importMapPath ?? '', ...near, 'import_map.json'].map((n) => n && get(n)).find(Boolean);
+  if (!file) return null;
+  const read = (f: { name: string; content: string }) => {
+    try {
+      return jsonc(f.content);
+    } catch (e) {
+      throw new AgentError(400, `${f.name} is not valid JSON: ${(e as Error).message}`);
+    }
+  };
+  const config = read(file);
+  // deno.json can name its import map as a file of its own.
+  const other = typeof config.importMap === 'string' ? config.importMap : '';
+  const mapFile = other ? get(path.posix.join(path.posix.dirname(file.name), other)) : undefined;
+  const from = path.posix.dirname((mapFile ?? file).name);
+  const map = mapFile ? read(mapFile) : config;
+  const move = (v: unknown) => (typeof v === 'string' && /^\.\.?\//.test(v) ? `./${path.posix.join(from, v)}` : v);
+  const moved = (o: unknown) =>
+    Object.fromEntries(Object.entries((o ?? {}) as Record<string, unknown>).map(([k, v]) => [move(k), move(v)]));
+  const { importMap: _i, workspace: _w, scopes: _s, ...rest } = config;
+  return JSON.stringify(
+    {
+      ...rest,
+      imports: moved(map.imports),
+      ...(map.scopes
+        ? {
+            scopes: Object.fromEntries(
+              Object.entries(map.scopes as Record<string, unknown>).map(([k, v]) => [move(k), moved(v)]),
+            ),
+          }
+        : {}),
+    },
+    null,
+    2,
+  );
+}
+
 export async function deployFunction(slug: string, name: string, input: DeployInput) {
   checkName(name);
   if (!Array.isArray(input.files) || !input.files.length) throw new AgentError(400, 'files are required');
@@ -213,6 +268,9 @@ export async function deployFunction(slug: string, name: string, input: DeployIn
   // The runtime starts index.ts; another entrypoint gets a one-line index.ts.
   if (entry !== 'index.ts' && !files.some((f) => f.name === 'index.ts'))
     files.push({ name: 'index.ts', content: `import './${entry}';\n` });
+
+  const config = topConfig(files, entry, input.importMapPath);
+  if (config) files.push({ name: 'deno.json', content: config });
 
   const dir = projectDir(slug);
   return withLock(slug, async () => {

@@ -26,6 +26,7 @@ export PGDATABASE="$PGDATABASE"
 #   - do not create pgtle schema and extension comments
 #   - do not create publication "supabase_realtime"
 #   - do not set transaction_timeout which requires pg17
+#   - (Hangar) do not set pg_attver, a column option only supabase.com's Postgres knows
 pg_dump \
     --schema-only \
     --quote-all-identifier \
@@ -57,4 +58,5 @@ pg_dump \
 | sed -E 's/^CREATE POLICY "cron_job_/-- &/' \
 | sed -E 's/^ALTER TABLE "cron"/-- &/' \
 | sed -E 's/^SET transaction_timeout = 0;/-- &/' \
+| sed -E '/^ALTER TABLE .* ALTER COLUMN .* SET \(/{s/pg_attver=[^,)]*(, )?//;s/, \);$/);/;s/^.* SET \(\);$/-- &/;}' \
 | sed -E "${EXTRA_SED:-}"

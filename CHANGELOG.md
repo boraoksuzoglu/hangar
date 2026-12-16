@@ -9,6 +9,12 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+### Fixed
+
+- Moving from supabase.com: Edge Functions uploaded with the Supabase CLI were refused ("invalid file name: /tmp/user_fn_…"). They are taken over with their shared files now, and one that still cannot be is in the to-do list.
+- Edge Functions with a `deno.json` beside a nested entry point, or an `import_map.json`, were deployed but did not start. Deploy such a function again to fix it.
+- Moving from supabase.com no longer reports an error for every column (`unrecognized parameter "pg_attver"`), which hid real ones.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added

@@ -154,6 +154,7 @@ const proxyRefuses = new Set<string>();
 let proxyRev = 0;
 const proxyStaleReads = new Map<string, number>();
 let proxyStatusReads = 0;
+let cloudFunctions = false;
 const logCleanups: unknown[] = [];
 const mailStores: Record<string, Parameters<typeof mailTemplateViews>[0]> = {};
 const settingsCalls: { slug: string; values: Record<string, string> }[] = [];
@@ -963,7 +964,26 @@ before(async () => {
           { name: 'anon', type: 'legacy', api_key: 'anon' },
           { name: 'service_role', type: 'legacy', api_key: 'svc' },
         ]);
-      if (url === `${P}/functions`) return send([]);
+      const FN = {
+        id: 'dac60a76-857e-4175-b90a-84c1be629e2f',
+        slug: 'hello',
+        name: 'hello',
+        version: 9,
+        status: 'ACTIVE',
+      };
+      const fnMeta = {
+        ...FN,
+        verify_jwt: true,
+        entrypoint_path: `file:///tmp/user_fn_${CLOUD_REF}_${FN.id}_9/source/supabase/functions/hello/index.ts`,
+      };
+      if (url === `${P}/functions`) return send(cloudFunctions ? [fnMeta, { ...fnMeta, slug: 'lost' }] : []);
+      if (url === `${P}/functions/hello`) return send(fnMeta);
+      if (url === `${P}/functions/hello/body`) {
+        const file = (name: string, text: string) =>
+          `--b0\r\ncontent-disposition: form-data; name="file"; filename="/tmp/user_fn_${CLOUD_REF}_${FN.id}_8/source/supabase/functions/${name}"\r\ncontent-type: text/plain\r\n\r\n${text}\r\n`;
+        res.writeHead(200, { 'content-type': 'multipart/form-data; boundary=b0' });
+        return void res.end(`${file('hello/index.ts', 'serve()')}${file('_shared/cors.ts', 'cors')}--b0--\r\n`);
+      }
       if (url === `${P}/secrets`)
         return send(req.method === 'GET' ? [{ name: 'SUPABASE_URL' }, { name: 'STRIPE_KEY' }] : {});
       if (url === `${P}/config/auth`)
@@ -4882,6 +4902,7 @@ test('migration: token, import from supabase.com, export, MCP tools and prompts'
     400,
     'password required',
   );
+  cloudFunctions = true;
   const imp = await call('/api/migrate/import', {
     method: 'POST',
     cookie: admin,
@@ -4908,6 +4929,15 @@ test('migration: token, import from supabase.com, export, MCP tools and prompts'
   assert.match(todo, /switched off.*nightly/);
   assert.match(todo, /old project's address.*public\.call_old/);
   assert.deepEqual(migrationCalls.find((c) => c.url.endsWith('/load'))!.body.endpoint, { project: 'cloud-app' });
+  // Its files come under the temporary folder of an older upload.
+  const hello = fakeFns.get('hello')!;
+  assert.deepEqual(
+    hello.files.map((f: { name: string }) => f.name),
+    ['hello/index.ts', '_shared/cors.ts'],
+  );
+  assert.match(todo, /Deploy these Edge Functions yourself.*lost/);
+  fakeFns.delete('hello');
+  cloudFunctions = false;
   const auth = settingsCalls.filter((x) => x.slug === 'cloud-app').at(-1)!.values;
   assert.equal(auth.SITE_URL, 'https://app.example.org');
   assert.equal(auth.GOOGLE_CLIENT_ID, 'gid,gid-ios,gid-android');

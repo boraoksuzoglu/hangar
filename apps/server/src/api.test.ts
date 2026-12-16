@@ -1307,11 +1307,8 @@ test('2-step login: admin must enrol, TOTP, recovery codes, trusted IP', async (
     (await call('/api/me/2fa/totp/confirm', { method: 'POST', cookie: admin, body: { code: '000000' } })).status,
     400,
   );
-  const conf = await call('/api/me/2fa/totp/confirm', {
-    method: 'POST',
-    cookie: admin,
-    body: { code: totp(start.secret) },
-  });
+  const code = totp(start.secret);
+  const conf = await call('/api/me/2fa/totp/confirm', { method: 'POST', cookie: admin, body: { code } });
   assert.equal(conf.status, 200, conf.text);
   recovery = conf.json.recoveryCodes;
   assert.equal(recovery.length, 10);
@@ -1333,15 +1330,9 @@ test('2-step login: admin must enrol, TOTP, recovery codes, trusted IP', async (
       .status,
     401,
   );
-  // The code used during enrolment cannot be used again.
+  // The code used during enrolment cannot be used again (that code: 30 seconds later there is a new one, which may).
   assert.equal(
-    (
-      await call('/api/login/2fa', {
-        method: 'POST',
-        cookie: pending,
-        body: { method: 'totp', code: totp(start.secret) },
-      })
-    ).status,
+    (await call('/api/login/2fa', { method: 'POST', cookie: pending, body: { method: 'totp', code } })).status,
     401,
   );
   const ok = await call('/api/login/2fa', {
@@ -4001,17 +3992,8 @@ test("github: deploy only after the commit's checks pass", async () => {
   j = await waitFor((x) => dep(x, s1).checks.items[0]?.state === 'success');
   assert.equal(dep(j, s1).status, 'waiting');
   assert.deepEqual(dep(j, s1).checks.busySuites, ['GitHub Actions']);
-  // Hangar's own check run, suite and commit status are never waited on; a queued suite without runs is ignored.
   const own = { id: 123, slug: 'hangar-test', name: 'Hangar test' };
-  ghChecks.set(s1, {
-    runs: [run('test', 'completed', 'success'), run('Hangar', 'in_progress', null, own)],
-    statuses: [{ context: 'hangar/deploy', state: 'pending' }],
-    suites: [
-      { status: 'completed', conclusion: 'success', app: actions, latest_check_runs_count: 1 },
-      { status: 'in_progress', app: own, latest_check_runs_count: 1 },
-      { status: 'queued', app: { id: 9, name: 'Other CI' }, latest_check_runs_count: 0 },
-    ],
-  });
+  // Events, while the commit still waits: the poll may finish it as soon as GitHub says so.
   assert.deepEqual(
     (await hook('check_run', { action: 'created', check_run: { head_sha: s1, app: own }, repository })).json,
     { ignored: true },
@@ -4023,6 +4005,16 @@ test("github: deploy only after the commit's checks pass", async () => {
     (await hook('check_suite', { action: 'completed', check_suite: { head_sha: s1, app: actions }, repository })).json,
     { checking: ['gated'] },
   );
+  // Hangar's own check run, suite and commit status are never waited on; a queued suite without runs is ignored.
+  ghChecks.set(s1, {
+    runs: [run('test', 'completed', 'success'), run('Hangar', 'in_progress', null, own)],
+    statuses: [{ context: 'hangar/deploy', state: 'pending' }],
+    suites: [
+      { status: 'completed', conclusion: 'success', app: actions, latest_check_runs_count: 1 },
+      { status: 'in_progress', app: own, latest_check_runs_count: 1 },
+      { status: 'queued', app: { id: 9, name: 'Other CI' }, latest_check_runs_count: 0 },
+    ],
+  });
   j = await waitFor((x) => dep(x, s1).status === 'live');
   assert.equal(appDeploys.length, n1 + 1);
   assert.equal((appDeploys.at(-1) as any).commit, s1, 'the commit that passed is built');
@@ -4044,10 +4036,10 @@ test("github: deploy only after the commit's checks pass", async () => {
   ghChecks.set(s2c, { statuses: [{ context: 'ci/circleci', state: 'pending' }] });
   await push(s2c);
   await waitFor((x) => dep(x, s2c)?.checks.items[0]?.state === 'pending');
-  ghChecks.set(s2c, { statuses: [{ context: 'ci/circleci', state: 'error' }] });
   assert.deepEqual((await hook('status', { sha: s2c, context: 'ci/circleci', state: 'error', repository })).json, {
     checking: ['gated'],
   });
+  ghChecks.set(s2c, { statuses: [{ context: 'ci/circleci', state: 'error' }] });
   j = await waitFor((x) => dep(x, s2c)?.status === 'skipped');
   assert.equal(dep(j, s2c).error, 'GitHub checks failed: ci/circleci');
   assert.equal(appDeploys.length, n1 + 1, 'no build for skipped commits');

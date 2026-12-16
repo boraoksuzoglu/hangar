@@ -9,6 +9,8 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-16
+
 ### Added
 
 - **MCP tokens for exactly what you choose:** any mix of Supabase projects, apps and services, a whole group, or a whole server (Settings → AI). Before, a token reached everything or one Supabase project. What a token reaches can be changed later without a new token.

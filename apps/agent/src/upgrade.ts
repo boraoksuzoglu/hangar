@@ -148,6 +148,20 @@ async function overrideDiffers(dir: string): Promise<boolean> {
   return !b || !a.equals(b);
 }
 
+// The same without comments and blank lines: whether it would change anything.
+const layerText = (b: Buffer | null) =>
+  (b?.toString() ?? '')
+    .split('\n')
+    .filter((l) => !/^\s*(#|$)/.test(l))
+    .join('\n');
+async function overrideChanges(dir: string): Promise<boolean> {
+  const [a, b] = await Promise.all([
+    fs.readFile(OVERRIDE),
+    fs.readFile(path.join(dir, 'hangar.override.yml')).catch(() => null),
+  ]);
+  return layerText(a) !== layerText(b);
+}
+
 // Everything an installed upgrade consists of (upstream files, Hangar's
 // layer, the new .env keys) that is not in place yet: empty once complete.
 async function notInstalled(dir: string): Promise<string[]> {
@@ -234,7 +248,11 @@ export async function upgradePlan(slug: string): Promise<UpgradePlan> {
     await writeVersionFile(dir, available);
     current = available;
   }
-  const upToDate = filesCurrent && !incomplete && current?.commit === available.commit;
+  // Hangar's own layer can be newer than the project's with the same Supabase
+  // release (after a Hangar update): an update too, so new protections and
+  // settings reach existing projects.
+  const layer = await overrideChanges(dir);
+  const upToDate = filesCurrent && !layer && !incomplete && current?.commit === available.commit;
 
   // Compare images with the version the containers were made from: the
   // snapshot of an incomplete upgrade, else the project's compose file.

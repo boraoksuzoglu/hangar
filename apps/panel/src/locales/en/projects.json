@@ -81,7 +81,8 @@
     "sections": {
       "general": "General",
       "smtp": "SMTP",
-      "social": "Social sign-in"
+      "social": "Social sign-in",
+      "limits": "Rate limits"
     },
     "general": {
       "desc": "Sign-up, sign-in methods and session length.",
@@ -122,6 +123,19 @@
       "skipNonce": "Skip the nonce check for Google ID tokens",
       "skipNonceHint": "Usually needed for native Google sign-in on iOS.",
       "clientIdHint": "Separate several with commas, the web one first (then iOS, Android)."
+    },
+    "limits": {
+      "desc": "How often something can be done before Auth answers “too many requests”. They stop password and code guessing. A visitor is an IP address; everyone who signs in through your app’s own server counts as one.",
+      "emails": "Emails per hour",
+      "emailsHint": "For the whole project. Raise it before a busy day.",
+      "signups": "Sign-ups and code requests",
+      "signupsHint": "Per visitor, in 5 minutes.",
+      "verify": "Codes and links tried",
+      "verifyHint": "Per visitor, in 5 minutes.",
+      "tokens": "Sign-ins and session refreshes",
+      "tokensHint": "Per visitor, in 5 minutes.",
+      "anonymous": "Anonymous sign-ins",
+      "anonymousHint": "Per visitor, in an hour."
     },
     "notSet": "Not set yet.",
     "saved": "Saved. Auth restarted."
@@ -390,7 +404,7 @@
       "current": "Now",
       "next": "New"
     },
-    "configOnly": "The image versions are the same; only the configuration changes.",
+    "configOnly": "The image versions are the same; only the configuration changes (Hangar’s own settings for the project).",
     "incomplete": "The previous update didn't finish. Try again; if that fails, restore the pre-update backup to a new project from <b>Backups</b>.",
     "notes": "Release notes",
     "breaking": "caution",

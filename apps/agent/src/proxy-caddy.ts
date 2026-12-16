@@ -115,6 +115,10 @@ ${
 `;
 }
 
+// The visitor's address for the project or app behind: set here, so one the
+// visitor sends itself never gets through (Auth's limits per visitor use it).
+const REAL_IP = 'header_up X-Real-IP {client_ip}';
+
 export function renderCaddyfile(sites: Site[]): string {
   for (const s of sites) {
     checkSiteRoutes(s.domain, s.routes, s.timeout);
@@ -145,7 +149,7 @@ export function renderCaddyfile(sites: Site[]): string {
     if (s.kind === 'panel') {
       out.push(`${s.domain} {
 \treverse_proxy ${core} {
-\t\theader_up X-Real-IP {client_ip}
+\t\t${REAL_IP}
 \t}
 }
 `);
@@ -190,7 +194,9 @@ export function renderCaddyfile(sites: Site[]): string {
 \t# Supabase APIs: straight to the project's gateway.
 \t@api path_regexp ^/(auth|rest|realtime|storage|functions|graphql)/v1(/|$)
 \thandle @api {
-\t\treverse_proxy ${gw}
+\t\treverse_proxy ${gw} {
+\t\t\t${REAL_IP}
+\t\t}
 \t}
 
 \t# Admin endpoints stay internal.
@@ -237,7 +243,9 @@ ${
 \t\t\tcopy_headers X-Hangar-Studio-Auth>Authorization
 \t\t}
 `
-}\t\treverse_proxy ${gw}
+}\t\treverse_proxy ${gw} {
+\t\t\t${REAL_IP}
+\t\t}
 \t}
 }
 `);
@@ -357,6 +365,7 @@ export function caddyWithdrawn(domains: string[]) {
 function reverseProxy(port: number, timeout?: number, extra: string[] = [], indent = '\t'): string {
   const body = [
     ...extra,
+    REAL_IP,
     'stream_close_delay 5m',
     ...(timeout ? ['transport http {', `\tread_timeout ${timeout}s`, `\twrite_timeout ${timeout}s`, '}'] : []),
   ];

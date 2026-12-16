@@ -304,6 +304,10 @@ const AUTH_MAP: [string, string, 'str' | 'bool' | 'num'][] = [
   ['EXTERNAL_SKIP_NONCE_CHECK', 'external_google_skip_nonce_check', 'bool'],
   ['MAILER_OTP_EXP', 'mailer_otp_exp', 'num'],
   ['MAILER_OTP_LENGTH', 'mailer_otp_length', 'num'],
+  ['RATE_LIMIT_OTP', 'rate_limit_otp', 'num'],
+  ['RATE_LIMIT_VERIFY', 'rate_limit_verify', 'num'],
+  ['RATE_LIMIT_TOKEN_REFRESH', 'rate_limit_token_refresh', 'num'],
+  ['RATE_LIMIT_ANONYMOUS_USERS', 'rate_limit_anonymous_users', 'num'],
   ...PROVIDERS.flatMap((p): [string, string, 'str' | 'bool'][] => [
     [`${p}_CLIENT_ID`, `external_${p.toLowerCase()}_client_id`, 'str'],
     [`${p}_ENABLED`, `external_${p.toLowerCase()}_enabled`, 'bool'],
@@ -356,6 +360,8 @@ const SMTP_MAP: [string, string][] = [
   ['SMTP_PASS', 'smtp_pass'],
   ['SMTP_SENDER_NAME', 'smtp_sender_name'],
 ];
+// Goes with SMTP: without your own, supabase.com holds it at a few e-mails an hour.
+const EMAIL_LIMIT = ['RATE_LIMIT_EMAIL_SENT', 'rate_limit_email_sent'] as const;
 
 // ---- copying Storage files (rows travel with the database) ----
 
@@ -553,6 +559,7 @@ export async function startImport(
       if (v === null || v === undefined) continue;
       values[env] = type === 'bool' ? String(!!v) : String(v);
     }
+    if (cfg.smtp_host && typeof cfg[EMAIL_LIMIT[1]] === 'number') values[EMAIL_LIMIT[0]] = String(cfg[EMAIL_LIMIT[1]]);
     for (const pr of MORE_CLIENT_IDS) {
       const more = cfg[moreIds(pr)];
       if (typeof more === 'string' && more)
@@ -704,6 +711,7 @@ export async function startExport(
     const env = await settingValues(p.slug, [
       ...AUTH_MAP.map(([k]) => k),
       ...SMTP_MAP.map(([k]) => k),
+      EMAIL_LIMIT[0],
       ...PROVIDERS.map((x) => `${x}_SECRET`),
     ]);
     // What an earlier use of the target left there is replaced too.
@@ -729,6 +737,7 @@ export async function startExport(
         delete patch[`external_${pr.toLowerCase()}_client_id`];
     const smtpOn = env.SMTP_HOST && env.SMTP_HOST !== 'supabase-mail' && !/^fake_/.test(env.SMTP_PASS ?? '');
     if (smtpOn) for (const [k, field] of SMTP_MAP) if (env[k]) patch[field] = env[k];
+    if (smtpOn && /^\d+$/.test(env[EMAIL_LIMIT[0]] ?? '')) patch[EMAIL_LIMIT[1]] = Number(env[EMAIL_LIMIT[0]]);
     try {
       await sb('PATCH', `/projects/${ref}/config/auth`, patch);
       log('Auth settings moved.', 'ok');

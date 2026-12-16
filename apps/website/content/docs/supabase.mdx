@@ -86,6 +86,23 @@ Saving recreates only the services whose settings changed (and Studio, if it was
 
 New projects start with e-mail confirmation **off**, because e-mail needs SMTP. After you set up SMTP, turn on **Require e-mail confirmation**.
 
+### Rate limits
+
+Auth refuses a request with **429** once a limit is reached. This is what stops someone from trying passwords or 6-digit codes until one works. The defaults are supabase.com's:
+
+| Limit                               | Default          | Counted               |
+| ----------------------------------- | ---------------- | --------------------- |
+| E-mails                             | 30 an hour       | for the whole project |
+| Sign-ups, requested codes and links | 30 in 5 minutes  | per visitor           |
+| Codes and links tried               | 30 in 5 minutes  | per visitor           |
+| Sign-ins and session refreshes      | 150 in 5 minutes | per visitor           |
+| Anonymous sign-ins                  | 30 an hour       | per visitor           |
+
+- Raise **E-mails per hour** before a launch or a campaign: it counts every e-mail Auth sends, and your SMTP provider has its own limit too.
+- A visitor is an IP address, taken from the `X-Real-IP` header that Hangar's proxy sets. Behind Cloudflare or another CDN, set up the real visitor addresses ([Behind Cloudflare](/docs/installation#behind-cloudflare)); otherwise many visitors share one limit.
+- With `HANGAR_PROXY_MODE=none`, your own proxy has to overwrite `X-Real-IP` with the visitor's address. Without the header there are no limits per visitor, and if the proxy passes on what the visitor sent, the limits can be evaded.
+- If your app signs users in from its own server (server-side rendering, a backend), all of them count as one visitor: raise the limits, or sign in from the browser.
+
 ### Account linking
 
 With **Account linking** on, a signed-in user can add another sign-in method to the same account. The usual case is a guest who started with an anonymous sign-in and now wants to keep their data: turn on **Anonymous sign-ins**, **Account linking** and the provider, then call this in your app:
@@ -143,7 +160,7 @@ Retention is up to your bucket's lifecycle rules; Hangar never deletes archives.
 
 ## Version upgrades
 
-Each Hangar version ships one tested set of Supabase images. When a project is behind, its page says **Update available**. **Management → Version** shows the current and latest version, the image changes per service, the upstream release notes (breaking ones marked), and settings that will be added with default values.
+Each Hangar version ships one tested set of Supabase images. When a project is behind, its page says **Update available**. The same notice appears after a Hangar update that brings new settings or protections for the project while the images stay the same. **Management → Version** shows the current and latest version, the image changes per service, the upstream release notes (breaking ones marked), and settings that will be added with default values.
 
 Upgrading asks you to confirm your sign-in and, when backups are set up, takes a backup first; if that backup fails, nothing is changed. Hangar then replaces the project's Supabase files with the new ones, adds new settings, pulls the images and recreates the containers. Your data (database, Storage, your functions) is not touched.
 

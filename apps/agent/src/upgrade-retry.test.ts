@@ -60,3 +60,21 @@ test('a retried upgrade repairs the files before it reads the project through Co
   // A retry keeps the snapshot and the marker (the way back is the first attempt's).
   assert.ok(fs.existsSync(path.join(dir, '.hangar/upgrading')));
 });
+
+test("a newer compose layer of Hangar's is an update of the project, a changed comment is not", async () => {
+  const { stampNewProject, upgradePlan } = await import('./upgrade.ts');
+  const dir = path.join(home, 'projects', 'layer');
+  const layer = path.join(dir, 'hangar.override.yml');
+  const shipped = fs.readFileSync(path.join(templates, 'hangar.override.yml'), 'utf8');
+  fs.cpSync(path.join(templates, 'upstream'), dir, { recursive: true });
+  fs.copyFileSync(path.join(templates, 'upstream', '.env.example'), path.join(dir, '.env'));
+  fs.writeFileSync(layer, shipped);
+  await stampNewProject('layer');
+  assert.equal((await upgradePlan('layer')).upToDate, true);
+  fs.writeFileSync(layer, `# another comment\n\n${shipped}`);
+  assert.equal((await upgradePlan('layer')).upToDate, true);
+  fs.writeFileSync(layer, shipped.replace(/^.*GOTRUE_RATE_LIMIT_HEADER.*\n/m, ''));
+  const plan = await upgradePlan('layer');
+  assert.equal(plan.upToDate, false);
+  assert.deepEqual(plan.changes, []);
+});

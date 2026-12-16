@@ -33,12 +33,13 @@ export type FunctionInfo = Meta & { slug: string; files: number; bytes: number }
 const fnRoot = (slug: string) => path.join(projectDir(slug), 'volumes/functions');
 const TEMPLATES = agentConfig().templates;
 
-// Hangar's compose layer (functions.env lives there) follows the installed version.
+// A project from before functions.env needs a newer compose layer. Any other
+// keeps its own: only the functions container is started here, and a new layer
+// on disk would hide that the other services still run without it.
 async function refreshOverride(slug: string) {
-  await fs.copyFile(
-    path.join(TEMPLATES, 'supabase/hangar.override.yml'),
-    path.join(projectDir(slug), 'hangar.override.yml'),
-  );
+  const layer = path.join(projectDir(slug), 'hangar.override.yml');
+  if ((await fs.readFile(layer, 'utf8').catch(() => '')).includes('./functions.env')) return;
+  await fs.copyFile(path.join(TEMPLATES, 'supabase/hangar.override.yml'), layer);
 }
 
 function checkName(name: string) {

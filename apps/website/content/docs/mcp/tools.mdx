@@ -341,7 +341,7 @@ Recent logs of one of the project's services: api (gateway), postgres, auth, sto
 
 **Get Auth settings** · `read` `project token`
 
-The project's Auth settings: site URL, allowed redirect URLs, sign-up, e-mail confirmation, anonymous sign-ins, account linking, e-mail code length and lifetime, JWT expiry, SMTP and OAuth providers (secrets are only reported as set or not). The e-mails' texts: supabase_get_email_templates.
+The project's Auth settings: site URL, allowed redirect URLs, sign-up, e-mail confirmation, anonymous sign-ins, account linking, e-mail code length and lifetime, rate limits, JWT expiry, SMTP and OAuth providers (secrets are only reported as set or not). The e-mails' texts: supabase_get_email_templates.
 
 | Name | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -368,6 +368,7 @@ Changes Auth settings; only the fields given change. For an app at https://app.e
 | `email_otp_length` | `integer` |  | Digits of an e-mail code, 6 to 10. |
 | `audit_log_in_database` | `boolean` |  | Whether Auth also writes its events to auth.audit_log_entries (default true). |
 | `jwt_expiry_seconds` | `integer` |  |  |
+| `rate_limits` | `object {emails_per_hour, signups_and_codes, verifications, token_refreshes, anonymous_signins_per_hour}` |  | Only the ones given change. A visitor is an IP address: requests from an app's own server count as one visitor. |
 | `use_shared_smtp` | `boolean` |  | Apply Hangar's shared SMTP (Hangar settings → E-mail). |
 | `smtp` | `object {host, port, user, password, sender_email, sender_name}` |  |  |
 | `providers` | `object` |  | e.g. &#123;"google": &#123;"enabled": true, "client_id": "…", "secret": "…"&#125;&#125;. Providers: google, github, apple, azure, discord, gitlab. client_id takes several IDs separated by commas (web first, then iOS and Android). Apple needs no secret when only native sign-in (ID tokens) is used. Callback URL to register at the provider: &lt;project url&gt;/auth/v1/callback. |

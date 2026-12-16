@@ -111,11 +111,11 @@ test('Caddy: path routes first in the site, handle_path / handle, timeouts', () 
   assert.match(site, /redir \/api \/api\/\{\?query\} 301/);
   assert.match(
     site,
-    /handle_path \/api\/\* \{\n\t\t\treverse_proxy 127\.0\.0\.1:54210 \{\n\t\t\t\theader_up X-Forwarded-Prefix \/api\n\t\t\t\tstream_close_delay 5m\n\t\t\t\ttransport http \{\n\t\t\t\t\tread_timeout 120s\n\t\t\t\t\twrite_timeout 120s\n\t\t\t\t\}\n\t\t\t\}\n\t\t\}/,
+    /handle_path \/api\/\* \{\n\t\t\treverse_proxy 127\.0\.0\.1:54210 \{\n\t\t\t\theader_up X-Forwarded-Prefix \/api\n\t\t\t\theader_up X-Real-IP \{client_ip\}\n\t\t\t\tstream_close_delay 5m\n\t\t\t\ttransport http \{\n\t\t\t\t\tread_timeout 120s\n\t\t\t\t\twrite_timeout 120s\n\t\t\t\t\}\n\t\t\t\}\n\t\t\}/,
   );
   assert.match(
     site,
-    /handle \/socket\.io\/\* \{\n\t\t\treverse_proxy 127\.0\.0\.1:54210 \{\n\t\t\t\tstream_close_delay 5m\n\t\t\t\ttransport http \{\n\t\t\t\t\tread_timeout 86400s/,
+    /handle \/socket\.io\/\* \{\n\t\t\treverse_proxy 127\.0\.0\.1:54210 \{\n\t\t\t\theader_up X-Real-IP \{client_ip\}\n\t\t\t\tstream_close_delay 5m\n\t\t\t\ttransport http \{\n\t\t\t\t\tread_timeout 86400s/,
   );
   const app = f.slice(f.indexOf('app.example.com {'), f.indexOf('plain.example.com {'));
   assert.match(app, /handle \/socket\.io\/\* \{\n\t\t\trespond 503\n\t\t\}/);
@@ -123,10 +123,13 @@ test('Caddy: path routes first in the site, handle_path / handle, timeouts', () 
   assert.ok(app.indexOf('route {') < app.indexOf('reverse_proxy 127.0.0.1:54100'));
   assert.match(
     app,
-    /reverse_proxy 127\.0\.0\.1:54100 \{\n\t\tstream_close_delay 5m\n\t\ttransport http \{\n\t\t\tread_timeout 600s\n\t\t\twrite_timeout 600s/,
+    /reverse_proxy 127\.0\.0\.1:54100 \{\n\t\theader_up X-Real-IP \{client_ip\}\n\t\tstream_close_delay 5m\n\t\ttransport http \{\n\t\t\tread_timeout 600s\n\t\t\twrite_timeout 600s/,
   );
   // No timeout set: none in Caddy (long-lived connections stay open).
-  assert.match(f, /plain\.example\.com \{\n\treverse_proxy 127\.0\.0\.1:54102 \{\n\t\tstream_close_delay 5m\n\t\}\n\}/);
+  assert.match(
+    f,
+    /plain\.example\.com \{\n\treverse_proxy 127\.0\.0\.1:54102 \{\n\t\theader_up X-Real-IP \{client_ip\}\n\t\tstream_close_delay 5m\n\t\}\n\}/,
+  );
   let depth = 0;
   for (const c of f.replace(/#[^\n]*/g, '')) depth += c === '{' ? 1 : c === '}' ? -1 : 0;
   assert.equal(depth, 0, 'balanced braces');
@@ -372,7 +375,7 @@ test('Caddy: whole-host and path redirects to any URL', () => {
   assert.match(app, /redir @hangar_rd0a "https:\/\/google\.com\/\{re\.hangar_rd0a\.1\}\{re\.hangar_rd0a\.2\}" 301/);
   assert.match(app, /redir @hangar_rd0b "https:\/\/google\.com\{re\.hangar_rd0b\.1\}" 301/);
   assert.ok(app.indexOf('redir @hangar_rd0a') < app.indexOf('handle_path /api/*'), 'longest first');
-  assert.ok(app.indexOf('route {') < app.indexOf('reverse_proxy 127.0.0.1:54100 {\n\t\tstream'));
+  assert.ok(app.indexOf('route {') < app.indexOf('reverse_proxy 127.0.0.1:54100 {\n\t\theader_up'));
   // The old kind stays as it was.
   assert.match(f, /www\.example\.com \{\n\tredir https:\/\/example\.com\{uri\} 301\n\}/);
   let depth = 0;

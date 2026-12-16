@@ -111,7 +111,6 @@
     "newToken": "Yeni token oluştur"
   },
   "token": {
-    "allProjects": "Tüm projeler ve uygulamalar",
     "readOnly": "Yalnızca okuma",
     "noDestructive": "Silme yok",
     "expires": "Bitiş {{date}}",
@@ -121,13 +120,33 @@
     "lastUsed": "Son kullanım {{date}}",
     "revoke": "İptal et",
     "revokeTitle": "“{{name}}” iptal edilsin mi?",
-    "revokeBody": "Bu token'ı kullanan araçların erişimi kesilir."
+    "revokeBody": "Bu token'ı kullanan araçların erişimi kesilir.",
+    "everything": "Her şey",
+    "nothing": "Hiçbir şey kalmadı (silindi)",
+    "all": {
+      "group": "Grup: {{name}}",
+      "server": "Sunucu: {{name}}"
+    },
+    "more": "+{{n}} tane daha",
+    "editScope": "Kapsamı değiştir"
+  },
+  "scope": {
+    "everythingHint": "Erişebildiğin her şey, sonradan eklediklerin de.",
+    "some": "Yalnızca seçtiklerim",
+    "someHint": "Proje, uygulama, servis, grup ya da sunucu.",
+    "groups": "Gruplar",
+    "groupSub_one": "{{n}} kaynak ve gruba sonradan eklediklerin",
+    "groupSub_other": "{{n}} kaynak ve gruba sonradan eklediklerin",
+    "servers": "Sunucular",
+    "serverSub": "Üzerindeki her şey, sonradan eklediklerin de",
+    "note": "Sınırlı token seçtiklerinin içinde çalışır: proje, uygulama ve servis oluşturamaz, silemez, kopyalayamaz, taşıyamaz. Bir uygulamanın kodu, ona bağlı projenin ya da servisin anahtarlarını yine de okuyabilir.",
+    "editTitle": "“{{name}}” nelere erişebilsin?",
+    "editHint": "Token aynı kalır; değişiklik hemen geçerli olur."
   },
   "create": {
     "title": "MCP token’ı oluştur",
     "nameHint": "Hangi araç ya da makine kullanacak? İptal ederken ayırt etmek için.",
     "scope": "Kapsam",
-    "onlyProject": "Yalnızca {{name}} · {{slug}}",
     "readOnlyHint": "Veri okunabilir; değişiklik ve migration yapılamaz.",
     "expiry": "Geçerlilik süresi",
     "days_one": "{{count}} gün",

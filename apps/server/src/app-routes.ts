@@ -123,8 +123,18 @@ export function routeHost(domain: string): RouteHost | undefined {
   return db.prepare('SELECT * FROM route_hosts WHERE domain = ?').get(domain) as RouteHost | undefined;
 }
 
-/** May this user put routes on (or adopt) the path-only host? */
-export const canUseRouteHost = (user: User, h: RouteHost) => user.role === 'admin' || h.owner_id === user.id;
+/**
+ * May this user put routes on (or adopt) the path-only host? Such a host is
+ * no app's, so a limited token may only use one whose paths all lead to apps
+ * it reaches.
+ */
+export const canUseRouteHost = (user: User, h: RouteHost) => {
+  if (!user.scope) return user.role === 'admin' || h.owner_id === user.id;
+  const apps = db
+    .prepare('SELECT DISTINCT a.* FROM app_routes r JOIN apps a ON a.id = r.app_id WHERE r.domain = ?')
+    .all(h.domain) as App[];
+  return apps.length > 0 && apps.every((a) => canAccessApp(user, a));
+};
 
 export function routesView(a: App) {
   return routesOf(a).map((r) => ({

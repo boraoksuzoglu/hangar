@@ -1,7 +1,7 @@
 // Server-side admin commands, run inside the core container:
 //   docker exec hangar-core-1 node apps/server/src/cli.ts <command>
 //
-//   token create <user-email|admin> <name> <file> [--project <slug>] [--read-only]
+//   token create <user-email|admin> <name> <file> [--scope project:<slug>,app:<slug>,service:<slug>,group:<slug>] [--read-only]
 //       Writes a new MCP token to <file> (mode 600). The token is never printed.
 //   token revoke <user-email|admin> <name>
 //   project create <user-email|admin> <name> <slug> [domain]   (waits until ready)
@@ -49,13 +49,18 @@ import * as svc from './services.ts';
 
 const [group, cmd, who, ...rest] = process.argv.slice(2);
 // --name value options; bare --flags are booleans.
-const VALUE_OPTS = ['--project', '--branch', '--root', '--supabase', '--services'];
+const VALUE_OPTS = ['--project', '--scope', '--branch', '--root', '--supabase', '--services'];
 const opts: Record<string, string> = {};
 const flags = new Set<string>();
 const args: string[] = [];
 for (let i = 0; i < rest.length; i++) {
-  if (VALUE_OPTS.includes(rest[i])) opts[rest[i]] = rest[++i];
-  else if (rest[i].startsWith('--')) flags.add(rest[i]);
+  if (VALUE_OPTS.includes(rest[i])) {
+    // Without its value an option would count as not given: a token without its limit, say.
+    const v = rest[i + 1];
+    if (!v || v.startsWith('--')) throw new Error(`${rest[i]} needs a value`);
+    opts[rest[i]] = v;
+    i++;
+  } else if (rest[i].startsWith('--')) flags.add(rest[i]);
   else args.push(rest[i]);
 }
 const projectSlug = opts['--project'];
@@ -127,7 +132,13 @@ async function main() {
   if (group === 'token' && cmd === 'create') {
     const [name, file] = args;
     if (!name || !file) throw new Error('usage: token create <user> <name> <file>');
-    const token = createToken(user, { name, projectSlug, readOnly: flags.has('--read-only') });
+    if (projectSlug && opts['--scope']) throw new Error('give --scope or --project, not both');
+    const token = createToken(user, {
+      name,
+      projectSlug,
+      scope: opts['--scope']?.split(',').map((x) => x.trim()),
+      readOnly: flags.has('--read-only'),
+    });
     fs.writeFileSync(file, token, { mode: 0o600 });
     console.log(`token "${name}" written to ${file} (600)`);
   } else if (group === 'token' && cmd === 'revoke') {

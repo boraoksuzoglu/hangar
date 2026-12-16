@@ -261,9 +261,12 @@ export async function workerStatus(slug: string) {
 
 export async function workerLogs(slug: string, name: string, lines: number) {
   if (!NAME_RE.test(name)) throw new AgentError(400, 'invalid worker');
+  // By label, not by name alone: app "a" with worker "b-c" and app "a-b" with worker "c" read the same.
+  const container = `hangar-wrk-${slug}-${name}`;
+  if (!(await workerContainers(slug)).some((c) => c.name === container)) throw new AgentError(404, 'no such worker');
   const r = await run(
     'docker',
-    ['logs', '--timestamps', '--tail', String(Math.min(Math.max(lines || 200, 1), 2000)), `hangar-wrk-${slug}-${name}`],
+    ['logs', '--timestamps', '--tail', String(Math.min(Math.max(lines || 200, 1), 2000)), container],
     { timeoutMs: 30_000 },
   );
   return { text: (r.stdout + r.stderr).slice(-300_000) };

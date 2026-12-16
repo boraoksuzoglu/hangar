@@ -15,14 +15,13 @@ import { pitrStatus, setPitr } from '../pitr.ts';
 import { projectStats } from '../stats.ts';
 import * as mig from '../migrate.ts';
 import { HttpError } from '../errors.ts';
+import { isAdmin } from '../scope.ts';
 import { type Ctx, type Tool, confirmArg, need, projectArg, str, waitFor } from './tool.ts';
 
-// The project a call is about: the token's project if it is limited to one.
+// The project a call is about: the token's project if it reaches only one.
 export function projectOf(args: Record<string, any>, ctx: Ctx): Project {
-  const slug = str(args.project) || ctx.projectSlug || '';
+  const slug = str(args.project) || ctx.onlyProject || '';
   if (!slug) throw new HttpError(400, 'MCP_PROJECT_REQUIRED');
-  if (ctx.projectSlug && slug !== ctx.projectSlug)
-    throw new HttpError(403, 'MCP_TOKEN_LIMITED_TO_PROJECT', { project: ctx.projectSlug });
   return P.projectForUser(ctx.user, slug);
 }
 
@@ -145,11 +144,8 @@ export function supabaseTools(): Tool[] {
         'Lists the Supabase projects on the Hangar servers (each is a full self-hosted Supabase: Postgres, Auth, Storage, Realtime, Edge Functions) with their address and state.',
       input: { type: 'object', properties: {} },
       read: true,
-      projectScoped: true,
-      run: async (_a, ctx) =>
-        P.listProjects(ctx.user)
-          .filter((p) => !ctx.projectSlug || p.slug === ctx.projectSlug)
-          .map(projectInfo),
+      limited: 'project',
+      run: async (_a, ctx) => P.listProjects(ctx.user).map(projectInfo),
     },
     {
       name: 'supabase_get_project',
@@ -158,7 +154,7 @@ export function supabaseTools(): Tool[] {
         "A project's state, API URL, addresses, linked apps and its client keys (publishable and legacy anon; safe in browsers, protected by RLS). Use the URL and keys in apps; for apps in Hangar, link the project with app_create/app_update (supabase_project) instead of copying keys.",
       input: { type: 'object', properties: { project: projectArg } },
       read: true,
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) => {
         const p = projectOf(a, ctx);
         const keys = p.status === 'running' ? await P.projectKeys(p, false).catch(() => null) : null;
@@ -175,7 +171,7 @@ export function supabaseTools(): Tool[] {
       description:
         "A project's secret key and legacy service_role key. They bypass RLS: only for server-side code the user controls, never in a browser or a public repo. Apps in Hangar get them as env variables with app_update supabase_secret: true; prefer that.",
       input: { type: 'object', properties: { project: projectArg } },
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) => {
         const p = running(a, ctx);
         const k = await P.projectKeys(p, true);
@@ -271,7 +267,7 @@ export function supabaseTools(): Tool[] {
         },
         required: ['action'],
       },
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) => {
         const p = projectOf(a, ctx);
         if (a.action === 'components' || a.action === 'realtime_on' || a.action === 'realtime_off') {
@@ -351,7 +347,7 @@ export function supabaseTools(): Tool[] {
         required: ['query'],
       },
       readOnlyOk: true,
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) => {
         const p = running(a, ctx);
         return sql(
@@ -376,7 +372,7 @@ export function supabaseTools(): Tool[] {
         },
         required: ['name', 'query'],
       },
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) => {
         const p = running(a, ctx);
         const query = need(a, 'query');
@@ -410,7 +406,7 @@ commit;`,
       description: 'The migrations applied to the project (version and name).',
       input: { type: 'object', properties: { project: projectArg } },
       read: true,
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) => {
         const p = running(a, ctx);
         try {
@@ -435,7 +431,7 @@ commit;`,
         properties: { project: projectArg, schemas: { type: 'array', items: { type: 'string' } } },
       },
       read: true,
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) => {
         const p = running(a, ctx);
         const schemas = Array.isArray(a.schemas) && a.schemas.length ? a.schemas.map(String) : ['public'];
@@ -461,7 +457,7 @@ commit;`,
       description: 'Postgres extensions: installed ones with their schema, and available ones.',
       input: { type: 'object', properties: { project: projectArg } },
       read: true,
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) =>
         sql(
           running(a, ctx).slug,
@@ -483,7 +479,7 @@ commit;`,
         },
       },
       read: true,
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) => {
         const p = running(a, ctx);
         const q =
@@ -501,7 +497,7 @@ commit;`,
         properties: { project: projectArg, type: { type: 'string', enum: ['security', 'performance', 'all'] } },
       },
       read: true,
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) => {
         const p = running(a, ctx);
         const rows = (await agent<{ rows: { categories: string[] }[] }>('GET', `/projects/${p.slug}/lints`)).rows;
@@ -525,7 +521,7 @@ commit;`,
         required: ['service'],
       },
       read: true,
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) => {
         const p = projectOf(a, ctx);
         const svc = {
@@ -557,7 +553,7 @@ commit;`,
         "The project's Auth settings: site URL, allowed redirect URLs, sign-up, e-mail confirmation, anonymous sign-ins, account linking, e-mail code length and lifetime, rate limits, JWT expiry, SMTP and OAuth providers (secrets are only reported as set or not). The e-mails' texts: supabase_get_email_templates.",
       input: { type: 'object', properties: { project: projectArg } },
       read: true,
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) => authConfig(running(a, ctx)),
     },
     {
@@ -634,7 +630,7 @@ commit;`,
           },
         },
       },
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) => {
         const p = running(a, ctx);
         const v: Record<string, unknown> = {};
@@ -690,7 +686,7 @@ commit;`,
         properties: { project: projectArg, type: { type: 'string', description: 'Only this e-mail.' } },
       },
       read: true,
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) => mailTemplatesView(await P.readMailTemplates(running(a, ctx)), str(a.type)),
     },
     {
@@ -718,7 +714,7 @@ commit;`,
         },
         required: ['templates'],
       },
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) => {
         const r = await P.writeMailTemplates(ctx.user, running(a, ctx), a.templates);
         return {
@@ -735,7 +731,7 @@ commit;`,
         'Edge Functions of the project with version and entrypoint, the names of their secrets, and whether JWT checking is on.',
       input: { type: 'object', properties: { project: projectArg } },
       read: true,
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) => fns.functionsStatus(running(a, ctx)),
     },
     {
@@ -744,7 +740,7 @@ commit;`,
       description: 'The files of one Edge Function.',
       input: { type: 'object', properties: { project: projectArg, name: { type: 'string' } }, required: ['name'] },
       read: true,
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) => fns.getFunction(running(a, ctx), need(a, 'name')),
     },
     {
@@ -774,7 +770,7 @@ commit;`,
         },
         required: ['name', 'files'],
       },
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) =>
         fns.deployFunction(
           ctx.user,
@@ -790,7 +786,7 @@ commit;`,
       description: 'Deletes an Edge Function.',
       input: { type: 'object', properties: { project: projectArg, name: { type: 'string' } }, required: ['name'] },
       destructive: true,
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) => fns.deleteFunction(ctx.user, running(a, ctx), need(a, 'name')),
     },
     {
@@ -806,7 +802,7 @@ commit;`,
           unset: { type: 'array', items: { type: 'string' } },
         },
       },
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) => fns.setSecrets(ctx.user, running(a, ctx), { set: a.set, unset: a.unset }),
     },
     {
@@ -824,7 +820,7 @@ commit;`,
         },
         required: ['name'],
       },
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) => fns.invokeFunction(running(a, ctx), need(a, 'name'), { method: a.method, body: a.body }),
     },
 
@@ -835,7 +831,7 @@ commit;`,
       description: 'Storage buckets with whether they are public, size limit and allowed file types.',
       input: { type: 'object', properties: { project: projectArg } },
       read: true,
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) =>
         sql(
           running(a, ctx).slug,
@@ -859,7 +855,7 @@ commit;`,
         },
         required: ['id'],
       },
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) => {
         const p = running(a, ctx);
         const id = need(a, 'id');
@@ -885,7 +881,7 @@ commit;`,
       description: 'Deletes an empty bucket (delete its files first).',
       input: { type: 'object', properties: { project: projectArg, id: { type: 'string' } }, required: ['id'] },
       destructive: true,
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) => {
         const p = running(a, ctx);
         const id = need(a, 'id');
@@ -917,7 +913,7 @@ commit;`,
         required: ['action'],
       },
       readOnlyOk: true,
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) => {
         const p = projectOf(a, ctx);
         const act = need(a, 'action');
@@ -940,7 +936,7 @@ commit;`,
         required: ['action'],
       },
       readOnlyOk: true,
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) => {
         const p = projectOf(a, ctx);
         if (need(a, 'action') === 'list')
@@ -960,7 +956,7 @@ commit;`,
         required: ['action'],
       },
       readOnlyOk: true,
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) => {
         const p = projectOf(a, ctx);
         const act = need(a, 'action');
@@ -980,7 +976,7 @@ commit;`,
         required: ['action'],
       },
       readOnlyOk: true,
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) => {
         const p = projectOf(a, ctx);
         if (need(a, 'action') === 'plan') return upgradePlan(p);
@@ -999,7 +995,7 @@ commit;`,
         properties: { project: projectArg, range: { type: 'string', enum: ['24h', '7d', '30d'] } },
       },
       read: true,
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) => {
         const s = projectStats(projectOf(a, ctx), str(a.range) || '24h');
         return {
@@ -1031,11 +1027,11 @@ commit;`,
         required: ['action'],
       },
       readOnlyOk: true,
-      projectScoped: true,
+      limited: 'project',
       run: async (a, ctx) => {
         const p = projectOf(a, ctx);
         if (need(a, 'action') === 'get') return agent('GET', `/projects/${p.slug}/limits`);
-        if (ctx.user.role !== 'admin' || ctx.readOnly) throw new HttpError(403, 'MCP_LIMITS_ADMIN_ONLY');
+        if (!isAdmin(ctx.user) || ctx.readOnly) throw new HttpError(403, 'MCP_LIMITS_ADMIN_ONLY');
         return P.setLimits(ctx.user, p, { memory: a.memory, cpus: a.cpus });
       },
     },
@@ -1114,7 +1110,7 @@ commit;`,
         required: ['query'],
       },
       read: true,
-      projectScoped: true,
+      limited: 'project',
       external: true,
       run: async (a) => {
         const res = await fetch('https://supabase.com/docs/api/graphql', {

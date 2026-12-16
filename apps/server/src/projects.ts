@@ -7,6 +7,7 @@ import { HttpError } from './errors.ts';
 import { audit, db, type Project, type User } from './db.ts';
 import { runningMove } from './move-journal.ts';
 import * as quota from './quotas.ts';
+import { mayAccess } from './scope.ts';
 import { log, publicDetail } from '../../agent/src/log.ts';
 import { DOMAIN_RE, SLUG_RE } from '../../agent/src/patterns.ts';
 
@@ -17,7 +18,7 @@ const RESERVED_SLUGS = new Set(['new', 'api', 'admin', 'settings', 'users', 'set
 export { HttpError } from './errors.ts';
 
 export function canAccess(user: User, p: Project) {
-  return user.role === 'admin' || p.owner_id === user.id;
+  return mayAccess(user, 'project', p);
 }
 
 export function getProject(slug: string): Project | undefined {
@@ -42,13 +43,8 @@ export function projectByDomain(host: string): Project | undefined {
 
 export function listProjects(user: User): (Project & { owner_email: string | null })[] {
   const sql = `SELECT p.*, u.email AS owner_email FROM projects p LEFT JOIN users u ON u.id = p.owner_id`;
-  return (
-    user.role === 'admin'
-      ? db.prepare(`${sql} ORDER BY p.created_at`).all()
-      : db.prepare(`${sql} WHERE p.owner_id = ? ORDER BY p.created_at`).all(user.id)
-  ) as (Project & {
-    owner_email: string | null;
-  })[];
+  const all = db.prepare(`${sql} ORDER BY p.created_at`).all() as (Project & { owner_email: string | null })[];
+  return all.filter((p) => canAccess(user, p));
 }
 
 export function publicUrl(p: Pick<Project, 'domain' | 'gw_port'>) {

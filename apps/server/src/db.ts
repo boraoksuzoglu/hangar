@@ -550,11 +550,37 @@ const migrations: string[] = [
   ALTER TABLE projects ADD COLUMN recovery_hold INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE services ADD COLUMN recovery_hold INTEGER NOT NULL DEFAULT 0;
   `,
+  // 35: an MCP token can be limited to any choice of projects, apps,
+  // services, groups and servers (scope.ts), not only to one project. limited
+  // = 1 without rows reaches nothing. By id: SQLite gives a deleted row's id
+  // to the next one, so a deletion takes its rows along.
+  `
+  ALTER TABLE mcp_tokens ADD COLUMN limited INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE mcp_token_scopes (
+    token_id INTEGER NOT NULL REFERENCES mcp_tokens(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    ref_id INTEGER NOT NULL,
+    PRIMARY KEY (token_id, kind, ref_id)
+  );
+  UPDATE mcp_tokens SET limited = 1 WHERE project_slug IS NOT NULL;
+  INSERT INTO mcp_token_scopes (token_id, kind, ref_id)
+    SELECT t.id, 'project', p.id FROM mcp_tokens t JOIN projects p ON p.slug = t.project_slug;
+  CREATE TRIGGER mcp_scope_project AFTER DELETE ON projects BEGIN
+    DELETE FROM mcp_token_scopes WHERE kind = 'project' AND ref_id = OLD.id; END;
+  CREATE TRIGGER mcp_scope_app AFTER DELETE ON apps BEGIN
+    DELETE FROM mcp_token_scopes WHERE kind = 'app' AND ref_id = OLD.id; END;
+  CREATE TRIGGER mcp_scope_service AFTER DELETE ON services BEGIN
+    DELETE FROM mcp_token_scopes WHERE kind = 'service' AND ref_id = OLD.id; END;
+  CREATE TRIGGER mcp_scope_group AFTER DELETE ON groups BEGIN
+    DELETE FROM mcp_token_scopes WHERE kind = 'group' AND ref_id = OLD.id; END;
+  CREATE TRIGGER mcp_scope_server AFTER DELETE ON servers BEGIN
+    DELETE FROM mcp_token_scopes WHERE kind = 'server' AND ref_id = OLD.id; END;
+  `,
 ];
 
 // Bump with every new migration: a deleted or reordered entry then fails at
 // startup instead of silently skipping or repeating schema changes.
-const LATEST = 34;
+const LATEST = 35;
 if (migrations.length !== LATEST)
   throw new Error(`db.ts has ${migrations.length} migrations, expected ${LATEST}: migrations are append-only`);
 
@@ -588,7 +614,13 @@ export function kvDelete(key: string) {
   db.prepare('DELETE FROM kv WHERE key = ?').run(key);
 }
 
-export type User = { id: number; email: string; role: 'admin' | 'member' };
+export type User = {
+  id: number;
+  email: string;
+  role: 'admin' | 'member';
+  /** Only for a limited MCP token (scope.ts): narrows what the user may reach. */
+  scope?: import('./scope.ts').Scope;
+};
 export type Project = {
   id: number;
   slug: string;

@@ -120,6 +120,7 @@
     "githubConnect": "GitHub bağladı",
     "githubDisconnect": "GitHub bağlantısını kaldırdı",
     "mcpTokenCreate": "MCP token'ı oluşturdu",
+    "mcpTokenScope": "Bir MCP token’ının kapsamını değiştirdi",
     "mcpTokenRevoke": "MCP token'ını iptal etti",
     "mcpProjectPause": "AI: projeyi durdurdu",
     "mcpProjectRestore": "AI: projeyi başlattı",

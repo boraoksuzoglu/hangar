@@ -16,14 +16,31 @@ A good first request: _"What runs on my Hangar?"_ (the agent starts with `hangar
 
 Create tokens in **Settings → AI → Create token**. Members can create their own; a token acts as the user who created it. The token is shown once.
 
-| Option                                                    | Effect                                                                                   |
-| --------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| **Scope**: all projects and apps, or one Supabase project | A project token sees only that project's tools and gets no prompts                       |
-| **Read only**                                             | Only tools that change nothing; SQL runs read-only (it can still read every table)       |
-| **Block deletion**                                        | No deleting projects, apps, services, functions or buckets, and no applying schema diffs |
-| **Validity**: unlimited, 7, 30, 90 or 365 days            | The token stops working afterwards                                                       |
+| Option                                         | Effect                                                                                   |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| **Scope**: everything, or only what you choose | See [Limited tokens](#limited-tokens)                                                    |
+| **Read only**                                  | Only tools that change nothing; SQL runs read-only (it can still read every table)       |
+| **Block deletion**                             | No deleting projects, apps, services, functions or buckets, and no applying schema diffs |
+| **Validity**: unlimited, 7, 30, 90 or 365 days | The token stops working afterwards                                                       |
 
-Tokens are stored as SHA-256 hashes. Clients may also narrow a token per connection with `?project=<slug>` and `?read_only=true` on the URL. Each tool's badges in the [reference](/docs/mcp/tools) say which tokens see it.
+Tokens are stored as SHA-256 hashes. Clients may also narrow a token per connection with `?project=<slug>` and `?read_only=true` on the URL. Each tool's badges in the [reference](/docs/mcp/tools) say which tokens see it. On the server, `token create <user> <name> <file> --scope project:shop-api,app:shop-web` does the same.
+
+### Limited tokens
+
+With **Only what I choose** a token reaches any mix of:
+
+- single **Supabase projects**, **apps** and **services**, for example one API project and the website that uses it;
+- a **group**: its members, also ones you add later;
+- a **server** (admins, with more than one server): everything on it, also what you add later.
+
+The agent sees only those (and the names of things directly linked to them), and only the tools that work on them. A limited token works inside what exists: it cannot create, delete, copy or move projects, apps and services, or change Hangar itself. It also cannot reach around its limit, such as linking its app to another project, putting a path on another site or building from a repository its apps do not use.
+
+**Change scope** in the token list changes what a token reaches at once; the token itself stays the same. If everything it was made for is deleted, it reaches nothing, also when something new gets the same name.
+
+<Callout type="warn">
+  An app's code can read the keys of the Supabase project and services linked to it. A token that may change such an app
+  can reach that data through it.
+</Callout>
 
 Ask the agent to confirm destructive steps with you; tools that delete something require the resource's short name again as `confirm`.
 

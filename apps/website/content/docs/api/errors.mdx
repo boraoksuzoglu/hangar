@@ -52,6 +52,7 @@ Generated from the error catalog in the server code. `code` never changes with t
 | `APP_REDIRECT_DOMAINS_TOO_MANY` | At most &#123;&#123;max&#125;&#125; redirect domains can be added. |
 | `APP_REDIRECT_DOMAIN_IS_MAIN` | The main domain cannot be in the redirect list. |
 | `APP_REDIRECT_NEEDS_DOMAIN` | Give the app a domain before adding redirects. |
+| `APP_REPO_OUTSIDE_TOKEN` | This token can build only from repositories its own apps use, not from &#123;&#123;repo&#125;&#125;. |
 | `APP_REPO_URL_INVALID` | The repository address must start with https:// or look like "user/repo". |
 | `APP_REQUIRED_CHECKS_NOT_LIST` | Required checks must be a list. |
 | `APP_REQUIRED_CHECKS_NOT_TEXT` | Required checks must be text. |
@@ -184,7 +185,6 @@ Generated from the error catalog in the server code. `code` never changes with t
 | `MCP_SERVICE_PORTS_ADMIN_ONLY` | Only administrators can open ports. |
 | `MCP_SERVICE_SIZE_REQUIRED` | Pick a size too (this service was created before sizes existed). |
 | `MCP_SUPABASE_TOKEN_MISSING` | No supabase.com access token is saved in Hangar; the user adds it in the panel (Supabase → Move). Do not ask for it in chat. |
-| `MCP_TOKEN_LIMITED_TO_PROJECT` | This token is limited to the project &#123;&#123;project&#125;&#125;. |
 | `MEMORY_FORMAT_INVALID` | Memory must look like "512m" or "1g". |
 | `MIGRATION_JOB_NOT_FOUND` | Migration job not found. |
 | `MIGRATION_RESERVED_MARKER` | The migration contains a reserved marker. |
@@ -453,9 +453,14 @@ Generated from the error catalog in the server code. `code` never changes with t
 | `SUPABASE_TOKEN_MISSING` | No supabase.com access token is saved. Add one on the Migrate page. |
 | `TOKEN_EXPIRY_INVALID` | The expiry must be 0-3650 days. |
 | `TOKEN_INVALID` | Missing or invalid token. |
-| `TOKEN_OTHER_PROJECT` | This token is limited to another project. |
+| `TOKEN_NOT_FOUND` | Token not found. |
+| `TOKEN_OTHER_PROJECT` | This token may not use that project. |
 | `TOKEN_READ_ONLY` | This token is read-only. |
-| `TOKEN_SCOPE_FORBIDDEN` | This token is read-only or limited to one Supabase project. |
+| `TOKEN_SCOPE_EMPTY` | Choose at least one project, app, service, group or server for the token. |
+| `TOKEN_SCOPE_FORBIDDEN` | This token is read-only: it cannot upload source. |
+| `TOKEN_SCOPE_GONE` | Everything this token could reach was deleted. Change its scope in Settings → AI or create a new token. |
+| `TOKEN_SCOPE_NOT_FOUND` | Not found for the token's scope: &#123;&#123;item&#125;&#125; |
+| `TOKEN_SCOPE_TOO_LONG` | A token can be limited to at most &#123;&#123;max&#125;&#125; items; choose a group or a server instead. |
 | `TOTP_CODE_INVALID` | Incorrect code. Make sure your phone's clock is correct. |
 | `TOTP_SETUP_EXPIRED` | The setup expired. Start over. |
 | `TRUSTED_IPS_TOO_MANY` | At most 20 addresses. |

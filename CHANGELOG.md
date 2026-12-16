@@ -9,6 +9,19 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+### Added
+
+- **MCP tokens for exactly what you choose:** any mix of Supabase projects, apps and services, a whole group, or a whole server (Settings → AI). Before, a token reached everything or one Supabase project. What a token reaches can be changed later without a new token.
+
+### Changed
+
+- `hangar_status` shows a limited token only its own things and the servers they are on, without the quota.
+
+### Security
+
+- Turning on "pass the secret key" for an app now needs access to the linked Supabase project.
+- Logs of a background worker are read only from the app's own worker; an app could read one of another app whose names ran together the same way (`a` + `b-c`, `a-b` + `c`).
+
 ## [0.2.1] - 2026-12-16
 
 ### Fixed

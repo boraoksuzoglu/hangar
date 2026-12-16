@@ -15,10 +15,11 @@
 // left it is filled into the snippets, otherwise they carry <TOKEN>.
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
-import { api, errorText, type Project } from '../api.ts';
+import { api, errorText } from '../api.ts';
 import { BrandLogo } from '../brands.tsx';
 import { CodeBlock } from '../CodeBlock.tsx';
-import { formatDate } from '../i18n/format.ts';
+import { GroupIcon, ResourceChecklist, useCandidates } from '../Groups.tsx';
+import { formatDate, formatNumber } from '../i18n/format.ts';
 import {
   Button,
   Card,
@@ -32,6 +33,7 @@ import {
   OptionCards,
   SettingsSection,
   SettingsStack,
+  StateIcon,
   Toggle,
   ask,
   usePoll,
@@ -41,7 +43,8 @@ import {
 type Token = {
   id: number;
   name: string;
-  projectSlug: string | null;
+  /** null: everything. Empty: all it was made for is deleted. */
+  scope: { kind: string; ref: string; name: string }[] | null;
   readOnly: boolean;
   createdAt: string;
   lastUsedAt: string | null;
@@ -388,7 +391,7 @@ export function McpPage() {
         ) : (
           <Card className="divide-y divide-[var(--line)]">
             {data.tokens.map((token) => (
-              <TokenRow key={token.id} t={token} onRevoke={reload} />
+              <TokenRow key={token.id} t={token} onChange={reload} />
             ))}
           </Card>
         )}
@@ -451,17 +454,24 @@ function Chip({ children, tone }: { children: ReactNode; tone?: 'bad' | 'warn' }
   );
 }
 
-function TokenRow({ t: token, onRevoke }: { t: Token; onRevoke: () => void }) {
+function TokenRow({ t: token, onChange }: { t: Token; onChange: () => void }) {
   const { t } = useTranslation('settings-ai');
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const scope = token.scope;
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 px-5 py-4">
       <div className="min-w-0 flex-1 basis-64 space-y-1.5">
         <div className="truncate text-sm font-medium">{token.name}</div>
         <div className="flex flex-wrap gap-1.5">
-          <Chip>
-            {token.projectSlug ? <span className="font-mono">{token.projectSlug}</span> : t('token.allProjects')}
-          </Chip>
+          {!scope && <Chip>{t('token.everything')}</Chip>}
+          {scope?.length === 0 && <Chip tone="bad">{t('token.nothing')}</Chip>}
+          {scope?.slice(0, 5).map((x) => (
+            <Chip key={x.ref}>
+              {x.kind === 'group' || x.kind === 'server' ? t(`token.all.${x.kind}`, { name: x.name }) : x.name}
+            </Chip>
+          ))}
+          {scope && scope.length > 5 && <Chip>{t('token.more', { n: formatNumber(scope.length - 5) })}</Chip>}
           {token.readOnly && <Chip>{t('token.readOnly')}</Chip>}
           {token.noDestructive && <Chip>{t('token.noDestructive')}</Chip>}
           <Chip tone={token.expired ? 'bad' : undefined}>
@@ -477,28 +487,158 @@ function TokenRow({ t: token, onRevoke }: { t: Token; onRevoke: () => void }) {
           {t('token.lastUsed', { date: formatDate(token.lastUsedAt, { dateStyle: 'short', timeStyle: 'short' }) })}
         </div>
       </div>
-      <Button
-        variant="ghost"
-        loading={busy}
-        onClick={async () => {
-          const yes = await ask({
-            title: t('token.revokeTitle', { name: token.name }),
-            body: t('token.revokeBody'),
-            confirm: t('token.revoke'),
-          });
-          if (!yes) return;
-          setBusy(true);
-          try {
-            await api(`/mcp/tokens/${token.id}`, { method: 'DELETE' });
-            onRevoke();
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        {t('token.revoke')}
-      </Button>
+      <div className="flex gap-1">
+        <Button variant="ghost" onClick={() => setEditing(true)}>
+          {t('token.editScope')}
+        </Button>
+        <Button
+          variant="ghost"
+          loading={busy}
+          onClick={async () => {
+            const yes = await ask({
+              title: t('token.revokeTitle', { name: token.name }),
+              body: t('token.revokeBody'),
+              confirm: t('token.revoke'),
+            });
+            if (!yes) return;
+            setBusy(true);
+            try {
+              await api(`/mcp/tokens/${token.id}`, { method: 'DELETE' });
+              onChange();
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {t('token.revoke')}
+        </Button>
+      </div>
+      <EditScopeModal open={editing} token={token} onClose={() => setEditing(false)} onSaved={onChange} />
     </div>
+  );
+}
+
+// ---- what a token may reach ----
+
+/** null: everything; otherwise what is picked ("app:web", "group:shop", "server:0"…). */
+type Scope = Set<string> | null;
+const scopeBody = (s: Scope) => (s ? [...s] : null);
+
+function ScopeFields({ value, onChange }: { value: Scope; onChange: (s: Scope) => void }) {
+  const { t } = useTranslation('settings-ai');
+  return (
+    <div className="space-y-3">
+      <div className="text-sm font-medium">{t('create.scope')}</div>
+      <OptionCards
+        label={t('create.scope')}
+        columns={2}
+        value={value ? 'some' : 'all'}
+        onChange={(v) => onChange(v === 'all' ? null : (value ?? new Set()))}
+        options={[
+          { id: 'all', label: t('token.everything'), hint: t('scope.everythingHint') },
+          { id: 'some', label: t('scope.some'), hint: t('scope.someHint') },
+        ]}
+      />
+      {value && <ScopeChecklist value={value} onChange={onChange} />}
+    </div>
+  );
+}
+
+function ScopeChecklist({ value, onChange }: { value: Set<string>; onChange: (s: Scope) => void }) {
+  const { t } = useTranslation('settings-ai');
+  const { list, err } = useCandidates();
+  const { data } = usePoll(
+    () =>
+      api<{ groups: { ref: string; name: string; members: number }[]; servers: { ref: string; name: string }[] }>(
+        '/mcp/scope-options',
+      ),
+    0,
+  );
+  if (!list || !data) return <LoadGate error={err} variant="rows" count={4} />;
+  return (
+    <div className="space-y-2">
+      <ResourceChecklist
+        list={list}
+        selected={value}
+        onChange={onChange}
+        moving={false}
+        more={[
+          {
+            title: t('scope.groups'),
+            rows: data.groups.map((g) => ({
+              key: g.ref,
+              name: g.name,
+              sub: t('scope.groupSub', { count: g.members, n: formatNumber(g.members) }),
+              icon: <GroupIcon size={13} />,
+            })),
+          },
+          {
+            title: t('scope.servers'),
+            rows: data.servers.map((s) => ({
+              key: s.ref,
+              name: s.name,
+              sub: t('scope.serverSub'),
+              icon: <StateIcon name="server" size={13} />,
+            })),
+          },
+        ]}
+      />
+      <p className="text-xs text-muted">{t('scope.note')}</p>
+    </div>
+  );
+}
+
+function EditScopeModal({
+  open,
+  token,
+  onClose,
+  onSaved,
+}: {
+  open: boolean;
+  token: Token;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const { t } = useTranslation('settings-ai');
+  return (
+    <Modal open={open} onClose={onClose} title={t('scope.editTitle', { name: token.name })}>
+      {open && <EditScopeForm token={token} onClose={onClose} onSaved={onSaved} />}
+    </Modal>
+  );
+}
+
+function EditScopeForm({ token, onClose, onSaved }: { token: Token; onClose: () => void; onSaved: () => void }) {
+  const { t } = useTranslation(['settings-ai', 'common']);
+  const [scope, setScope] = useState<Scope>(() => token.scope && new Set(token.scope.map((x) => x.ref)));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await api(`/mcp/tokens/${token.id}`, { method: 'PATCH', body: { scope: scopeBody(scope) } });
+      onSaved();
+      onClose();
+    } catch (err) {
+      setError(errorText(err));
+      setBusy(false);
+    }
+  };
+  return (
+    <form className="space-y-4" onSubmit={submit}>
+      <p className="text-sm text-muted">{t('scope.editHint')}</p>
+      <ScopeFields value={scope} onChange={setScope} />
+      <ErrorBox error={error} />
+      <div className="flex justify-end gap-2">
+        <Button type="button" onClick={onClose}>
+          {t('common:actions.cancel')}
+        </Button>
+        <Button variant="primary" type="submit" loading={busy} disabled={scope?.size === 0}>
+          {t('common:actions.save')}
+        </Button>
+      </div>
+    </form>
   );
 }
 
@@ -514,9 +654,8 @@ function NewTokenModal({
   onClose: () => void;
 }) {
   const { t } = useTranslation(['settings-ai', 'common']);
-  const { data } = usePoll(() => api<{ projects: Project[] }>('/projects'), 0, [open]);
   const [name, setName] = useState('');
-  const [project, setProject] = useState('');
+  const [scope, setScope] = useState<Scope>(null);
   const [readOnly, setReadOnly] = useState(false);
   const [days, setDays] = useState('0');
   const [noDestructive, setNoDestructive] = useState(false);
@@ -527,7 +666,10 @@ function NewTokenModal({
   const [wasOpen, setWasOpen] = useState(false);
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (open) setName(defaultName);
+    if (open) {
+      setName(defaultName);
+      setScope(null);
+    }
   }
   const close = () => {
     setToken(null);
@@ -542,7 +684,7 @@ function NewTokenModal({
       const created = (
         await api<{ token: string }>('/mcp/tokens', {
           method: 'POST',
-          body: { name, projectSlug: project || null, readOnly, expiresDays: Number(days), noDestructive },
+          body: { name, scope: scopeBody(scope), readOnly, expiresDays: Number(days), noDestructive },
         })
       ).token;
       setToken(created);
@@ -573,16 +715,7 @@ function NewTokenModal({
           <Field label={t('common:fields.name')} hint={t('create.nameHint')}>
             <input value={name} onChange={(e) => setName(e.target.value)} required />
           </Field>
-          <Field label={t('create.scope')}>
-            <select value={project} onChange={(e) => setProject(e.target.value)}>
-              <option value="">{t('token.allProjects')}</option>
-              {data?.projects.map((p) => (
-                <option key={p.slug} value={p.slug}>
-                  {t('create.onlyProject', { name: p.name, slug: p.slug })}
-                </option>
-              ))}
-            </select>
-          </Field>
+          <ScopeFields value={scope} onChange={setScope} />
           <Toggle
             checked={readOnly}
             onChange={setReadOnly}
@@ -613,7 +746,7 @@ function NewTokenModal({
             <Button type="button" onClick={close}>
               {t('common:actions.cancel')}
             </Button>
-            <Button variant="primary" type="submit" loading={busy}>
+            <Button variant="primary" type="submit" loading={busy} disabled={scope?.size === 0}>
               {t('common:actions.create')}
             </Button>
           </div>

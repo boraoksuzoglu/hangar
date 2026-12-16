@@ -5,11 +5,13 @@
 
 import type { User } from '../db.ts';
 import { HttpError } from '../errors.ts';
+import type { ResourceKind } from '../scope.ts';
 
 export type Ctx = {
+  // A limited token's user carries its scope (scope.ts): what it may reach.
   user: User;
-  // Token limited to one Supabase project: only project tools, for that project.
-  projectSlug: string | null;
+  // The project meant when a call names none: the only one a limited token reaches.
+  onlyProject: string | null;
   readOnly: boolean;
   // Token without the destructive tools (deleting projects, apps…).
   noDestructive?: boolean;
@@ -29,8 +31,11 @@ export type Tool = {
   readOnlyOk?: boolean;
   destructive?: boolean;
   admin?: boolean;
-  // Usable by a token limited to one Supabase project.
-  projectScoped?: boolean;
+  // Offered to a limited token too, when it reaches something of this kind
+  // ("any": always). Only tools that work inside what exists and take every
+  // resource they touch through the access checks: not creating, deleting,
+  // copying or moving one, nor anything about Hangar as a whole.
+  limited?: ResourceKind | 'any';
   // Talks to something outside this server (supabase.com, the docs).
   external?: boolean;
   run: (args: Record<string, any>, ctx: Ctx) => Promise<unknown>;

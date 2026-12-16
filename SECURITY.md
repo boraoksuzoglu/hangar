@@ -51,8 +51,9 @@ Read this before you install Hangar or give someone access to it.
 
 ### MCP and API tokens
 
-- Tokens (`hgr_…`) act as the user who created them. They can be limited to one project, made read-only, or made "no destructive tools", and they can expire.
+- Tokens (`hgr_…`) act as the user who created them. They can be limited to chosen projects, apps, services, groups and servers, made read-only, or made "no destructive tools", and they can expire.
 - **Read-only does not mean "limited data".** A read-only token gets only reading tools. Its SQL runs as one statement in a rolled-back read-only transaction, as Supabase's read-only database role, and that role can read every table, including `auth` tables. Row-level security does not narrow it. Treat a read-only token as read access to the whole database.
+- **A limited token reaches only what it was given,** through the same access checks the panel makes. It sees the names of things directly linked to them. It can change the code of its apps, and that code can read the keys of what the app is linked to.
 - "No destructive tools" hides the tools that delete things. SQL, migrations, file writes and environment changes stay available.
 
 ### Backups
@@ -78,7 +79,7 @@ Read this before you install Hangar or give someone access to it.
 - Run Hangar on a server dedicated to it, and keep the host OS and Docker up to date.
 - Keep the panel on HTTPS, keep two-step login required (the default for admins; consider "everyone"), and register a passkey.
 - Give admin accounts only to people you would give root to. Prefer member accounts with quotas for everyone else.
-- Create MCP tokens with the smallest scope that works (one project, read-only, no destructive tools, an expiry date). Revoke tokens you no longer use.
+- Create MCP tokens with the smallest scope that works (only the projects, apps and services it needs, read-only, no destructive tools, an expiry date). Revoke tokens you no longer use.
 - Allow only ports 22, 80 and 443 in your firewall. Do not make databases public; if you have to, use a strong password and allow only known addresses at the provider's firewall (ufw does not apply to Docker ports).
 - Behind a CDN or your own proxy, set the trusted proxy ranges (`HANGAR_CADDY_TRUSTED_PROXIES`, the nginx real-IP include, or `HANGAR_TRUSTED_PROXIES` in `none` mode) so client IPs are real.
 - For backups:

@@ -40,6 +40,7 @@ export function appExtraTools(): Tool[] {
         required: ['app', 'action'],
       },
       readOnlyOk: true,
+      limited: 'app',
       run: async (a, ctx) => {
         const x = A.appForUser(ctx.user, need(a, 'app'));
         const action = str(a.action);
@@ -101,6 +102,7 @@ export function appExtraTools(): Tool[] {
         required: ['app', 'action'],
       },
       readOnlyOk: true,
+      limited: 'app',
       run: async (a, ctx) => {
         const x = A.appForUser(ctx.user, need(a, 'app'));
         const action = str(a.action);

@@ -18,6 +18,7 @@
 
 import { audit, db, kvGet, kvSet, type User } from './db.ts';
 import { HttpError } from './errors.ts';
+import { mayAccess } from './scope.ts';
 
 export type GroupRow = {
   id: number;
@@ -43,7 +44,7 @@ type ResourceRow = {
 export type Member = { type: MemberType; slug: string; name: string; status: string; server: number | null };
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
-const accessible = (user: User, r: Pick<ResourceRow, 'owner_id'>) => user.role === 'admin' || r.owner_id === user.id;
+const accessible = (user: User, type: MemberType, r: ResourceRow) => mayAccess(user, type, r);
 
 export const NAME_MAX = 40;
 
@@ -100,10 +101,10 @@ const memberView = (r: ResourceRow & { type: MemberType }): Member => ({
 });
 
 function visible(user: User, g: GroupRow, members = allMembers(g.id)) {
-  return user.role === 'admin' || g.created_by === user.id || members.some((m) => accessible(user, m));
+  return user.role === 'admin' || g.created_by === user.id || members.some((m) => accessible(user, m.type, m));
 }
 function editable(user: User, g: GroupRow, members = allMembers(g.id)) {
-  return user.role === 'admin' || (visible(user, g, members) && members.every((m) => accessible(user, m)));
+  return user.role === 'admin' || (visible(user, g, members) && members.every((m) => accessible(user, m.type, m)));
 }
 
 export type GroupView = { slug: string; name: string; createdAt: string; canEdit: boolean; members: Member[] };
@@ -115,7 +116,7 @@ function view(user: User, g: GroupRow): GroupView {
     name: g.name,
     createdAt: g.created_at,
     canEdit: editable(user, g, members),
-    members: members.filter((m) => accessible(user, m)).map(memberView),
+    members: members.filter((m) => accessible(user, m.type, m)).map(memberView),
   };
 }
 
@@ -160,7 +161,7 @@ function resourceForUser(user: User, type: unknown, slug: unknown): ResourceRow 
   const t = str(type) as MemberType;
   if (!MEMBER_TYPES.includes(t)) throw new HttpError(400, 'GROUP_MEMBER_TYPE_INVALID');
   const r = rowsOf(t, 'WHERE slug = ?', str(slug))[0];
-  if (!r || !accessible(user, r))
+  if (!r || !accessible(user, t, r))
     throw new HttpError(
       404,
       t === 'app' ? 'APP_NOT_FOUND' : t === 'service' ? 'SERVICE_NOT_FOUND' : 'PROJECT_NOT_FOUND',
@@ -346,10 +347,10 @@ export function suggestions(user: User): Suggestion[] {
         'SELECT id, slug, name, status, owner_id, server_id, group_id, services, supabase_project, repo_url, github_repo, root_dir, domain FROM apps ORDER BY slug',
       )
       .all() as AppRow[]
-  ).filter((a) => accessible(user, a));
+  ).filter((a) => accessible(user, 'app', a));
   const nodes = new Map<string, { type: MemberType; slug: string; name: string }>();
   const free = (type: MemberType, r: ResourceRow) =>
-    !r.group_id && accessible(user, r) && nodes.set(`${type}:${r.slug}`, { type, slug: r.slug, name: r.name });
+    !r.group_id && accessible(user, type, r) && nodes.set(`${type}:${r.slug}`, { type, slug: r.slug, name: r.name });
   for (const a of apps) free('app', a);
   for (const s of rowsOf('service')) free('service', s);
   for (const p of rowsOf('project')) free('project', p);

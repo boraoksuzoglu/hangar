@@ -17,6 +17,7 @@ import { esc, notify } from './notify.ts';
 import { notifyT } from './locale.ts';
 import { serviceEnvFor, validateLinks } from './services.ts';
 import { HttpError } from './errors.ts';
+import { mayAccess } from './scope.ts';
 import { inRehearsal, noAppsInRehearsal } from './rehearsal.ts';
 import { appInRunningMove, runningMove } from './move-journal.ts';
 import {
@@ -115,7 +116,7 @@ export type Deployment = {
 const BUILD_TYPES = ['auto', 'dockerfile', 'node', 'static'];
 
 export function canAccessApp(user: User, a: App) {
-  return user.role === 'admin' || a.owner_id === user.id;
+  return mayAccess(user, 'app', a);
 }
 
 export function getApp(slug: string): App | undefined {
@@ -130,13 +131,8 @@ export function appForUser(user: User, slug: string): App {
 
 export function listApps(user: User): (App & { owner_email: string | null })[] {
   const sql = `SELECT a.*, u.email AS owner_email FROM apps a LEFT JOIN users u ON u.id = a.owner_id`;
-  return (
-    user.role === 'admin'
-      ? db.prepare(`${sql} ORDER BY a.created_at`).all()
-      : db.prepare(`${sql} WHERE a.owner_id = ? ORDER BY a.created_at`).all(user.id)
-  ) as (App & {
-    owner_email: string | null;
-  })[];
+  const all = db.prepare(`${sql} ORDER BY a.created_at`).all() as (App & { owner_email: string | null })[];
+  return all.filter((a) => canAccessApp(user, a));
 }
 
 export const appUrl = (a: Pick<App, 'domain' | 'active_port'>) =>
@@ -582,6 +578,22 @@ export async function updateApp(user: User, a: App, input: AppInput) {
   if ('supabase_project' in v || 'services' in v)
     checkPlacement(a.server_id ?? null, v.supabase_project ?? a.supabase_project, v.services ?? a.services);
   linksFenced(a, v.services);
+  // The secret key opens the whole project: turning it on needs access to the
+  // project, also when someone else had linked it.
+  const linked = 'supabase_project' in v ? v.supabase_project : a.supabase_project;
+  if (v.supabase_secret === 1 && a.supabase_secret !== 1 && linked) {
+    const p = getProject(linked);
+    if (!p || !canAccess(user, p)) throw new HttpError(400, 'APP_SUPABASE_PROJECT_NOT_FOUND');
+  }
+  // A limited token builds only from repos its own apps use: the app's owner
+  // may reach more of them, and later pushes deploy with the owner's access.
+  if (
+    user.scope &&
+    v.github_repo &&
+    v.github_repo.toLowerCase() !== a.github_repo?.toLowerCase() &&
+    !listApps(user).some((x) => x.github_repo?.toLowerCase() === v.github_repo!.toLowerCase())
+  )
+    throw new HttpError(403, 'APP_REPO_OUTSIDE_TOKEN', { repo: v.github_repo });
   // The owner's repos count (an admin may change a member's app; a member keeps their app's repo).
   if ('github_repo' in v)
     v.github_installation_id = v.github_repo

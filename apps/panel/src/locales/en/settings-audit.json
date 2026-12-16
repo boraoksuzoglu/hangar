@@ -120,6 +120,7 @@
     "githubConnect": "Connected GitHub",
     "githubDisconnect": "Disconnected GitHub",
     "mcpTokenCreate": "Created an MCP token",
+    "mcpTokenScope": "Changed what an MCP token can reach",
     "mcpTokenRevoke": "Revoked an MCP token",
     "mcpProjectPause": "AI: stopped a project",
     "mcpProjectRestore": "AI: started a project",

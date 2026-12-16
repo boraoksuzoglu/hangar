@@ -5,7 +5,7 @@
 // the user's apps, services and Supabase projects. A ready-made web app
 // (a template service with category "app") is shown as an app.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Trans, useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
@@ -574,7 +574,7 @@ type Candidate = {
   category?: string;
 };
 
-function useCandidates() {
+export function useCandidates() {
   const [list, setList] = useState<Candidate[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
@@ -621,18 +621,23 @@ function useCandidates() {
 /**
  * Apps, services and Supabase projects to pick, by type, with a search; each
  * shows its current group (picking it moves it). `target`: the group being
- * filled (its members are left out).
+ * filled (its members are left out). `more`: other things to pick, above the
+ * resources; `moving` false: picking a resource does not move it to a group.
  */
-function ResourceChecklist({
+export function ResourceChecklist({
   list,
   selected,
   onChange,
   target,
+  more = [],
+  moving = true,
 }: {
   list: Candidate[];
   selected: Set<string>;
   onChange: (s: Set<string>) => void;
   target?: string;
+  more?: { title: string; rows: { key: string; name: string; sub: string; icon: ReactNode }[] }[];
+  moving?: boolean;
 }) {
   const { t } = useTranslation('groups');
   const [q, setQ] = useState('');
@@ -654,6 +659,12 @@ function ResourceChecklist({
     onChange(n);
   };
   const types: MemberType[] = ['app', 'service', 'project'];
+  const needle = foldSearch(q.trim());
+  const others = more
+    .map((m) => ({ ...m, rows: m.rows.filter((r) => !needle || foldSearch(`${r.name} ${r.sub}`).includes(needle)) }))
+    .filter((m) => m.rows.length);
+  const rowClass = (on: boolean) =>
+    `flex cursor-pointer items-center gap-2.5 rounded-row border px-2.5 py-1.5 transition ${on ? 'border-[var(--accent-line)]/40 bg-[var(--accent)]/[0.06]' : 'border-transparent hover:bg-surface-1'}`;
   return (
     <div className="space-y-2">
       <input
@@ -665,6 +676,23 @@ function ResourceChecklist({
         className="!py-1.5 text-sm"
       />
       <div className="h-[min(46vh,420px)] space-y-3 overflow-y-auto pr-1">
+        {others.map((m) => (
+          <fieldset key={m.title} className="space-y-1">
+            <legend className="eyebrow mb-1">
+              {m.title} <span className="tabular-nums">· {m.rows.length}</span>
+            </legend>
+            {m.rows.map((r) => (
+              <label key={r.key} className={rowClass(selected.has(r.key))}>
+                <input type="checkbox" checked={selected.has(r.key)} onChange={() => toggle(r.key)} />
+                <span className="inline-flex text-muted">{r.icon}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm">{r.name}</span>
+                  <span className="block truncate text-[11.5px] text-muted">{r.sub}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        ))}
         {types.map((type) => {
           // Ready-made web apps are listed with the apps.
           const rows = shown
@@ -678,12 +706,9 @@ function ResourceChecklist({
               </legend>
               {rows.map((c) => {
                 const on = selected.has(c.key);
-                const moves = on && c.group && c.group.slug !== target;
+                const moves = moving && on && c.group && c.group.slug !== target;
                 return (
-                  <label
-                    key={c.key}
-                    className={`flex cursor-pointer items-center gap-2.5 rounded-row border px-2.5 py-1.5 transition ${on ? 'border-[var(--accent-line)]/40 bg-[var(--accent)]/[0.06]' : 'border-transparent hover:bg-surface-1'}`}
-                  >
+                  <label key={c.key} className={rowClass(on)}>
                     <input type="checkbox" checked={on} onChange={() => toggle(c.key)} />
                     <MemberIcon m={c} size={13} />
                     <span className="min-w-0 flex-1">
@@ -706,6 +731,7 @@ function ResourceChecklist({
           );
         })}
         {!shown.length &&
+          !others.length &&
           (list.length ? (
             <EmptyState size="compact" icon="search" title={t('checklist.noMatch')} />
           ) : (

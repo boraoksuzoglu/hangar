@@ -106,7 +106,8 @@ import {
 } from './studio.ts';
 import { agent } from './agent.ts';
 import * as nodes from './nodes.ts';
-import { createToken, handleMcp, listTokens, revokeToken } from './mcp.ts';
+import { createToken, handleMcp, listTokens, revokeToken, setTokenScope } from './mcp.ts';
+import { scopeOf, scopeView } from './scope.ts';
 import * as github from './github.ts';
 import * as notifier from './notify.ts';
 import { currentProblems, history, startMonitor, type Host } from './monitor.ts';
@@ -116,6 +117,8 @@ import {
   supabaseEnvNames,
   appAction,
   appForUser,
+  canAccessApp,
+  getApp,
   memberRepos,
   appUrl,
   appLocalAddresses,
@@ -525,7 +528,8 @@ api.put('/apps/:slug/source/archive', async (c) => {
   if (user && needs2faSetup(c, user)) return fail(c, 403, 'TWO_FACTOR_SETUP_REQUIRED');
   if (!user && m) {
     const t = tokenUser(m[1]);
-    if (t && (t.t.read_only || t.t.project_slug)) return fail(c, 403, 'TOKEN_SCOPE_FORBIDDEN');
+    if (t?.t.read_only) return fail(c, 403, 'TOKEN_SCOPE_FORBIDDEN');
+    // A limited token's user reaches only its own apps (appForUser below).
     user = t?.user ?? null;
   }
   if (!user) return fail(c, 401, 'SESSION_OR_TOKEN_REQUIRED');
@@ -550,6 +554,13 @@ api.put('/apps/:slug/source/archive', async (c) => {
     throw e;
   }
   await new Promise<void>((r) => out.end(() => r()));
+  // A large upload takes a while: still allowed, and still the same app?
+  const still = m && !sessionUser(getCookie(c, SESSION_COOKIE)) ? tokenUser(m[1])?.user : user;
+  const now = still && getApp(a.slug);
+  if (!now || now.id !== a.id || !canAccessApp(still, now)) {
+    fs.rmSync(file, { force: true });
+    throw new HttpError(404, 'APP_NOT_FOUND');
+  }
   // zip or tar.gz, told apart by the first bytes ("PK" / 1f 8b).
   const head = Buffer.alloc(2);
   const fd = fs.openSync(file, 'r');
@@ -747,7 +758,7 @@ api.get('/audit', adminOnly, (c) => {
 
 api.get('/users', adminOnly, async (c) => {
   await quota.freshDisk(5_000);
-  const rows = db.prepare('SELECT id, email, role, created_at FROM users ORDER BY id').all() as (User & {
+  const rows = db.prepare('SELECT id, email, role, created_at FROM users ORDER BY id').all() as (Omit<User, 'scope'> & {
     created_at: string;
   })[];
   // Each member's quota and what they use now (admins: unlimited).
@@ -2339,7 +2350,8 @@ api.get('/mcp/tokens', (c) =>
     tokens: listTokens(c.get('user')).map((t) => ({
       id: t.id,
       name: t.name,
-      projectSlug: t.project_slug,
+      // null: everything the user reaches. Empty: all it was made for is deleted.
+      scope: t.limited === 1 ? scopeView(scopeOf(t.id), nodes.mainLabel()) : null,
       readOnly: t.read_only === 1,
       createdAt: t.created_at,
       lastUsedAt: t.last_used_at,
@@ -2354,6 +2366,26 @@ api.post('/mcp/tokens', async (c) => {
   fresh(c);
   const token = createToken(c.get('user'), await body(c));
   return c.json({ token, url: `${config.panelUrl}/mcp` }, 201);
+});
+
+api.patch('/mcp/tokens/:id', async (c) => {
+  fresh(c);
+  setTokenScope(c.get('user'), Number(c.req.param('id')), (await body(c)).scope);
+  return c.json({ ok: true });
+});
+
+// What a token can be limited to besides single projects, apps and services.
+api.get('/mcp/scope-options', (c) => {
+  const u = c.get('user');
+  const servers = nodes.listServers();
+  return c.json({
+    groups: groups.listGroups(u).map((g) => ({ ref: `group:${g.slug}`, name: g.name, members: g.members.length })),
+    // With one server it would be the same as everything.
+    servers:
+      u.role === 'admin' && servers.length
+        ? [{ id: 0, name: nodes.mainLabel() }, ...servers].map((s) => ({ ref: `server:${s.id}`, name: s.name }))
+        : [],
+  });
 });
 
 api.delete('/mcp/tokens/:id', (c) => {

@@ -8,6 +8,7 @@ import * as nodes from '../nodes.ts';
 import { BlockedUrlError, guardedFetch } from '../../../agent/src/net-guard.ts';
 import * as S from '../services.ts';
 import { HttpError } from '../errors.ts';
+import { isAdmin } from '../scope.ts';
 import { listProjects } from '../projects.ts';
 import { listApps } from '../apps.ts';
 import { config } from '../config.ts';
@@ -97,6 +98,7 @@ export function serviceTools(): Tool[] {
         'Everything made from a one-click template, with state, server, address and which apps use it. category "app" = a ready-made web app (Umami…; shown as an app in the panel), other categories = services apps link to (databases…).',
       input: { type: 'object', properties: {} },
       read: true,
+      limited: 'service',
       run: async (_a, ctx) => Promise.all(S.listServices(ctx.user).map(serviceInfo)),
     },
     {
@@ -105,6 +107,7 @@ export function serviceTools(): Tool[] {
       description:
         "A service's state and its connection details (URLs, user, password) for use outside Hangar. Apps on the service's server should link the service instead (app_update services).",
       input: { type: 'object', properties: { service: serviceArg }, required: ['service'] },
+      limited: 'service',
       run: async (a, ctx) => {
         const s = S.serviceForUser(ctx.user, need(a, 'service'));
         const size = await S.sizeOf(s).catch(() => null);
@@ -185,6 +188,7 @@ export function serviceTools(): Tool[] {
         properties: { service: serviceArg, action: { type: 'string', enum: ['start', 'stop', 'restart'] } },
         required: ['service', 'action'],
       },
+      limited: 'service',
       run: async (a, ctx) => {
         const s = S.serviceForUser(ctx.user, need(a, 'service'));
         await S.serviceAction(ctx.user, s, need(a, 'action'));
@@ -217,6 +221,7 @@ export function serviceTools(): Tool[] {
         },
         required: ['service'],
       },
+      limited: 'service',
       run: async (a, ctx) => {
         let s = S.serviceForUser(ctx.user, need(a, 'service'));
         if (a.name !== undefined || a.domain !== undefined)
@@ -268,6 +273,7 @@ export function serviceTools(): Tool[] {
         required: ['service', 'action'],
       },
       readOnlyOk: true,
+      limited: 'service',
       run: async (a, ctx) => {
         const s = S.serviceForUser(ctx.user, need(a, 'service'));
         if (need(a, 'action') === 'list') return S.serviceBackupHistory(s.slug, 20);
@@ -287,16 +293,23 @@ export function hangarTools(): Tool[] {
         'What is on this Hangar (one or more servers): Supabase projects, apps, services (each with its server), the servers and their load, the default domain for new addresses, whether backups are set up. Start here.',
       input: { type: 'object', properties: {} },
       read: true,
-      projectScoped: true,
+      limited: 'any',
       run: async (_a, ctx) => {
         const q = await quotaView(ctx.user.id);
         // Load of every connected server (admins only), keyed by server id (0 = main).
         const loads = new Map(
-          (ctx.user.role === 'admin' ? await nodes.onEveryServer('GET', '/system/host', undefined, 8_000) : []).map(
-            (x) => [x.server ?? 0, x.r],
-          ),
+          (isAdmin(ctx.user) ? await nodes.onEveryServer('GET', '/system/host', undefined, 8_000) : []).map((x) => [
+            x.server ?? 0,
+            x.r,
+          ]),
         );
-        const project = ctx.projectSlug ? listProjects(ctx.user).find((p) => p.slug === ctx.projectSlug) : undefined;
+        const limited = !!ctx.user.scope;
+        const projects = listProjects(ctx.user);
+        const apps = listApps(ctx.user);
+        const services = S.listServices(ctx.user);
+        // A limited token sees only the servers its things are on.
+        const on = new Set([...projects, ...apps, ...services].map((x) => x.server_id ?? 0));
+        const seen = (id: number) => !limited || on.has(id);
         const mainServer = nodes.mainName() || 'main';
         const hv = maint.hangarInfo();
         return {
@@ -325,60 +338,62 @@ export function hangarTools(): Tool[] {
             : 'a domain whose DNS points at the server that serves it',
           backups: (await backupStatus()).configured ? 'on' : 'not set up',
           // What this user may still create (quotas.ts); admins and users without a quota: unlimited.
-          quota: ctx.user.role === 'admin' || q.unlimited ? 'unlimited' : quotaForAi(q),
-          supabase_projects: listProjects(ctx.user)
-            .filter((p) => !ctx.projectSlug || p.slug === ctx.projectSlug)
-            .map((p) => ({
-              slug: p.slug,
-              status: p.status,
-              domain: p.domain,
-              server: nodes.serverName(p.server_id) ?? mainServer,
-              group: groupRef(p)?.slug ?? null,
-            })),
-          apps: ctx.projectSlug
-            ? []
-            : listApps(ctx.user).map((x) => ({
-                slug: x.slug,
-                status: x.status,
-                domain: x.domain,
-                supabase_project: x.supabase_project,
-                server: nodes.serverName(x.server_id) ?? mainServer,
-                group: groupRef(x)?.slug ?? null,
-              })),
-          services: ctx.projectSlug
-            ? []
-            : S.listServices(ctx.user).map((s) => ({
-                slug: s.slug,
-                type: s.template,
-                status: s.status,
-                server: nodes.serverName(s.server_id) ?? mainServer,
-                group: groupRef(s)?.slug ?? null,
-              })),
+          ...(limited
+            ? {
+                limited_token:
+                  'This token reaches only what is listed here. It cannot create, delete, copy or move projects, apps and services.',
+              }
+            : { quota: ctx.user.role === 'admin' || q.unlimited ? 'unlimited' : quotaForAi(q) }),
+          supabase_projects: projects.map((p) => ({
+            slug: p.slug,
+            status: p.status,
+            domain: p.domain,
+            server: nodes.serverName(p.server_id) ?? mainServer,
+            group: groupRef(p)?.slug ?? null,
+          })),
+          apps: apps.map((x) => ({
+            slug: x.slug,
+            status: x.status,
+            domain: x.domain,
+            supabase_project: x.supabase_project,
+            server: nodes.serverName(x.server_id) ?? mainServer,
+            group: groupRef(x)?.slug ?? null,
+          })),
+          services: services.map((s) => ({
+            slug: s.slug,
+            type: s.template,
+            status: s.status,
+            server: nodes.serverName(s.server_id) ?? mainServer,
+            group: groupRef(s)?.slug ?? null,
+          })),
           // Products made of several resources (hangar_groups); a resource's "group" is one of these slugs.
-          groups: ctx.projectSlug
+          groups: limited
             ? []
             : listGroups(ctx.user).map((g) => ({ slug: g.slug, name: g.name, members: g.members.length })),
-          // A project-scoped token sees only its project's server load.
-          ...(ctx.projectSlug ? { server: loads.get(project?.server_id ?? 0) ?? null } : {}),
           // More servers joined to this Hangar (optional): pass "server" to app_create / service_create.
-          servers: ctx.projectSlug
-            ? []
-            : [
-                {
-                  name: mainServer,
-                  online: true,
-                  note: 'the server the panel runs on (default for new things)',
-                  load: loads.get(0) ?? null,
-                },
-                ...nodes.listServers().map((s) => ({
-                  name: s.name,
-                  online: s.online,
-                  arch: s.info.arch ?? null,
-                  cpus: s.info.cpus ?? null,
-                  memory_gb: s.info.memTotal ? Math.round(s.info.memTotal / 1e8) / 10 : null,
-                  load: loads.get(s.id) ?? null,
-                })),
-              ],
+          servers: [
+            ...(seen(0)
+              ? [
+                  {
+                    name: mainServer,
+                    online: true,
+                    note: 'the server the panel runs on (default for new things)',
+                    load: loads.get(0) ?? null,
+                  },
+                ]
+              : []),
+            ...nodes
+              .listServers()
+              .filter((s) => seen(s.id))
+              .map((s) => ({
+                name: s.name,
+                online: s.online,
+                arch: s.info.arch ?? null,
+                cpus: s.info.cpus ?? null,
+                memory_gb: s.info.memTotal ? Math.round(s.info.memTotal / 1e8) / 10 : null,
+                load: loads.get(s.id) ?? null,
+              })),
+          ],
         };
       },
     },
@@ -396,8 +411,17 @@ export function hangarTools(): Tool[] {
         required: ['domain'],
       },
       read: true,
-      projectScoped: true,
-      run: async (a) => checkDns(need(a, 'domain'), a.server),
+      limited: 'any',
+      run: async (a, ctx) => {
+        // A limited token learns nothing about servers its things are not on.
+        if (ctx.user.scope && str(a.server)) {
+          const mine = [...listProjects(ctx.user), ...listApps(ctx.user), ...S.listServices(ctx.user)];
+          const names = new Set(mine.map((x) => nodes.serverName(x.server_id) ?? (nodes.mainName() || 'main')));
+          if (!names.has(str(a.server).toLowerCase()))
+            throw new HttpError(400, 'SERVER_UNKNOWN', { server: str(a.server), servers: [...names].join(', ') });
+        }
+        return checkDns(need(a, 'domain'), a.server);
+      },
     },
     {
       name: 'hangar_check_url',
@@ -414,7 +438,7 @@ export function hangarTools(): Tool[] {
         required: ['url'],
       },
       read: true,
-      projectScoped: true,
+      limited: 'any',
       run: async (a, ctx) => {
         const url = need(a, 'url');
         const method = (str(a.method) || 'GET').toUpperCase();

@@ -9,6 +9,7 @@ import { notify } from './notify.ts';
 import { notifyT } from './locale.ts';
 import { allocatePort, checkDomain, slugTaken, syncProxy, SLUG_RE } from './projects.ts';
 import { HttpError, QuotaError } from './errors.ts';
+import { mayAccess } from './scope.ts';
 import * as quota from './quotas.ts';
 import { log, publicDetail } from '../../agent/src/log.ts';
 
@@ -105,7 +106,7 @@ export async function templates(): Promise<Template[]> {
   return templateCache;
 }
 
-export const canAccessService = (user: User, s: Service) => user.role === 'admin' || s.owner_id === user.id;
+export const canAccessService = (user: User, s: Service) => mayAccess(user, 'service', s);
 
 export function getService(slug: string) {
   return db.prepare('SELECT * FROM services WHERE slug = ?').get(slug) as Service | undefined;
@@ -119,13 +120,8 @@ export function serviceForUser(user: User, slug: string): Service {
 
 export function listServices(user: User): (Service & { owner_email: string | null })[] {
   const sql = 'SELECT s.*, u.email AS owner_email FROM services s LEFT JOIN users u ON u.id = s.owner_id';
-  return (
-    user.role === 'admin'
-      ? db.prepare(`${sql} ORDER BY s.created_at`).all()
-      : db.prepare(`${sql} WHERE s.owner_id = ? ORDER BY s.created_at`).all(user.id)
-  ) as (Service & {
-    owner_email: string | null;
-  })[];
+  const all = db.prepare(`${sql} ORDER BY s.created_at`).all() as (Service & { owner_email: string | null })[];
+  return all.filter((s) => canAccessService(user, s));
 }
 
 export const serviceUrl = (s: Pick<Service, 'domain' | 'port'>, t?: Template) =>

@@ -111,7 +111,6 @@
     "newToken": "Create token"
   },
   "token": {
-    "allProjects": "All projects and apps",
     "readOnly": "Read-only",
     "noDestructive": "No deletion",
     "expires": "Expires {{date}}",
@@ -121,13 +120,33 @@
     "lastUsed": "Last used {{date}}",
     "revoke": "Revoke",
     "revokeTitle": "Revoke “{{name}}”?",
-    "revokeBody": "Tools that use this token lose their access."
+    "revokeBody": "Tools that use this token lose their access.",
+    "everything": "Everything",
+    "nothing": "Nothing left (deleted)",
+    "all": {
+      "group": "Group: {{name}}",
+      "server": "Server: {{name}}"
+    },
+    "more": "+{{n}} more",
+    "editScope": "Change scope"
+  },
+  "scope": {
+    "everythingHint": "All you can reach, also what you add later.",
+    "some": "Only what I choose",
+    "someHint": "Projects, apps, services, groups or servers.",
+    "groups": "Groups",
+    "groupSub_one": "{{n}} resource, and what you add to the group later",
+    "groupSub_other": "{{n}} resources, and what you add to the group later",
+    "servers": "Servers",
+    "serverSub": "Everything on it, also what you add later",
+    "note": "A limited token works inside what you choose: it cannot create, delete, copy or move projects, apps and services. An app’s code can still read the keys of a project or service linked to it.",
+    "editTitle": "What can “{{name}}” reach?",
+    "editHint": "The token stays the same; the change applies at once."
   },
   "create": {
     "title": "Create MCP token",
     "nameHint": "Which tool or machine will use it? This helps you tell tokens apart when revoking one.",
     "scope": "Scope",
-    "onlyProject": "Only {{name}} · {{slug}}",
     "readOnlyHint": "Data can be read; no changes or migrations.",
     "expiry": "Valid for",
     "days_one": "{{count}} day",

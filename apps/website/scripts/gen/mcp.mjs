@@ -28,7 +28,7 @@ const L = {
     ['read-only mode', 'offered to read-only tokens, which it then only lets read'],
     ['destructive', 'deletes or replaces data; hidden from tokens with “Block deletion”'],
     ['admin', 'only for admin users'],
-    ['project token', 'available to a token limited to one Supabase project'],
+    ['limited token', 'offered to a token limited to chosen resources, when it reaches one the tool works on'],
     ['external', 'talks to a service outside your server (supabase.com, the Supabase docs)'],
   ],
   count: (n) => `${n} tools`,
@@ -81,7 +81,7 @@ function badges(t) {
   else if (t.readOnlyOk) b.push('read-only mode');
   if (t.destructive) b.push('destructive');
   if (t.admin) b.push('admin');
-  if (t.projectScoped) b.push('project token');
+  if (t.limited) b.push('limited token');
   if (t.external) b.push('external');
   return b;
 }

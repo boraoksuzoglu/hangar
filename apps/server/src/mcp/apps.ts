@@ -264,6 +264,7 @@ export function appTools(): Tool[] {
         'The apps on the Hangar servers (websites and servers built from uploaded source or a Git repo) with address, state and linked Supabase project.',
       input: { type: 'object', properties: {} },
       read: true,
+      limited: 'app',
       run: async (_a, ctx) => A.listApps(ctx.user).map(appInfo),
     },
     {
@@ -272,6 +273,7 @@ export function appTools(): Tool[] {
       description: "An app's settings, address and latest deployments.",
       input: { type: 'object', properties: { app: appArg }, required: ['app'] },
       read: true,
+      limited: 'app',
       run: async (a, ctx) => {
         const x = app(ctx.user, a);
         return { ...appInfo(x), deployments: A.deployments(x, 10).map(deploymentInfo) };
@@ -355,6 +357,7 @@ export function appTools(): Tool[] {
         },
         required: ['app'],
       },
+      limited: 'app',
       run: async (a, ctx) => {
         const x = await A.updateApp(ctx.user, app(ctx.user, a), {
           ...input(a),
@@ -370,6 +373,7 @@ export function appTools(): Tool[] {
       description:
         "Builds the app's current source (upload apps: the files on Hangar; Git apps: the latest commit of the branch) and switches to it with zero downtime once the health check passes. Returns a deployment id; follow it with app_get_deployment.",
       input: { type: 'object', properties: { app: appArg }, required: ['app'] },
+      limited: 'app',
       run: async (a, ctx) => {
         const x = app(ctx.user, a);
         const d = A.enqueueDeploy(x, 'manual', ctx.user.id);
@@ -399,6 +403,7 @@ export function appTools(): Tool[] {
         required: ['app'],
       },
       read: true,
+      limited: 'app',
       run: async (a, ctx) => {
         const x = app(ctx.user, a);
         const list = A.deployments(x, 500);
@@ -438,6 +443,7 @@ export function appTools(): Tool[] {
         required: ['app'],
       },
       read: true,
+      limited: 'app',
       run: async (a, ctx) => {
         const x = app(ctx.user, a);
         const lines = Math.min(Math.max(Number(a.lines ?? 200) || 200, 1), 2000);
@@ -459,6 +465,7 @@ export function appTools(): Tool[] {
         "Names of an app's environment variables (values are not returned), and the names generated from the linked Supabase project and services.",
       input: { type: 'object', properties: { app: appArg }, required: ['app'] },
       read: true,
+      limited: 'app',
       run: async (a, ctx) => {
         const x = app(ctx.user, a);
         const values = await A.readEnv(x);
@@ -489,6 +496,7 @@ export function appTools(): Tool[] {
         },
         required: ['app'],
       },
+      limited: 'app',
       run: async (a, ctx) => {
         const x = app(ctx.user, a);
         const set = a.set ?? {};
@@ -511,6 +519,7 @@ export function appTools(): Tool[] {
         properties: { app: appArg, deployment_id: { type: 'integer' } },
         required: ['app', 'deployment_id'],
       },
+      limited: 'app',
       run: async (a, ctx) => {
         const x = app(ctx.user, a);
         const id = Number(a.deployment_id);
@@ -531,6 +540,7 @@ export function appTools(): Tool[] {
         properties: { app: appArg, action: { type: 'string', enum: ['stop', 'start', 'restart'] } },
         required: ['app', 'action'],
       },
+      limited: 'app',
       run: async (a, ctx) => {
         const act = need(a, 'action');
         if (!['stop', 'start', 'restart'].includes(act)) throw new HttpError(400, 'MCP_APP_ACTION_INVALID');
@@ -560,6 +570,7 @@ export function appTools(): Tool[] {
         required: ['app'],
       },
       read: true,
+      limited: 'app',
       run: async (a, ctx) => {
         const s = appStats(app(ctx.user, a).slug, str(a.range) || '24h');
         return { range: s.range, total: s.total, series_step_seconds: s.step, series: s.series.filter((x) => x.n) };
@@ -581,6 +592,7 @@ export function appTools(): Tool[] {
         required: ['app'],
       },
       read: true,
+      limited: 'app',
       run: async (a, ctx) => {
         const x = app(ctx.user, a);
         if (x.repo_url) return { note: `This app is built from Git (${x.repo_url}); its files are in the repository.` };
@@ -597,6 +609,7 @@ export function appTools(): Tool[] {
         required: ['app', 'paths'],
       },
       read: true,
+      limited: 'app',
       run: async (a, ctx) => agent('POST', `/apps/${app(ctx.user, a).slug}/source/read`, { paths: a.paths }),
     },
     {
@@ -626,6 +639,7 @@ export function appTools(): Tool[] {
         },
         required: ['app'],
       },
+      limited: 'app',
       run: async (a, ctx) => {
         const x = app(ctx.user, a);
         if (x.repo_url) throw new HttpError(409, 'MCP_APP_BUILT_FROM_GIT', { repoUrl: x.repo_url });
@@ -652,6 +666,7 @@ export function appTools(): Tool[] {
       description: "An app's cron jobs (with next runs and last result) and background workers (with state).",
       input: { type: 'object', properties: { app: appArg }, required: ['app'] },
       read: true,
+      limited: 'app',
       run: async (a, ctx) => {
         const x = app(ctx.user, a);
         const jobs = J.listJobs(x).map((j) => ({
@@ -684,6 +699,7 @@ export function appTools(): Tool[] {
         },
         required: ['app'],
       },
+      limited: 'app',
       run: async (a, ctx) => {
         const x = app(ctx.user, a);
         const body = {
@@ -704,6 +720,7 @@ export function appTools(): Tool[] {
       description: 'Deletes a cron job or stops and deletes a worker.',
       input: { type: 'object', properties: { app: appArg, id: { type: 'integer' } }, required: ['app', 'id'] },
       destructive: true,
+      limited: 'app',
       run: async (a, ctx) => {
         await J.deleteJob(ctx.user, app(ctx.user, a), Number(a.id));
         return { deleted: true };
@@ -714,6 +731,7 @@ export function appTools(): Tool[] {
       title: 'Run cron job now',
       description: 'Runs a cron job now and returns its exit status and output.',
       input: { type: 'object', properties: { app: appArg, id: { type: 'integer' } }, required: ['app', 'id'] },
+      limited: 'app',
       run: async (a, ctx) => J.runJobNow(ctx.user, app(ctx.user, a), Number(a.id)),
     },
   ];

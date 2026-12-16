@@ -166,6 +166,21 @@ done
 step "supabase-js through https://demo.$D"
 check "smoke" env HANGAR_E2E_CA="$CA" "$SRC/scripts/smoke.sh" demo "https://demo.$D"
 
+step "Auth limits per visitor"
+# Wrong codes, each request claiming another address: the proxy overwrites it.
+limited() {
+  local key codes
+  key="$(sed -n 's/^ANON_KEY=//p' "$HANGAR_HOME/projects/demo/.env")"
+  codes="$(for i in $(seq 1 45); do
+    curl -s --cacert "$CA" -o /dev/null -w '%{http_code}\n' -H "apikey: $key" -H "X-Real-IP: 203.0.113.$i" \
+      -H 'content-type: application/json' -d '{"type":"email","email":"nobody@example.com","token":"000000"}' \
+      "https://demo.$D/auth/v1/verify"
+  done | sort | uniq -c)"
+  echo "$codes"
+  grep -q ' 403$' <<<"$codes" && grep -q ' 429$' <<<"$codes"
+}
+check "guessing e-mail codes ends in 429" limited
+
 step "Studio gate"
 code="$(curl -s --cacert "$CA" -o /dev/null -w '%{http_code} %{redirect_url}' "https://demo.$D/project/default")"
 check "Studio without session -> sign-in redirect ($code)" bash -c "[[ '$code' == 302*__hangar/studio-login ]]"

@@ -14,17 +14,24 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 - **Account linking** for Supabase projects (Auth settings): signed-in users, anonymous guests included, can link Google, Apple and other sign-in methods to their account with `linkIdentity()` and keep their data.
 - **Auth e-mail templates:** change the subject and HTML of every e-mail a project's Auth sends, with a preview, and turn on security notices (password changed, sign-in method linked…). A template with a mistake is refused when you save it. They are part of backups, copies and moves.
 - More Auth settings: how long e-mail links and codes work, how many digits a code has, and whether Auth keeps its event log in the database.
+- **Rate limits** in Auth settings (and over MCP): e-mails per hour for the project, and sign-ups, codes tried, sign-ins and anonymous sign-ins per visitor.
 - MCP: `supabase_get_email_templates` and `supabase_update_email_templates`; `supabase_update_auth_config` also takes the settings above.
 - Moving a project from or to supabase.com also moves these settings, the e-mail templates and the extra Google and Apple client IDs.
 
 ### Changed
 
+- A project shows **Update available** also when only Hangar's own settings for it are newer (after a Hangar update), so new protections reach existing projects.
 - Google and Apple take several client IDs separated by commas (web, iOS, Android), and Apple works without a secret when you only use native sign-in.
 - "Skip the nonce check" is now for Google ID tokens only.
 
+### Security
+
+- **Auth had no limit per visitor:** passwords and 6-digit e-mail codes could be tried without end. The limits of supabase.com are on now. Existing projects get them with **Update** on their page, or the next time their Auth settings are saved. Behind Cloudflare or another CDN, the server must know the visitors' real addresses (see the installation guide), or they share one limit.
+
 ### Fixed
 
-- **Social sign-in (Google, Apple, GitHub, Microsoft, Discord, GitLab) had no effect:** the settings were saved but never reached Auth. An existing project takes them over the next time you save its Auth settings, so check that only the providers you want are on.
+- **Social sign-in (Google, Apple, GitHub, Microsoft, Discord, GitLab) had no effect:** the settings were saved but never reached Auth. An existing project takes them over with **Update** on its page or the next time you save its Auth settings, so check that only the providers you want are on.
+- Caddy mode: projects and apps always get the visitor's real address in `X-Real-IP`; a visitor could send a made-up one before.
 - The name fields of new projects, apps and restores check the format again.
 
 ## [0.1.0] - 2026-12-12

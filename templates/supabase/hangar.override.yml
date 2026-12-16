@@ -60,6 +60,15 @@ services:
       # E-mail codes and links: how long they work (seconds), digits of a code.
       GOTRUE_MAILER_OTP_EXP: ${MAILER_OTP_EXP:-86400}
       GOTRUE_MAILER_OTP_LENGTH: ${MAILER_OTP_LENGTH:-6}
+      # Limits per visitor, and for all e-mails together. Auth skips the ones
+      # per visitor without a header to tell visitors apart; Hangar's proxy
+      # overwrites this one with the real address.
+      GOTRUE_RATE_LIMIT_HEADER: X-Real-IP
+      GOTRUE_RATE_LIMIT_EMAIL_SENT: ${RATE_LIMIT_EMAIL_SENT:-30}
+      GOTRUE_RATE_LIMIT_OTP: ${RATE_LIMIT_OTP:-30}
+      GOTRUE_RATE_LIMIT_VERIFY: ${RATE_LIMIT_VERIFY:-30}
+      GOTRUE_RATE_LIMIT_TOKEN_REFRESH: ${RATE_LIMIT_TOKEN_REFRESH:-150}
+      GOTRUE_RATE_LIMIT_ANONYMOUS_USERS: ${RATE_LIMIT_ANONYMOUS_USERS:-30}
       # true: auth.audit_log_entries gets no new rows (Auth's own log keeps them).
       GOTRUE_AUDIT_LOG_DISABLE_POSTGRES: ${AUDIT_LOG_DISABLE_POSTGRES:-false}
       # Social sign-in (upstream ships these commented out).

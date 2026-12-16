@@ -705,6 +705,11 @@ export const SETTINGS_KEYS = [
   'MAILER_OTP_EXP',
   'MAILER_OTP_LENGTH',
   'AUDIT_LOG_DISABLE_POSTGRES',
+  'RATE_LIMIT_EMAIL_SENT',
+  'RATE_LIMIT_OTP',
+  'RATE_LIMIT_VERIFY',
+  'RATE_LIMIT_TOKEN_REFRESH',
+  'RATE_LIMIT_ANONYMOUS_USERS',
   'SMTP_ADMIN_EMAIL',
   'SMTP_HOST',
   'SMTP_PORT',
@@ -736,7 +741,17 @@ export function smtpAccountChanged(cur: Record<string, string>, next: Record<str
 
 // A joined server that still runs Hangar 0.1 refuses to read keys it does not
 // know, and with them all the others.
-const SINCE_0_2 = ['ENABLE_MANUAL_LINKING', 'MAILER_OTP_EXP', 'MAILER_OTP_LENGTH', 'AUDIT_LOG_DISABLE_POSTGRES'];
+const SINCE_0_2 = [
+  'ENABLE_MANUAL_LINKING',
+  'MAILER_OTP_EXP',
+  'MAILER_OTP_LENGTH',
+  'AUDIT_LOG_DISABLE_POSTGRES',
+  'RATE_LIMIT_EMAIL_SENT',
+  'RATE_LIMIT_OTP',
+  'RATE_LIMIT_VERIFY',
+  'RATE_LIMIT_TOKEN_REFRESH',
+  'RATE_LIMIT_ANONYMOUS_USERS',
+];
 export async function settingValues(slug: string, keys: string[]): Promise<Record<string, string>> {
   const read = (k: string[]) => agent<Record<string, string>>('POST', `/projects/${slug}/values`, { keys: k });
   try {

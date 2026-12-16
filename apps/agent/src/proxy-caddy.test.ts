@@ -15,6 +15,16 @@ test('Caddyfile: panel + project with gated Studio', () => {
   assert.match(f, /@internal path_regexp \^\/\(pg\|mcp\|api\/mcp\)/);
 });
 
+test("Caddyfile: the visitor's address is set for every project and app, never passed on as sent", () => {
+  const f = renderCaddyfile([
+    { domain: 'api.example.com', kind: 'project', gwPort: 54101, slug: 'demo' },
+    { domain: 'app.example.com', kind: 'app', port: 55001, slug: 'app' },
+  ]);
+  const proxied = f.match(/^\t+reverse_proxy 127\.0\.0\.1:(54101|55001)\b.*(\n\t+.*)*?\n\t+\}/gm) ?? [];
+  assert.equal(proxied.length, 3, f);
+  for (const block of proxied) assert.match(block, /header_up X-Real-IP \{client_ip\}/);
+});
+
 test('Caddyfile rejects bad input', () => {
   assert.throws(() => renderCaddyfile([{ domain: 'bad domain{', kind: 'panel' }]));
   assert.throws(() => renderCaddyfile([{ domain: 'x.example.com', kind: 'project' }]));

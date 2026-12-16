@@ -81,7 +81,8 @@
     "sections": {
       "general": "Genel",
       "smtp": "SMTP",
-      "social": "Sosyal giriş"
+      "social": "Sosyal giriş",
+      "limits": "İstek sınırları"
     },
     "general": {
       "desc": "Kayıt, giriş yolları ve oturum süresi.",
@@ -122,6 +123,19 @@
       "skipNonce": "Google ID token için nonce kontrolünü atla",
       "skipNonceHint": "iOS’ta yerel Google girişi için genelde gerekir.",
       "clientIdHint": "Birden fazlaysa virgülle ayır, önce web olan (sonra iOS, Android)."
+    },
+    "limits": {
+      "desc": "Bir işlemin, Auth “çok fazla istek” demeden önce ne kadar sık yapılabileceği. Şifre ve kod tahminini engeller. Ziyaretçi bir IP adresidir; uygulamanın kendi sunucusu üzerinden giriş yapan herkes tek ziyaretçi sayılır.",
+      "emails": "Saatlik e-posta",
+      "emailsHint": "Projenin tamamı için. Yoğun bir günden önce yükselt.",
+      "signups": "Kayıt ve kod isteği",
+      "signupsHint": "Ziyaretçi başına, 5 dakikada.",
+      "verify": "Denenen kod ve bağlantı",
+      "verifyHint": "Ziyaretçi başına, 5 dakikada.",
+      "tokens": "Giriş ve oturum yenileme",
+      "tokensHint": "Ziyaretçi başına, 5 dakikada.",
+      "anonymous": "Anonim giriş",
+      "anonymousHint": "Ziyaretçi başına, bir saatte."
     },
     "notSet": "Henüz girilmedi.",
     "saved": "Kaydedildi, Auth yeniden başlatıldı."
@@ -390,7 +404,7 @@
       "current": "Şu an",
       "next": "Yeni"
     },
-    "configOnly": "İmaj sürümleri aynı; yalnızca yapılandırma değişiyor.",
+    "configOnly": "İmaj sürümleri aynı; yalnızca yapılandırma değişiyor (Hangar’ın projeye eklediği ayarlar).",
     "incomplete": "Önceki güncelleme tamamlanamadı. Tekrar dene; olmazsa güncelleme öncesi yedeği <b>Yedekler</b> sekmesinden yeni bir projeye geri yükle.",
     "notes": "Sürüm notları",
     "breaking": "dikkat",

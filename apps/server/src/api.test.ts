@@ -975,6 +975,8 @@ before(async () => {
                 security_manual_linking_enabled: true,
                 mailer_otp_exp: 3600,
                 mailer_otp_length: 6,
+                rate_limit_verify: 60,
+                rate_limit_email_sent: 2,
                 mailer_subjects_confirmation: 'Welcome to Example',
                 mailer_templates_confirmation_content: '<p>{{ .Token }}</p>',
                 mailer_templates_recovery_content: '<a href="{{ .Nope }}">x</a>',
@@ -4876,6 +4878,8 @@ test('migration: token, import from supabase.com, export, MCP tools and prompts'
   assert.equal(auth.ENABLE_MANUAL_LINKING, 'true');
   assert.equal(auth.EXTERNAL_SKIP_NONCE_CHECK, 'true');
   assert.equal(auth.MAILER_OTP_EXP, '3600');
+  assert.equal(auth.RATE_LIMIT_VERIFY, '60');
+  assert.equal('RATE_LIMIT_EMAIL_SENT' in auth, false, 'the limit of supabase.com’s own mail server stays there');
   // E-mail templates come along; one with a mistake is left out and noted.
   assert.deepEqual(mailStores['cloud-app'], {
     confirmation: { subject: 'Welcome to Example', body: '<p>{{ .Token }}</p>' },
@@ -5626,6 +5630,7 @@ test('mcp: new tools - create project, auth config, permissions, URL check guard
     site_url: 'https://app.example.com',
     redirect_urls: ['https://app.example.com/**'],
     email_confirmation_required: false,
+    rate_limits: { emails_per_hour: 500 },
     providers: { google: { enabled: true, client_id: 'gid', secret: 'gsecret' } },
   });
   assert.ok(!auth.error, auth.text);
@@ -5634,6 +5639,8 @@ test('mcp: new tools - create project, auth config, permissions, URL check guard
   assert.equal(sent.ADDITIONAL_REDIRECT_URLS, 'https://app.example.com/**');
   assert.equal(sent.ENABLE_EMAIL_AUTOCONFIRM, 'true');
   assert.equal(sent.GOOGLE_SECRET, 'gsecret');
+  assert.equal(sent.RATE_LIMIT_EMAIL_SENT, '500');
+  assert.equal('RATE_LIMIT_VERIFY' in sent, false);
   assert.doesNotMatch(auth.text, /gsecret/, 'secrets are not returned');
 
   // The URL check never reaches the server's own ports or private networks.

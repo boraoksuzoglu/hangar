@@ -321,14 +321,25 @@ const PROVIDERS: { key: string; name: string }[] = [
   { key: 'GITLAB', name: 'GitLab' },
 ];
 
+// Auth's limits and what each one is without a value.
+const RATE_LIMITS = [
+  { key: 'RATE_LIMIT_EMAIL_SENT', id: 'emails', def: 30 },
+  { key: 'RATE_LIMIT_OTP', id: 'signups', def: 30 },
+  { key: 'RATE_LIMIT_VERIFY', id: 'verify', def: 30 },
+  { key: 'RATE_LIMIT_TOKEN_REFRESH', id: 'tokens', def: 150 },
+  { key: 'RATE_LIMIT_ANONYMOUS_USERS', id: 'anonymous', def: 30 },
+] as const;
+
 // Which section of the Auth page a setting is in (the save bar says what changed).
-type AuthSection = 'general' | 'smtp' | 'social';
+type AuthSection = 'general' | 'smtp' | 'social' | 'limits';
 const sectionOf = (k: string): AuthSection =>
   k.startsWith('SMTP_') || k.startsWith('MAILER_')
     ? 'smtp'
-    : k === 'EXTERNAL_SKIP_NONCE_CHECK' || PROVIDERS.some((p) => k.startsWith(`${p.key}_`))
-      ? 'social'
-      : 'general';
+    : k.startsWith('RATE_LIMIT_')
+      ? 'limits'
+      : k === 'EXTERNAL_SKIP_NONCE_CHECK' || PROVIDERS.some((p) => k.startsWith(`${p.key}_`))
+        ? 'social'
+        : 'general';
 
 function AuthSettings({ slug }: { slug: string }) {
   const { t } = useTranslation(['projects', 'common']);
@@ -554,6 +565,22 @@ function AuthSettings({ slug }: { slug: string }) {
             label={t('auth.social.skipNonce')}
             hint={t('auth.social.skipNonceHint')}
           />
+        </Section>
+
+        <Section title={t('auth.sections.limits')} desc={t('auth.limits.desc')}>
+          <div className="grid gap-4 sm:grid-cols-2">
+            {RATE_LIMITS.map((l) => (
+              <Field key={l.key} label={t(`auth.limits.${l.id}`)} hint={t(`auth.limits.${l.id}Hint`)}>
+                <input
+                  type="number"
+                  min={1}
+                  value={str(l.key)}
+                  onChange={(e) => set(l.key, e.target.value)}
+                  placeholder={String(l.def)}
+                />
+              </Field>
+            ))}
+          </div>
         </Section>
       </SettingsStack>
 

@@ -63,6 +63,15 @@ function projectInfo(p: Project) {
 
 // ---- Auth settings: friendly names <-> the project's GoTrue env ----
 
+// [name, env key, Auth's default, description]
+const RATE_LIMITS: [string, string, number, string][] = [
+  ['emails_per_hour', 'RATE_LIMIT_EMAIL_SENT', 30, 'E-mails of the whole project per hour (default 30).'],
+  ['signups_and_codes', 'RATE_LIMIT_OTP', 30, 'Sign-ups and requested codes or links, per visitor in 5 minutes.'],
+  ['verifications', 'RATE_LIMIT_VERIFY', 30, 'Codes and links tried, per visitor in 5 minutes.'],
+  ['token_refreshes', 'RATE_LIMIT_TOKEN_REFRESH', 150, 'Sign-ins and session refreshes, per visitor in 5 minutes.'],
+  ['anonymous_signins_per_hour', 'RATE_LIMIT_ANONYMOUS_USERS', 30, 'Anonymous sign-ins, per visitor in an hour.'],
+];
+
 const PROVIDERS = ['google', 'github', 'apple', 'azure', 'discord', 'gitlab'];
 const bool = (v: unknown) => v === true || v === 'true';
 
@@ -84,6 +93,7 @@ async function authConfig(p: Project) {
     email_otp_expiry_seconds: Number(s.MAILER_OTP_EXP) || 86_400,
     email_otp_length: Number(s.MAILER_OTP_LENGTH) || 6,
     audit_log_in_database: !bool(s.AUDIT_LOG_DISABLE_POSTGRES),
+    rate_limits: Object.fromEntries(RATE_LIMITS.map(([name, env, def]) => [name, Number(s[env]) || def])),
     jwt_expiry_seconds: Number(s.JWT_EXPIRY) || null,
     smtp: {
       host: s.SMTP_HOST,
@@ -542,7 +552,7 @@ commit;`,
       name: 'supabase_get_auth_config',
       title: 'Get Auth settings',
       description:
-        "The project's Auth settings: site URL, allowed redirect URLs, sign-up, e-mail confirmation, anonymous sign-ins, account linking, e-mail code length and lifetime, JWT expiry, SMTP and OAuth providers (secrets are only reported as set or not). The e-mails' texts: supabase_get_email_templates.",
+        "The project's Auth settings: site URL, allowed redirect URLs, sign-up, e-mail confirmation, anonymous sign-ins, account linking, e-mail code length and lifetime, rate limits, JWT expiry, SMTP and OAuth providers (secrets are only reported as set or not). The e-mails' texts: supabase_get_email_templates.",
       input: { type: 'object', properties: { project: projectArg } },
       read: true,
       projectScoped: true,
@@ -586,6 +596,14 @@ commit;`,
             description: 'Whether Auth also writes its events to auth.audit_log_entries (default true).',
           },
           jwt_expiry_seconds: { type: 'integer' },
+          rate_limits: {
+            type: 'object',
+            description:
+              "Only the ones given change. A visitor is an IP address: requests from an app's own server count as one visitor.",
+            properties: Object.fromEntries(
+              RATE_LIMITS.map(([name, , , description]) => [name, { type: 'integer', description }]),
+            ),
+          },
           use_shared_smtp: { type: 'boolean', description: "Apply Hangar's shared SMTP (Hangar settings → E-mail)." },
           smtp: {
             type: 'object',
@@ -625,6 +643,9 @@ commit;`,
         if (a.email_otp_length !== undefined) v.MAILER_OTP_LENGTH = Number(a.email_otp_length);
         if (a.audit_log_in_database !== undefined) v.AUDIT_LOG_DISABLE_POSTGRES = !a.audit_log_in_database;
         if (a.jwt_expiry_seconds !== undefined) v.JWT_EXPIRY = Number(a.jwt_expiry_seconds);
+        if (a.rate_limits && typeof a.rate_limits === 'object')
+          for (const [name, env] of RATE_LIMITS)
+            if (a.rate_limits[name] !== undefined) v[env] = Number(a.rate_limits[name]);
         if (a.smtp && typeof a.smtp === 'object') {
           const m = {
             host: 'SMTP_HOST',

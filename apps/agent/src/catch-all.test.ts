@@ -131,7 +131,10 @@ test('Caddy catch-all: an https:// site with the main domain as fallback certifi
   const f = renderCaddyfile([app({ catchAll: true }), { domain: 'panel.example.com', kind: 'panel' }]);
   assert.match(f, /^\tfallback_sni menu\.example\.com$/m);
   assert.match(f, /^menu\.example\.com \{\n\treverse_proxy 127\.0\.0\.1:54123/m, 'the main site as before');
-  assert.match(f, /^https:\/\/ \{\n\treverse_proxy 127\.0\.0\.1:54123 \{\n\t\tstream_close_delay 5m\n\t\}\n\}/m);
+  assert.match(
+    f,
+    /^https:\/\/ \{\n\treverse_proxy 127\.0\.0\.1:54123 \{\n\t\theader_up X-Real-IP \{client_ip\}\n\t\tstream_close_delay 5m\n\t\}\n\}/m,
+  );
   assert.equal(f.match(/^https:\/\/ \{/gm)?.length, 1);
   assert.doesNotMatch(f, /hangar\.invalid/);
   assert.doesNotMatch(renderCaddyfile([app()]), /fallback_sni|^https:\/\//m, 'nothing changes without a catch-all');

@@ -18,6 +18,11 @@ export const WRITABLE_KEYS = new Set<string>([
   'MAILER_OTP_EXP',
   'MAILER_OTP_LENGTH',
   'AUDIT_LOG_DISABLE_POSTGRES',
+  'RATE_LIMIT_EMAIL_SENT',
+  'RATE_LIMIT_OTP',
+  'RATE_LIMIT_VERIFY',
+  'RATE_LIMIT_TOKEN_REFRESH',
+  'RATE_LIMIT_ANONYMOUS_USERS',
   'SMTP_ADMIN_EMAIL',
   'SMTP_HOST',
   'SMTP_PORT',
@@ -57,6 +62,9 @@ export function validateSetting(key: string, value: string): string | null {
     return `${key}: must be true or false`;
   if (/^(JWT_EXPIRY|SMTP_PORT|PGRST_DB_MAX_ROWS|MAILER_OTP_EXP)$/.test(key) && value !== '' && !/^\d{1,9}$/.test(value))
     return `${key}: must be a number`;
+  // 0 would block everyone; empty is Auth's default.
+  if (key.startsWith('RATE_LIMIT_') && value !== '' && !/^[1-9]\d{0,6}$/.test(value))
+    return `${key}: must be a number from 1 to 9999999`;
   // Auth would quietly use 6 for anything else.
   if (key === 'MAILER_OTP_LENGTH' && value !== '' && !/^([6-9]|10)$/.test(value)) return `${key}: must be 6 to 10`;
   if (key === 'SITE_URL' && value && !/^https?:\/\/\S+$/.test(value)) return 'SITE_URL: must be an http(s) URL';

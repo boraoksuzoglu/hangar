@@ -9,14 +9,14 @@
     "test": "node --disable-warning=ExperimentalWarning --test src/*.test.ts"
   },
   "dependencies": {
-    "@hono/node-server": "~2.1.11",
-    "@modelcontextprotocol/server": "^2.5.0",
-    "@simplewebauthn/server": "14.2.0",
-    "@supabase/mcp-server-supabase": "0.21.0",
+    "@hono/node-server": "~2.1.13",
+    "@modelcontextprotocol/server": "^2.6.0",
+    "@simplewebauthn/server": "14.2.1",
+    "@supabase/mcp-server-supabase": "0.22.0",
     "hono": "~5.0.1",
-    "i18next": "^27.2.12",
+    "i18next": "^27.2.15",
     "nodemailer": "^10.6.6",
-    "ws": "^8.23.2",
+    "ws": "^8.23.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {

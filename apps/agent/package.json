@@ -14,6 +14,6 @@
   },
   "dependencies": {
     "@supabase/pg-delta": "1.0.0-alpha.63",
-    "ignore": "^7.0.17"
+    "ignore": "^7.0.18"
   }
 }

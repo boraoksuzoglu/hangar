@@ -93,5 +93,16 @@
     "offTitle": "Turn off failover for this service?",
     "away": "This service belongs on {{home}} and runs on {{server}} for now.",
     "switchTitle": "Move the service to {{server}} now?"
+  },
+  "panel": {
+    "name": "the panel",
+    "title": "Failover of the panel",
+    "desc": "A ready copy of this panel on {{standby}}.",
+    "what": "If the main server is lost, the panel starts on the other one by itself within about two and a half minutes, at the same address and with the same accounts. It never runs on both.",
+    "alone": "The registry (accounts, settings, what runs where) is copied to {{standby}} every few seconds, so a change made right before a crash can be missing. That server can then read everything the panel can, its secrets included.",
+    "offTitle": "Turn off failover for the panel?",
+    "away": "The panel belongs on {{home}} and runs on {{server}} for now. Updates of Hangar and new servers wait until it is back.",
+    "switchTitle": "Move the panel to {{server}} now?",
+    "switchBody": "The panel does not answer for a few seconds and then goes on from there. If it does not become healthy, it stays where it is. Your apps are not touched."
   }
 }

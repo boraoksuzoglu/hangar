@@ -572,7 +572,25 @@ function supabaseVersionInfo() {
 // each joined server uploads it itself under this backup's prefix
 // (app-sources.ts), so the core picks the prefix (`prefix`) before asking
 // them, and `sources` names what they uploaded (for the manifest).
-export async function backupHangar(input: { servers?: unknown; prefix?: unknown; sources?: unknown } = {}) {
+// While failover has the core run on another server, `fetch`: the registry
+// copy comes from there; `registryOnly`: this is that server, and only the
+// core's own files belong to it.
+export async function backupHangar(
+  input: { servers?: unknown; prefix?: unknown; sources?: unknown; fetch?: unknown; registryOnly?: unknown } = {},
+) {
+  if (input.fetch !== true) return backupRegistry(input);
+  const copy = path.join(HANGAR_HOME, 'data/registry-backup.db');
+  await (await import('./node.ts')).fetchFromPanel('registry-backup.db', copy);
+  return backupRegistry(input).finally(() => fs.rm(copy, { force: true }));
+}
+
+async function backupRegistry(input: {
+  servers?: unknown;
+  prefix?: unknown;
+  sources?: unknown;
+  registryOnly?: unknown;
+}) {
+  const own = input.registryOnly !== true;
   const { s3, recipient } = requireConfig();
   const servers = validateServers(input?.servers);
   if (
@@ -589,16 +607,17 @@ export async function backupHangar(input: { servers?: unknown; prefix?: unknown;
     'data/github-app.json',
     'data/notify.json',
     'data/secret.key',
-    'hangar.env',
+    ...(own ? ['hangar.env'] : []),
   ])
     add(f);
   // Upload apps keep their only copy of the code here (apps/<slug>/source):
   // without it they could not be built again on a new server.
-  for (const a of await fs.readdir(path.join(HANGAR_HOME, 'apps')).catch(() => [])) {
+  const kept = (dir: string) => (own ? fs.readdir(path.join(HANGAR_HOME, dir)).catch(() => []) : []);
+  for (const a of await kept('apps')) {
     add(`apps/${a}/env`);
     add(`apps/${a}/source`);
   }
-  for (const sv of await fs.readdir(path.join(HANGAR_HOME, 'services')).catch(() => [])) add(`services/${sv}/.env`);
+  for (const sv of await kept('services')) add(`services/${sv}/.env`);
   if (!rel.includes('data/registry-backup.db'))
     throw new AgentError(400, 'the registry copy (data/registry-backup.db) is missing');
   return withPrivateDir(async (tmp) => {

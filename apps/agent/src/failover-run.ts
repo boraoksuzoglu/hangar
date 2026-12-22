@@ -18,7 +18,7 @@ import { engineOf } from './failover-engine.ts';
 import { Files } from './failover-files.ts';
 import { Guard, NOBODY } from './failover-guard.ts';
 import { join, linkClient, linkServer, type Link } from './failover-link.ts';
-import type { FailoverApp, FailoverConfig, FailoverGroup, FailoverStore } from './failover-store.ts';
+import type { Desired, FailoverApp, FailoverConfig, FailoverGroup, FailoverStore } from './failover-store.ts';
 import { log } from './log.ts';
 
 export type RunnerDeps = {
@@ -32,6 +32,8 @@ export type RunnerDeps = {
   engine?: DataDeps['engine'];
   /** Where an app keeps its files on this server. */
   filesOf?: (app: string) => string;
+  /** Why a copy cannot use what the other server has, e.g. an older version. */
+  unfit?: (app: string, d: Desired) => string | null;
   tickMs?: number;
   healthMs?: number;
 };
@@ -117,7 +119,7 @@ export class Runner {
       epoch: (id) => this.guard.owner(id)?.epoch ?? 0,
       theirs: (id) => this.guard.owner(id)?.server === this.config.peer,
       mine: (id) => this.guard.mayRun(id),
-      stream: (name) => this.link.stream(name),
+      stream: (name, have) => this.link.stream(name, have),
       event: (type, group, detail) => this.event(type, [group], detail),
     });
     this.guard = new Guard({
@@ -150,8 +152,8 @@ export class Runner {
     });
     this.server = linkServer(key, {
       ask: (name, body) => this.answer(name, (body ?? {}) as Record<string, unknown>),
-      stream: async (name, out) => {
-        if (await this.files.send(name, this.config.groups, out)) return;
+      stream: async (name, out, have) => {
+        if (await this.files.send(name, this.config.groups, out, have)) return;
         const dump = /^dump:([a-z0-9-]+)$/.exec(name)?.[1];
         if (dump) return this.data.dump(dump, this.config.groups, out);
         const image = /^image:(hangar-app\/[a-z0-9-]+:\d+)$/.exec(name)?.[1];
@@ -285,9 +287,12 @@ export class Runner {
     for (const a of g.apps) {
       const d = this.d.store.desired(a.slug);
       if (!d) out.push(`${a.slug}: no copy here yet`);
-      else
+      else {
+        const unfit = this.guard.owner(g.id)?.server === this.config.peer && this.d.unfit?.(a.slug, d);
+        if (unfit) out.push(`${a.slug}: ${unfit}`);
         for (const name of [d.container, ...d.workers])
           if (name && !this.boxes.some((b) => b.name === name)) out.push(`${a.slug}: ${name} is missing`);
+      }
     }
     return out;
   }
@@ -306,7 +311,7 @@ export class Runner {
     // It is here now. A proxy keeps connections and would send the next
     // visitor into one that ends at the other server, which may be gone.
     for (const t of this.passedOn.get(g.id) ?? []) t.destroy();
-    if (!this.data.up(g)) return;
+    if (!this.files.settledDown(g) || !this.data.up(g)) return;
     for (const a of g.apps) {
       if (this.isPaused(a.slug)) continue;
       const d = this.d.store.desired(a.slug);

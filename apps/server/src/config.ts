@@ -50,6 +50,8 @@ export function loadServerConfig(env: Record<string, string | undefined> = proce
     templates,
     agentSocket: e.str('HANGAR_AGENT_SOCKET')!,
     agentToken: e.str('HANGAR_AGENT_TOKEN') ?? '',
+    // 0: the core runs on the main server, as usual (failover.ts).
+    coreOn: e.int('HANGAR_CORE_ON'),
     proxyMode: e.enum<'nginx' | 'caddy' | 'none'>('HANGAR_PROXY_MODE'),
     // Proxies (IPs/CIDRs) whose X-Forwarded-For is believed (client-ip.ts).
     trustedProxies,

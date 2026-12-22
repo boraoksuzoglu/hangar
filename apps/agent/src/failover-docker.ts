@@ -24,6 +24,9 @@ const COMPOSED: [project: string, app: string][] = [
   ['hangar_svc_', 'svc.'],
 ];
 const COMPOSE = 'com.docker.compose.';
+/** The panel itself (failover-panel.ts): one container, known by its name. */
+export const PANEL = 'hg.core';
+export const PANEL_BOX = 'hangar-core-1';
 const runs = (c: Container) => !['created', 'exited', 'dead'].includes(c.State);
 
 export function dockerApi(socketPath = SOCKET) {
@@ -65,6 +68,11 @@ export function dockerApi(socketPath = SOCKET) {
         const all = (await call('GET', `/containers/json?all=1&filters=${filters}`, 5_000)) as Container[];
         // Docker's filter also finds names that only contain it.
         for (const c of all) if (names.includes(nameOf(c))) boxes.push({ name: nameOf(c), running: runs(c), app: '' });
+      }
+      if (apps.includes(PANEL)) {
+        const [box] = await this.list([], [PANEL_BOX]);
+        if (box) boxes.push({ ...box, app: PANEL });
+        apps = apps.filter((a) => a !== PANEL);
       }
       if (!apps.length) return boxes;
       const labels = ['hangar.app', 'hangar.appjob'];

@@ -13,7 +13,8 @@ import { timingSafeEqual } from 'node:crypto';
 import { createGzip } from 'node:zlib';
 import { startConfig } from './config.ts';
 import { bucketRecords } from './failover-bucket.ts';
-import { dockerApi } from './failover-docker.ts';
+import { dockerApi, PANEL } from './failover-docker.ts';
+import { registryTooNew } from './failover-panel.ts';
 import { guardSocket, projectFiles, store } from './failover-local.ts';
 import { FailoverError, Runner } from './failover-run.ts';
 import { sinceBoot } from './failover-store.ts';
@@ -74,6 +75,7 @@ const runner = new Runner({
   now: sinceBoot,
   sendImage,
   filesOf: projectFiles,
+  unfit: (app, d) => (app === PANEL ? registryTooNew(d) : null),
 });
 
 const routes: Record<string, (body: Record<string, unknown>) => unknown> = {

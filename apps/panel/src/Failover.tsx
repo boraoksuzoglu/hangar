@@ -27,6 +27,7 @@ type Problem =
   | 'dns-by-hand';
 type WayBack = 'button' | 'night';
 type Group = {
+  panel: boolean;
   apps: { slug: string; name: string }[];
   services: { slug: string; name: string }[];
   projects: { slug: string; name: string }[];
@@ -150,11 +151,13 @@ export function FailoverSection({ servers }: { servers: { name: string; label: s
               <ul className="space-y-2 border-t border-line pt-3 text-sm">
                 {p.groups.map((g) => (
                   <li
-                    key={[...g.projects, ...g.apps, ...g.services][0]?.slug}
+                    key={g.panel ? '' : [...g.projects, ...g.apps, ...g.services][0]?.slug}
                     className="flex flex-wrap items-center justify-between gap-2"
                   >
                     <span className="min-w-0 truncate">
-                      {formatList([...g.projects, ...g.apps, ...g.services].map((x) => x.name))}{' '}
+                      {g.panel
+                        ? t('panel.name')
+                        : formatList([...g.projects, ...g.apps, ...g.services].map((x) => x.name))}{' '}
                       <span className="text-muted">{t('pair.runsOn', { server: nameOf(g.server) })}</span>
                     </span>
                     <StateBadge g={g} />
@@ -250,33 +253,49 @@ function PairModal({
 }
 
 const WORDS = {
+  panel: {
+    title: 'panel.title',
+    desc: 'panel.desc',
+    what: 'panel.what',
+    alone: 'panel.alone',
+    away: 'panel.away',
+    offTitle: 'panel.offTitle',
+    switchTitle: 'panel.switchTitle',
+    switchBody: 'panel.switchBody',
+  },
   service: {
+    title: 'app.title',
     desc: 'service.desc',
     what: 'service.what',
     alone: 'service.alone',
     away: 'service.away',
     offTitle: 'service.offTitle',
     switchTitle: 'service.switchTitle',
+    switchBody: 'app.switchBody',
   },
   app: {
+    title: 'app.title',
     desc: 'app.desc',
     what: 'app.what',
     alone: null,
     away: 'app.away',
     offTitle: 'app.offTitle',
     switchTitle: 'app.switchTitle',
+    switchBody: 'app.switchBody',
   },
   project: {
+    title: 'app.title',
     desc: 'project.desc',
     what: 'project.what',
     alone: 'project.alone',
     away: 'project.away',
     offTitle: 'project.offTitle',
     switchTitle: 'project.switchTitle',
+    switchBody: 'app.switchBody',
   },
 } as const;
 
-/** App, service or project → Manage: its ready copy on the standby server. Nothing without a pair. */
+/** App, service or project → Manage, and the panel itself in Settings → Servers: its ready copy on the standby server. Nothing without a pair. */
 export function FailoverCard({
   id,
   kind = 'app',
@@ -284,14 +303,15 @@ export function FailoverCard({
   onChange,
 }: {
   id?: string;
-  kind?: 'app' | 'service' | 'project';
+  kind?: 'app' | 'service' | 'project' | 'panel';
   slug: string;
-  onChange: () => void;
+  onChange?: () => void;
 }) {
   const { t } = useTranslation(['failover', 'common']);
   const { state } = useAppState();
   const admin = state.user?.role === 'admin';
-  const { data, reload } = usePoll(() => api<AppView>(`/${kind}s/${slug}/failover`), 5_000, [kind, slug]);
+  const url = kind === 'panel' ? '/failover/panel' : `/${kind}s/${slug}/failover`;
+  const { data, reload } = usePoll(() => api<AppView>(url), 5_000, [url]);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const nameOf = useServerName();
@@ -314,19 +334,20 @@ export function FailoverCard({
     setBusy(what);
     setErr(null);
     try {
-      await api(`/${kind}s/${slug}/failover${path}`, { method, body });
+      await api(`${url}${path}`, { method, body });
     } catch (e) {
-      setErr(errorText(e));
+      // The panel that would answer has just been stopped: it moves.
+      if (kind !== 'panel' || what !== 'switch' || e instanceof ApiError) setErr(errorText(e));
     } finally {
       setBusy(null);
       reload();
-      onChange();
+      onChange?.();
     }
   };
   const change = async () => {
     const ok = await ask({
       title: t(words.switchTitle, { server: g!.standby }),
-      body: t('app.switchBody'),
+      body: t(words.switchBody),
       confirm: t('app.switchConfirm'),
     });
     if (ok) await act('switch', 'POST', '/switch', {});
@@ -342,7 +363,7 @@ export function FailoverCard({
   return (
     <SettingsSection
       id={id}
-      title={t('app.title')}
+      title={t(words.title)}
       desc={
         g ? (
           <Trans

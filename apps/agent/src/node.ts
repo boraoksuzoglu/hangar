@@ -8,15 +8,21 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { HANGAR_HOME } from './projects.ts';
 import { agentConfig } from './config.ts';
+import { panelElsewhere } from './failover-panel.ts';
 import { log } from './log.ts';
 
 /** A file the panel keeps under its data dir (uploads/...), downloaded to `dest`. */
 export async function fetchFromPanel(name: string, dest: string) {
-  const panel = agentConfig().panelUrl;
+  const own = agentConfig().panelUrl;
   const token = agentConfig().nodeToken;
-  if (!panel || !token) throw new Error(`${name} not found`);
-  const res = await fetch(`${panel}/api/nodes/files?name=${encodeURIComponent(name)}`, {
-    headers: { authorization: `Bearer ${token}` },
+  // On the main server only while failover has the panel run on the other one.
+  const from = own && token ? { url: own, token } : await panelElsewhere();
+  if (!from) throw new Error(`${name} not found`);
+  const res = await fetch(`${from.url}/api/nodes/files?name=${encodeURIComponent(name)}`, {
+    headers: {
+      authorization: `Bearer ${from.token}`,
+      ...(own ? { 'x-forwarded-host': new URL(own).host } : {}),
+    },
     signal: AbortSignal.timeout(600_000),
   });
   if (!res.ok) throw new Error(`download of ${name} from the panel failed: HTTP ${res.status}`);
@@ -71,7 +77,46 @@ export type Dispatch = (method: string, path: string, body: unknown) => Promise<
 export function connectPanel(dispatch: Dispatch, proxyMode: string) {
   const panel = agentConfig().panelUrl;
   const token = agentConfig().nodeToken;
-  if (!panel || !token) return;
+  if (panel && token) link(dispatch, proxyMode, panel, token, () => true);
+}
+
+const FOLLOW_MS = 5_000;
+/**
+ * On the main server: while failover has the panel run on the other one, it is
+ * managed from there, over the same kind of connection.
+ */
+export function followPanel(dispatch: Dispatch, proxyMode: string) {
+  if (agentConfig().nodeToken) return;
+  let away = false;
+  let open = false;
+  const look = async () => {
+    // No answer from the guard: as it was.
+    const at = await panelElsewhere().catch(() => undefined);
+    if (at === undefined) return;
+    away = at !== null;
+    if (!at || open) return;
+    open = true;
+    link(
+      dispatch,
+      proxyMode,
+      at.url,
+      at.token,
+      () => away,
+      () => (open = false),
+    );
+  };
+  setInterval(() => void look(), FOLLOW_MS).unref();
+}
+
+/** Connects, and again whenever the connection drops, for as long as it is `wanted`. */
+function link(
+  dispatch: Dispatch,
+  proxyMode: string,
+  panel: string,
+  token: string,
+  wanted: () => boolean,
+  ended = () => {},
+) {
   const url = panel.replace(/^http/, 'ws') + '/api/nodes/connect';
   let delay = 1_000;
 
@@ -102,7 +147,7 @@ export function connectPanel(dispatch: Dispatch, proxyMode: string) {
     const ws = new WebSocket(url);
     // The panel pings every 25 s; silence for 75 s means the link is gone.
     const watch = setInterval(() => {
-      if (Date.now() - last > 75_000) ws.close();
+      if (Date.now() - last > 75_000 || !wanted()) ws.close();
     }, 10_000);
     ws.onopen = async () => {
       ws.send(JSON.stringify({ t: 'hello', token, info: await info() }));
@@ -135,6 +180,7 @@ export function connectPanel(dispatch: Dispatch, proxyMode: string) {
       clearInterval(watch);
       linked = false;
       refused = ev.code === 4401;
+      if (!wanted()) return ended();
       if (ev.code === 4401)
         log.error(
           'node',
@@ -143,7 +189,7 @@ export function connectPanel(dispatch: Dispatch, proxyMode: string) {
       else if (welcomed) log.error('node', `connection to the panel closed (${ev.code}); reconnecting`);
       const wait = ev.code === 4401 ? Math.max(delay, 300_000) : delay;
       delay = Math.min(delay * 2, 60_000);
-      setTimeout(open, wait).unref?.();
+      setTimeout(() => (wanted() ? open() : ended()), wait).unref?.();
     };
     ws.onerror = () => {};
   };

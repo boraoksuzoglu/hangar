@@ -162,7 +162,7 @@ export function renderCaddyfile(sites: Site[]): string {
   function siteBlock(s: Site) {
     if (s.kind === 'panel') {
       out.push(`${s.domain} {
-\treverse_proxy ${core} {
+\treverse_proxy ${s.port ? `127.0.0.1:${Number(s.port)}` : core} {
 \t\t${REAL_IP}
 \t}
 }

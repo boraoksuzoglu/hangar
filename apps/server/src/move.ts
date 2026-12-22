@@ -548,7 +548,7 @@ export async function copySource(slug: string, from: number | null, to: number |
   const r = await nodes.agentOn<{ file: string }>(from, 'POST', `/apps/${slug}/source/archive`, {}, 10 * 60_000);
   // The archive goes through the panel's data dir; a joined target downloads it from there.
   let name = r.file;
-  if (from) {
+  if (!nodes.isHere(from)) {
     const { data } = await nodes.agentOn<{ data: string }>(from, 'POST', '/files/take', { name: r.file }, 10 * 60_000);
     name = `uploads/move-${randomBytes(6).toString('hex')}.tgz`;
     fs.mkdirSync(path.join(config.dataDir, 'uploads'), { recursive: true });

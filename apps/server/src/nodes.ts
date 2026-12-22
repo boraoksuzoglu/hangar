@@ -47,7 +47,7 @@ export function listServers() {
   return (db.prepare('SELECT * FROM servers ORDER BY id').all() as Row[]).map((r) => ({
     id: r.id,
     name: r.name,
-    online: conns.has(r.id),
+    online: isOnline(r.id),
     info: JSON.parse(r.info) as NodeInfo,
     lastSeen: r.last_seen,
     lastIp: r.last_ip,
@@ -125,8 +125,10 @@ export function serverForToken(token: string): Row | undefined {
 }
 
 /**
- * Calls an agent: the local one (server 0 / null) on its socket, a joined one
- * over its connection. Same paths, same answers.
+ * Calls an agent: the one on this machine (server 0 / null) on its socket, a
+ * joined one over its connection. Same paths, same answers. While failover has
+ * the core run on a joined server it is the other way round: that one is here,
+ * and the main server is reached over its connection.
  */
 export function agentOn<T = any>(
   server: number | null | undefined,
@@ -135,8 +137,8 @@ export function agentOn<T = any>(
   body?: unknown,
   timeoutMs = 900_000,
 ): Promise<T> {
-  if (!server) return localAgent<T>(method, path, body, timeoutMs);
-  const c = conns.get(server);
+  if (isHere(server)) return localAgent<T>(method, path, body, timeoutMs);
+  const c = conns.get(server ?? 0);
   if (!c) return Promise.reject(new AgentRequestError(503, 'SERVER_NOT_CONNECTED'));
   const id = ++c.seq;
   return new Promise<T>((resolve, reject) => {
@@ -154,7 +156,25 @@ export function agentOn<T = any>(
   });
 }
 
-export const isOnline = (id: number) => conns.has(id);
+/** The core and this server's agent share a disk. */
+export const isHere = (server: number | null | undefined) => (server ?? 0) === config.coreOn;
+export const isOnline = (id: number | null) => isHere(id) || conns.has(id ?? 0);
+/** What only works from the main server: its Git checkout, its settings files. */
+export function notAway() {
+  if (config.coreOn) throw new HttpError(409, 'FAILOVER_PANEL_AWAY', { server: mainLabel() });
+}
+
+const MAIN_TOKEN = 'server.main.token_hash';
+/** What the main server shows when it has to connect to a core that runs elsewhere. */
+export function newMainToken() {
+  const token = `hgn_${randomBytes(32).toString('base64url')}`;
+  kvSet(MAIN_TOKEN, sha(token));
+  return token;
+}
+export function isMainToken(token: string) {
+  const [want, got] = [Buffer.from(kvGet(MAIN_TOKEN) ?? ''), Buffer.from(sha(token))];
+  return config.coreOn > 0 && want.length === got.length && timingSafeEqual(want, got);
+}
 
 // Schema-diff plans are made and applied by the agent of the project's server.
 const plans = new Map<string, number>();
@@ -260,7 +280,7 @@ setRemote({
     if (m)
       return serverOf(m[1] === 'apps' ? 'app' : m[1] === 'services' ? 'service' : 'project', decodeURIComponent(m[2]));
     const plan = /^\/schema-diff\/([^/?]+)/.exec(path);
-    return plan ? (plans.get(decodeURIComponent(plan[1])) ?? null) : null;
+    return plan ? (plans.get(decodeURIComponent(plan[1])) ?? null) : undefined;
   },
   send: (server, method, path, body, timeoutMs) => agentOn(server, method, path, body, timeoutMs),
 });
@@ -270,6 +290,11 @@ setRemote({
 const wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 * 1024 });
 type Hello = (id: number, info: NodeInfo) => void;
 const helloHooks: Hello[] = [];
+const mainHooks: (() => void)[] = [];
+/** The main server has connected (only while the core runs elsewhere). */
+export function onMainHello(fn: () => void) {
+  mainHooks.push(fn);
+}
 export function onNodeHello(fn: Hello) {
   helloHooks.push(fn);
 }
@@ -312,7 +337,7 @@ function drop(id: number, c: Conn) {
 }
 
 function accept(ws: WebSocket, ip: string) {
-  let server: Row | undefined;
+  let server: Pick<Row, 'id' | 'name'> | undefined;
   let conn: Conn | undefined;
   // The first message must be the hello with the token.
   const helloTimer = setTimeout(() => ws.close(4400, 'hello expected'), 10_000);
@@ -325,7 +350,8 @@ function accept(ws: WebSocket, ip: string) {
     }
     if (!conn) {
       clearTimeout(helloTimer);
-      server = m?.t === 'hello' && typeof m.token === 'string' ? serverForToken(m.token) : undefined;
+      const token = m?.t === 'hello' && typeof m.token === 'string' ? (m.token as string) : '';
+      server = isMainToken(token) ? { id: 0, name: mainLabel() } : serverForToken(token);
       if (!server) return ws.close(4401, 'unknown token');
       const info: NodeInfo = sanitize(m.info);
       const old = conns.get(server.id);
@@ -341,7 +367,8 @@ function accept(ws: WebSocket, ip: string) {
         server.id,
       );
       ws.send(JSON.stringify({ t: 'welcome', name: server.name }));
-      for (const fn of helloHooks) fn(server.id, info);
+      if (!server.id) for (const fn of mainHooks) fn();
+      else for (const fn of helloHooks) fn(server.id, info);
       return;
     }
     conn.lastPong = Date.now();

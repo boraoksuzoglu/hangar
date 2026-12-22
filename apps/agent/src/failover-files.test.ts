@@ -8,6 +8,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { PassThrough } from 'node:stream';
 import { after, beforeEach, test } from 'node:test';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hgff-'));
@@ -44,6 +45,7 @@ async function side(me: 'a' | 'b') {
   const root = at(me, 'storage');
   const data = at(me, 'data');
   const events: string[] = [];
+  const asked: string[] = [];
   let to = 0;
   const files = new Files({
     store,
@@ -52,7 +54,10 @@ async function side(me: 'a' | 'b') {
     epoch: () => owner.epoch,
     theirs: () => owner.server === peer,
     mine: () => owner.server === me,
-    stream: (name) => linkClient({ me, peer, key }, { host: '127.0.0.1', port: to }).stream(name),
+    stream: async (name, have) => {
+      asked.push(`${have ? 'changes ' : ''}${name}`);
+      return linkClient({ me, peer, key }, { host: '127.0.0.1', port: to }).stream(name, have);
+    },
     event: (type, _g, detail) => events.push(`${type} ${detail}`),
     settledMs: 0,
   });
@@ -60,7 +65,7 @@ async function side(me: 'a' | 'b') {
     { me, peer, key },
     {
       ask: async () => null,
-      stream: async (name, out) => {
+      stream: async (name, out, have) => {
         if (name.startsWith('file:') && cut < Infinity) {
           const write = out.write.bind(out);
           let left = cut;
@@ -70,7 +75,7 @@ async function side(me: 'a' | 'b') {
             return write(c, ...rest);
           }) as typeof out.write;
         }
-        assert.ok(await files.send(name, [group, shop], out));
+        assert.ok(await files.send(name, [group, shop], out, have));
       },
     },
   );
@@ -82,6 +87,7 @@ async function side(me: 'a' | 'b') {
     root,
     data,
     events,
+    asked,
     port: (server.address() as AddressInfo).port,
     connect: (p: number) => (to = p),
   };
@@ -107,10 +113,18 @@ const list = (s: Side) =>
     : [];
 const typeOf = (s: Side, file: string) =>
   fs.readFileSync(at('attr', String(fs.statSync(path.join(s.root, file)).ino)), 'utf8').trim();
+/** The first time, what a stop of the machine cut off is finished before anything else. */
+async function use(s: Side, g: typeof group) {
+  for (let i = 0; !s.files.settledDown(g); i++) {
+    assert.ok(i < 500, 'timed out');
+    await new Promise((ok) => setTimeout(ok, 5));
+  }
+  s.files.tick(g);
+}
 /** One comparison, as the clock would start it. */
 async function compare(s: Side, g = group, key = APP) {
   clock += 1_000_000;
-  s.files.tick(g);
+  await use(s, g);
   for (let i = 0; (s.files as unknown as { busy: Map<string, unknown> }).busy.size; i++) {
     assert.ok(i < 500, 'timed out');
     await new Promise((ok) => setTimeout(ok, 10));
@@ -133,6 +147,7 @@ beforeEach(() => {
     const folders = [{ id: 'data', path: s.data, rescue: 'uploads/' }];
     s.store.saveDesired('shop', { container: 'c', port: 1, workers: [], stopped: false, deploy: 1, folders });
     s.events.length = 0;
+    s.asked.length = 0;
   }
 });
 
@@ -367,11 +382,85 @@ test('folders: a SQLite database in use arrives whole, with what is still in its
   assert.equal(read(a, 'app.db').length, read(b, 'app.db').length);
 });
 
+test('folders: of a large database only the changes come, also when the last time was cut off', async () => {
+  const db = new DatabaseSync(path.join(a.data, 'big.db'));
+  db.exec('PRAGMA journal_mode = WAL; CREATE TABLE t (n INTEGER PRIMARY KEY, x TEXT)');
+  const add = db.prepare('INSERT INTO t (x) VALUES (?)');
+  for (let i = 0; i < 300; i++) add.run('x'.repeat(2000));
+  const rows = () => {
+    const d = new DatabaseSync(path.join(b.data, 'big.db'), { readOnly: true });
+    const { n } = d.prepare('SELECT count(*) n FROM t').get() as { n: number };
+    assert.equal((d.prepare('PRAGMA integrity_check').get() as Record<string, string>).integrity_check, 'ok');
+    d.close();
+    return n;
+  };
+  assert.equal(await mirror(b), null);
+  assert.equal(rows(), 300);
+  assert.deepEqual(b.asked.slice(-1), [`file:${SHOP}:big.db`]);
+  await pause();
+  add.run('one more');
+  assert.equal(await mirror(b), null);
+  assert.deepEqual(b.asked.slice(-1), [`changes file:${SHOP}:big.db`]);
+  assert.equal(rows(), 301);
+  assert.ok(!fs.existsSync(path.join(b.data, '.hangar-copy')));
+  // The machine stopped while it was written into the copy.
+  await pause();
+  add.run('and one');
+  const file = path.join(b.data, 'big.db');
+  const before = fs.readFileSync(file);
+  fs.mkdirSync(path.join(b.data, '.hangar-copy'));
+  const redo = path.join(b.data, '.hangar-copy/redo-1-1');
+  const { Readable } = await import('node:stream');
+  const { BLOCK, difference, hashes, saveRedo } = await import('./failover-blocks.ts');
+  db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  const from = path.join(a.data, 'big.db');
+  await saveRedo(Readable.from(difference(from, await hashes(file))), [], redo);
+  const s = fs.statSync(from);
+  fs.writeFileSync(`${redo}.json`, JSON.stringify({ file: 'big.db', size: s.size, mtime: Math.floor(s.mtimeMs) }));
+  // Half of a block that is different.
+  const now = fs.readFileSync(from);
+  const block = [...Array(Math.floor(before.length / BLOCK)).keys()].find(
+    (n) => !before.subarray(n * BLOCK, (n + 1) * BLOCK).equals(now.subarray(n * BLOCK, (n + 1) * BLOCK)),
+  )!;
+  fs.writeFileSync(file, before.fill(0, block * BLOCK, block * BLOCK + BLOCK / 2));
+  const again = new Files({ ...(b.files as unknown as { d: ConstructorParameters<typeof Files>[0] }).d });
+  assert.equal(again.settledDown(shop), false, 'nothing may use it before that');
+  while (!again.settledDown(shop)) await pause();
+  assert.equal(rows(), 302);
+  assert.ok(again.complete(shop));
+  // The same, but it does not fit: it has to come as a whole, and nothing starts before.
+  await saveRedo(Readable.from(difference(from, Buffer.alloc(0))), [], redo);
+  const cutOff = JSON.stringify({ file: 'big.db', size: s.size - 4096, mtime: 0 });
+  fs.writeFileSync(`${redo}.json`, cutOff);
+  const third = new Files({ ...(b.files as unknown as { d: ConstructorParameters<typeof Files>[0] }).d });
+  while (!third.settledDown(shop)) await pause();
+  assert.equal(third.complete(shop), false);
+  assert.equal(await mirror(b), null);
+  assert.ok(b.files.complete(shop));
+  assert.equal(rows(), 302);
+  db.close();
+});
+
+test('folders: what a folder leaves out stays where it is', async () => {
+  const folders = [{ id: 'data', path: b.data, skip: ['uploads'] }];
+  for (const s of [a, b])
+    s.store.saveDesired('shop', {
+      ...{ container: 'c', port: 1, workers: [], stopped: false, deploy: 1 },
+      folders: [{ ...folders[0], path: s.data }],
+    });
+  write(a, 'one', '1');
+  write(a, 'uploads/a', 'a');
+  write(b, 'uploads/b', 'b');
+  assert.equal(await mirror(b), null);
+  assert.deepEqual(tree(b), ['one f 644', 'uploads d 755', 'uploads/b f 644']);
+  await assert.rejects(b.files.send(`file:${SHOP}:uploads/b`, [group, shop], new PassThrough()), /unknown request/);
+});
+
 test('folders: what is different on the lost server is kept there, and only new uploads are taken over', async () => {
   write(a, 'config', 'v1');
   write(a, 'uploads/old.jpg', 'old');
   write(a, 'gone', 'x');
-  a.files.tick(shop); // it is used here
+  await use(a, shop); // it is used here
   await mirror(b);
   await pause();
   // The last moments of the server that is lost.
@@ -397,7 +486,7 @@ test('folders: what is different on the lost server is kept there, and only new 
 
 test('folders: after a planned switch nothing is kept, and nothing is missing', async () => {
   write(a, 'one', '1');
-  a.files.tick(shop);
+  await use(a, shop);
   await mirror(b);
   await pause();
   write(a, 'one', '1, just before');

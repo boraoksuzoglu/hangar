@@ -338,7 +338,7 @@ export function renderSite(site: Site): { acme: string; full: string } {
     return { acme, full: head + (st.maps ? `${st.maps}\n` : '') + httpServer(site.domain, true) + st.body };
   }
   if (site.kind === 'panel' || site.kind === 'app') {
-    const upstream = site.kind === 'panel' ? CORE_PORT : site.port;
+    const upstream = site.kind === 'panel' ? (site.port ?? CORE_PORT) : site.port;
     if (!upstream || !Number.isInteger(upstream)) throw new Error(`app site ${site.domain} needs a port`);
     body = `${httpsHead(site.domain, site.kind === 'app' ? site : undefined)}
     location / {

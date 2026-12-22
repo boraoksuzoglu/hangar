@@ -93,5 +93,16 @@
     "offTitle": "Bu servis için yedek sunucu kapatılsın mı?",
     "away": "Bu servisin yeri {{home}}, şimdilik {{server}} üzerinde çalışıyor.",
     "switchTitle": "Servis şimdi {{server}} sunucusuna geçsin mi?"
+  },
+  "panel": {
+    "name": "panel",
+    "title": "Panelin yedek sunucusu",
+    "desc": "Bu panelin {{standby}} üzerinde hazır bir kopyası.",
+    "what": "Ana sunucu kaybolursa panel yaklaşık iki buçuk dakika içinde diğer sunucuda kendiliğinden başlar; adresi ve hesaplar aynı kalır. Asla ikisinde birden çalışmaz.",
+    "alone": "Kayıtlar (hesaplar, ayarlar, neyin nerede çalıştığı) birkaç saniyede bir {{standby}} sunucusuna kopyalanır; çökmeden hemen önce yapılan bir değişiklik eksik kalabilir. O sunucu, gizli bilgiler dahil panelin okuyabildiği her şeyi okuyabilir.",
+    "offTitle": "Panel için yedek sunucu kapatılsın mı?",
+    "away": "Panelin yeri {{home}}, şimdilik {{server}} üzerinde çalışıyor. Hangar güncellemeleri ve yeni sunucular, panel geri dönene kadar bekler.",
+    "switchTitle": "Panel şimdi {{server}} sunucusuna geçsin mi?",
+    "switchBody": "Panel birkaç saniye yanıt vermez, sonra oradan devam eder. Sağlıklı duruma gelmezse olduğu yerde kalır. Uygulamalarına dokunulmaz."
   }
 }

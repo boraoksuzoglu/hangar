@@ -62,7 +62,13 @@ export type Desired = {
   folders?: Folder[];
 };
 /** A folder on this server whose files change in place. `rescue`: new files below it are uploads. */
-export type Folder = { id: string; path: string; rescue?: string };
+export type Folder = {
+  id: string;
+  path: string;
+  rescue?: string;
+  skip?: string[]; // names right below it that stay on their own server
+  every?: number; // how often it is compared, in ms
+};
 /**
  * `at`: everything the other server had at that moment (its clock) is here.
  * `owned`: it was used here, and may have what the other one never got.

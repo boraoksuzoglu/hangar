@@ -5,6 +5,7 @@
 //   POST /<name>     short questions (JSON), e.g. "do you promise not to
 //                    take over?"
 //   GET /<name>      a stream (an image)
+//   PUT /<name>      the same, for one that depends on what is here already
 //   CONNECT <name>   a tunnel to something on the other server, e.g. an app's
 //                    port for a visitor who still arrives at the old address
 //
@@ -14,6 +15,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import type { Duplex, Readable, Writable } from 'node:stream';
+import { MAX_HASHES } from './failover-blocks.ts';
 import type { Socket } from 'node:net';
 import type { TLSSocket } from 'node:tls';
 
@@ -33,7 +35,7 @@ const IDLE_MS = 5 * 60_000; // Docker may take its time with a large layer
 export type LinkHandlers = {
   ask: (name: string, body: unknown) => Promise<unknown>;
   /** Writes the stream itself; throws before the first byte when there is none. */
-  stream?: (name: string, out: Writable) => Promise<void>;
+  stream?: (name: string, out: Writable, have?: Buffer) => Promise<void>;
   /** A connection to what `name` stands for, or null when it is not here. */
   tunnel?: (name: string) => Promise<Duplex | null>;
 };
@@ -81,6 +83,15 @@ export function linkServer(k: LinkKey, handlers: LinkHandlers) {
           }
           return answer(200, await handlers.ask(nameOf(req.url), raw ? JSON.parse(raw) : {}));
         }
+        if (req.method === 'PUT' && handlers.stream) {
+          const have: Buffer[] = [];
+          let size = 0;
+          for await (const c of req) {
+            have.push(c as Buffer);
+            if ((size += (c as Buffer).length) > MAX_HASHES) return req.destroy();
+          }
+          return await handlers.stream(nameOf(req.url), res, Buffer.concat(have));
+        }
         if (req.method === 'GET' && handlers.stream) return await handlers.stream(nameOf(req.url), res);
         answer(404, { error: 'unknown request' });
       } catch (e) {
@@ -121,7 +132,7 @@ function request(k: LinkKey, to: LinkEnd, options: https.RequestOptions) {
 }
 
 export function linkClient(k: LinkKey, to: LinkEnd) {
-  const open = (method: 'POST' | 'GET', name: string, body: string | undefined, connectMs: number) =>
+  const open = (method: 'POST' | 'GET' | 'PUT', name: string, body: string | Buffer | undefined, connectMs: number) =>
     new Promise<http.IncomingMessage>((resolve, reject) => {
       const req = request(k, to, {
         method,
@@ -151,8 +162,8 @@ export function linkClient(k: LinkKey, to: LinkEnd) {
       if (res.statusCode !== 200) throw new Error(out?.error ?? `HTTP ${res.statusCode}`);
       return out as T;
     },
-    async stream(name: string, connectMs = 30_000): Promise<Readable> {
-      const res = await open('GET', name, undefined, connectMs);
+    async stream(name: string, have?: Buffer, connectMs = 30_000): Promise<Readable> {
+      const res = await open(have ? 'PUT' : 'GET', name, have, connectMs);
       res.setTimeout(IDLE_MS, () => res.destroy(new Error('the other server stopped sending')));
       if (res.statusCode === 200) return res;
       let raw = '';

@@ -95,7 +95,7 @@ import {
   updateLog,
   versionInfo,
 } from './maintenance.ts';
-import { connectPanel, panelLinked, panelLinkState, takeFile } from './node.ts';
+import { connectPanel, followPanel, panelLinked, panelLinkState, takeFile } from './node.ts';
 import { probe } from './uptime.ts';
 import { startPanelWatch, writeAlertSettings } from './watch.ts';
 import {
@@ -159,6 +159,7 @@ import {
   unprotectProject,
 } from './failover-projects.ts';
 import { exportCerts, importCerts } from './failover-certs.ts';
+import { makePanelCopy, protectPanel, removePanelCopy, unprotectPanel } from './failover-panel.ts';
 import { guardCall } from './failover-local.ts';
 
 // Validated configuration; an empty HANGAR_AGENT_TOKEN (or any invalid
@@ -398,9 +399,13 @@ route('POST', '/failover/check', async () => failoverCheck());
 route('PUT', '/failover', async (_p, b) => failoverPair(b ?? {}));
 route('DELETE', '/failover', async () => failoverUnpair());
 route('PUT', '/failover/groups', async (_p, b) => failoverGroups(b ?? {}));
-route('POST', '/failover/switch', async (_p, b) =>
-  guardCall('POST', '/switch', { group: String(b?.group ?? '') }, 5 * 60_000),
-);
+route('POST', '/failover/switch', async (_p, b) => {
+  const done = guardCall('POST', '/switch', { group: String(b?.group ?? '') }, 5 * 60_000);
+  if (b?.wait !== false) return done;
+  // The panel itself moves: whoever asks is stopped by it. A refusal comes at once.
+  done.catch((e) => log.error('failover', `the switch: ${(e as Error).message}`));
+  return Promise.race([done, new Promise((ok) => setTimeout(ok, 3_000, { ok: true }))]);
+});
 route('POST', '/failover/release', async (_p, b) =>
   guardCall('POST', '/release', { group: String(b?.group ?? '') }, 60_000),
 );
@@ -421,6 +426,10 @@ route('PUT', '/failover/project-copies/:slug', async (p, b) => makeProjectCopy(p
 route('DELETE', '/failover/project-copies/:slug', async (p) => removeProjectCopy(p.slug));
 route('PUT', '/failover/copies/:slug', async (p, b) => makeCopy(p.slug, b ?? {}));
 route('DELETE', '/failover/copies/:slug', async (p) => removeCopy(p.slug));
+route('PUT', '/failover/panels/core', async (_p, b) => protectPanel(b ?? {}));
+route('DELETE', '/failover/panels/core', async () => unprotectPanel());
+route('PUT', '/failover/panel-copies/core', async (_p, b) => makePanelCopy(b ?? {}));
+route('DELETE', '/failover/panel-copies/core', async () => removePanelCopy());
 route('POST', '/failover/certs/export', async (_p, b) => exportCerts(b ?? {}));
 route('PUT', '/failover/certs', async (_p, b) => importCerts(b ?? {}));
 route('POST', '/apps/:slug/static/prepare', async (p, b) => prepareStatic(p.slug, String(b?.image ?? '')));
@@ -571,6 +580,7 @@ startFailover();
 
 // A joined server: take requests from the panel too.
 connectPanel(dispatch, PROXY_MODE);
+followPanel(dispatch, PROXY_MODE);
 // ... and watch the main server from outside (alerts when it is gone).
 if (CONFIG.panelUrl && CONFIG.nodeToken) startPanelWatch({ linked: panelLinked });
 

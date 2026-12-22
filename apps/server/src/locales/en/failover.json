@@ -1,5 +1,6 @@
 {
   "at": "Time",
+  "panel": "the panel",
   "events": {
     "took-over": {
       "title": "{{server}} took over {{apps}}",

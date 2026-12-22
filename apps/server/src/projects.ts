@@ -89,9 +89,7 @@ export async function allocatePort(alsoTaken: number[] = [], server: number | nu
     if (used.has(port) || !reservePort(db, port)) continue;
     let free = false;
     try {
-      ({ free } = server
-        ? await (await import('./nodes.ts')).agentOn<{ free: boolean }>(server, 'GET', `/ports/${port}`)
-        : await agent<{ free: boolean }>('GET', `/ports/${port}`));
+      ({ free } = await (await import('./nodes.ts')).agentOn<{ free: boolean }>(server, 'GET', `/ports/${port}`));
     } finally {
       if (!free) releasePort(db, port);
     }
@@ -133,7 +131,7 @@ const UNSERVED = "('deleting', 'restoring')";
  */
 export type ProxySync = {
   revisions: Record<string, string>;
-  failed: { server: number; name: string; message: string }[];
+  failed: { server: number | null; name: string; message: string }[];
 };
 
 // One sync at a time: each reads the registry and sends what it read, so a
@@ -160,8 +158,6 @@ async function syncProxyNow(): Promise<ProxySync> {
   ).run();
   if (config.proxyMode === 'none') return out;
   const sites: ProxySite[] = [];
-  if (config.managePanelSite && config.panelUrl.startsWith('https://'))
-    sites.push({ domain: config.panelHost, kind: 'panel' });
   // A project or service being restored (a restore from a backup, disaster
   // recovery, a move) is not served: until its data is back it would answer
   // with its old keys and passwords over an empty or half-restored database.
@@ -183,6 +179,8 @@ async function syncProxyNow(): Promise<ProxySync> {
     if (!remote.has(server)) remote.set(server, []);
     remote.get(server)!.push(site);
   };
+  if (config.managePanelSite && config.panelUrl.startsWith('https://'))
+    put(config.coreOn || null, { domain: config.panelHost, kind: 'panel', port: config.listenPort });
   for (const r of rows) put(r.server_id, { domain: r.domain, kind: 'project', gwPort: r.gw_port, slug: r.slug });
   const extra = db
     .prepare(
@@ -301,8 +299,14 @@ async function syncProxyNow(): Promise<ProxySync> {
     for (const [domain, rev] of Object.entries(r?.revisions ?? {}))
       if (!at.has(domain) || (at.get(domain) ?? null) === server) out.revisions[domain] = rev;
   };
-  const main = await agent<{ revisions?: Record<string, string> }>('PUT', '/proxy/sites', { sites });
-  report(null, main);
+  await nodes
+    .agentOn<{ revisions?: Record<string, string> }>(null, 'PUT', '/proxy/sites', { sites })
+    .then((r) => report(null, r))
+    .catch((e) => {
+      // Lost, with the panel on the other server: the others still get theirs.
+      if (!config.coreOn) throw e;
+      out.failed.push({ server: null, name: nodes.mainLabel(), message: (e as Error).message });
+    });
   // Every joined server gets its list (an empty one too: removed sites go away).
   for (const s of nodes.listServers()) {
     if (!s.online) continue;
@@ -362,8 +366,11 @@ export type ProxyState = { state: string; message: string; at: string; rev?: str
 
 export async function proxyStatus(): Promise<Record<string, ProxyState>> {
   if (config.proxyMode === 'none') return {};
-  const main = await agent<Record<string, ProxyState>>('GET', '/proxy/status');
   const nodes = await import('./nodes.ts');
+  const main = await nodes.agentOn<Record<string, ProxyState>>(null, 'GET', '/proxy/status').catch((e) => {
+    if (!config.coreOn) throw e;
+    return {} as Record<string, ProxyState>;
+  });
   // An address that failover protects is served by two servers: the one it points at counts.
   const { protectedDomains } = await import('./failover.ts');
   const at = protectedDomains();

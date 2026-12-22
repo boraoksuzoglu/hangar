@@ -546,5 +546,6 @@
   "STORAGE_ON_DISK": "The files of this project are on this disk and in use.",
   "STORAGE_WHERE": "Choose where the files go: \"bucket\" or \"disk\".",
   "FAILOVER_PITR_BUSY": "Point-in-time recovery is just being set up for this Supabase project. Try again in a few minutes.",
-  "FAILOVER_PORT_USED": "Port {{port}} is used by another program on {{server}}, so it could not start there. Free it, then try again."
+  "FAILOVER_PORT_USED": "Port {{port}} is used by another program on {{server}}, so it could not start there. Free it, then try again.",
+  "FAILOVER_PANEL_AWAY": "The panel runs on the other server right now. Return it to {{server}} first (Settings → Servers)."
 }

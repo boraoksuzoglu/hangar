@@ -19,7 +19,7 @@ import {
   usePoll,
 } from '../ui.tsx';
 import { CodeBlock } from '../CodeBlock.tsx';
-import { FailoverSection } from '../Failover.tsx';
+import { FailoverCard, FailoverSection } from '../Failover.tsx';
 
 type Host = {
   cpuPercent: number;
@@ -134,6 +134,7 @@ export function ServersPage() {
           ...data.servers.map((s) => ({ name: s.name, label: s.name })),
         ]}
       />
+      <FailoverCard id="panel-failover" kind="panel" slug="core" />
     </SettingsStack>
   );
 }

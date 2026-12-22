@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.ts';
+import { REGISTRY_SCHEMA } from '../../agent/src/schema.ts';
 import { migrate } from './db-migrate.ts';
 import { log } from '../../agent/src/log.ts';
 
@@ -635,7 +636,7 @@ const migrations: string[] = [
 
 // Bump with every new migration: a deleted or reordered entry then fails at
 // startup instead of silently skipping or repeating schema changes.
-const LATEST = 39;
+const LATEST = REGISTRY_SCHEMA;
 if (migrations.length !== LATEST)
   throw new Error(`db.ts has ${migrations.length} migrations, expected ${LATEST}: migrations are append-only`);
 

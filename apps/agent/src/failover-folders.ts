@@ -81,7 +81,7 @@ async function isDatabase(root: string, file: string, size: number) {
  * Everything in a folder, each folder before what is in it. `still`: nothing
  * writes to it any more, so databases are plain files with what lies beside them.
  */
-export async function* walkLive(root: string, still: boolean, skip: string, at = ''): AsyncGenerator<LiveEntry> {
+export async function* walkLive(root: string, still: boolean, skip: string[], at = ''): AsyncGenerator<LiveEntry> {
   const all = at
     ? ((await unless(fs.readdir(path.join(root, at), { withFileTypes: true }))) ?? [])
     : await fs.readdir(root, { withFileTypes: true });
@@ -97,7 +97,7 @@ export async function* walkLive(root: string, still: boolean, skip: string, at =
   };
   for (const e of all) {
     const file = at ? `${at}/${e.name}` : e.name;
-    if (file === skip) continue;
+    if (skip.includes(file)) continue;
     const s = await unless(fs.lstat(path.join(root, file)));
     if (!s) continue;
     const x = (t: Kind, l?: string): Extra => ({ t, m: s.mode & 0o7777, u: s.uid, g: s.gid, ...(l ? { l } : {}) });

@@ -212,6 +212,69 @@ test('a Supabase project: with every app on its server that uses it', () => {
   assert.equal(F.protectedDomains().get('api.example.com'), 7);
 });
 
+test('the panel: it knows itself where it runs, and moves on record only when it has moved', async () => {
+  db.exec(`
+    DELETE FROM failover_groups WHERE id > 1;
+    DELETE FROM failover_members WHERE group_id > 1;
+  `);
+  const { config } = await import('./config.ts');
+  assert.equal(F.failoverView(F.panel()).obstacle, null);
+  db.exec(`
+    INSERT INTO failover_groups (id, tag, pair_id, home) VALUES (6, 'gcore', 1, NULL);
+    INSERT INTO failover_members (group_id, kind, slug) VALUES (6, 'panel', 'core');
+  `);
+  assert.equal(F.protectedDomains().get('panel.example.com'), null);
+  const core = (owner: string, epoch: number) =>
+    ({ paired: true, guard: { groups: [{ id: 'gcore', owner, epoch, missing: [] }] } }) as never;
+  const view = () => F.failoverView(F.panel()).group!;
+  const moves = () => view().moves.map((m) => [m.to, m.planned]);
+  // The same registry, opened on the other server after the main one was lost.
+  config.coreOn = 7;
+  try {
+    assert.equal(F.follow(pair, [null, core('ptest-b', 2)]), true);
+    assert.deepEqual([view().panel, view().server, view().atHome], [true, 'edge', false]);
+    assert.deepEqual(moves(), [['edge', false]]);
+    assert.equal(F.follow(pair, [null, core('ptest-b', 2)]), false);
+    const site = { domain: 'panel.example.com', kind: 'panel', port: 54000 } as never;
+    kvSet('failover_certs', JSON.stringify({ 0: ['panel.example.com'] }));
+    const main: never[] = [];
+    F.addStandbySites(main, new Map([[7, [site]]]));
+    assert.deepEqual(main, [site], 'the main server passes visitors on');
+    // Asked for: written down before it was stopped.
+    kvSet('failover_panel_switch', '2');
+  } finally {
+    config.coreOn = 0;
+  }
+  assert.equal(F.follow(pair, [core('ptest-a', 4), core('ptest-b', 2)]), true);
+  assert.deepEqual(moves(), [
+    [view().server, true],
+    ['edge', false],
+  ]);
+  assert.equal(view().atHome, true);
+  kvSet('failover_certs', '{}');
+});
+
+test('the main server connects to a core that runs elsewhere, with a token of its own', async () => {
+  const nodes = await import('./nodes.ts');
+  const { config } = await import('./config.ts');
+  const token = nodes.newMainToken();
+  assert.match(token, /^hgn_[A-Za-z0-9_-]{43}$/);
+  assert.equal(nodes.isMainToken(token), false, 'of no use while the core runs at home');
+  assert.deepEqual([nodes.isOnline(null), nodes.isOnline(7)], [true, false]);
+  config.coreOn = 7;
+  try {
+    assert.equal(nodes.isMainToken(token), true);
+    for (const x of ['', 'hgn_x', `${token}x`]) assert.equal(nodes.isMainToken(x), false);
+    assert.equal(nodes.serverForToken(token), undefined);
+    assert.deepEqual([nodes.isOnline(null), nodes.isOnline(7)], [false, true]);
+    assert.throws(() => nodes.notAway(), { code: 'FAILOVER_PANEL_AWAY' });
+    await assert.rejects(nodes.agentOn(null, 'GET', '/x'));
+  } finally {
+    config.coreOn = 0;
+  }
+  nodes.notAway();
+});
+
 test('the tools for AI clients take what they say they take', async () => {
   const { appTools } = await import('./mcp/apps.ts');
   const { supabaseTools } = await import('./mcp/supabase.ts');

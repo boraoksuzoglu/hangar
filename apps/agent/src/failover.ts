@@ -27,6 +27,7 @@ import { agentConfig } from './config.ts';
 import { run, tail, withLock } from './exec.ts';
 import { importCerts } from './failover-certs.ts';
 import { unprotectProject } from './failover-projects.ts';
+import { refreshPanel } from './failover-panel.ts';
 import { roomFor, unprotectService } from './failover-services.ts';
 import { bucketRecords, conditionalWrites } from './failover-bucket.ts';
 import { dockerApi } from './failover-docker.ts';
@@ -122,7 +123,11 @@ export async function failoverGroups(input: { groups?: unknown; dns?: unknown; i
       data: dbs.length > 0,
       dbs,
       apps: g.apps.map((a) => {
-        if (!SLUG_RE.test(a.slug.replace(/^(sb|svc)\./, '')) || !a.ports.every(isPort) || !/^\/[^\s]*$/.test(a.health))
+        if (
+          !SLUG_RE.test(a.slug.replace(/^(sb|svc|hg)\./, '')) ||
+          !a.ports.every(isPort) ||
+          !/^\/[^\s]*$/.test(a.health)
+        )
           throw bad('app');
         return { slug: a.slug, ports: a.ports, health: a.health };
       }),
@@ -217,6 +222,7 @@ export async function failoverStatus() {
     paired: true,
     me: c.me,
     arch: process.arch,
+    build: agentConfig().buildCommit || null,
     rev: c.rev ?? '',
     bucketChanged: !s3 || s3.endpoint !== c.s3.endpoint || s3.bucket !== c.s3.bucket,
     guard: await guardCall<object>('GET', '/status').catch((e) => ({ error: (e as Error).message })),
@@ -284,6 +290,9 @@ export function guardArgs(image: string, volumes: string) {
     // Storage files on disk, for the copy on the other server.
     '-v',
     `${HANGAR_HOME}/projects:${HANGAR_HOME}/projects`,
+    // The panel's registry, for the same.
+    '-v',
+    `${HANGAR_HOME}/data:${HANGAR_HOME}/data`,
     '-v',
     `${volumes}:${volumes}`,
     '-v',
@@ -330,6 +339,7 @@ export async function watchGuard(now = sinceBoot(), docker = dockerApi()) {
 export function startFailover() {
   const once = (what: string, fn: () => Promise<unknown>) => () =>
     fn().catch((e) => log.error('failover', `${what}: ${(e as Error).message}`));
+  void once('the panel', refreshPanel)();
   const guard = once('the guard', () => (newKeys(), startGuard()));
   void guard();
   setInterval(guard, 60_000).unref();

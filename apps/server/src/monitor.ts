@@ -58,7 +58,7 @@ export function history(hours: number, buckets: number, server = 0) {
 async function sample() {
   const nodes = await import('./nodes.ts');
   const all = await nodes.onEveryServer<Host>('GET', '/system/host', undefined, 30_000);
-  if (!all.some((x) => x.server === null)) throw new Error('agent unreachable');
+  if (!all.some((x) => nodes.isHere(x.server))) throw new Error('agent unreachable');
   const now = Math.floor(Date.now() / 1000);
   for (const { server, r: h } of all) {
     const row = [now, h.cpuPercent, h.memUsed, h.memTotal, h.diskUsed, h.diskTotal, h.load[0]];
@@ -106,17 +106,18 @@ async function watch() {
     svc?: string | null;
   };
   // Apps and services on joined servers run there.
-  const all = await (
-    await import('./nodes.ts')
-  ).onEveryServer<{ containers: C[] }>('GET', '/containers', undefined, 30_000);
-  if (!all.some((x) => x.server === null)) throw new Error('agent unreachable');
+  const { isHere, mainLabel, onEveryServer } = await import('./nodes.ts');
+  const all = await onEveryServer<{ containers: C[] }>('GET', '/containers', undefined, 30_000);
+  if (!all.some((x) => isHere(x.server))) throw new Error('agent unreachable');
   const containers = all.flatMap((x) => x.r.containers.map((c) => ({ ...c, server: x.server })));
   // A joined server that is not connected: one problem for it, none for what runs there.
   const reached = new Set(all.map((x) => x.server ?? 0));
-  const away = (server: number | null) => !!server && !reached.has(server);
+  const away = (server: number | null) => !isHere(server) && !reached.has(server ?? 0);
 
   const now = Date.now();
   const problems = new Map<string, string>();
+  // The main server, while failover has the core run on another one.
+  if (away(null)) problems.set('server:0', notifyT('monitor:serverNotConnected', { name: esc(mainLabel()) }));
   for (const s of (await import('./nodes.ts')).listServers()) {
     if (s.lastSeen && !reached.has(s.id))
       problems.set(`server:${s.id}`, notifyT('monitor:serverNotConnected', { name: esc(s.name) }));

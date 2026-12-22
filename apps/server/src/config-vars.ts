@@ -279,6 +279,15 @@ export const SERVER_VARS: readonly VarSpec[] = [
     doc: 'Running commit (set in the image).',
     advanced: true,
   },
+  {
+    name: 'HANGAR_CORE_ON',
+    kind: 'int',
+    default: '0',
+    min: 0,
+    group: 'Core and agent',
+    doc: 'Set by Hangar itself: the joined server that runs the panel while failover has moved it there.',
+    advanced: true,
+  },
 
   // Integrations
   {

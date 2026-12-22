@@ -66,6 +66,27 @@ if [ "$ROLE" = node ]; then
   [ "$MODE" = caddy ] && SERVICES="agent caddy"
 fi
 
+# Failover protects the panel (Settings -> Servers): the guard starts it, on
+# this server or on the other one, and Docker never does by itself.
+GUARDED=""
+if [ "$ROLE" != node ] && [ -f "$HANGAR_HOME/failover/desired/hg.core.json" ]; then
+  GUARDED=1
+  export HANGAR_CORE_RESTART=no
+fi
+panel_change() {
+  dc exec -T agent node --disable-warning=ExperimentalWarning apps/agent/src/panel-change.ts "$1"
+}
+# Everything but the core first: a new agent brings a new guard. The core's
+# container is only made anew; the guard starts it where it may run.
+up_guarded() {
+  dc up -d --no-deps agent
+  [ "$MODE" != caddy ] || dc up -d --no-deps caddy
+  at="$(panel_change begin)" || { echo "the failover guard does not answer; see: docker logs hangar-guard" >&2; return 1; }
+  dc up --no-start --no-deps core || { panel_change end || true; return 1; }
+  panel_change end
+  [ "$at" = here ] || echo "Failover: the panel runs on the other server right now; this one stands by."
+}
+
 wait_core() {
   port="$(grep '^HANGAR_CORE_PORT=' "$ENV_FILE" | cut -d= -f2)"
   port="${port:-54000}"
@@ -145,15 +166,24 @@ case "${1:-}" in
       echo "Hangar agent is running and connected to the panel."
       exit 0
     fi
-    dc up -d --build
+    if [ -n "$GUARDED" ]; then dc build; up_guarded; else dc up -d --build; fi
     wait_core && echo "Hangar is running."
     ;;
   down) dc down ;;
-  restart) dc restart $SERVICES && { [ "$ROLE" = node ] || wait_core; } && echo "Hangar restarted." ;;
+  restart)
+    if [ -n "$GUARDED" ]; then
+      dc restart agent
+      # Only where it runs: started by hand it could run on both servers.
+      [ -z "$(docker ps -q --filter 'name=^hangar-core-1$')" ] || dc restart --no-deps core
+      wait_core && echo "Hangar restarted."
+      exit 0
+    fi
+    dc restart $SERVICES && { [ "$ROLE" = node ] || wait_core; } && echo "Hangar restarted."
+    ;;
   update)
     reserve_ports
     if [ "$ROLE" = node ]; then dc build core; else dc build; fi
-    dc up -d $SERVICES
+    if [ -n "$GUARDED" ]; then up_guarded; else dc up -d $SERVICES; fi
     # The host helper for BYO nginx comes from this checkout too.
     if [ "$MODE" = nginx ] && [ -d "$HANGAR_HOME/bin" ]; then
       install -m 755 "$SRC/host/nginx/hangar-nginx-sync" "$HANGAR_HOME/bin/hangar-nginx-sync"
@@ -214,6 +244,7 @@ case "${1:-}" in
     ;;
   restore-all)
     shift
+    [ -z "$GUARDED" ] || { echo "Failover protects this panel. Turn that off first (Settings -> Servers)." >&2; exit 1; }
     at=""; rehearsal="${HANGAR_REHEARSAL:-}"; prev=""; mode=""; opts=""
     for a in "$@"; do
       [ "$prev" = --at ] && at="$a"

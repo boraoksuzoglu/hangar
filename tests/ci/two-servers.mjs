@@ -152,12 +152,12 @@ export function twoServers(name) {
     await send(totp());
   }
 
-  /** The panel is reached through this; again after the main server was restarted. */
-  const openPanel = () => {
+  /** The panel is reached through this; again after its server was restarted, and where failover has moved it. */
+  const openPanel = (server = MAIN) => {
     // Over plain http inside this private network: no public certificate exists
     // for it, and the second server would not trust a local one.
-    docker('exec', '-d', MAIN, 'socat', 'TCP-LISTEN:8000,fork,reuseaddr', 'TCP:127.0.0.1:54000');
-    port = Number(docker('port', MAIN, '8000').split(':').pop());
+    docker('exec', '-d', server, 'socat', 'TCP-LISTEN:8000,fork,reuseaddr', 'TCP:127.0.0.1:54000');
+    port = Number(docker('port', server, '8000').split(':').pop());
   };
 
   /** Installs both; returns the backup key and the second server's id. */
@@ -199,7 +199,7 @@ export function twoServers(name) {
         '--host=unix:///var/run/docker.sock',
       );
     server(MAIN, `panel.${name}.test`, '-p', '127.0.0.1::8000', '-v', `${SRC}:/checkout:ro`);
-    server(SECOND, `second.${name}.test`);
+    server(SECOND, `second.${name}.test`, '-p', '127.0.0.1::8000');
     await Promise.all(
       [MAIN, SECOND].map(async (s) => {
         await long(s, `tools-${s}`, 'apk add --no-cache bash git openssl curl tar iproute2 socat >/dev/null');

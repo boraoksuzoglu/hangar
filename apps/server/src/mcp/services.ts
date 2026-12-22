@@ -305,6 +305,16 @@ export function serviceTools(): Tool[] {
 export function hangarTools(): Tool[] {
   return [
     {
+      name: 'hangar_failover',
+      title: 'Failover of the panel',
+      description:
+        'Failover (optional) for Hangar itself: the panel, its API and this MCP server have a ready copy on a second server, which starts them by itself within about two and a half minutes when the main server is lost, at the same address; never on both at once. The registry is copied every few seconds. Apps, services and projects have their own (app_failover, service_failover, supabase_failover). The two servers are paired in the panel (Settings → Servers). While the panel runs on the other server, Hangar cannot be updated and no server can be added. Actions: status, protect {way_back?} (also changes way_back), unprotect, switch (moves it to the other server now, also the way back: this connection drops and works again after a few seconds). Admin only.',
+      input: { type: 'object', properties: { ...failoverArgs }, required: ['action'] },
+      admin: true,
+      readOnlyOk: true,
+      run: async (a, ctx) => failoverTool((await import('../failover.ts')).panel(), a, ctx),
+    },
+    {
       name: 'hangar_status',
       title: 'Hangar overview',
       description:

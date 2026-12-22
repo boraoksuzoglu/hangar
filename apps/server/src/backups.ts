@@ -407,16 +407,24 @@ async function backupRegistry(): Promise<BackupRow> {
     db.prepare(`INSERT INTO backups (project_slug, status, trigger) VALUES ('_hangar', 'running', 'nightly')`).run()
       .lastInsertRowid,
   );
+  const nodes = await import('./nodes.ts');
   const tmp = path.join(config.dataDir, 'registry-backup.db');
   fs.rmSync(tmp, { force: true });
   try {
     db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
     const prefix = registryPrefix();
     const { servers, sources, warnings } = await collectServerEnv(prefix);
-    const r = await agent<{ prefix: string; bytes: number }>(
+    // While failover has the core run elsewhere: the main server fetches the
+    // copy and adds its own files, or, if it is lost, only the registry is saved.
+    const away = !!config.coreOn;
+    const main = nodes.isOnline(null);
+    if (!main)
+      warnings.push('the main server cannot be reached: its env files and uploaded code are not in this backup');
+    const r = await nodes.agentOn<{ prefix: string; bytes: number }>(
+      main ? null : config.coreOn,
       'POST',
       '/backup/hangar',
-      { servers, prefix, sources },
+      { servers, prefix, sources, ...(away ? (main ? { fetch: true } : { registryOnly: true }) : {}) },
       30 * 60_000,
     );
     // Done, but possibly without some joined server's files: the message says which.

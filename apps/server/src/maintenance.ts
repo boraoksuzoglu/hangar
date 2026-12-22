@@ -221,11 +221,12 @@ export function hangarInfo() {
 
 // ---------------- updates ----------------
 
-export function version() {
-  return agent<Version>('GET', '/hangar/version');
+export async function version() {
+  return (await import('./nodes.ts')).agentOn<Version>(null, 'GET', '/hangar/version');
 }
 
 export async function checkForUpdates(): Promise<UpdateCheck> {
+  (await import('./nodes.ts')).notAway();
   const v = await version();
   if (!v.git) throw new HttpError(409, 'UPDATE_NOT_GIT_CHECKOUT', { path: v.src });
   const channel = updateChannel();
@@ -319,6 +320,7 @@ export function lastCheck(): UpdateCheck | null {
 }
 
 export async function startUpdate(user: User) {
+  (await import('./nodes.ts')).notAway();
   const v = await version();
   let tag: string | undefined;
   if (updateChannel() === 'stable') {
@@ -496,7 +498,7 @@ export function startMaintenance() {
         .catch((e) => log.error('maintenance', `weekly cleanup: ${(e as Error).message}`));
     }
     if (now.getUTCHours() >= 3) await cleanLogs();
-    if (kvGet('update_check_day') !== day && now.getUTCHours() >= 6 && !inRehearsal()) {
+    if (kvGet('update_check_day') !== day && now.getUTCHours() >= 6 && !inRehearsal() && !config.coreOn) {
       kvSet('update_check_day', day);
       try {
         const r = await checkForUpdates();

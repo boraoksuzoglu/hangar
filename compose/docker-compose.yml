@@ -19,7 +19,8 @@ services:
       args:
         HANGAR_COMMIT: ${HANGAR_COMMIT:-}
         HANGAR_VERSION: ${HANGAR_VERSION:-}
-    restart: unless-stopped
+    # "no" while failover protects the panel: its guard starts it then (./hangar).
+    restart: ${HANGAR_CORE_RESTART:-unless-stopped}
     # Listens on 127.0.0.1 only and reaches the project gateways there.
     network_mode: host
     user: '1000:1000'

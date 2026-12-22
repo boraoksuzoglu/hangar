@@ -33,22 +33,25 @@ export class AgentRequestError extends HttpError {
 }
 
 // Apps and services can live on a joined server: their calls
-// (/apps/<slug>/..., /services/<slug>/...) go to that server's agent.
+// (/apps/<slug>/..., /services/<slug>/...) go to that server's agent. What
+// belongs to no server (undefined) is asked where the core runs.
 type Remote = {
-  serverFor: (path: string) => number | null;
-  send: (server: number, method: string, path: string, body: unknown, timeoutMs: number) => Promise<any>;
+  serverFor: (path: string) => number | null | undefined;
+  send: (server: number | null, method: string, path: string, body: unknown, timeoutMs: number) => Promise<any>;
 };
 let remote: Remote | null = null;
 export function setRemote(r: Remote) {
   remote = r;
 }
 
+/** The agent for `path`: on the server of the app, service or project it names. */
 export function agent<T = any>(method: string, path: string, body?: unknown, timeoutMs = 900_000): Promise<T> {
   const server = remote?.serverFor(path);
-  if (server) return remote!.send(server, method, path, body, timeoutMs);
+  if (server !== undefined) return remote!.send(server, method, path, body, timeoutMs);
   return localAgent<T>(method, path, body, timeoutMs);
 }
 
+/** The agent on the machine the core runs on. */
 export function localAgent<T = any>(method: string, path: string, body?: unknown, timeoutMs = 900_000): Promise<T> {
   return new Promise((resolve, reject) => {
     const payload = body === undefined ? undefined : JSON.stringify(body);

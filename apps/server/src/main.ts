@@ -498,9 +498,11 @@ api.get('/nodes/install.sh', (c) =>
 // Files a joined server fetches from the panel (an uploaded source archive).
 api.get('/nodes/files', async (c) => {
   const m = /^Bearer\s+(\S+)$/i.exec(c.req.header('authorization') ?? '');
-  if (!m || !nodes.serverForToken(m[1])) return fail(c, 401, 'TOKEN_INVALID');
+  const main = !!m && nodes.isMainToken(m[1]);
+  if (!m || (!main && !nodes.serverForToken(m[1]))) return fail(c, 401, 'TOKEN_INVALID');
   const name = c.req.query('name') ?? '';
-  if (!/^uploads\/[a-z0-9-]+\.(tgz|zip)$/.test(name)) return fail(c, 400, 'FILE_INVALID');
+  if (!/^uploads\/[a-z0-9-]+\.(tgz|zip)$/.test(name) && !(main && name === 'registry-backup.db'))
+    return fail(c, 400, 'FILE_INVALID');
   const file = path.join(config.dataDir, name);
   if (!fs.existsSync(file)) return fail(c, 404, 'NOT_FOUND');
   return new Response(fs.readFileSync(file), {
@@ -510,6 +512,7 @@ api.get('/nodes/files', async (c) => {
 api.get('/nodes/source.tgz', async (c) => {
   const m = /^Bearer\s+(\S+)$/i.exec(c.req.header('authorization') ?? '');
   if (!m || !nodes.serverForToken(m[1])) return fail(c, 401, 'TOKEN_INVALID');
+  nodes.notAway();
   const r = await agent<{ file: string; commit: string }>('POST', '/hangar/source-bundle', {}, 5 * 60_000);
   const data = fs.readFileSync(path.join(config.dataDir, r.file));
   return new Response(data, {
@@ -993,8 +996,8 @@ api.get('/apps/:slug/source/archive', async (c) => {
   const a = appOf(c);
   const r = await agent<{ file: string }>('POST', `/apps/${a.slug}/source/archive`, {}, 10 * 60_000);
   const file = path.join(config.dataDir, r.file);
-  // On a joined server the archive was written there.
-  const data = a.server_id
+  // On another server the archive was written there.
+  const data = !nodes.isHere(a.server_id)
     ? Buffer.from(
         (await nodes.agentOn<{ data: string }>(a.server_id, 'POST', '/files/take', { name: r.file }, 10 * 60_000)).data,
         'base64',
@@ -1873,6 +1876,17 @@ api.delete('/failover/pairs/:id', adminOnly, async (c) => {
   await failover.unpair(c.get('user'), Number(c.req.param('id')));
   return c.json({ ok: true });
 });
+api.get('/failover/panel', adminOnly, async (c) => c.json(await failover.failoverCard(failover.panel())));
+api.put('/failover/panel', adminOnly, async (c) =>
+  c.json(await failover.protect(c.get('user'), failover.panel(), await body(c))),
+);
+api.delete('/failover/panel', adminOnly, async (c) => {
+  await failover.unprotect(c.get('user'), failover.panel());
+  return c.json({ ok: true });
+});
+api.post('/failover/panel/switch', adminOnly, async (c) =>
+  c.json(await failover.switchOver(c.get('user'), failover.panel())),
+);
 const protectedApp = (c: Context<Env>): failover.Protectable => ({ kind: 'app', x: appOf(c) });
 const protectedService = (c: Context<Env>): failover.Protectable => ({
   kind: 'service',
@@ -2441,6 +2455,7 @@ api.put('/backup-settings', adminOnly, async (c) =>
 );
 api.put('/backup-target', adminOnly, async (c) => {
   fresh(c);
+  nodes.notAway();
   const r = await agent('PUT', '/backup/target', await body(c), 120_000);
   audit(c.get('user').id, 'backup.target', '', String((r as { bucket?: string }).bucket ?? ''));
   pushBackupTarget().catch((e) => log.error('core', `backup settings to servers: ${e.message}`));
@@ -2450,7 +2465,7 @@ api.put('/backup-target', adminOnly, async (c) => {
 // main server's answer decides (as before), joined ones are listed per server.
 api.post('/backup-target/test', adminOnly, async (c) => {
   const b = await body(c);
-  const main = await agent<{ ok: boolean; entries: number }>('POST', '/backup/target/test', b, 120_000);
+  const main = await nodes.agentOn<{ ok: boolean; entries: number }>(null, 'POST', '/backup/target/test', b, 120_000);
   const others = await Promise.all(
     nodes.listServers().map(async (s) => {
       if (!s.online) return { name: s.name, ok: false, error: 'not connected' };
@@ -2558,6 +2573,7 @@ nodes.attachNodes(httpServer as import('node:http').Server);
 const nodeUpdates = new Map<string, number>();
 // Joined servers back up their services with the main server's backup settings.
 async function pushBackupTarget(id?: number) {
+  if (config.coreOn) return; // they are the main server's to change
   const { content } = await agent<{ content: string | null }>('GET', '/backup/target/file');
   if (!content) return;
   for (const s of nodes.listServers())
@@ -2568,6 +2584,7 @@ nodes.onNodeHello(async (id, info) => {
   pushBackupTarget(id).catch((e) => log.error('core', `server ${id} backup settings: ${e.message}`));
   // Its sites (it may have restarted with a newer template, or missed a change).
   syncProxy().catch((e) => log.error('core', `proxy sync for server ${id}: ${e.message}`));
+  if (config.coreOn) return; // its code comes from the main server
   const v = await maint.version().catch(() => null);
   if (!v?.commit || !info.commit || info.commit === v.commit) return;
   const key = `${id}:${v.commit}`;
@@ -2576,6 +2593,9 @@ nodes.onNodeHello(async (id, info) => {
   nodes
     .agentOn(id, 'POST', '/hangar/node-update', {}, 120_000)
     .catch((e) => log.error('core', `server ${id} update: ${e.message}`));
+});
+nodes.onMainHello(() => {
+  syncProxy().catch((e) => log.error('core', `proxy sync for the main server: ${e.message}`));
 });
 // Work a restart left half-done (before the schedulers look at it).
 const recovered = reconcileOnBoot(db);

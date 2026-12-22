@@ -45,7 +45,8 @@ async function traceIp(url: string): Promise<string | null> {
 export async function serverIps(): Promise<{ v4: string | null; v6: string | null }> {
   const env4 = config.publicIp;
   const env6 = config.publicIpv6;
-  if (env4 || env6) return { v4: env4 || null, v6: env6 || null };
+  // While the core runs elsewhere, what it would see is that server's address.
+  if (env4 || env6 || config.coreOn) return { v4: env4 || null, v6: env6 || null };
   if (ipCache && Date.now() - ipCache.at < 3600_000) return ipCache;
   const [v4, v6] = await Promise.all([
     traceIp('https://1.1.1.1/cdn-cgi/trace'),

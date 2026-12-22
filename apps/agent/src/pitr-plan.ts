@@ -274,11 +274,17 @@ export function planWal(
     return { fetch: run.map((o) => o.name), later: [], end };
   }
   const when = opts.when;
+  // It went on as another server's copy, and the first base there came later:
+  // waiting does not help, the archive never reaches this moment.
+  const tli = parseSegment(startFile)!.tli;
+  const wentOn = wal.some((o) => (parseSegment(o.name)?.tli ?? 0) > tli);
   if (new Date(end) < when)
     return {
       error: hole
         ? `the WAL archive is missing segments (${hole}): ${when.toISOString()} cannot be reached`
-        : `the WAL archive does not reach ${when.toISOString()} yet (newest segment uploaded ${end}): choose an earlier moment, wait a few minutes, or restore the newest archived state`,
+        : wentOn
+          ? `${when.toISOString()} cannot be reached: the project had just switched servers, and the first full copy there was not complete yet; choose a moment up to ${end}, or a later one`
+          : `the WAL archive does not reach ${when.toISOString()} yet (newest segment uploaded ${end}): choose an earlier moment, wait a few minutes, or restore the newest archived state`,
     };
   const limit = when.getTime() + (opts.lateMs ?? 15 * 60_000);
   let cut = run.findIndex((o) => new Date(o.ModTime).getTime() > limit);

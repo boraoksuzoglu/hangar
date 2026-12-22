@@ -16,6 +16,10 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 - **Failover for Supabase projects with point-in-time recovery**: it goes on, on whichever server the project runs.
 - `service_failover` and `hangar_failover` for AI clients.
 
+### Fixed
+
+- An upload that could not be saved (a full disk, for example) ended the panel's server; now only that upload fails.
+
 ## [0.8.1] - 2026-12-22
 
 ### Fixed

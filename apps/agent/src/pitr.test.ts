@@ -388,6 +388,11 @@ test('restore planning: an unreachable moment is refused, never replayed "as far
   // Beyond the newest upload: refused, the newest state is offered instead.
   const late = planWal(whole, start, { when: new Date('2026-12-12T11:30:00Z') });
   assert.ok('error' in late && /does not reach .* restore the newest archived state/.test(late.error));
+  // Between a switch to the other server and the first base there: no "wait a few minutes".
+  const went = [...whole, w('000000020000000000000007', '2026-12-12T11:40:00Z')];
+  const gap = planWal(went, start, { when: new Date('2026-12-12T11:30:00Z') });
+  assert.ok('error' in gap && /switched servers.* up to 2026-12-12T11:00:00Z, or a later one/.test(gap.error));
+  assert.ok('fetch' in planWal(went, start, { when: new Date('2026-12-12T10:04:00Z') }));
   // The base's first segment missing.
   const none = planWal(wal.slice(1), start, { when: null });
   assert.ok('error' in none && /has no 000000010000000000000003/.test(none.error));

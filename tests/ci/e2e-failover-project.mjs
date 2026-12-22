@@ -135,14 +135,21 @@ async function works(s, when) {
 }
 
 /** Goes back to a moment between two rows that were written on server `s`. */
-async function recovery(s, slug, identity) {
+async function recovery(s, slug, identity, since) {
+  const state = () => must('GET', '/projects/shop/pitr');
+  // Newer moments need the full copy that is made after a switch.
+  await until('the full copy after the switch', 600, async () => {
+    const x = await state().catch(() => null);
+    return x?.lastBase && Date.parse(x.lastBase) > since;
+  }).catch(async (e) => {
+    throw new Error(`${e.message}: ${JSON.stringify(await state().catch((x) => x.message))}`);
+  });
   sql(s, `INSERT INTO notes VALUES (-1)`);
   await sleep(3000);
   const time = new Date().toISOString();
   await sleep(3000);
   sql(s, `INSERT INTO notes VALUES (-2)`);
   sql(s, 'SELECT pg_switch_wal()');
-  const state = () => must('GET', '/projects/shop/pitr');
   await until('that moment to be in the archive', 420, async () => {
     const x = await state().catch(() => null);
     return x?.windows?.some((w) => w.current && w.bases > 0 && w.to && w.to > time);
@@ -301,7 +308,7 @@ async function main() {
   check('nothing of it runs on the main server', running(MAIN).length === 0, running(MAIN).join());
   if (!DISK) {
     step('on the second server, back to a moment after the crash');
-    await recovery(SECOND, 'once', identity);
+    await recovery(SECOND, 'once', identity, t);
   }
   await must('POST', '/projects/shop/failover/switch', {});
   await ready(names);

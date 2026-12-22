@@ -9,6 +9,8 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-22
+
 ### Added
 
 - **Failover for Supabase projects** (beta): the database, sign-in, Data API, Realtime, functions and Vault move to the other server together, with the apps that use them, and no confirmed write to the database is lost. Storage files can be in a bucket, which both servers use, or stay on the server's disk: they are copied every 15 seconds then, so the newest ones can be missing after a crash until the lost server is back.

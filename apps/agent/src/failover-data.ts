@@ -163,10 +163,12 @@ export class Databases {
   }
 
   status(g: FailoverGroup) {
+    // Not on record yet: the other server would not take over.
+    const known = this.d.guard().synced(g.id) !== false;
     return g.dbs.map((id) => {
       const w = this.of(id);
       const { mode } = this.d.store.database(id) ?? {};
-      return { id, mode: mode ?? null, complete: w.good, receiving: w.receiving, error: w.error };
+      return { id, mode: mode ?? null, complete: w.good && known, receiving: w.receiving, error: w.error };
     });
   }
 

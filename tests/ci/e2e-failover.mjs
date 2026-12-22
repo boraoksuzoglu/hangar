@@ -12,6 +12,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import { twoServers } from './two-servers.mjs';
 
 const t2 = twoServers('failover');
@@ -62,12 +63,12 @@ const ready = (where) =>
     return g?.server === where && g.state === 'ready' && !g.problems.some((p) => p !== 'dns-by-hand') && g;
   });
 
-// Every second, all the time: does it run on both? (Asked inside each
-// server, so a cut network does not hide anything.)
-const seen = { both: 0, looks: 0 };
+// When its containers ran, to the millisecond, as Docker on each server says
+// (asked inside each server, so a cut network does not hide anything).
+const ran = { [MAIN]: [], [SECOND]: [] };
 const watchers = [];
 function watch() {
-  const state = new Map();
+  const only = '--filter label=hangar.app=shop';
   for (const s of [MAIN, SECOND]) {
     let stop = false;
     const loop = () => {
@@ -76,19 +77,17 @@ function watch() {
         s,
         'sh',
         '-c',
-        'while :; do echo "$(date +%s) $(docker ps -q --filter label=hangar.app=shop | wc -l)"; sleep 0.5; done',
+        `t=$(date +%s); docker ps -q --no-trunc ${only} | xargs -r docker inspect -f '{{.State.StartedAt}} start {{.Id}}'
+         exec docker events --since "$t" ${only} --filter event=start --filter event=die --format '{{.TimeNano}} {{.Action}} {{.Actor.ID}}'`,
       ]);
-      c.stdout.on('data', (d) => {
-        for (const line of String(d).trim().split('\n')) {
-          const [at, n] = line.split(' ').map(Number);
-          state.set(s, { at, n });
-          const [a, b] = [state.get(MAIN), state.get(SECOND)];
-          seen.looks++;
-          if (a?.n && b?.n && Math.abs(a.at - b.at) <= 1) seen.both++;
-        }
+      createInterface({ input: c.stdout }).on('line', (line) => {
+        const [time, what, id] = line.split(' ');
+        const at = time.includes('T') ? Date.parse(time) : Number(time) / 1e6;
+        const open = ran[s].find((x) => x.id === id && x.to === Infinity);
+        if (what === 'start' && !open) ran[s].push({ id, from: at, to: Infinity });
+        if (what === 'die' && open) open.to = at;
       });
       c.on('close', () => {
-        state.delete(s);
         if (!stop) setTimeout(loop, 500);
       });
       watchers.push(() => ((stop = true), c.kill()));
@@ -96,6 +95,14 @@ function watch() {
     loop();
   }
 }
+/** Docker there can no longer say when they ended. */
+function died(s) {
+  for (const x of ran[s]) if (x.to === Infinity) x.to = Date.now();
+}
+const onBoth = () =>
+  ran[MAIN].flatMap((a) =>
+    ran[SECOND].map((b) => Math.min(a.to, b.to) - Math.max(a.from, b.from)).filter((ms) => ms > 0),
+  );
 
 /** Visitors at both servers while `fn` runs: how many got an error. */
 async function underLoad(fn) {
@@ -226,6 +233,7 @@ async function main() {
 
   step('the main server dies');
   docker('kill', MAIN);
+  died(MAIN);
   let t = Date.now();
   await until('the second server to take over', 240, () => running(SECOND));
   console.log(`  it runs there after ${Math.round((Date.now() - t) / 1000)} s`);
@@ -273,8 +281,10 @@ async function main() {
   check('no guard is left', guards.join('') === '', guards.join(' '));
 
   watchers.forEach((stop) => stop());
-  console.log(`  looked ${seen.looks} times`);
-  check('it never ran on both servers', seen.looks > 1000 && seen.both === 0, `${seen.both} of ${seen.looks}`);
+  const times = JSON.stringify(ran, (k, v) => (k === 'id' ? v.slice(0, 6) : v === Infinity ? 'now' : v));
+  // Moved four times: a watch that saw less proves nothing.
+  const seen = ran[MAIN].length >= 3 && ran[SECOND].length >= 2;
+  check('it never ran on both servers', seen && !onBoth().length, `${onBoth().join(' ms, ')} ms ${times}`);
 }
 
 await t2.run(main, {

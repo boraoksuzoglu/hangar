@@ -1046,7 +1046,9 @@ function groupView(p: Pair, g: Group) {
   const to = other(p, at);
   const [here, there] = [inGuard(seenOf(at)?.status, g), inGuard(seenOf(to)?.status, g)];
   // An older version there would start if this server were lost, but it is not what runs now.
-  const ready = !!there && !there.missing.length && sha(there.versions) === sha(here?.versions ?? there.versions);
+  // Right after a switch one of the two may still speak of the time before it.
+  const agree = !!there && (!here || here.epoch === there.epoch);
+  const ready = agree && !there.missing.length && sha(there.versions) === sha(here?.versions ?? there.versions);
   const [services, projects] = [servicesOf(g), projectsOf(g)];
   // In the order of what an admin has to know: being filled, then not (or no longer) complete.
   const data = !(services.length + projects.length)

@@ -138,7 +138,12 @@ export class Runner {
             const g = this.config.groups.find((x) => x.id === id);
             if (g) this.files.tookOver(g);
           }
-        this.event(e.type, 'groups' in e ? e.groups : []);
+        const why = (id: string) => this.missing(this.group(id)).join('; ') || `${id}: its copy was not complete`;
+        this.event(
+          e.type,
+          'groups' in e ? e.groups : [],
+          e.type === 'not-taken' ? e.groups.map(why).join('; ') : undefined,
+        );
       },
     });
     this.server = linkServer(key, {
@@ -521,12 +526,14 @@ export class Runner {
       await this.stopAll(g);
       if (g.dbs.length && !(await this.data.allThere(g)))
         throw new FailoverError('FAILOVER_NOT_HANDED_OVER', 'the other server does not have everything; it stays here');
-      await this.link.ask('last-files', { group: id }, LAST_FILES_MS).catch((e: Error) => {
-        throw new FailoverError(
-          'FAILOVER_NOT_HANDED_OVER',
-          `the last files did not arrive (${e.message}); it stays here`,
-        );
-      });
+      const files = await this.link
+        .ask<{ at?: number }>('last-files', { group: id }, LAST_FILES_MS)
+        .catch((e: Error) => {
+          throw new FailoverError(
+            'FAILOVER_NOT_HANDED_OVER',
+            `the last files did not arrive (${e.message}); it stays here`,
+          );
+        });
       let handed: boolean;
       try {
         handed = await this.guard.handOver(id);
@@ -546,6 +553,7 @@ export class Runner {
       }
       if (!handed) throw new FailoverError('FAILOVER_NOT_HANDED_OVER', 'the hand-over was not recorded; it stays here');
       this.data.handed(g);
+      this.files.handed(g, files.at);
       this.event('handed-over', [id]);
       await this.link.ask('handed', { group: id }).catch(() => {}); // it also finds out by itself
     } finally {
@@ -571,7 +579,7 @@ export class Runner {
       return { ok: true };
     }
     if (['database', 'has-all', 'new-slot'].includes(name)) return this.data.answer(name, g, body);
-    if (name === 'last-files') return (await this.files.last(g), { ok: true });
+    if (name === 'last-files') return (await this.files.last(g), { at: Date.now() });
     if (name === 'handed') {
       if (body.back !== true) this.planned.add(g.id);
       await this.guard.readOwners();

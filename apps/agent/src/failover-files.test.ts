@@ -241,3 +241,17 @@ test('asked twice for the last files: one after the other', async () => {
   await Promise.all([b.files.last(group), b.files.last(group)]);
   assert.equal(list(b).length, 20);
 });
+
+test('right after a hand-over: this server had everything and can take it back', async () => {
+  put(a, 'stub/docs/one/v1', '1');
+  await b.files.last(group);
+  Object.assign(owner, { server: 'b', epoch: 2 });
+  a.files.handed(group, Date.now());
+  assert.deepEqual(a.files.missing(group), []);
+  // Uploaded there afterwards, then that server is lost before any comparison.
+  put(b, 'stub/docs/two/v1', '2');
+  Object.assign(owner, { server: 'a', epoch: 3 });
+  a.files.tookOver(group);
+  assert.equal(await compare(a), null);
+  assert.deepEqual(list(a), ['stub/docs/one/v1', 'stub/docs/two/v1']);
+});

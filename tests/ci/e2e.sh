@@ -349,6 +349,10 @@ php_deploy() { # uploads the source and waits for the deploy to end; prints how 
     case "$st" in live | failed | error) break ;; esac
     sleep 5
   done
+  if [ "$st" != live ]; then # why, for whoever reads this
+    n="$(api GET /apps/ciphp | node -e 'let s=""; process.stdin.on("data", (d) => (s += d)).on("end", () => console.log(JSON.parse(s).deployments[0]?.id ?? 0))')"
+    api GET "/apps/ciphp/deployments/$n/log" | tail -c 1500 >&2
+  fi
   echo "$st"
 }
 phpget() { curl -s --cacert "$CA" -w ' %{http_code}' "https://ciphp.$D$1" || true; }

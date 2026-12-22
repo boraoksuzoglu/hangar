@@ -100,6 +100,16 @@ export class Files {
     return this.behind(g).map((app) => `${app}: not all of its files are here yet`);
   }
 
+  /**
+   * This server has just handed the group over: until then it had everything,
+   * so it can take it back at once if the other one is lost. `at`: the time
+   * there, when it had the last files.
+   */
+  handed(g: FailoverGroup, at?: number) {
+    if (at === undefined || !this.d.theirs(g.id)) return;
+    for (const app of this.of(g)) this.d.store.saveFiles(app, { epoch: this.d.epoch(g.id), at });
+  }
+
   /** Called when this server took the group over from one that is lost. */
   tookOver(g: FailoverGroup) {
     for (const app of this.of(g)) {

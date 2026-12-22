@@ -27,12 +27,14 @@ import { agentConfig } from './config.ts';
 import { run, tail, withLock } from './exec.ts';
 import { importCerts } from './failover-certs.ts';
 import { unprotectProject } from './failover-projects.ts';
-import { unprotectService } from './failover-services.ts';
+import { roomFor, unprotectService } from './failover-services.ts';
 import { bucketRecords, conditionalWrites } from './failover-bucket.ts';
 import { dockerApi } from './failover-docker.ts';
 import { KILL_MS } from './failover-guard.ts';
 import { linkClient } from './failover-link.ts';
 import { guardCall, guardSocket, store } from './failover-local.ts';
+import { foldersOfApp, volumesDir } from './failover-volumes.ts';
+import { parseFolders, useFolders } from './folders.ts';
 import { sinceBoot, type FailoverConfig, type FailoverGroup } from './failover-store.ts';
 import { replaceWorkers } from './jobs.ts';
 import { log } from './log.ts';
@@ -120,7 +122,7 @@ export async function failoverGroups(input: { groups?: unknown; dns?: unknown; i
       data: dbs.length > 0,
       dbs,
       apps: g.apps.map((a) => {
-        if (!SLUG_RE.test(a.slug.replace(/^sb\./, '')) || !a.ports.every(isPort) || !/^\/[^\s]*$/.test(a.health))
+        if (!SLUG_RE.test(a.slug.replace(/^(sb|svc)\./, '')) || !a.ports.every(isPort) || !/^\/[^\s]*$/.test(a.health))
           throw bad('app');
         return { slug: a.slug, ports: a.ports, health: a.health };
       }),
@@ -180,6 +182,13 @@ export async function failoverUnpair() {
           'unless-stopped',
         ).catch((e) => log.error('failover', `${a.slug}: ${(e as Error).message}`));
       }
+    // One without a database (those with one follow).
+    for (const g of store.config()?.groups ?? [])
+      for (const { slug } of g.apps.filter(
+        (a) => a.slug.startsWith('svc.') && !g.dbs.includes(a.slug.replace('.', '-')),
+      ))
+        if ((await dockerApi().list([slug])).some((b) => b.running))
+          await unprotectService(slug.slice(4)).catch((e) => log.error('failover', `${slug}: ${(e as Error).message}`));
     for (const id of store.config()?.groups.flatMap((g) => g.dbs) ?? []) {
       const db = store.database(id);
       if (!db) continue;
@@ -225,13 +234,13 @@ export async function startGuard(anew = false) {
     const cur = await run('docker', ['inspect', '-f', '{{.Image}} {{.State.Running}}', GUARD], { timeoutMs: 20_000 });
     if (!anew && cur.code === 0 && cur.stdout.trim() === `${id} true`) return;
     await run('docker', ['rm', '-f', GUARD], { timeoutMs: 60_000 });
-    const r = await run('docker', guardArgs(id), { timeoutMs: 60_000 });
+    const r = await run('docker', guardArgs(id, await volumesDir()), { timeoutMs: 60_000 });
     if (r.code !== 0) throw new AgentError(500, `could not start the failover guard: ${tail(r.stderr)}`);
     log.info('failover', 'started the guard');
   });
 }
 
-export function guardArgs(image: string) {
+export function guardArgs(image: string, volumes: string) {
   const c = agentConfig();
   const runDir = path.dirname(guardSocket());
   return [
@@ -254,11 +263,13 @@ export function guardArgs(image: string) {
     'ALL',
     '--cap-add',
     'KILL',
+    // Files of persistent folders, with the owners they have.
+    ...['DAC_OVERRIDE', 'CHOWN', 'FOWNER', 'FSETID'].flatMap((x) => ['--cap-add', x]),
     '--security-opt',
     'no-new-privileges',
     '--read-only',
     '--memory',
-    '192m',
+    '256m',
     // Last to go when the machine runs out of memory.
     '--oom-score-adj',
     '-900',
@@ -273,6 +284,8 @@ export function guardArgs(image: string) {
     // Storage files on disk, for the copy on the other server.
     '-v',
     `${HANGAR_HOME}/projects:${HANGAR_HOME}/projects`,
+    '-v',
+    `${volumes}:${volumes}`,
     '-v',
     `hangar_hangar-run:${runDir}`,
     // Taken from this process: never on a command line. Nothing else of
@@ -335,13 +348,17 @@ export async function protectApp(slug: string, input: { container?: unknown; dep
   const boxes = await appContainers(slug);
   if (container && !boxes.some((b) => b.name === container)) throw new AgentError(404, 'no such container');
   const workers = await workerNames(slug);
+  const folders = await foldersOfApp(slug);
   store.saveDesired(slug, {
     container,
     port: container ? await hostPortOf(container) : null,
     workers,
     stopped: input.stopped === true,
     deploy: Number(input.deploy) || 0,
+    folders,
   });
+  // It is used here: what it has and the other server does not is never thrown away.
+  for (const f of folders) store.saveFiles(`${slug}@${f.id}`, { epoch: 0, at: 0, owned: true });
   await restartRule([...boxes.map((b) => b.name), ...workers], 'no');
   return { ok: true };
 }
@@ -389,6 +406,9 @@ type CopyInput = Omit<RunImageInput, 'deployId'> & {
   env: Record<string, string>;
   secretFiles: unknown[];
   workers: { name: string; command: string; memory: string }[];
+  /** Persistent folders (the guard fills them), and what is in them. */
+  folders?: string[];
+  bytes?: number;
   /** Another processor type: built here instead of taken over. */
   build?: DeployInput;
 };
@@ -401,6 +421,8 @@ export async function makeCopy(slug: string, input: CopyInput) {
   return withLock(`copy:${slug}`, async () => {
     const container = input.static ? null : `hangar-app-${slug}-${input.deploy}`;
     await notHere(slug);
+    const folders = parseFolders(input.folders);
+    if (folders.length && !store.desired(slug)) await roomFor(Number(input.bytes) || 0);
     await writeAppEnv(slug, input.env);
     await writeSecretFiles(slug, { files: input.secretFiles });
     const tag = Number(/:(\d+)$/.exec(input.image)?.[1]);
@@ -412,9 +434,10 @@ export async function makeCopy(slug: string, input: CopyInput) {
     // That took a while: the other server may have been lost meanwhile.
     await notHere(slug);
     const { image, extraEnv, networks, cpus } = input;
+    await useFolders(slug, folders, image, () => {});
     const spec = createHash('sha256')
       .update(JSON.stringify([image, input.hostPort, input.containerPort, input.memory, cpus, input.env, extraEnv]))
-      .update(JSON.stringify([networks, await secretMounts(slug)]))
+      .update(JSON.stringify([networks, await secretMounts(slug), folders]))
       .digest('hex');
     if (input.static) await ensureSite(slug, image);
     else if (!(await appContainers(slug)).some((b) => b.name === container) || store.desired(slug)?.spec !== spec)
@@ -428,6 +451,7 @@ export async function makeCopy(slug: string, input: CopyInput) {
       workers: workers.map((w) => `hangar-wrk-${slug}-${w.name}`),
       stopped: input.stopped,
       deploy: input.deploy,
+      folders: await foldersOfApp(slug),
       spec,
     });
     await activate(slug, container ?? '', [input.image], input.static ? [tag] : [], input.deploy);

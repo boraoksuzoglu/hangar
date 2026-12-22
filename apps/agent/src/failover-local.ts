@@ -89,6 +89,22 @@ export async function whileChanging<T>(slug: string, fn: () => Promise<T>, settl
   }
 }
 
+// ---------------- a service ----------------
+
+/** What the guard knows a service as: its database, and the app visitors come to (failover-services.ts). */
+export const serviceDb = (slug: string) => `svc-${slug}`;
+export const serviceKey = (slug: string) => `svc.${slug}`;
+export const serviceProtected = (slug: string) => !!store.database(serviceDb(slug)) || isProtected(serviceKey(slug));
+
+/** Here only as a copy for the other server: nothing but the guard touches it. */
+export function isServiceCopy(slug: string) {
+  const db = store.database(serviceDb(slug));
+  if (db) return db.mode !== 'primary';
+  // Without a database: it was never used here since the other server had it.
+  const folders = store.desired(serviceKey(slug))?.folders ?? [];
+  return folders.some((f) => !store.files(`${serviceKey(slug)}@${f.id}`)?.owned);
+}
+
 // ---------------- a Supabase project ----------------
 
 /** What the guard knows a project's containers as. */

@@ -36,6 +36,7 @@ import {
   withStaging,
   type S3,
 } from './backup.ts';
+import { setDesired, whileChanging } from './failover-local.ts';
 import { SLUG_RE } from './patterns.ts';
 import { copyVolume, snapshotName } from './services.ts';
 
@@ -44,8 +45,8 @@ const HELPER_IMAGE = 'alpine:3';
 const HOURS = 3600_000;
 
 const file = (slug: string) => path.join(appDir(slug), 'folders.json');
-const idOf = (p: string) => crypto.createHash('sha256').update(p).digest('hex').slice(0, 16);
-export const folderVolume = (slug: string, p: string) => `hangar_app_${slug}_${idOf(p)}`;
+export const folderId = (p: string) => crypto.createHash('sha256').update(p).digest('hex').slice(0, 16);
+export const folderVolume = (slug: string, p: string) => `hangar_app_${slug}_${folderId(p)}`;
 
 /** The list as the core sends it: checked, sorted. */
 export function parseFolders(v: unknown): string[] {
@@ -299,7 +300,7 @@ export async function backupFolders(slug: string, opts: { all?: boolean } = {}) 
     const folders: Manifest['folders'] = [];
     await folderMounts(slug); // every volume is there
     for (const f of list) {
-      const object = `${idOf(f)}.tar.age`;
+      const object = `${folderId(f)}.tar.age`;
       const p = spawnLogged('docker', [
         'run',
         '--rm',
@@ -378,7 +379,7 @@ export async function folderManifest(source: string): Promise<Manifest> {
     !m.folders.length ||
     new Set(m.folders.map((f) => f?.path)).size !== m.folders.length ||
     m.folders.some(
-      (f) => secretPathProblem(f?.path) || f.object !== `${idOf(f.path)}.tar.age` || !m?.objects?.[f.object],
+      (f) => secretPathProblem(f?.path) || f.object !== `${folderId(f.path)}.tar.age` || !m?.objects?.[f.object],
     )
   )
     throw new AgentError(400, 'this backup is not complete');
@@ -427,85 +428,97 @@ export async function restoreFolders(slug: string, input: { source?: unknown; id
             if ((await run('tar', ['-tf', tar], { timeoutMs: HOURS })).code !== 0)
               throw new AgentError(400, `the backup of ${f.path} is damaged; nothing was changed`);
           }
-          const { all, again } = await containersOf(slug);
-          const copies: { live: string; copy: string }[] = [];
-          const made: string[] = [];
-          const drop = async () => {
-            for (const c of copies) await run('docker', ['volume', 'rm', '-f', c.copy], { timeoutMs: 120_000 });
-          };
-          let kept = '';
-          let done = false;
-          let notStarted = '';
-          try {
-            if (all.length) await runOk('docker', ['stop', '-t', '20', ...all], { timeoutMs: 300_000 });
-            for (const f of todo) {
-              const live = folderVolume(slug, f.path);
-              if (!(await labelsOf(live))) {
-                await runOk(
-                  'docker',
-                  ['volume', 'create', '--label', `hangar.appfolder=${slug}`, '--label', `hangar.path=${f.path}`, live],
-                  { timeoutMs: 60_000 },
-                );
-                made.push(live);
-                continue;
-              }
-              const copy = snapshotName(live);
-              await runOk('docker', ['volume', 'create', '--label', `hangar.appprerestore=${slug}`, copy], {
-                timeoutMs: 60_000,
-              });
-              copies.push({ live, copy });
-              await copyVolume(live, copy, false);
-            }
+          // With failover its guard would start the app again at once.
+          return whileChanging(slug, async () => {
+            const { all, again } = await containersOf(slug);
+            const copies: { live: string; copy: string }[] = [];
+            const made: string[] = [];
+            const drop = async () => {
+              for (const c of copies) await run('docker', ['volume', 'rm', '-f', c.copy], { timeoutMs: 120_000 });
+            };
+            let kept = '';
+            let done = false;
+            let notStarted = '';
             try {
-              for (const f of todo)
-                await feed(
-                  path.join(stage, f.object.replace(/\.age$/, '')),
-                  spawnLogged('docker', [
-                    'run',
-                    '--rm',
-                    '-i',
-                    '--network',
-                    'none',
-                    '--mount',
-                    `type=volume,source=${folderVolume(slug, f.path)},target=/hangar-to`,
-                    HELPER_IMAGE,
-                    'sh',
-                    '-c',
-                    'find /hangar-to -mindepth 1 -delete && tar -C /hangar-to -xf -',
-                  ]),
-                  { timeoutMs: 6 * HOURS },
-                );
-            } catch (e) {
+              if (all.length) await runOk('docker', ['stop', '-t', '20', ...all], { timeoutMs: 300_000 });
+              for (const f of todo) {
+                const live = folderVolume(slug, f.path);
+                if (!(await labelsOf(live))) {
+                  await runOk(
+                    'docker',
+                    [
+                      'volume',
+                      'create',
+                      '--label',
+                      `hangar.appfolder=${slug}`,
+                      '--label',
+                      `hangar.path=${f.path}`,
+                      live,
+                    ],
+                    { timeoutMs: 60_000 },
+                  );
+                  made.push(live);
+                  continue;
+                }
+                const copy = snapshotName(live);
+                await runOk('docker', ['volume', 'create', '--label', `hangar.appprerestore=${slug}`, copy], {
+                  timeoutMs: 60_000,
+                });
+                copies.push({ live, copy });
+                await copyVolume(live, copy, false);
+              }
               try {
-                for (const c of copies) await copyVolume(c.copy, c.live, true);
-              } catch (e2) {
-                kept = copies.map((c) => c.copy).join(', ');
-                throw new AgentError(
-                  500,
-                  `restore failed (${(e as Error).message}) and putting the previous data back failed too (${(e2 as Error).message}); it is kept in the Docker volume(s) ${kept}. The app stays stopped.`,
-                );
+                for (const f of todo)
+                  await feed(
+                    path.join(stage, f.object.replace(/\.age$/, '')),
+                    spawnLogged('docker', [
+                      'run',
+                      '--rm',
+                      '-i',
+                      '--network',
+                      'none',
+                      '--mount',
+                      `type=volume,source=${folderVolume(slug, f.path)},target=/hangar-to`,
+                      HELPER_IMAGE,
+                      'sh',
+                      '-c',
+                      'find /hangar-to -mindepth 1 -delete && tar -C /hangar-to -xf -',
+                    ]),
+                    { timeoutMs: 6 * HOURS },
+                  );
+              } catch (e) {
+                try {
+                  for (const c of copies) await copyVolume(c.copy, c.live, true);
+                } catch (e2) {
+                  kept = copies.map((c) => c.copy).join(', ');
+                  throw new AgentError(
+                    500,
+                    `restore failed (${(e as Error).message}) and putting the previous data back failed too (${(e2 as Error).message}); it is kept in the Docker volume(s) ${kept}. The app stays stopped.`,
+                  );
+                }
+                throw new AgentError(500, `restore failed; the previous data was put back: ${(e as Error).message}`);
               }
-              throw new AgentError(500, `restore failed; the previous data was put back: ${(e as Error).message}`);
-            }
-            done = true;
-          } finally {
-            // Empty ones would pass for the app's data at the next deploy.
-            if (!done) for (const v of made) await run('docker', ['volume', 'rm', '-f', v], { timeoutMs: 60_000 });
-            // Neither the old nor the new data is in place: the app must not run on it.
-            if (!kept) {
-              await drop();
-              if (again.length) {
-                const s = await run('docker', ['start', ...again], { timeoutMs: 300_000 });
-                if (s.code !== 0) notStarted = tail(s.stderr, 2);
+              done = true;
+            } finally {
+              // Empty ones would pass for the app's data at the next deploy.
+              if (!done) for (const v of made) await run('docker', ['volume', 'rm', '-f', v], { timeoutMs: 60_000 });
+              // Neither the old nor the new data is in place: the app must not run on it.
+              if (kept) await setDesired(slug, { stopped: true });
+              else {
+                await drop();
+                if (again.length) {
+                  const s = await run('docker', ['start', ...again], { timeoutMs: 300_000 });
+                  if (s.code !== 0) notStarted = tail(s.stderr, 2);
+                }
               }
             }
-          }
-          if (notStarted)
-            throw new AgentError(500, `the folders were restored, but the app did not start: ${notStarted}`);
-          return {
-            restored: todo.map((f) => f.path),
-            left: list.filter((p) => !todo.some((f) => f.path === p)),
-          };
+            if (notStarted)
+              throw new AgentError(500, `the folders were restored, but the app did not start: ${notStarted}`);
+            return {
+              restored: todo.map((f) => f.path),
+              left: list.filter((p) => !todo.some((f) => f.path === p)),
+            };
+          });
         }),
       ),
     ),

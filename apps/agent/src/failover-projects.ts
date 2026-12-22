@@ -18,12 +18,13 @@ import { run, tail, withLock } from './exec.ts';
 import { dockerApi } from './failover-docker.ts';
 import { isProjectCopy, projectBoxes, projectFiles, projectKey, store } from './failover-local.ts';
 import * as pg from './failover-pg.ts';
-import { DIGEST_RE, imageOf, notHere, roomFor } from './failover-services.ts';
+import { DIGEST_RE, imageOf, notHereIn, roomFor } from './failover-services.ts';
 import { parseEnv, patchEnv } from './project-env.ts';
 import { AgentError, HANGAR_HOME, projectDir } from './projects.ts';
 import { bucketOf } from './storage-bucket.ts';
 
 export const projectDb = (slug: string) => `sb-${slug}`;
+const notHere = (id: string) => notHereIn(id, (g) => g.dbs.includes(id));
 const LAYER = 'hangar.failover.yml';
 const FILES = 'docker-compose.yml:hangar.override.yml';
 /** Never copied: the data itself, and what belongs to one server only. */

@@ -143,6 +143,12 @@ export async function snapshot(root: string, file: string, to: string) {
   }
 }
 
+/** Of the folder itself. */
+export async function rights(root: string): Promise<Extra> {
+  const s = await fs.lstat(root);
+  return { t: 'd', m: s.mode & 0o7777, u: s.uid, g: s.gid };
+}
+
 /** Rights and owner, if they are different. The owner first: it takes some of the rights away. */
 export async function setRights(file: string, x: Extra) {
   const s = await fs.lstat(file);

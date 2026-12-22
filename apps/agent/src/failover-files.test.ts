@@ -305,11 +305,13 @@ test('folders: contents, rights, links and empty folders are the same, also afte
   write(a, 'run.sh', 'x', 0o755);
   write(a, 'deep/er/two', '2', 0o600);
   fs.mkdirSync(path.join(a.data, 'empty'), { mode: 0o700 });
+  fs.chmodSync(a.data, 0o750);
   fs.symlinkSync('one.txt', path.join(a.data, 'link'));
   assert.equal(b.files.complete(shop), false);
   assert.equal(await mirror(b), null);
   assert.ok(b.files.complete(shop));
   assert.deepEqual(tree(b), tree(a));
+  assert.equal(fs.statSync(b.data).mode & 0o777, 0o750);
   await pause();
   write(a, 'one.txt', 'ONE'); // the same length
   fs.chmodSync(path.join(a.data, 'run.sh'), 0o644);

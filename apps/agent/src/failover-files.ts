@@ -29,6 +29,7 @@ import {
   moveTo,
   openInside,
   putSimple,
+  rights,
   setRights,
   snapshot,
   unless,
@@ -202,21 +203,26 @@ export class Files {
     const here = new Map<string, Entry>();
     for await (const e of live ? walkLive(root, true, TMP) : walk(root)) here.set(e[0], e);
     let young = false;
-    const at = await this.each(`files${live && last ? '!' : ''}:${key}`, still, async (e, now) => {
-      const mine = here.get(e[0]);
-      here.delete(e[0]);
-      const x = e[4];
-      if (live !== !!x) throw new Error('invalid list');
-      if (x && x.t !== 'f' && x.t !== 'q') return putSimple(root, e as LiveEntry, aside);
-      const there = mine && mine[4]?.t !== 'd' && mine[4]?.t !== 'l';
-      // A snapshot has a size of its own.
-      if (there && same({ size: x?.t === 'q' ? e[1] : mine[1], mtime: mine[2] }, e[1], e[2]))
-        return x && setRights(path.join(root, e[0]), x);
-      if (!live && !last && now - e[3] < this.settled) return void (young = true); // the next time
-      if (await this.fetch(set, e, still, last, mine ? aside : null)) return;
-      if (last) throw new Error(`${e[0]} could not be read there`);
-      young = true;
-    });
+    const at = await this.each(
+      `files${live && last ? '!' : ''}:${key}`,
+      still,
+      async (e, now) => {
+        const mine = here.get(e[0]);
+        here.delete(e[0]);
+        const x = e[4];
+        if (live !== !!x) throw new Error('invalid list');
+        if (x && x.t !== 'f' && x.t !== 'q') return putSimple(root, e as LiveEntry, aside);
+        const there = mine && mine[4]?.t !== 'd' && mine[4]?.t !== 'l';
+        // A snapshot has a size of its own.
+        if (there && same({ size: x?.t === 'q' ? e[1] : mine[1], mtime: mine[2] }, e[1], e[2]))
+          return x && setRights(path.join(root, e[0]), x);
+        if (!live && !last && now - e[3] < this.settled) return void (young = true); // the next time
+        if (await this.fetch(set, e, still, last, mine ? aside : null)) return;
+        if (last) throw new Error(`${e[0]} could not be read there`);
+        young = true;
+      },
+      (x) => setRights(root, x),
+    );
     // Only after a whole list: what it does not name is gone there. What is in a folder goes before it.
     for (const file of [...here.keys()].reverse()) {
       still();
@@ -268,7 +274,12 @@ export class Files {
   }
 
   /** The other server's list, some at a time. Returns the time there when it was made. */
-  private async each(name: string, still: () => void, work: (e: Entry, now: number) => Promise<unknown>) {
+  private async each(
+    name: string,
+    still: () => void,
+    work: (e: Entry, now: number) => Promise<unknown>,
+    top?: (x: Extra) => Promise<unknown>,
+  ) {
     const from = await this.d.stream(name);
     const running = new Set<Promise<void>>();
     let failed: { e: unknown } | null = null;
@@ -280,9 +291,10 @@ export class Files {
       from.on('error', () => lines.close());
       for await (const line of lines) {
         if (failed) break;
-        const x = JSON.parse(line) as { now?: number; end?: true } | Entry;
+        const x = JSON.parse(line) as { now?: number; end?: true; top?: Extra } | Entry;
         if (!Array.isArray(x)) {
           now = x.now ?? now;
+          if (x.top) await top?.(x.top);
           whole = x.end === true;
           continue;
         }
@@ -374,9 +386,10 @@ export class Files {
     // The other side would remove what only it has.
     if (what === 'files' && this.d.store.files(key)?.rescue) throw new Error('files of the other server come first');
     if (what === 'rescue' && !this.d.theirs(g.id)) throw new Error('it was not taken over');
+    const top = live ? await rights(root) : undefined;
     const entries = live ? walkLive(root, !!stopped || what === 'rescue', TMP) : walk(root);
     await pipeline(async function* () {
-      yield `${JSON.stringify({ now: Date.now() })}\n`;
+      yield `${JSON.stringify({ now: Date.now(), top })}\n`;
       for await (const e of entries) yield `${JSON.stringify(e)}\n`;
       yield `${JSON.stringify({ end: true })}\n`;
     }, out);

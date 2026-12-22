@@ -101,7 +101,7 @@ test('with the guard gone the agent ends what may no longer run', async () => {
 });
 
 test('the guard gets no secret on its command line and no more rights than it needs', () => {
-  const args = guardArgs('sha256:abc');
+  const args = guardArgs('sha256:abc', '/var/lib/docker/volumes');
   assert.ok(!args.join(' ').includes('zz-test-token'));
   assert.ok(!args.includes('--privileged'));
   assert.ok(args.includes('no-new-privileges') && args.includes('--read-only'));

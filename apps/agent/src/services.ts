@@ -42,7 +42,7 @@ import { isSize, renderSize, sizeForMemory, sizingOf, type ServiceSizing, type S
 import { parseCpus } from './cpus.ts';
 import { agentConfig } from './config.ts';
 import { SLUG_RE } from './patterns.ts';
-import { store as failover } from './failover-local.ts';
+import { serviceKey, serviceProtected, whileChanging } from './failover-local.ts';
 
 const TEMPLATES = agentConfig().templates;
 const TPL = path.join(TEMPLATES, 'services');
@@ -135,9 +135,9 @@ export function serviceDir(slug: string) {
   return path.join(SERVICES, slug);
 }
 
-/** The guard starts and stops a protected database, and its copy must stay the same (failover-services.ts). */
+/** The guard starts and stops a protected service, and its copy must stay the same (failover-services.ts). */
 function notProtected(slug: string) {
-  if (failover.database(`svc-${slug}`))
+  if (serviceProtected(slug))
     throw new AgentError(409, `failover protects ${slug}`, 'FAILOVER_SERVICE_PROTECTED', { service: slug });
 }
 
@@ -590,6 +590,7 @@ export async function setServicePublic(slug: string, open: boolean) {
 export async function setServiceUrl(slug: string, url: string) {
   if (!/^https?:\/\/[^\s/'"]+$/.test(url)) throw new AgentError(400, 'invalid url');
   await readEnv(slug);
+  notProtected(slug);
   return withLock(`svc:${slug}`, async () => {
     const text = await fs.readFile(path.join(serviceDir(slug), '.env'), 'utf8');
     if (parseEnv(text).get('HANGAR_URL') === url) return serviceStatus(slug);
@@ -734,27 +735,30 @@ export async function backupService(slug: string, opts: { freeze?: boolean } = {
         // A consistent copy: the services that write to it are stopped, and
         // only those started again (a stopped service stays stopped).
         const stop = (step.stop ?? []).filter((x) => up.includes(x));
-        if (stop.length) await composeOk(slug, ['stop', ...stop], 300_000);
-        try {
-          const p = spawnLogged('docker', [
-            'run',
-            '--rm',
-            '-v',
-            `${volumeName(slug, step.volume)}:/v:ro`,
-            HELPER_IMAGE,
-            'tar',
-            '-C',
-            '/v',
-            '-cf',
-            '-',
-            '.',
-          ]);
-          p.child.stdin!.end();
-          objects[`${step.file}.age`] = await upload(s3, recipient, key, { stdout: p.child.stdout!, done: p.done });
-        } finally {
-          if (stop.length && !opts.freeze)
-            await composeOk(slug, ['up', '-d', '--wait', '--wait-timeout', '600', ...stop], 15 * 60_000);
-        }
+        // The guard would start a protected one again at once.
+        await whileChanging(serviceKey(slug), async () => {
+          if (stop.length) await composeOk(slug, ['stop', ...stop], 300_000);
+          try {
+            const p = spawnLogged('docker', [
+              'run',
+              '--rm',
+              '-v',
+              `${volumeName(slug, step.volume)}:/v:ro`,
+              HELPER_IMAGE,
+              'tar',
+              '-C',
+              '/v',
+              '-cf',
+              '-',
+              '.',
+            ]);
+            p.child.stdin!.end();
+            objects[`${step.file}.age`] = await upload(s3, recipient, key, { stdout: p.child.stdout!, done: p.done });
+          } finally {
+            if (stop.length && !opts.freeze)
+              await composeOk(slug, ['up', '-d', '--wait', '--wait-timeout', '600', ...stop], 15 * 60_000);
+          }
+        });
       }
     }
     const manifest = {

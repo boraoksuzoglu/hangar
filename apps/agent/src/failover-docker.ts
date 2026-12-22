@@ -17,8 +17,12 @@ const SOCKET = '/var/run/docker.sock';
 type Container = { Names: string[]; State: string; Labels: Record<string, string> };
 const nameOf = (c: Container) => c.Names[0].replace(/^\//, '');
 // Paused and restarting ones count: they can go on at any moment.
-// Containers of a Supabase project, as an app of this name (failover-projects.ts).
-const PROJECT = 'sb.';
+// Containers of a Supabase project or a service, as an app of this name
+// (failover-projects.ts, failover-services.ts).
+const COMPOSED: [project: string, app: string][] = [
+  ['hangar-', 'sb.'],
+  ['hangar_svc_', 'svc.'],
+];
 const COMPOSE = 'com.docker.compose.';
 const runs = (c: Container) => !['created', 'exited', 'dead'].includes(c.State);
 
@@ -64,7 +68,7 @@ export function dockerApi(socketPath = SOCKET) {
       }
       if (!apps.length) return boxes;
       const labels = ['hangar.app', 'hangar.appjob'];
-      if (apps.some((a) => a.startsWith(PROJECT))) labels.push(`${COMPOSE}project`);
+      if (apps.some((a) => COMPOSED.some(([, app]) => a.startsWith(app)))) labels.push(`${COMPOSE}project`);
       for (const label of labels) {
         const filters = encodeURIComponent(JSON.stringify({ label: [label] }));
         const all = (await call('GET', `/containers/json?all=1&filters=${filters}`, 5_000)) as Container[];
@@ -72,8 +76,9 @@ export function dockerApi(socketPath = SOCKET) {
           let app = c.Labels[label];
           if (label === `${COMPOSE}project`) {
             // Its database is not one of them: a copy of it runs all the time.
-            if (!app.startsWith('hangar-') || c.Labels[`${COMPOSE}service`] === 'db') continue;
-            app = PROJECT + app.slice('hangar-'.length);
+            const of = COMPOSED.find(([project]) => app.startsWith(project));
+            if (!of || c.Labels[`${COMPOSE}service`] === 'db') continue;
+            app = of[1] + app.slice(of[0].length);
           }
           if (apps.includes(app)) boxes.push({ name: nameOf(c), running: runs(c), app });
         }

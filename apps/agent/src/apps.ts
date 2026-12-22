@@ -27,6 +27,7 @@ import { deleteSites, ensureSite, extractSite, pruneSites } from './static-sites
 import { pruneSecretFiles, secretMounts } from './secret-files.ts';
 import { appFolders, deleteFolders, folderMounts, parseFolders, useFolders, writeFolders } from './folders.ts';
 import { cpusArgs, parseCpus } from './cpus.ts';
+import { foldersOfApp } from './failover-volumes.ts';
 import { isProtected, restartPolicy, setDesired, store, whileChanging } from './failover-local.ts';
 import { agentConfig } from './config.ts';
 import { SLUG_RE } from './patterns.ts';
@@ -1082,6 +1083,7 @@ export async function activate(
     container: keep || null,
     port: keep ? await hostPortOf(keep) : null,
     stopped: false,
+    ...(isProtected(slug) ? { folders: await foldersOfApp(slug) } : {}),
     ...(Number.isInteger(deploy) ? { deploy } : {}),
   });
   for (const c of await appContainers(slug))

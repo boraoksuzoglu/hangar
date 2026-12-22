@@ -66,6 +66,8 @@ test('extensions: the common ones, plus what composer.json and the lock ask for'
     { require: { 'ext-json': '*', 'ext-imagick': '*', 'ext-foo;rm -rf /': '*' } },
     { packages: [{ require: { 'ext-sockets': '*', 'ext-mbstring': '*' } }] },
   );
+  assert.ok(!phpExtensions(null, null, '8.6').includes('redis'));
+  assert.ok(phpExtensions({ require: { 'ext-redis': '*' } }, null, '8.6').includes('redis'));
   assert.ok(e.includes('imagick') && e.includes('sockets') && e.includes('pdo_mysql') && e.includes('redis'));
   assert.ok(!e.includes('json') && !e.includes('mbstring') && !e.some((x) => /[^a-z0-9_-]/.test(x)));
 });
@@ -84,6 +86,7 @@ test('Laravel: found before its package.json, front end built next to PHP', asyn
   assert.deepEqual([p.kind, p.framework, p.containerPort], ['php', 'laravel', 8080]);
   const df = r.df();
   assert.match(df, /^FROM dunglas\/frankenphp:1-php8\.5 AS base$/m);
+  assert.match(df, /^RUN install-php-extensions .* redis-\d+\.\d+\.\d+ zip$/m); // never "the newest"
   assert.match(df, /composer install --no-dev/);
   assert.match(df, /COPY --from=node:22-slim/);
   assert.match(df, /npm ci && npm run build && rm -rf node_modules/);

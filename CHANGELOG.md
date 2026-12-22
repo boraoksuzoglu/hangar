@@ -9,6 +9,11 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+### Fixed
+
+- PHP apps could fail to build with `Cannot find php_phpser_api.h` since the Redis extension 6.4.0 came out: Hangar now installs a fixed version of it.
+- Apps that need PHP 8.6 never built: its image has no PECL, so the Redis extension is only added there if the app asks for it.
+
 ## [0.8.0] - 2026-12-22
 
 ### Added

@@ -130,8 +130,10 @@ const BUILT_IN = new Set(
 // offers, images, archives, languages, exact numbers, queue workers' signals.
 const COMMON = 'bcmath exif gd intl mysqli pcntl pdo_mysql pdo_pgsql pgsql redis zip'.split(' ');
 
-export function phpExtensions(composer: Composer | null, lock: Lock | null): string[] {
+export function phpExtensions(composer: Composer | null, lock: Lock | null, version = PHP_DEFAULT): string[] {
   const out = new Set(COMMON);
+  // Its image comes without PECL, where this one is from: only if the app asks for it.
+  if (version === '8.6') out.delete('redis');
   for (const r of [composer?.require, ...(lock?.packages ?? []).map((p) => p.require)])
     for (const k of Object.keys(r ?? {})) {
       const m = /^ext-([a-z0-9_-]{1,40})$/i.exec(k);
@@ -180,11 +182,12 @@ export async function phpApp(ctx: string, outputDir: string): Promise<PhpApp> {
     throw new Error(
       `no index.php in ${root || 'the root directory'}: set the output directory to the folder that has it (its web root)`,
     );
+  const version = phpVersion(composer, lock);
   return {
     framework: isLaravel(ctx) ? 'laravel' : 'php',
     symfony: !!composer?.require?.['symfony/framework-bundle'],
-    version: phpVersion(composer, lock),
-    extensions: phpExtensions(composer, lock),
+    version,
+    extensions: phpExtensions(composer, lock, version),
     composer: !!composer,
     root,
   };
@@ -270,6 +273,10 @@ fi
 exec frankenphp run --config /etc/hangar/Caddyfile --adapter caddyfile
 `;
 
+// The installer asks PECL for the newest version twice and may get two answers
+// in the hours after a release: it then configures one and downloads the other.
+const PINNED: Record<string, string> = { redis: 'redis-6.3.0' };
+
 export type FrontEnd = { image: string; install: string; build: string };
 
 export function phpDockerfile(
@@ -287,7 +294,7 @@ export function phpDockerfile(
   return [
     '# syntax=docker/dockerfile:1',
     `FROM dunglas/frankenphp:1-php${a.version} AS base`,
-    `RUN install-php-extensions ${a.extensions.join(' ')}`,
+    `RUN install-php-extensions ${a.extensions.map((x) => PINNED[x] ?? x).join(' ')}`,
     'WORKDIR /app',
     env ? `ENV ${env}` : '',
     'FROM base AS build',

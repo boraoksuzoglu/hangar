@@ -107,11 +107,13 @@ export async function protectService(slug: string) {
 export async function unprotectService(slug: string) {
   const { dir, db } = await describe(slug);
   return withLock(`svc:${slug}`, async () => {
-    if (!store.database(db.id)) return { ok: true };
+    const known = store.database(db.id);
+    if (!known) return { ok: true };
+    // Only what is the database here: started alone, a copy would show old data.
+    if (known.mode !== 'primary') throw new AgentError(409, `${slug} is a copy here`, 'FAILOVER_NOT_HERE');
     const up = await run('docker', ['inspect', '-f', '{{.State.Running}}', db.container], { timeoutMs: 20_000 });
     if (up.stdout.trim() !== 'true')
       await composeOk(slug, ['up', '-d', '--wait', '--wait-timeout', '600'], 15 * 60_000);
-    // A copy is not the database: starting it alone would show old data.
     if ((await pg.state(db)).recovery) throw new AgentError(409, `${slug} is a copy here`, 'FAILOVER_NOT_HERE');
     await pg.unprepare(db);
     await fs.rm(path.join(dir, OVERRIDE), { force: true });
@@ -194,7 +196,11 @@ export async function removeServiceCopy(slug: string) {
   const dir = serviceDir(slug);
   const id = databaseId(slug);
   return withLock(`svc:${slug}`, async () => {
-    if (!store.database(id)) return { ok: true };
+    const known = store.database(id);
+    if (!known) return { ok: true };
+    const up = await run('docker', ['inspect', '-f', '{{.State.Running}}', known.pg.container], { timeoutMs: 20_000 });
+    if (known.mode === 'primary' && up.stdout.trim() === 'true')
+      throw new AgentError(409, `${slug} runs on this server`, 'FAILOVER_RUNS_HERE');
     if (store.config()?.groups.some((g) => g.dbs.includes(id)))
       throw new AgentError(409, `${slug} is still protected`, 'FAILOVER_RUNS_HERE');
     await run('docker', ['rm', '-f', pg.helperName(id)], { timeoutMs: 60_000 });

@@ -154,8 +154,26 @@ chmod 600 "$2.new"; mv "$2.new" "$2"`;
 
 /** Undoes prepare(); the settings that need a restart go with the next one. */
 export async function unprepare(db: PgDb) {
+  // Sessions may go by the old setting for a moment more.
+  const alone = 'SET synchronous_commit = local;';
   await sql(db, [
     `ALTER SYSTEM RESET synchronous_standby_names;`,
+    `SELECT pg_reload_conf();`,
+    alone,
+    `DO $$ BEGIN ALTER ROLE ${ROLE} NOLOGIN; EXCEPTION WHEN undefined_object THEN NULL; END $$;`,
+    `SELECT pg_terminate_backend(active_pid, 5000) FROM pg_replication_slots WHERE slot_name = ${quote(STANDBY)} AND active;`,
+  ]);
+  // Before its limit goes: a slot nobody reads would fill the disk.
+  for (let i = 0; ; i++) {
+    try {
+      await dropSlot(db);
+      break;
+    } catch (e) {
+      if (i >= 10) throw e;
+      await new Promise((ok) => setTimeout(ok, 1000));
+    }
+  }
+  await sql(db, [
     `ALTER SYSTEM RESET hba_file;`,
     `ALTER SYSTEM RESET hot_standby;`,
     `ALTER SYSTEM RESET wal_log_hints;`,
@@ -164,13 +182,12 @@ export async function unprepare(db: PgDb) {
     `ALTER SYSTEM RESET wal_receiver_timeout;`,
     `ALTER SYSTEM RESET wal_receiver_status_interval;`,
     `SELECT pg_reload_conf();`,
-    `SELECT pg_terminate_backend(active_pid) FROM pg_replication_slots WHERE slot_name = ${quote(STANDBY)} AND active;`,
-  ]);
-  await dropSlot(db).catch(() => {}); // still in use for a moment: nothing keeps WAL past KEEP_WAL
-  await sql(db, [
-    `REVOKE EXECUTE ON FUNCTION pg_catalog.pg_ls_dir(text, boolean, boolean), pg_catalog.pg_stat_file(text, boolean),
-      pg_catalog.pg_read_binary_file(text), pg_catalog.pg_read_binary_file(text, bigint, bigint, boolean) FROM ${ROLE};`,
-    `DROP ROLE IF EXISTS ${ROLE};`,
+    alone,
+    `DO $$ BEGIN
+      REVOKE EXECUTE ON FUNCTION pg_catalog.pg_ls_dir(text, boolean, boolean), pg_catalog.pg_stat_file(text, boolean),
+        pg_catalog.pg_read_binary_file(text), pg_catalog.pg_read_binary_file(text, bigint, bigint, boolean) FROM ${ROLE};
+      DROP ROLE ${ROLE};
+    EXCEPTION WHEN undefined_object THEN NULL; END $$;`,
   ]);
 }
 
@@ -246,6 +263,8 @@ sed -i '/^primary_/d;/^synchronous_standby_names/d' postgresql.auto.conf
 /**
  * A fresh copy of the other server's database. Whatever is in this data
  * directory is gone: only for one that is itself a copy or was left behind.
+ * Through its own slot (renewSlot), which moves on meanwhile: a slot that
+ * waits for the end of a long copy would be lost past KEEP_WAL.
  */
 export async function copy(db: PgDb, password: string) {
   await offline(
@@ -256,7 +275,7 @@ export async function copy(db: PgDb, password: string) {
   );
   await offline(
     db,
-    `pg_basebackup -h "$LINK" -U "$ROLE" -D "$DATA" -X stream -c fast --no-password
+    `pg_basebackup -h "$LINK" -U "$ROLE" -D "$DATA" -X stream -S "$STANDBY" -c fast --no-password
      rm -f "$DATA/postmaster.pid"
      ${FOLLOW}`,
     { env: { PGPASSWORD: password }, ms: 12 * 3600_000 },
@@ -288,15 +307,15 @@ export async function endOf(db: PgDb): Promise<{ clean: boolean; at: string }> {
   const out = await offline(db, `LC_ALL=C pg_controldata -D "$DATA"`, { ms: 60_000 });
   const field = (name: string) => new RegExp(`^${name}: *(.+)$`, 'm').exec(out)?.[1].trim() ?? '';
   return {
-    clean: /^shut down( in recovery)?$/.test(field('Database cluster state')),
+    clean: field('Database cluster state') === 'shut down',
     at: field('Latest checkpoint location'),
   };
 }
 
-/** A copy: whether it has the very last record of a database that was shut down cleanly. */
+/** A copy: whether it has the very last record, whole, of a database that was shut down cleanly. */
 export async function hasAll(db: PgDb, end: string): Promise<boolean> {
   if (!LSN.test(end)) throw new PgError('invalid position');
-  return (await sql(db, `SELECT coalesce(pg_last_wal_receive_lsn() > ${quote(end)}::pg_lsn, false);`)) === 't';
+  return (await sql(db, `SELECT coalesce(pg_last_wal_replay_lsn() > ${quote(end)}::pg_lsn, false);`)) === 't';
 }
 
 /** A copy becomes the database. It then waits for nobody. Repeatable. */

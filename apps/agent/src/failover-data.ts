@@ -58,11 +58,15 @@ export type DataDeps = {
 
 /** The copy may be away this long before the database goes on without it. */
 const ALONE_MS = 10_000;
+/** One that is connected but does not get there. */
+const STUCK_MS = 60_000;
 const RETRY_MS = 15_000;
 /** How often a database with a complete copy is looked at. */
 const GOOD_MS = 2_500;
 /** A copy that receives nothing for so long, with the other server there, is made anew. */
 const DEAF_MS = 5 * 60_000;
+/** One that does not even start may still be working through its log. */
+const DEAD_MS = 15 * 60_000;
 
 type Watch = {
   busy: boolean; // something is being done with it
@@ -239,61 +243,59 @@ export class Databases {
       await this.pg.makeSlot(db.pg);
       w.up = true;
     }
-    if (!s.waits) {
-      bad();
-      // From the next look on every commit waits, and `mark` is taken then.
-      if (s.copy?.near) await this.pg.setWaits(db.pg, true);
-      return;
-    }
-    const same = s.copy?.pid === w.pid;
-    w.pid = s.copy?.pid ?? 0;
-    if (w.mark === null) {
-      await this.pg.settle(db.pg);
-      w.mark = (await this.pg.state(db.pg)).at;
-      return;
-    }
     // Twice on the same connection: one that went another way looks fine for
     // a moment while it keeps reconnecting.
-    if (s.copy?.sync && s.copy.has && same) {
+    const same = !!s.copy && s.copy.pid === w.pid;
+    w.pid = s.copy?.pid ?? 0;
+    if (!s.waits) {
+      bad();
+      w.badSince = -Infinity; // nobody waits: that has to be on record at once
+      if (!s.copy?.near || !same) return;
+      // From the next look on every commit waits, and `mark` is taken then.
+      await this.pg.setWaits(db.pg, true);
+      w.badSince = this.d.now();
+      return;
+    }
+    if (w.mark !== null && s.copy?.sync && s.copy.has && same) {
       w.good = true;
       w.badSince = null;
       w.next = this.d.now() + GOOD_MS;
-    } else {
-      w.good = false;
-      w.badSince ??= this.d.now();
+      return;
+    }
+    w.good = false;
+    w.badSince ??= this.d.now();
+    // Goes on alone, once "no longer complete" is on record. Only here, where
+    // `good` is decided too, and never while something else is being written.
+    if (
+      this.d.now() - w.badSince >= (s.copy ? STUCK_MS : ALONE_MS) &&
+      this.d.guard().synced(g.id) === false &&
+      !this.recording.has(g.id)
+    ) {
+      await this.pg.setWaits(db.pg, false);
+      w.mark = null;
+      return;
+    }
+    if (w.mark === null && s.copy) {
+      await this.pg.settle(db.pg);
+      w.mark = (await this.pg.state(db.pg)).at;
     }
   }
 
-  /**
-   * Puts on record whether the copies are complete. "No longer" first, and
-   * only then the database goes on alone.
-   */
+  /** Puts on record whether the copies are complete. */
   private async record(g: FailoverGroup) {
     if (this.recording.has(g.id)) return;
     this.recording.add(g.id);
     try {
       const guard = this.d.guard();
       const known = guard.synced(g.id);
-      const all = g.dbs.map((id) => ({ id, w: this.of(id), db: this.d.store.database(id) }));
+      const all = g.dbs.map((id) => ({ id, w: this.of(id) }));
       if (all.every((x) => x.w.good)) {
         if (known !== true && (await guard.setSync(g.id, true))) this.tell('protected', g.id, '');
         return;
       }
       const gone = all.filter((x) => x.w.badSince !== null && this.d.now() - x.w.badSince >= ALONE_MS);
-      if (!gone.length) return;
-      if (known !== false) {
-        if (!(await guard.setSync(g.id, false))) return;
+      if (gone.length && known !== false && (await guard.setSync(g.id, false)))
         this.tell('alone', g.id, gone.map((x) => x.id).join(', '));
-      }
-      for (const { w, db } of gone) {
-        // A copy that is catching up is not sent away again.
-        if (!w.up || !db || w.good || !this.d.running(db.pg.container)) continue;
-        const s = await this.pg.state(db.pg);
-        if (s.waits && !s.copy) {
-          await this.pg.setWaits(db.pg, false);
-          w.mark = null;
-        }
-      }
     } catch (e) {
       log.warn('failover', `${g.id}: ${(e as Error).message}`);
     } finally {
@@ -314,14 +316,29 @@ export class Databases {
     if (!db || !this.d.exists(db.pg.container)) return;
     const running = this.d.running(db.pg.container);
     if (db.mode === 'standby') {
-      if (!running) return void (await this.d.start(db.pg.container));
-      w.receiving = (await this.pg.state(db.pg)).receiving;
       w.next = this.d.now() + 5_000;
+      const s = running ? await this.pg.state(db.pg).catch((e: Error) => e) : null;
+      w.receiving = !!s && !(s instanceof Error) && s.receiving;
       if (w.receiving) return void (w.deafSince = null);
-      const other = await this.d.ask<{ up: boolean; lost: boolean }>('database', { group: g.id, db: id });
+      const failed = running
+        ? s
+        : await this.d.start(db.pg.container).then(
+            () => null,
+            (e: Error) => e,
+          );
+      const other = await this.d
+        .ask<{ up: boolean; lost: boolean }>('database', { group: g.id, db: id })
+        .catch((e: Error) => {
+          w.deafSince = null;
+          throw e;
+        });
       if (!other.up) return void (w.deafSince = null);
       w.deafSince ??= this.d.now();
-      if (!other.lost && this.d.now() - w.deafSince < DEAF_MS) return;
+      const limit = s && !(s instanceof Error) ? DEAF_MS : DEAD_MS;
+      if (!other.lost && this.d.now() - w.deafSince < limit) {
+        if (failed instanceof Error) throw failed;
+        return;
+      }
       log.warn('failover', `${id}: the copy cannot catch up any more and is made anew`);
       w.deafSince = null;
       this.set(id, 'empty');

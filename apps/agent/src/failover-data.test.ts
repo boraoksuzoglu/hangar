@@ -23,7 +23,7 @@ const group: FailoverGroup = { id: 'g1', home: 'a', data: true, apps: [], dbs: [
 const other = (n: Name): Name => (n === 'a' ? 'b' : 'a');
 let worlds = 0;
 
-function world(random: () => number = () => 0) {
+function world(random: () => number = () => 0, slow = false) {
   const base = path.join(dir, String(++worlds));
   const w = {
     now: 1_000_000,
@@ -39,6 +39,8 @@ function world(random: () => number = () => 0) {
     pids: 1,
     stall: false,
     fail: '' as string,
+    answering: null as (() => Promise<void>) | null, // while the next look is under way
+    broken: '' as string, // until it is copied anew
   };
   const make = (me: Name) => {
     const store = failoverStore(path.join(base, me), () => 'boot');
@@ -78,6 +80,12 @@ function world(random: () => number = () => 0) {
     step(`${me} ${what}`);
     if (w.fail === `${me} ${what}`) throw new Error(`${what} failed`);
   };
+  // A real database answers in its own time, and then with what was true before.
+  const late = async () => {
+    if (!slow || random() > 0.15) return;
+    const until = w.now + 1_000 * Math.ceil(random() * 4);
+    while (w.now < until) await new Promise((ok) => setImmediate(ok));
+  };
   const pgOf = (me: Name): Pg => ({
     pgPassword: () => 'x',
     async state(_db, mark) {
@@ -85,7 +93,7 @@ function world(random: () => number = () => 0) {
       if (!x.up || !x.box) throw new Error('not running');
       const to = s[other(me)];
       const on = flows(me);
-      return {
+      const seen = {
         recovery: x.recovery,
         waits: x.waits,
         at: String(x.log.length),
@@ -96,6 +104,11 @@ function world(random: () => number = () => 0) {
         receiving: x.recovery && flows(other(me)),
         prepared: true,
       };
+      const hook = w.answering;
+      w.answering = null;
+      await hook?.();
+      await late();
+      return seen;
     },
     async setWaits(_db, on) {
       await act(me, `waits ${on}`);
@@ -118,6 +131,7 @@ function world(random: () => number = () => 0) {
       await act(me, 'copy');
       if (!w.link) throw new Error('no link');
       Object.assign(s[me], { log: [...s[other(me)].log], recovery: true });
+      if (w.broken === me) w.broken = '';
     },
     async rewind() {
       await act(me, 'rewind');
@@ -138,7 +152,9 @@ function world(random: () => number = () => 0) {
       owner: () => ({ server: w.owner, open: w.open }),
       synced: () => w.sync,
       async setSync(_g: string, on: boolean) {
-        if (!w.bucket) return false;
+        const { owner } = w;
+        await late();
+        if (!w.bucket || w.owner !== owner) return false;
         step(`sync ${on}`);
         w.sync = on;
         return true;
@@ -152,7 +168,10 @@ function world(random: () => number = () => 0) {
       config: () => ({ me, peer: other(me), key: '' }) as FailoverConfig,
       now: () => w.now,
       pg: pgOf(me),
-      start: async () => void ((s[me].box = true), (s[me].pid = ++w.pids)),
+      start: async () => {
+        if (w.broken === me) throw new Error('it ended at once');
+        Object.assign(s[me], { box: true, pid: ++w.pids });
+      },
       running: () => s[me].box,
       exists: () => true,
       tunnel: async () => null,
@@ -204,12 +223,15 @@ function world(random: () => number = () => 0) {
         w.now += 1_000;
         for (const me of ['a', 'b'] as const) {
           if (!s[me].up) continue;
+          if (w.broken === me) s[me].box = false;
           // As the guard does: what was the database never runs beside the other one.
           if (w.owner !== me && s[me].box && s[me].store.database(ID)!.mode !== 'standby') s[me].box = false;
           dbs[me].tick(group, w.owner === me, w.owner !== me);
         }
         flow();
         for (let j = 0; j < 12; j++) await new Promise((ok) => setImmediate(ok));
+        const x = s[w.owner];
+        if (w.sync && x.up && x.box && !x.recovery) assert.ok(x.waits, 'on record as complete, and nobody waits');
       }
     },
     mode: (me: Name) => s[me].store.database(ID)!.mode,
@@ -316,6 +338,64 @@ test('a database that cannot be wound back is copied anew', async () => {
   assert.equal(x.mode('a'), 'standby');
 });
 
+test('it goes away while it is being looked at: the record never says more than is true', async () => {
+  const x = world();
+  await x.tick(40);
+  x.w.link = false;
+  await x.tick(10);
+  x.w.link = true;
+  x.flow();
+  x.w.bucket = false;
+  await x.tick(2);
+  // This look still finds it complete, and answers when it is long gone.
+  let answer = () => {};
+  x.w.bucket = true;
+  x.s.a.pid = 77;
+  await x.tick();
+  x.w.link = false;
+  await x.tick(9);
+  x.w.link = true;
+  x.flow();
+  await x.tick();
+  x.w.answering = () => {
+    x.w.link = false;
+    return new Promise((ok) => (answer = ok));
+  };
+  await x.tick();
+  answer();
+  await x.tick(30);
+  assert.deepEqual([x.w.sync, x.s.a.waits], [false, false]);
+});
+
+test('a copy that does not start any more is made anew', async () => {
+  const x = world();
+  await x.tick(40);
+  x.w.broken = 'b';
+  x.steps();
+  await x.tick(14 * 60);
+  assert.equal(x.mode('b'), 'standby', 'it may still be working through its log');
+  assert.ok(!x.dbs.b.following(group));
+  await x.tick(3 * 60);
+  assert.ok(x.steps().includes('b copy'));
+  await x.tick(40);
+  assert.ok(x.dbs.a.synced(group));
+});
+
+test('a copy that is connected but never gets there does not hold up the database', async () => {
+  const x = world();
+  await x.tick(40);
+  x.w.link = false;
+  await x.tick(15);
+  x.commit();
+  Object.assign(x.w, { link: true, stall: true });
+  await x.tick(5);
+  x.commit();
+  await x.tick(40);
+  assert.deepEqual([x.w.sync, x.w.confirmed], [false, [1]]);
+  await x.tick(40);
+  assert.deepEqual([x.w.sync, x.w.confirmed], [false, [1, 2]]);
+});
+
 test('a planned switch: handed over only when everything is there, and nothing is wound back', async () => {
   const x = world();
   await x.tick(40);
@@ -341,7 +421,7 @@ test('whatever goes wrong: what was confirmed is on the server that takes over',
   for (let seed = from; seed < from + Number(process.env.SEEDS ?? 40); seed++) {
     let n = seed * 2654435761;
     const random = () => (n = (n * 1664525 + 1013904223) >>> 0) / 2 ** 32;
-    const x = world(random);
+    const x = world(random, true);
     let last: Name = 'a';
     for (let i = 0; i < 250; i++) {
       const r = random();

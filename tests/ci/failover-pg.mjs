@@ -139,7 +139,14 @@ async function main() {
       ...['run', '--rm', '--user', 'root', '--entrypoint', 'sh', '-v', 'zz-fo-a-k:/from:ro', '-v', 'zz-fo-b-k:/to'],
       ...[IMAGE, '-c', 'cp -a /from/. /to/'],
     );
+  const kept = `SELECT restart_lsn FROM pg_replication_slots WHERE slot_name = '${pg.STANDBY}';`;
+  const from = await pg.sql(a, kept);
+  await pg.sql(a, 'CHECKPOINT; SELECT pg_switch_wal();');
   await timed('copied', () => pg.copy(b, PASSWORD));
+  check(
+    'what is kept for it moved on with the copy',
+    (await pg.sql(a, `SELECT '${from}'::pg_lsn < (${kept.slice(0, -1)});`)) === 't',
+  );
   docker('start', 'zz-fo-b');
   await up(b);
   check('the copy follows', (await pg.state(b)).recovery);

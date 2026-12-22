@@ -126,7 +126,12 @@ test('certificates for the server that stands by', async () => {
   assert.equal(certProblem('app.example.com', one), null);
   assert.match(certProblem('app.example.com', other)!, /cover/);
   assert.match(certProblem('app.example.com', { crt: one.crt, key: two.key })!, /key/);
-  assert.match(certProblem('app.example.com', cert('app.example.com', 3))!, /week/);
+  const days = (n: number) => Date.now() + n * 86_400_000;
+  assert.match(certProblem('app.example.com', one, days(54))!, /soon/);
+  // A short-lived one is used for most of its life.
+  const short = cert('app.example.com', 3);
+  assert.equal(certProblem('app.example.com', short), null);
+  assert.match(certProblem('app.example.com', short, days(2.8))!, /soon/);
 
   assert.equal((await importCerts({ certs: { 'app.example.com': one } })).changed, true);
   const first = await copiedCert('app.example.com');

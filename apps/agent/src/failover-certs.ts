@@ -2,7 +2,7 @@
 // request its own (the address points at the other one), so it gets those of
 // the server that serves them, through the core. Once the address has moved
 // here for good, the proxy renews as usual: a copied certificate is only used
-// while it stays valid for a week.
+// while it stays valid for a week (less for a short-lived one).
 //
 //   nginx: the host helper copies them to proxy/nginx/certs-out (the agent has
 //          no access to /etc/letsencrypt); received ones are named in
@@ -31,7 +31,9 @@ export function certProblem(domain: string, c: Cert, now = Date.now()): string |
     const x = new X509Certificate(c.crt);
     if (!x.checkHost(domain)) return 'it does not cover the name';
     if (!x.checkPrivateKey(createPrivateKey(c.key))) return 'the key does not belong to it';
-    if (Date.parse(x.validTo) - now < COPY_MIN_MS) return 'it ends in less than a week';
+    // A week, or less for one that is short-lived anyway.
+    const life = Date.parse(x.validTo) - Date.parse(x.validFrom);
+    if (Date.parse(x.validTo) - now < Math.min(COPY_MIN_MS, life / 6)) return 'it ends soon';
     return null;
   } catch {
     return 'it cannot be read';

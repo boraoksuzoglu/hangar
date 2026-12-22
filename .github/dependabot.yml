@@ -20,6 +20,10 @@ updates:
     groups:
       npm-minor-and-patch:
         update-types: [minor, patch]
+      # Released together; a new major of one does not build with the old other.
+      fumadocs:
+        patterns: ['fumadocs-*']
+        update-types: [major]
     ignore:
       # The types follow the supported runtime, Node 24 (package.json engines),
       # so they move with it, not ahead of it.

@@ -25,7 +25,7 @@ if (mode === 'seed') {
   if (ins.error) fail(`insert: ${ins.error.message}`);
   const up = await sb.storage
     .from('files')
-    .upload(`${uid}/hello.txt`, new Blob(['restored file content']), { upsert: true });
+    .upload(`${uid}/hello.txt`, new Blob(['restored file content'], { type: 'text/x-hangar' }), { upsert: true });
   if (up.error) fail(`upload: ${up.error.message}`);
   console.log('PASS seed: 1 user, 3 rows, 1 file');
 } else if (mode === 'verify') {
@@ -38,6 +38,7 @@ if (mode === 'seed') {
   const file = await sb.storage.from('files').download(`${data.user.id}/hello.txt`);
   if (file.error) fail(`download: ${file.error.message}`);
   if ((await file.data.text()) !== 'restored file content') fail('file content differs');
+  if (file.data.type !== 'text/x-hangar') fail(`the file's type is ${file.data.type}`);
   console.log('PASS verify: same user signs in, 3 rows and the file are back');
 } else fail('mode must be seed or verify');
 process.exit(0);

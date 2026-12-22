@@ -23,7 +23,8 @@ COPY --from=dockercli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/
 COPY --from=dockercli /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
 # age (backup encryption), rclone (S3-compatible upload), git (app sources and
 # Hangar's own updates), curl (./hangar waits for the core with it).
-RUN apk add --no-cache age rclone tar git curl findutils unzip
+# attr: the types of Supabase Storage files are extended attributes.
+RUN apk add --no-cache age rclone tar attr git curl findutils unzip
 WORKDIR /app
 RUN npm install -g pnpm@10.33.2 >/dev/null
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./

@@ -41,6 +41,7 @@ import {
   vaultUnreadable,
   writeVaultKey,
 } from './vault-key.ts';
+import { restoreFileTypes, WITH_ATTRIBUTES } from './storage-files.ts';
 import { validateServers, withPrivateDir, writeServerEnvTree } from './envfiles.ts';
 import { agentConfig } from './config.ts';
 import { countMailTemplates, mailProfiles, syncMailTemplates } from './mail-templates.ts';
@@ -510,7 +511,9 @@ export async function backupProject(slug: string) {
         });
       }
 
-      const storage = spawnLogged('tar', ['-C', path.join(dir, 'volumes'), '-cf', '-', 'storage']);
+      const storage = spawnLogged('tar', [
+        ...['-C', path.join(dir, 'volumes'), ...WITH_ATTRIBUTES, '-cf', '-', 'storage'],
+      ]);
       storage.child.stdin!.end();
       objects['storage.tar.age'] = await upload(s3, recipient, `${prefix}/storage.tar.age`, {
         stdout: storage.child.stdout!,
@@ -1222,9 +1225,13 @@ export async function restoreProject(slug: string, input: RestoreInput) {
           s3,
           idFile,
           `${input.source}/storage.tar.age`,
-          spawnLogged('tar', ['-C', path.join(dir, 'volumes'), '-xf', '-']),
+          spawnLogged('tar', ['-C', path.join(dir, 'volumes'), ...WITH_ATTRIBUTES, '-xf', '-']),
         );
         report.push('storage files restored');
+        // Backups from before they were kept have none.
+        await restoreFileTypes(dir).catch((e: Error) =>
+          report.push(`warning: the types of the Storage files could not be restored: ${e.message}`),
+        );
 
         // Edge Functions and their secrets, the Auth e-mail templates (backups
         // from before they were included simply have none).

@@ -27,6 +27,7 @@ import {
   reapMeta,
   projectDir,
 } from './projects.ts';
+import { checkFileTypes } from './storage-files.ts';
 import { markOrigin, receiptOf, requireOrigin, requireReceipt, verifyOrigin } from './receipts.ts';
 import { confirmWithdrawn, siteStatus, syncSites, type Site } from './proxy-nginx.ts';
 import { caddyStatus, caddyWithdrawn, syncCaddy } from './proxy-caddy.ts';
@@ -539,6 +540,7 @@ void migrationSweep();
 setInterval(() => void migrationSweep(), 3600_000).unref();
 
 // Projects made before Realtime became optional keep it; postgres-meta stops when idle.
+setTimeout(() => void checkFileTypes(), 60_000).unref();
 migrateFeatures().catch((e) => log.error('projects', `features migration: ${e.message}`));
 setInterval(() => reapMeta().catch((e) => log.error('projects', `meta reaper: ${e.message}`)), 60_000).unref();
 

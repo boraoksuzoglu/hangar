@@ -66,6 +66,7 @@ import { stampNewProject } from './upgrade.ts';
 import { agentConfig } from './config.ts';
 import { copyMailTemplates } from './mail-templates.ts';
 import { log } from './log.ts';
+import { copyStorageFiles, restoreFileTypes } from './storage-files.ts';
 import { VAULT_KEY_OBJECT, captureVaultKey, readVaultKey, vaultUnreadable, writeVaultKey } from './vault-key.ts';
 
 const TEMPLATES = agentConfig().templates;
@@ -1086,10 +1087,7 @@ export async function pitrRestore(
         }
 
         // Files and functions as they are now in the source.
-        await fs.rm(path.join(dst, 'volumes/storage'), { recursive: true, force: true });
-        await runOk('cp', ['-a', path.join(src, 'volumes/storage'), path.join(dst, 'volumes/storage')], {
-          timeoutMs: 3600_000,
-        });
+        await copyStorageFiles(src, dst);
         for (const e of (
           await fs.readdir(path.join(src, 'volumes/functions'), { withFileTypes: true }).catch(() => [])
         ).filter((e) => e.isDirectory() && e.name !== 'main'))
@@ -1107,6 +1105,9 @@ export async function pitrRestore(
           cwd: dst,
           timeoutMs: 600_000,
         });
+        await restoreFileTypes(dst).catch((e: Error) =>
+          report.push(`warning: the types of the Storage files could not be restored: ${e.message}`),
+        );
         const vault = await vaultUnreadable(dst, vaultWhy);
         if (vault) report.push(`warning: ${vault}`);
         return { slug: target, report, recoveredTo: latest ? at : when.toISOString() };

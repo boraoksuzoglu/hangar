@@ -16,6 +16,7 @@ import { stampNewProject } from './upgrade.ts';
 import { WRITABLE_KEYS } from './settings.ts';
 import { copyMailTemplates } from './mail-templates.ts';
 import { agentConfig } from './config.ts';
+import { copyStorageFiles, restoreFileTypes } from './storage-files.ts';
 import { readVaultKey, vaultUnreadable, writeVaultKey } from './vault-key.ts';
 
 const TEMPLATES = agentConfig().templates;
@@ -177,10 +178,10 @@ export async function cloneProject(
       );
       if (vault) report.push(`warning: ${vault}`);
 
-      await fs.rm(path.join(dst, 'volumes/storage'), { recursive: true, force: true });
-      await runOk('cp', ['-a', path.join(src, 'volumes/storage'), path.join(dst, 'volumes/storage')], {
-        timeoutMs: 3600_000,
-      });
+      await copyStorageFiles(src, dst);
+      await restoreFileTypes(dst).catch((e: Error) =>
+        report.push(`warning: the types of the Storage files could not be restored: ${e.message}`),
+      );
       report.push('storage files copied');
 
       const fns = (

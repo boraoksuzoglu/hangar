@@ -291,10 +291,34 @@ export function spawnLogged(
 
 type Spawned = ReturnType<typeof spawnLogged>;
 
+/**
+ * `out | to`, the way a shell does it: when `to` ends early, whoever writes
+ * `out` has to end too. Node only stops reading `out` then, and its writer
+ * waits forever once the pipe is full (a wrong backup key: age exits at once,
+ * and the download of anything larger than the pipe hung). After an error of
+ * `to` the writer is cut off; the returned function says whether that
+ * happened (its broken pipe is not the cause then). After a good end the rest
+ * is read and dropped.
+ */
+export function link(out: Readable, to: ChildProcess, through?: Transform): () => boolean {
+  let cut = false;
+  (through ? out.pipe(through) : out).pipe(to.stdin!);
+  const ended = (ok: boolean) => {
+    if (out.readableEnded || out.destroyed) return;
+    out.unpipe();
+    if (ok) return void out.resume();
+    cut = true;
+    out.destroy();
+  };
+  to.once('error', () => ended(false));
+  to.once('exit', (code) => ended(code === 0));
+  return () => cut;
+}
+
 // `a | b` without a shell: a's stdin is the sink's input, b's output goes
 // wherever b's goes. Done when both are.
 export function pipeTo(a: Spawned, b: Spawned): Spawned {
-  a.child.stdout!.pipe(b.child.stdin!);
+  link(a.child.stdout!, b.child);
   return { child: a.child, err: a.err, exit: b.exit, done: Promise.all([a.done, b.done]).then(() => {}) };
 }
 
@@ -329,8 +353,8 @@ export async function upload(
       cb(null, chunk);
     },
   });
-  source.stdout.pipe(age.child.stdin!);
-  age.child.stdout!.pipe(counter).pipe(rc.child.stdin!);
+  link(source.stdout, age.child);
+  link(age.child.stdout!, rc.child, counter);
   await Promise.all([source.done, age.done, rc.done]);
   return bytes;
 }
@@ -778,11 +802,12 @@ export async function download(
   const rc = spawnLogged('rclone', ['cat', `${REMOTE}:${s3.bucket}/${key}`], { env: rcloneEnv(s3) });
   const age = spawnLogged('age', ['-d', '-i', idFile]);
   rc.child.stdin!.end();
-  rc.child.stdout!.pipe(age.child.stdin!);
-  age.child.stdout!.pipe(sink.child.stdin!);
+  const noAge = link(rc.child.stdout!, age.child);
+  const noSink = link(age.child.stdout!, sink.child);
   const [a, b, c] = await Promise.allSettled([rc.done, age.done, sink.done]);
-  if (a.status === 'rejected') throw a.reason;
-  if (b.status === 'rejected')
+  // The one that failed, not those it cut off.
+  if (a.status === 'rejected' && !noAge()) throw a.reason;
+  if (b.status === 'rejected' && !noSink())
     throw new AgentError(400, `decryption failed (wrong private key?): ${(b.reason as Error).message}`);
   if (c.status === 'rejected') {
     if (!tolerateSink) throw c.reason;

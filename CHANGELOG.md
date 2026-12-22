@@ -9,6 +9,10 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A **wrong backup key is an error at once**. With a backup larger than about 100 KB, a restore, a move or a verification with the wrong key waited for hours instead, and an app or service being moved stayed stopped meanwhile. Uploads that fail no longer leave `pg_dump` waiting either.
+
 ## [0.6.0] - 2026-12-22
 
 ### Added

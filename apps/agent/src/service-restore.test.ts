@@ -422,6 +422,27 @@ test('feed: a step past its deadline is stopped and is an error', { timeout: 30_
   await assert.rejects(B.feed(file, B.spawnLogged('sh', ['-c', 'head -c 10 >/dev/null'])), /EPIPE|premature/i);
 });
 
+test('a wrong backup key is an error at once, also for a backup larger than a pipe', { timeout: 30_000 }, async () => {
+  service('big1', 'redis', [{ type: 'redis', service: 'redis', file: 'dump.rdb' }]);
+  const source = putBackup('big1', 'redis', { 'dump.rdb': `REDIS0011${'d'.repeat(4 * 1024 * 1024)}` });
+  await assert.rejects(
+    S.restoreService('big1', { source, identity: 'AGE-SECRET-KEY-1WRONG' }),
+    /decryption failed \(wrong private key\?\): .*no identity matched/,
+  );
+});
+
+test('a pipe: the end of the reader ends the writer', { timeout: 30_000 }, async () => {
+  const B = await import('./backup.ts');
+  const endless = B.spawnLogged('cat', ['/dev/zero']);
+  await assert.rejects(B.pipeTo(endless, B.spawnLogged('sh', ['-c', 'exit 3'])).done, /sh exited 3/);
+  await assert.rejects(endless.done);
+  await assert.rejects(B.pipeTo(B.spawnLogged('cat', ['/dev/zero']), B.spawnLogged('no-such-program', [])).done);
+  // A reader that has seen enough and is content: the writer finishes too.
+  const all = B.spawnLogged('head', ['-c', '4000000', '/dev/zero']);
+  await B.pipeTo(all, B.spawnLogged('head', ['-c', '10'])).done;
+  assert.equal(all.exit.code, 0);
+});
+
 test('disaster recovery: a service comes back with its old passwords, but on 127.0.0.1', async () => {
   reset();
   // Its .env from the registry backup: open to the internet then.

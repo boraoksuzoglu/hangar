@@ -39,6 +39,7 @@ import {
   declaredVaultKey,
   requireConfig,
   spawnLogged,
+  link,
   spawnToFile,
   stamp,
   upload,
@@ -493,7 +494,7 @@ async function baseBackupLocked(slug: string) {
     );
     tar.child.stdin!.end();
     const gz = spawnLogged('gzip', ['-c']);
-    tar.child.stdout!.pipe(gz.child.stdin!);
+    link(tar.child.stdout!, gz.child);
     const bytes = await upload(s3, recipient, `${prefix}/base.tar.gz.age`, {
       stdout: gz.child.stdout!,
       done: Promise.all([tar.done, gz.done]).then(() => {}),

@@ -11,7 +11,7 @@ import { run, runOk, tail, withLock } from './exec.ts';
 import { generateEnv, parseEnv, patchEnv } from './project-env.ts';
 import { parseCpus } from './cpus.ts';
 import { AgentError, projectDir, status, componentEnv, componentsOf, upgradeComponentEnv } from './projects.ts';
-import { spawnLogged } from './backup.ts';
+import { link, spawnLogged } from './backup.ts';
 import { stampNewProject } from './upgrade.ts';
 import { WRITABLE_KEYS } from './settings.ts';
 import { copyMailTemplates } from './mail-templates.ts';
@@ -24,9 +24,9 @@ const TEMPLATES = agentConfig().templates;
 // non-zero (pg_restore and psql report harmless errors that way).
 async function pipe(a: ReturnType<typeof spawnLogged>, b: ReturnType<typeof spawnLogged>, tolerate = false) {
   a.child.stdin!.end();
-  a.child.stdout!.pipe(b.child.stdin!);
+  const cut = link(a.child.stdout!, b.child);
   const [ra, rb] = await Promise.allSettled([a.done, b.done]);
-  if (ra.status === 'rejected') throw ra.reason;
+  if (ra.status === 'rejected' && !cut()) throw ra.reason;
   if (rb.status === 'rejected' && !tolerate) throw rb.reason;
   return rb.status === 'fulfilled';
 }

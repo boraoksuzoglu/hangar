@@ -20,7 +20,7 @@ import { randomBytes } from 'node:crypto';
 import { run, tail } from './exec.ts';
 import { parseEnv } from './project-env.ts';
 import { AgentError, HANGAR_HOME, projectDir } from './projects.ts';
-import { spawnLogged } from './backup.ts';
+import { link, spawnLogged } from './backup.ts';
 import { composeImages } from './upgrade.ts';
 import { agentConfig } from './config.ts';
 
@@ -391,8 +391,13 @@ async function load(id: string, ep: Endpoint) {
       { cwd: projectDir(ep.project) },
     );
     cat.child.stdin!.end();
-    cat.child.stdout!.pipe(psql.child.stdin!);
-    const settled = await Promise.allSettled([cat.done, psql.done]);
+    const cut = link(cat.child.stdout!, psql.child);
+    const settled = await Promise.allSettled([
+      cat.done.catch((e) => {
+        if (!cut()) throw e;
+      }),
+      psql.done,
+    ]);
     return loadResult(
       settled.flatMap((x) => (x.status === 'rejected' ? [String((x.reason as Error)?.message ?? x.reason)] : [])),
       psql.err.s,

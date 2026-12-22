@@ -20,6 +20,7 @@ export type Db = {
   dataDir: string;
   config?: string; // postgresql.conf, when it is not in the data directory
   keys?: string; // a folder outside the data directory the data cannot be read without
+  archive?: string; // the project's folder, when its WAL may be archived (failover-wal.ts)
 };
 
 export type DbState = {

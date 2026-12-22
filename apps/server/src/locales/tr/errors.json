@@ -545,6 +545,6 @@
   "STORAGE_NOT_RUNNING": "Bunun için projenin çalışıyor olması gerekir.",
   "STORAGE_ON_DISK": "Bu projenin dosyaları bu diskte ve kullanımda.",
   "STORAGE_WHERE": "Dosyaların nereye gideceğini seçin: \"bucket\" ya da \"disk\".",
-  "FAILOVER_PROJECT_PITR": "Supabase projesinde belirli bir ana dönme (PITR) açık. Yedek sunucu böyle projeleri henüz koruyamıyor; önce onu kapat.",
+  "FAILOVER_PITR_BUSY": "Bu Supabase projesinde belirli ana dönüş şu anda hazırlanıyor. Birkaç dakika sonra yeniden dene.",
   "FAILOVER_PORT_USED": "{{server}} üzerinde {{port}} portunu başka bir program kullanıyor; orada başlatılamaz. Portu boşaltıp yeniden dene."
 }

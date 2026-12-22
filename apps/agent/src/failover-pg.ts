@@ -12,6 +12,7 @@
 import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto';
 import { tail } from './exec.ts';
 import type { Db, DbState } from './failover-engine.ts';
+import { putWalAside } from './failover-wal.ts';
 import { DbError, docker, helperName, LINK, offline as offlineAs } from './failover-offline.ts';
 
 export type PgDb = Db;
@@ -211,6 +212,7 @@ export const putKeys = (db: PgDb, packed: string) =>
 
 // Turns the data directory into one that follows the other server.
 const FOLLOW = `cd "$DATA"
+rm -rf hangar_wal # the other server uploads its own
 touch standby.signal
 sed -i '/^primary_/d;/^synchronous_standby_names/d' postgresql.auto.conf
 { echo "primary_conninfo = 'host=$LINK user=$ROLE password=$PGPASSWORD application_name=$STANDBY sslmode=disable connect_timeout=10'"
@@ -223,6 +225,7 @@ sed -i '/^primary_/d;/^synchronous_standby_names/d' postgresql.auto.conf
  * waits for the end of a long copy would be lost past KEEP_WAL.
  */
 export async function copy(db: PgDb, password: string) {
+  if (db.archive) await putWalAside(db.archive);
   await offline(
     db,
     `find "$DATA" -mindepth 1 -delete
@@ -244,6 +247,7 @@ export async function copy(db: PgDb, password: string) {
  * the WAL for that is gone; then copy().
  */
 export async function rewind(db: PgDb, password: string) {
+  if (db.archive) await putWalAside(db.archive);
   // The number in postmaster.pid is that of a process in a container that is gone.
   await offline(
     db,
@@ -255,8 +259,10 @@ export async function rewind(db: PgDb, password: string) {
 }
 
 /** After a clean stop with nothing missing on the other server: it follows without rewinding. */
-export const follow = (db: PgDb, password: string) =>
-  offline(db, FOLLOW, { env: { PGPASSWORD: password }, ms: 60_000 });
+export async function follow(db: PgDb, password: string) {
+  if (db.archive) await putWalAside(db.archive);
+  await offline(db, FOLLOW, { env: { PGPASSWORD: password }, ms: 60_000 });
+}
 
 /** Where a stopped database ended. `clean`: it was shut down, not killed. */
 export async function endOf(db: PgDb): Promise<{ clean: boolean; at: string }> {

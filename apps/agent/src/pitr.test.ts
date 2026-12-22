@@ -109,7 +109,7 @@ if (i >= 0) {
   const secrets = fs.existsSync(path.join(home, 'vault-secrets')) ? fs.readFileSync(path.join(home, 'vault-secrets'), 'utf8').trim() : '0';
   if (/to_regclass/.test(sql)) console.log('t');
   else if (/from vault/.test(sql)) { if (secrets === '?') process.exit(2); console.log(secrets); }
-  else if (/pg_control_system/.test(sql)) console.log(sysid + ' 1 16MB');
+  else if (/pg_control_system/.test(sql)) { const t = path.join(home, 'timeline'); console.log(sysid + ' ' + (fs.existsSync(t) ? fs.readFileSync(t, 'utf8') : '1') + ' 16MB'); }
   else if (/show archive_mode/.test(sql)) console.log('on');
   process.exit(0);
 }
@@ -909,4 +909,60 @@ test('the newest state is never taken from an older period when a newer one cann
     for (const g of [NEW, OLD]) fs.rmSync(genDir(g), { recursive: true, force: true });
     setMarker({});
   }
+});
+
+test('failover: WAL of the time before a takeover goes to its archive, from a server that is a copy now', async () => {
+  reset();
+  fs.rmSync(genDir(), { recursive: true, force: true });
+  const { putWalAside } = await import('./failover-wal.ts');
+  const { store } = await import('./failover-local.ts');
+  const whole = Buffer.concat([segment(), Buffer.alloc(1024 * 1024 - segment().length)]);
+  setMarker({ generation: GEN, systemId: SYSID, walSegSize: 1024 * 1024, lastBase: undefined });
+  fs.writeFileSync(path.join(wal, SEG1), whole);
+  fs.writeFileSync(path.join(wal, SEG2), segment()); // cut short
+  await putWalAside(proj);
+  assert.deepEqual(fs.readdirSync(wal), []);
+  // The data is the other server's from here on, and so is what gets archived there.
+  fs.writeFileSync(path.join(wal, '000000020000000000000005'), whole);
+  old(path.join(wal, '000000020000000000000005'));
+  store.saveDatabase('sb-demo', { pg: {} as never });
+  store.saveMode('sb-demo', 'standby');
+  fs.writeFileSync(flag('fail-upload'), '');
+  await P.pitrTick();
+  assert.ok(fs.existsSync(path.join(proj, '.hangar/pitr-wal', GEN, SEG1)), 'kept while the storage is down');
+  fs.rmSync(flag('fail-upload'));
+  await P.pitrTick();
+  assert.deepEqual([shipped(SEG1), shipped(SEG2), shipped('000000020000000000000005')], [true, false, false]);
+  assert.ok(!fs.existsSync(path.join(proj, '.hangar/pitr-wal')));
+  assert.ok(!fs.existsSync(path.join(genDir(), 'base')), 'a copy takes no base backup');
+  store.removeDatabase('sb-demo');
+});
+
+test('failover: the server that took over starts with a base backup, and both name one archive', async () => {
+  reset();
+  fs.rmSync(genDir(), { recursive: true, force: true });
+  const now = new Date().toISOString();
+  setMarker({
+    generation: GEN,
+    systemId: SYSID,
+    timeline: 1,
+    lastBase: now,
+    lastBaseAttempt: new Date(Date.now() - 5).toISOString(),
+  });
+  await P.pitrTick();
+  assert.ok(!fs.existsSync(path.join(genDir(), 'base')), 'the one of today is enough');
+  fs.writeFileSync(flag('timeline'), '2');
+  await P.pitrTick();
+  fs.rmSync(flag('timeline'));
+  assert.equal(fs.readdirSync(path.join(genDir(), 'base')).length, 1);
+  const a = (await P.archiveOf('demo'))!;
+  assert.deepEqual([a.generation, a.systemId], [GEN, SYSID]);
+  // On the other server: its own notes on this archive stay, those on another go.
+  await P.joinArchive('demo', a);
+  assert.ok(marker().lastBase);
+  await P.joinArchive('demo', { ...a, generation: `${SYSID}-20261202T000000Z` });
+  assert.equal(marker().lastBase, undefined);
+  await assert.rejects(() => P.joinArchive('demo', { ...a, generation: '../x' }), /invalid archive/);
+  await P.joinArchive('demo', null);
+  assert.equal(await P.archiveOf('demo'), null);
 });

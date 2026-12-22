@@ -20,7 +20,9 @@ import { isProjectCopy, projectBoxes, projectFiles, projectKey, store } from './
 import * as pg from './failover-pg.ts';
 import { DIGEST_RE, imageOf, notHereIn, roomFor } from './failover-services.ts';
 import { parseEnv, patchEnv } from './project-env.ts';
+import { log } from './log.ts';
 import { AgentError, HANGAR_HOME, projectDir } from './projects.ts';
+import { archiveOf, joinArchive, shipAside, type Archive } from './pitr.ts';
 import { bucketOf } from './storage-bucket.ts';
 
 export const projectDb = (slug: string) => `sb-${slug}`;
@@ -28,7 +30,16 @@ const notHere = (id: string) => notHereIn(id, (g) => g.dbs.includes(id));
 const LAYER = 'hangar.failover.yml';
 const FILES = 'docker-compose.yml:hangar.override.yml';
 /** Never copied: the data itself, and what belongs to one server only. */
-const LEFT_OUT = ['volumes/db/data', 'volumes/storage', '.hangar/fn-work', '.hangar-receipt', '.hangar-origin', LAYER];
+const LEFT_OUT = [
+  'volumes/db/data',
+  'volumes/storage',
+  '.hangar/fn-work',
+  '.hangar/pitr.json', // (pitrOf)
+  '.hangar/pitr-wal',
+  '.hangar-receipt',
+  '.hangar-origin',
+  LAYER,
+];
 const MAX_FILES = 64 * 1024 * 1024;
 
 const compose = (slug: string, args: string[], timeoutMs = 10 * 60_000) =>
@@ -48,6 +59,7 @@ export const databaseOf = (slug: string): pg.PgDb => ({
   dataDir: '/var/lib/postgresql/data',
   config: '/etc/postgresql/postgresql.conf',
   keys: '/etc/postgresql-custom',
+  archive: projectDir(slug),
 });
 
 async function envOf(slug: string) {
@@ -97,12 +109,6 @@ const UP = ['up', '-d', '--wait', '--wait-timeout', '600'];
 
 // ---------------- where it runs ----------------
 
-/** Why this project cannot be protected (yet). */
-function check(slug: string) {
-  if (existsSync(path.join(projectDir(slug), '.hangar/pitr.json')))
-    throw new AgentError(409, 'point-in-time recovery is on', 'FAILOVER_PROJECT_PITR');
-}
-
 /** Fit for failover. Its containers are made anew once. */
 export async function protectProject(slug: string) {
   const c = store.config();
@@ -110,7 +116,7 @@ export async function protectProject(slug: string) {
   const db = databaseOf(slug);
   return withLock(slug, async () => {
     const { env } = await envOf(slug);
-    check(slug);
+    await archiveOf(slug);
     if (isProjectCopy(slug)) throw new AgentError(409, `${slug} is a copy here`, 'FAILOVER_NOT_HERE');
     await fs.mkdir(projectFiles(slug), { recursive: true }); // the guard reads it
     const image = await imageOf(db.container);
@@ -166,7 +172,8 @@ export async function projectCopyVersion(slug: string) {
   const { env } = await envOf(slug);
   env.delete('COMPOSE_FILE');
   const dir = projectDir(slug);
-  const hash = createHash('sha256').update(JSON.stringify([...env].sort()));
+  const pitr = await archiveOf(slug);
+  const hash = createHash('sha256').update(JSON.stringify([[...env].sort(), pitr?.generation ?? null]));
   const walk = async (at: string): Promise<void> => {
     const all = await fs.readdir(path.join(dir, at), { withFileTypes: true });
     for (const e of all.sort((a, b) => (a.name < b.name ? -1 : 1))) {
@@ -183,7 +190,15 @@ export async function projectCopyVersion(slug: string) {
   return { version: hash.digest('hex').slice(0, 24) };
 }
 
-type CopyInput = { files: string; keys: string; keysId: string; image: string | null; bytes: number };
+type CopyInput = {
+  files: string;
+  keys: string;
+  keysId: string;
+  image: string | null;
+  bytes: number;
+  /** Point-in-time recovery is on: the archive both servers write to, one after the other. */
+  pitr: Archive | null;
+};
 
 /** Through a file: in a pipe nobody would notice that tar failed. */
 const packing = (tar: string) =>
@@ -204,7 +219,7 @@ async function keysId(db: pg.PgDb) {
 export async function exportProject(slug: string): Promise<CopyInput> {
   const db = databaseOf(slug);
   return withLock(slug, async () => {
-    check(slug);
+    const pitr = await archiveOf(slug);
     const packed = await run('sh', ['-c', packing('tar "$@"'), 'sh', ...LEFT_OUT.map((x) => `--exclude=./${x}`)], {
       cwd: projectDir(slug),
       timeoutMs: 5 * 60_000,
@@ -225,7 +240,7 @@ export async function exportProject(slug: string): Promise<CopyInput> {
     if (known) store.saveDatabase(db.id, { pg: known.pg, spec: id });
     const du = await run('du', ['-sk', projectFiles(slug)], { timeoutMs: 5 * 60_000 });
     const bytes = (await pg.size(db)) + (Number(du.stdout.split(/\s/)[0]) || 0) * 1024;
-    return { files: packed.stdout, keys: keys.stdout, keysId: id, image: await imageOf(db.container), bytes };
+    return { files: packed.stdout, keys: keys.stdout, keysId: id, image: await imageOf(db.container), bytes, pitr };
   });
 }
 
@@ -257,6 +272,7 @@ export async function makeProjectCopy(slug: string, input: CopyInput) {
       await fs.mkdir(dir, { recursive: true, mode: 0o700 });
       await notHere(db.id); // unpacking took a while
       await replaceFiles(fresh, dir);
+      await joinArchive(slug, input.pitr ?? null);
       await fs.mkdir(path.join(dir, 'volumes/storage'), { recursive: true });
       await writeLayer(slug, input.image);
       await composeOk(slug, ['pull', '--quiet', '--ignore-buildable'], 30 * 60_000);
@@ -314,6 +330,8 @@ export async function removeProjectCopy(slug: string) {
     const boxes = await dockerApi().list([projectKey(slug)], [db.container]);
     if (boxes.some((b) => b.running && (b.app || known.mode === 'primary'))) throw here('runs on this server');
     if (store.config()?.groups.some((g) => g.dbs.includes(db.id))) throw here('is still protected');
+    // Of the time it ran here. Without it a few minutes cannot be recovered to.
+    await shipAside(slug).catch((e) => log.warn('pitr', `${slug}: ${(e as Error).message}`));
     store.removeDesired(projectKey(slug));
     await run('docker', ['rm', '-f', pg.helperName(db.id)], { timeoutMs: 60_000 });
     if (existsSync(path.join(dir, 'docker-compose.yml'))) {

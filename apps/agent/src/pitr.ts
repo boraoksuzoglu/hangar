@@ -66,6 +66,8 @@ import { stampNewProject } from './upgrade.ts';
 import { agentConfig } from './config.ts';
 import { copyMailTemplates } from './mail-templates.ts';
 import { log } from './log.ts';
+import { isProjectCopy } from './failover-local.ts';
+import { dropAside, walAside } from './failover-wal.ts';
 import { copyStorageFiles } from './storage-bucket.ts';
 import { ON_DISK, restoreFileTypes } from './storage-files.ts';
 import { VAULT_KEY_OBJECT, captureVaultKey, readVaultKey, vaultUnreadable, writeVaultKey } from './vault-key.ts';
@@ -355,6 +357,64 @@ async function checkWalIdentity(m: Marker, file: string, name: string) {
     );
 }
 
+async function uploadWal(s3: S3, recipient: string, prefix: string, name: string, file: string) {
+  const gz = spawnLogged('gzip', ['-c', file]);
+  gz.child.stdin!.end();
+  await upload(s3, recipient, `${prefix}/wal/${name}.gz.age`, { stdout: gz.child.stdout!, done: gz.done });
+  await fs.rm(file, { force: true });
+}
+
+// ---------------- with failover ----------------
+// Both servers write to one archive, one after the other: a copy is the same
+// database (same system identifier), and each takeover starts a timeline.
+// Within a timeline the moments are recoverable from its first base backup
+// on, so the server that took over takes one right away (pitrTick).
+
+export type Archive = { enabledAt: string; generation: string; systemId: string; walSegSize?: number };
+
+/** The archive a protected project writes to; null: point-in-time recovery is off. */
+export async function archiveOf(slug: string): Promise<Archive | null> {
+  const m = await readMarker(slug);
+  if (!m || m.disabling) return null;
+  if (!m.generation || !m.systemId)
+    throw new AgentError(409, 'its archive is being converted; try again in a few minutes', 'FAILOVER_PITR_BUSY');
+  return { enabledAt: m.enabledAt, generation: m.generation, systemId: m.systemId, walSegSize: m.walSegSize };
+}
+
+/** On the copy: where its WAL goes once it takes over. */
+export async function joinArchive(slug: string, a: Archive | null) {
+  const cur = await readMarker(slug).catch(() => null);
+  if (!a) return fs.rm(marker(slug), { force: true });
+  if (
+    !GENERATION_RE.test(String(a.generation)) ||
+    !/^[0-9]{1,20}$/.test(String(a.systemId)) ||
+    !Number.isFinite(Date.parse(a.enabledAt)) ||
+    (a.walSegSize !== undefined && !Number.isInteger(a.walSegSize))
+  )
+    throw new AgentError(400, 'invalid archive');
+  if (cur?.generation === a.generation) return;
+  const { enabledAt, generation, systemId, walSegSize } = a;
+  await writeMarker(slug, { enabledAt, generation, systemId, walSegSize });
+}
+
+/** WAL from the time the database ran on this server, put aside by the guard. */
+export async function shipAside(slug: string) {
+  const files = await walAside(projectDir(slug));
+  if (!files.length) return;
+  const { s3, recipient } = requireConfig();
+  const segSize = (await readMarker(slug).catch(() => null))?.walSegSize ?? DEFAULT_SEG_SIZE;
+  for (const { generation, name, file } of files) {
+    // Cut short by whatever stopped the copying: the whole one is on the other server.
+    if (/^[0-9A-F]{24}(\.partial)?$/.test(name) && (await fs.stat(file)).size !== segSize) {
+      await fs.rm(file, { force: true });
+      continue;
+    }
+    await checkWalIdentity({ enabledAt: '', generation, systemId: generation.split('-')[0] }, file, name);
+    await uploadWal(s3, recipient, `${slug}/pitr/${generation}`, name, file);
+  }
+  await dropAside(projectDir(slug));
+}
+
 // Upload and delete the archived WAL files of one project (a file is only
 // deleted after its upload succeeded). A file changed in the last 30 seconds
 // is left for the next run (archive commands from before the rename above
@@ -378,13 +438,7 @@ async function shipOne(slug: string, all = false) {
     const m = await readMarker(slug);
     if (!m) throw new Error('point-in-time recovery has no marker; the waiting WAL is kept and not uploaded');
     await checkWalIdentity(m, file, f);
-    const gz = spawnLogged('gzip', ['-c', file]);
-    gz.child.stdin!.end();
-    await upload(s3, recipient, `${archivePrefix(slug, m)}/wal/${f}.gz.age`, {
-      stdout: gz.child.stdout!,
-      done: gz.done,
-    });
-    await fs.rm(file, { force: true });
+    await uploadWal(s3, recipient, archivePrefix(slug, m), f, file);
     shipped++;
     await patchMarker(slug, { lastShipped: f, lastShippedAt: new Date().toISOString(), lastError: undefined });
   }
@@ -551,7 +605,11 @@ async function baseBackupLocked(slug: string) {
       vaultKey: vaultKey !== null,
     };
     await uploadPlain(s3, `${prefix}/manifest.json`, JSON.stringify(manifest, null, 2));
-    await patchMarker(slug, { lastBase: started.toISOString(), lastError: undefined });
+    await patchMarker(slug, {
+      lastBase: started.toISOString(),
+      timeline: Number.parseInt(startFile.slice(0, 8), 16),
+      lastError: undefined,
+    });
     return manifest;
   } finally {
     sess.stdin.end('\\q\n');
@@ -612,6 +670,13 @@ async function upgradeArchiveCommand(slug: string) {
 const DAY = 24 * 3600_000;
 const olderThan = (iso: string | undefined, ms: number) => !iso || Date.now() - new Date(iso).getTime() > ms;
 
+// It went on from a copy: what it archives now does not continue the last base.
+async function tookOverSince(slug: string, m: Marker) {
+  if (!m.timeline) return false;
+  const now = await dbIdentity(slug).catch(() => null);
+  return !!now && now.timeline > m.timeline;
+}
+
 // Every minute: ship WAL; once a day: a new base backup (after a failed one,
 // the next try is 30 minutes later). Under the project's lock, so a disable
 // (or a restore of it) never runs alongside.
@@ -622,6 +687,8 @@ export async function pitrTick() {
   try {
     for (const slug of await fs.readdir(path.join(HANGAR_HOME, 'projects')).catch(() => [] as string[])) {
       try {
+        await withLock(slug, () => shipAside(slug));
+        if (isProjectCopy(slug)) continue; // the other server archives
         // Cheap check outside the lock; a damaged marker is an error (logged,
         // and shown by the status), never "PITR is off".
         if (!(await readMarker(slug))) continue;
@@ -651,7 +718,9 @@ export async function pitrTick() {
           }
           await upgradeArchiveCommand(slug).catch(() => {});
           await shipOne(slug);
-          if (olderThan(cur.lastBase, DAY) && olderThan(cur.lastBaseAttempt, 30 * 60_000)) await baseBackupLocked(slug);
+          const failed = !cur.lastBase || cur.lastBase < (cur.lastBaseAttempt ?? '');
+          if (failed && !olderThan(cur.lastBaseAttempt, 30 * 60_000)) return;
+          if (olderThan(cur.lastBase, DAY) || (await tookOverSince(slug, cur))) await baseBackupLocked(slug);
         });
       } catch (e) {
         await patchMarker(slug, { lastError: msgOf(e) }).catch(() => log.error('pitr', `${slug}: ${msgOf(e)}`));

@@ -3037,6 +3037,9 @@ test('services: a retried delete still takes the last backup; skipping it is exp
     await waitFor(async () => (await status('keepdb'))?.status === 'error');
     assert.ok(fakeServices.has('keepdb'), 'not deleted without its last backup');
     assert.ok(!agentCalls.includes('DELETE /services/keepdb'));
+    // The last backup stops its app first; not deleted, it is started again, each time.
+    assert.deepEqual(serviceBackupBodies.at(-1), { slug: 'keepdb', body: { freeze: true } });
+    assert.equal(agentCalls.filter((c) => c === 'POST /services/keepdb/actions/start').length, 2);
     // Once the backup works, the retry deletes it after the backup.
     serviceBackupFails.delete('keepdb');
     assert.equal((await del('keepdb')).status, 200);

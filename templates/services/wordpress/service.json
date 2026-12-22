@@ -11,7 +11,7 @@
   "login": { "user": "admin", "passwordVar": "HANGAR_ADMIN_PASSWORD" },
   "firstRun": "Sign in at /wp-admin with the username admin and the password below. Change the password and the e-mail address in your profile. To send e-mail (password resets, forms), add an SMTP plugin.",
   "backup": [
-    { "type": "mariadb_dump", "service": "db", "stop": ["wordpress"], "file": "db.sql.gz" },
+    { "type": "mariadb_dump", "service": "db", "file": "db.sql.gz" },
     {
       "type": "volume",
       "volume": "html",

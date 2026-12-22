@@ -406,11 +406,22 @@ export async function deleteService(user: User, s: Service, confirm: unknown, op
         if (services.includes(s.slug) && !options.skipBackup) {
           const { backupsConfigured } = await import('./backups.ts');
           if (await backupsConfigured()) {
-            const b = await backupService(s.slug, 'before-delete', user.id);
-            if (b.status !== 'ok')
+            const st = await agent<{ containers?: { state: string }[] }>('GET', `/services/${s.slug}`).catch(
+              () => null,
+            );
+            const wasRunning = !!st?.containers?.some((c) => c.state === 'running');
+            // Its app stops first: nothing it accepts after the backup is lost.
+            const b = await backupService(s.slug, 'before-delete', user.id, { freeze: true });
+            if (b.status !== 'ok') {
+              // Not deleted: what was running runs again.
+              if (wasRunning)
+                await agent('POST', `/services/${s.slug}/actions/start`, undefined, 20 * 60_000).catch((e) =>
+                  log.error('services', `${s.slug} was not started again: ${e.message}`),
+                );
               throw new Error(
                 `The last backup failed, so the service was not deleted: ${b.message}. To delete it without a last backup, choose "Delete without a last backup".`,
               );
+            }
           }
         }
         if (services.includes(s.slug)) await agent('DELETE', `/services/${s.slug}`, { confirm: s.slug }, 10 * 60_000);

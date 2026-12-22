@@ -17,6 +17,11 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 ### Changed
 
 - Deleting a service also removes its Docker image when nothing else uses it.
+- The last backup before a service is deleted stops its app first, so nothing the app accepts meanwhile is lost.
+
+### Fixed
+
+- Restoring a ready-made app works when the app itself no longer starts: its database is loaded first, and the app starts on the restored data.
 
 ## [0.3.2] - 2026-12-22
 

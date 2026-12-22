@@ -17,6 +17,7 @@ import { composeImages } from './upgrade.ts';
 import { COUNT_SQL } from './counts.ts';
 import { checkPgRestore } from './pg-restore-check.ts';
 import { AgentError } from './projects.ts';
+import { SQL_DUMP_END } from './services.ts';
 import {
   backupCounts,
   declaredVaultKey,
@@ -60,7 +61,6 @@ async function manifestOf(prefix: string) {
 
 const MAGIC: [RegExp, string, (h: Buffer) => boolean][] = [
   [/dump/, 'pg_dump', (h) => h.subarray(0, 5).toString() === 'PGDMP'],
-  [/\.sql\.gz/, 'gzipped SQL', (h) => h[0] === 0x1f && h[1] === 0x8b],
   [/rdb/, 'Redis RDB', (h) => h.subarray(0, 5).toString() === 'REDIS'],
   [/archive|mongo/, 'mongodump', (h) => h.length >= 4 && h.readUInt32LE(0) === 0x8199e26d],
 ];
@@ -69,12 +69,15 @@ const MAGIC: [RegExp, string, (h: Buffer) => boolean][] = [
 async function checkObject(idFile: string, key: string, name: string): Promise<Check> {
   const { s3 } = requireConfig();
   const tar = name.endsWith('.tar.age');
-  const sink = tar ? spawnLogged('tar', ['-tf', '-']) : spawnLogged('cat', []);
+  const sql = name.endsWith('.sql.gz.age');
+  const sink = tar ? spawnLogged('tar', ['-tf', '-']) : sql ? spawnLogged('gzip', ['-dc']) : spawnLogged('cat', []);
+  let end = '';
   let head = Buffer.alloc(0);
   let bytes = 0;
   sink.child.stdout!.on('data', (c: Buffer) => {
     if (head.length < 16) head = Buffer.concat([head, c]).subarray(0, 16);
     bytes += c.length;
+    if (sql) end = (end + c.subarray(-200)).slice(-200);
   });
   try {
     await download(s3, idFile, key, sink);
@@ -84,6 +87,7 @@ async function checkObject(idFile: string, key: string, name: string): Promise<C
   if (tar) return { name, ok: true, detail: 'the archive opens' };
   const m = MAGIC.find(([re]) => re.test(name));
   if (bytes === 0) return { name, ok: false, detail: 'empty' };
+  if (sql && !SQL_DUMP_END.test(end)) return { name, ok: false, detail: 'the SQL dump is not complete' };
   if (m && !m[2](head)) return { name, ok: false, detail: `not in ${m[1]} format` };
   return { name, ok: true, detail: `${(bytes / 1e6).toFixed(1)} MB${m ? `, ${m[1]}` : ''}` };
 }

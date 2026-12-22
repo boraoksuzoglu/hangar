@@ -67,5 +67,5 @@ Hangar installs WordPress for you: open the service's page for the password, the
 - **Address.** The site address comes from Hangar: change it on the service's page, not in WordPress. Links and images inside existing posts keep the old address; replace them with a search-and-replace plugin.
 - **Uploads.** Files up to 64 MB.
 - **E-mail.** The container cannot send mail by itself. Install an SMTP plugin with your mail provider's details, or password resets and forms send nothing.
-- **Backups.** The database first, then all site files (WordPress, themes, plugins, uploads) while the site keeps running. `wp-content/cache` is left out.
+- **Backups.** The database first, then all site files (WordPress, themes, plugins, uploads) while the site keeps running. `wp-content/cache` is left out. Something changed in the few seconds in between can be in one part and not in the other; for an exact copy, stop the site first.
 - **Moving an existing site here.** Create a WordPress service and import the old site with a migration plugin.

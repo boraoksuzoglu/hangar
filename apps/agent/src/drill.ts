@@ -30,7 +30,7 @@ import { COUNT_SQL, parseCounts } from './counts.ts';
 import { checkPgRestore } from './pg-restore-check.ts';
 import { pgImage } from './verify.ts';
 import { composeImages } from './upgrade.ts';
-import { fill, templateManifest, MARIADB_RESTORE, SERVICE_SLUG_RE } from './services.ts';
+import { completeSqlDump, fill, templateManifest, MARIADB_RESTORE, SERVICE_SLUG_RE } from './services.ts';
 import { parseEnv } from './project-env.ts';
 import * as P from './drill-plan.ts';
 import { inside, isSafeObjectName, manifestObjectNames } from './safe-names.ts';
@@ -466,7 +466,7 @@ const MONGO_COUNT = `const o={};db.adminCommand({listDatabases:1}).databases.for
 // Exact rows per table, one "name<TAB>count" line each (information_schema only estimates them).
 const MARIADB_COUNT = `set -e
 export MYSQL_PWD="$MARIADB_ROOT_PASSWORD"
-q=$(mariadb --user=root -N -r -e "SELECT CONCAT('SELECT ', QUOTE(table_name), ', COUNT(*) FROM ', CHAR(96), REPLACE(table_name, CHAR(96), CONCAT(CHAR(96), CHAR(96))), CHAR(96), ';') FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'" "$MARIADB_DATABASE")
+q=$(mariadb --user=root -N -r -e "SELECT CONCAT('SELECT ', QUOTE(table_name), ', COUNT(*) FROM ', CHAR(96), REPLACE(table_name, CHAR(96), CONCAT(CHAR(96), CHAR(96))), CHAR(96), ';') FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type IN ('BASE TABLE', 'SYSTEM VERSIONED')" "$MARIADB_DATABASE")
 [ -z "$q" ] || mariadb --user=root -N -e "$q" "$MARIADB_DATABASE"`;
 
 async function serviceItem(
@@ -594,6 +594,10 @@ async function serviceItem(
         })),
       );
     } else if (step.type === 'mariadb_dump') {
+      if (!(await completeSqlDump(file))) {
+        checks.push({ name: step.file, level: 'error', detail: 'the SQL dump is not complete' });
+        continue;
+      }
       const image = images[step.service];
       if (!image) throw new Error(`no image for ${step.service}`);
       const name = P.drillName(a.id, n * 10 + k, 'maria');

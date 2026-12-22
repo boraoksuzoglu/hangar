@@ -337,8 +337,11 @@ out="$(cli service backup admin ciwp || true)"; echo "$out"; SRC_WP="$(echo "$ou
 check "backup wordpress" bash -c "[[ '$out' == 'backup: ok '* ]]"
 wpdb "drop table wp_posts; update wp_options set option_value = 'broken' where option_name = 'blogname'"
 docker exec -u www-data hangar-svc-ciwp rm wp-content/uploads/ci.txt
+docker exec -u www-data hangar-svc-ciwp sh -c 'mkdir -p wp-content/mu-plugins && echo "<?php broken(" > wp-content/mu-plugins/broken.php'
+check "wordpress: the site is broken before the restore" test "$(wpcode /)" = 500
 check "restore wordpress" bash -c "docker exec -i hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts service restore admin ciwp '$SRC_WP' < '$KEY' | grep -q ': running'"
 check "wordpress: database back" test "$(wpdb "select option_value from wp_options where option_name = 'blogname'; select count(*) > 0 from wp_posts" | tr '\n' ' ')" = 'CI site 1 '
+check "wordpress: the site answers again" test "$(wpcode /)" = 200
 check "wordpress: files back" test "$(docker exec hangar-svc-ciwp cat wp-content/uploads/ci.txt)" = 'ci photo'
 cli service delete admin ciwp --no-backup
 check "wordpress: its images went with it" bash -c "! docker image inspect wordpress:7-php8.4-apache mariadb:11.8 >/dev/null 2>&1"

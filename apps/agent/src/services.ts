@@ -53,8 +53,7 @@ export type Step =
   | { type: 'pg_dump'; service: string; user: string; db: string; file: string }
   | { type: 'mongodump'; service: string; user: string; password: string; file: string }
   // Password and database come from the container's own MARIADB_* variables.
-  // stop: what must not see the database while a restore has it empty.
-  | { type: 'mariadb_dump'; service: string; stop?: string[]; file: string }
+  | { type: 'mariadb_dump'; service: string; file: string }
   | { type: 'redis'; service: string; file: string }
   // live: read through the running service instead of stopping it (files that
   // may change one by one, not a database). A move's last backup still stops it.
@@ -355,12 +354,15 @@ const WP_INSTALL = `<?php
 define('WP_INSTALLING', true);
 require '/var/www/html/wp-load.php';
 require_once ABSPATH . 'wp-admin/includes/upgrade.php';
-if (!is_blog_installed()) {
-  wp_install('WordPress', 'admin', getenv('HANGAR_SETUP_EMAIL'), true, '', getenv('HANGAR_SETUP_PASSWORD'));
+$has_admin = fn() => (bool) get_users(array('role' => 'administrator', 'number' => 1));
+// Installed without an admin: an earlier try was cut off half-way.
+if (!is_blog_installed() || !$has_admin()) {
+  $r = wp_install('WordPress', 'admin', getenv('HANGAR_SETUP_EMAIL'), true, '', getenv('HANGAR_SETUP_PASSWORD'));
+  wp_set_password(getenv('HANGAR_SETUP_PASSWORD'), $r['user_id']);
   update_option('permalink_structure', '/%postname%/');
 }
 wp_cache_flush();
-echo is_blog_installed() ? 'hangar:installed' : 'hangar:missing';
+echo is_blog_installed() && $has_admin() ? 'hangar:installed' : 'hangar:missing';
 `;
 
 async function wordpressSetup(slug: string) {
@@ -594,17 +596,24 @@ export async function setServiceUrl(slug: string, url: string) {
 // hidden by gzip.
 const MARIADB_DUMP = `set -o pipefail
 export MYSQL_PWD="$MARIADB_ROOT_PASSWORD"
-mariadb-dump --user=root --single-transaction --quick --routines --triggers --events --hex-blob "$MARIADB_DATABASE" | gzip`;
-// An empty database first: tables made after the backup do not stay behind.
+mariadb-dump --user=root --single-transaction --quick --routines --triggers --events --hex-blob --dump-history --max-allowed-packet=1G "$MARIADB_DATABASE" | gzip`;
+// An empty database first (with its collation): tables made after the backup
+// do not stay behind. A binary value is twice as long in the dump: the packet
+// limit is raised to its maximum while it loads.
 export const MARIADB_RESTORE = `set -eo pipefail
 export MYSQL_PWD="$MARIADB_ROOT_PASSWORD"
-mariadb --user=root -e "DROP DATABASE IF EXISTS \\\`$MARIADB_DATABASE\\\`; CREATE DATABASE \\\`$MARIADB_DATABASE\\\`"
-gunzip | mariadb --user=root "$MARIADB_DATABASE"`;
+q() { mariadb --user=root -N -e "$1"; }
+packet=$(q "SELECT @@GLOBAL.max_allowed_packet")
+collation=$(q "SELECT default_collation_name FROM information_schema.schemata WHERE schema_name = '$MARIADB_DATABASE'")
+q "SET GLOBAL max_allowed_packet = 1073741824; DROP DATABASE IF EXISTS \\\`$MARIADB_DATABASE\\\`; CREATE DATABASE \\\`$MARIADB_DATABASE\\\` \${collation:+COLLATE $collation}"
+gunzip | mariadb --user=root --max-allowed-packet=1G "$MARIADB_DATABASE"
+q "SET GLOBAL max_allowed_packet = $packet"`;
 
 // GNU tar in the service's own container. Its exit code 1 means a file changed
-// or went away while it was read, which a running site does all the time.
+// or went away while it was read, which a running site does all the time; a
+// file it could not read is 2, and fails the backup.
 export const liveTar = (l: { path: string; exclude?: string[] }) =>
-  `tar -C '${l.path}' ${(l.exclude ?? []).map((x) => `--exclude='${x}' `).join('')}--ignore-failed-read -cf - . ; s=$?; [ $s -le 1 ]`;
+  `tar -C '${l.path}' ${(l.exclude ?? []).map((x) => `--exclude='${x}' `).join('')}-cf - . ; s=$?; [ $s -le 1 ]`;
 
 const volumeName = (slug: string, volume: string) => `hangar_svc_${slug}_${volume}`;
 
@@ -635,6 +644,7 @@ export async function backupService(slug: string, opts: { freeze?: boolean } = {
       const stop = freezeStops(all, m.backup);
       if (stop.length) await composeOk(slug, ['stop', ...stop], 300_000);
     }
+    const running = (await composeOk(slug, ['ps', '--status', 'running', '--services'], 60_000)).split('\n');
     for (const step of m.backup) {
       const key = `${prefix}/${step.file}.age`;
       if (step.type === 'pg_dump') {
@@ -701,7 +711,7 @@ export async function backupService(slug: string, opts: { freeze?: boolean } = {
         );
         p.child.stdin!.end();
         objects[`${step.file}.age`] = await upload(s3, recipient, key, { stdout: p.child.stdout!, done: p.done });
-      } else if (step.type === 'volume' && step.live && !opts.freeze) {
+      } else if (step.type === 'volume' && step.live && running.includes(step.live.service) && !opts.freeze) {
         const p = spawnLogged('docker', ['compose', 'exec', '-T', step.live.service, 'sh', '-c', liveTar(step.live)], {
           cwd: dir,
         });
@@ -820,9 +830,12 @@ export async function restoreService(slug: string, input: { source: string; iden
             `could not copy the current data before the restore; nothing was changed: ${(e as Error).message}`,
           );
         }
-        // 3. The restore; on any failure the copy goes back.
+        // 3. The restore; on any failure the copy goes back. Only the databases
+        // the steps load into start first: the app may be broken (why someone
+        // restores), and must not see half of its data.
+        const load = [...new Set(m.backup.flatMap((st) => ('service' in st ? [st.service] : [])))];
         try {
-          await composeOk(slug, ['up', '-d', '--wait', '--wait-timeout', '600'], 15 * 60_000);
+          if (load.length) await composeOk(slug, ['up', '-d', '--wait', '--wait-timeout', '600', ...load], 15 * 60_000);
           for (const step of m.backup) await restoreStep(slug, dir, env, step, files.get(step)!, report);
           await composeOk(slug, ['up', '-d', '--wait', '--wait-timeout', '600'], 15 * 60_000);
         } catch (e) {
@@ -876,8 +889,9 @@ export async function completeSqlDump(file: string): Promise<boolean> {
   } catch {
     return false;
   }
-  return /^-- Dump completed/m.test(end);
+  return SQL_DUMP_END.test(end);
 }
+export const SQL_DUMP_END = /^-- Dump completed/m;
 
 // Deadlines of a service restore's steps: reading a dump's table of
 // contents, and loading the data (the core waits 6 hours for the whole
@@ -964,7 +978,6 @@ async function restoreStep(
     report.push(`${step.file}: restored`);
   } else if (step.type === 'mariadb_dump') {
     // Not one transaction (MySQL has none for tables): the copy of the volumes goes back if this fails.
-    if (step.stop?.length) await composeOk(slug, ['stop', ...step.stop], 300_000);
     await feed(
       file,
       spawnLogged('docker', ['compose', 'exec', '-T', step.service, 'bash', '-c', MARIADB_RESTORE], { cwd: dir }),
@@ -1013,7 +1026,6 @@ async function restoreStep(
       ]),
       { timeoutMs: RESTORE_TIMEOUT_MS },
     );
-    await composeOk(slug, ['up', '-d', '--wait', '--wait-timeout', '600'], 15 * 60_000);
     report.push(`${step.file}: restored`);
   }
 }

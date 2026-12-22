@@ -79,7 +79,7 @@ test('WordPress: the web installer is blocked, the files are copied without stop
   assert.ok(step.type === 'volume' && step.live);
   assert.equal(
     liveTar(step.live),
-    "tar -C '/var/www/html' --exclude='./wp-content/cache' --ignore-failed-read -cf - . ; s=$?; [ $s -le 1 ]",
+    "tar -C '/var/www/html' --exclude='./wp-content/cache' -cf - . ; s=$?; [ $s -le 1 ]",
   );
 });
 

@@ -510,6 +510,12 @@ export async function protect(user: User, t: Protectable, input: { wayBack?: unk
   const tag = `g${randomBytes(6).toString('hex')}`;
   const all = together(t);
   const { apps, services, projects } = all;
+  // Before the guard there listens on it for visitors who come too early.
+  for (const x of projects) {
+    const to = other(p, place);
+    const { free } = await nodes.agentOn<{ free: boolean }>(to, 'GET', `/ports/${x.gw_port}`);
+    if (!free) throw new HttpError(409, 'FAILOVER_PROJECT_PORT', { port: x.gw_port, server: label(to) });
+  }
   const at = place;
   const keys = [
     ...apps.map((x) => x.slug),

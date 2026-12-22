@@ -90,8 +90,9 @@ export async function protectService(slug: string) {
   return withLock(`svc:${slug}`, async () => {
     const image = await imageOf(db.container);
     await pg.prepare(db, pg.pgPassword(c.key, db.id));
-    store.saveDatabase(db.id, { pg: db });
+    // In this order: without a mode it would pass for a copy.
     store.saveMode(db.id, 'primary');
+    store.saveDatabase(db.id, { pg: db });
     await writeOverride(dir, db.id, image);
     await composeOk(slug, ['up', '-d', '--wait', '--wait-timeout', '600'], 15 * 60_000);
     if (!(await pg.state(db)).prepared) {

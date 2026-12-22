@@ -234,14 +234,15 @@ export const helperName = (id: string) => `hangar-failover-${id}`;
 async function offline(
   db: PgDb,
   script: string,
-  o: { root?: boolean; env?: Record<string, string>; input?: string; ms: number },
+  o: { root?: boolean; env?: Record<string, string>; input?: string; ms: number; beside?: boolean },
 ) {
   const at = await docker(['inspect', '-f', '{{.State.Running}} {{.Image}}', db.container]);
   const [running, image] = at.stdout.trim().split(' ');
   if (at.code !== 0 || !image) throw new PgError(`${db.container} is missing`);
-  if (running !== 'false') throw new PgError(`${db.container} is running`);
+  if (running !== 'false' && !o.beside) throw new PgError(`${db.container} is running`);
   const env = { DATA: db.dataDir, KEYS: db.keys ?? '', CONFIG: db.config ?? '', LINK, ROLE, STANDBY, ...o.env };
-  const name = helperName(db.id);
+  // `beside`: the guard may be filling the data directory at the same time.
+  const name = `${helperName(db.id)}${o.beside ? '-keys' : ''}`;
   await docker(['rm', '-f', name]); // left over from a guard that was stopped
   const r = await docker(
     [
@@ -269,7 +270,7 @@ async function offline(
 
 /** The folder the data cannot be read without, as the other server has it (a packed tar in base64). */
 export const putKeys = (db: PgDb, packed: string) =>
-  offline(db, `base64 -d | tar -C "$KEYS" -xpzf -`, { root: true, input: packed, ms: 60_000 });
+  offline(db, `base64 -d | tar -C "$KEYS" -xpzf -`, { root: true, input: packed, ms: 60_000, beside: true });
 
 // Turns the data directory into one that follows the other server.
 const FOLLOW = `cd "$DATA"

@@ -16,11 +16,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { run, tail, withLock } from './exec.ts';
 import { dockerApi } from './failover-docker.ts';
-import { projectBoxes, projectFiles, projectKey, store } from './failover-local.ts';
+import { isProjectCopy, projectBoxes, projectFiles, projectKey, store } from './failover-local.ts';
 import * as pg from './failover-pg.ts';
 import { DIGEST_RE, imageOf, notHere, roomFor } from './failover-services.ts';
 import { parseEnv, patchEnv } from './project-env.ts';
-import { AgentError, HANGAR_HOME, portFree, projectDir } from './projects.ts';
+import { AgentError, HANGAR_HOME, projectDir } from './projects.ts';
 import { bucketOf } from './storage-bucket.ts';
 
 export const projectDb = (slug: string) => `sb-${slug}`;
@@ -110,10 +110,12 @@ export async function protectProject(slug: string) {
   return withLock(slug, async () => {
     const { env } = await envOf(slug);
     check(slug);
+    if (isProjectCopy(slug)) throw new AgentError(409, `${slug} is a copy here`, 'FAILOVER_NOT_HERE');
     const image = await imageOf(db.container);
     await pg.prepare(db, pg.pgPassword(c.key, db.id));
-    store.saveDatabase(db.id, { pg: db });
+    // In this order: without a mode it would pass for a copy.
     store.saveMode(db.id, 'primary');
+    store.saveDatabase(db.id, { pg: db });
     await writeLayer(slug, image);
     await composeOk(slug, UP, 15 * 60_000);
     if (!(await pg.state(db)).prepared) {
@@ -181,21 +183,25 @@ export async function projectCopyVersion(slug: string) {
 
 type CopyInput = { files: string; keys: string; image: string | null; bytes: number };
 
+/** Through a file: in a pipe nobody would notice that tar failed. */
+const packing = (tar: string) =>
+  `f=$(mktemp) && ${tar} -czf "$f" . && base64 "$f" | tr -d "\\n"; r=$?; rm -f "$f"; exit $r`;
+
 /** Everything the other server needs to make the same containers. */
 export async function exportProject(slug: string): Promise<CopyInput> {
   const db = databaseOf(slug);
   return withLock(slug, async () => {
     check(slug);
-    const packed = await run(
-      'sh',
-      ['-c', 'tar "$@" -czf - . | base64 | tr -d "\\n"', 'sh', ...LEFT_OUT.map((x) => `--exclude=./${x}`)],
-      { cwd: projectDir(slug), timeoutMs: 5 * 60_000, maxOutput: MAX_FILES },
-    );
+    const packed = await run('sh', ['-c', packing('tar "$@"'), 'sh', ...LEFT_OUT.map((x) => `--exclude=./${x}`)], {
+      cwd: projectDir(slug),
+      timeoutMs: 5 * 60_000,
+      maxOutput: MAX_FILES,
+    });
     if (packed.code !== 0 || packed.truncated || !packed.stdout)
       throw new AgentError(500, `the project's files could not be packed: ${tail(packed.stderr)}`);
     const keys = await run(
       'docker',
-      ['exec', '-u', 'root', db.container, 'sh', '-c', 'tar -C "$0" -czf - . | base64 | tr -d "\\n"', db.keys!],
+      ['exec', '-u', 'root', db.container, 'sh', '-c', packing('tar -C "$0"'), db.keys!],
       { timeoutMs: 60_000 },
     );
     if (keys.code !== 0 || !keys.stdout)
@@ -226,16 +232,12 @@ export async function makeProjectCopy(slug: string, input: CopyInput) {
     try {
       const env = parseEnv(await fs.readFile(path.join(fresh, '.env'), 'utf8'));
       if (env.get('HANGAR_SLUG') !== slug) throw new AgentError(400, 'invalid files');
-      const port = Number(env.get('HANGAR_GW_PORT'));
-      if (!cur) {
-        await roomFor(Number(input.bytes) || 0);
-        if (!(await portFree(port)))
-          throw new AgentError(409, `port ${port} is taken on this server`, 'FAILOVER_PORT_TAKEN', { port });
-      }
+      if (!cur) await roomFor(Number(input.bytes) || 0);
       // On record before anything else: what is here is a copy, and may be removed as one.
       store.saveDatabase(db.id, { pg: db, ...(cur?.spec ? { spec: cur.spec } : {}) });
       if (!cur) store.saveMode(db.id, 'empty');
       await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+      await notHere(db.id); // unpacking took a while
       await replaceFiles(fresh, dir);
       await fs.mkdir(path.join(dir, 'volumes/storage'), { recursive: true });
       await writeLayer(slug, input.image);
@@ -244,9 +246,10 @@ export async function makeProjectCopy(slug: string, input: CopyInput) {
       await composeOk(slug, ['create', '--remove-orphans'], 10 * 60_000);
       const spec = createHash('sha256').update(input.keys).digest('hex');
       if (cur?.spec !== spec) {
-        // Only while it does not run; the guard starts it again.
-        await run('docker', ['stop', db.container], { timeoutMs: 90_000 });
+        // Read when it starts: the guard starts it again, with these.
+        await notHere(db.id);
         await pg.putKeys(db, input.keys);
+        await run('docker', ['stop', db.container], { timeoutMs: 90_000 });
       }
       store.saveDatabase(db.id, { pg: db, spec });
       store.saveDesired(key, await desiredNow(slug, env));
@@ -296,8 +299,10 @@ export async function removeProjectCopy(slug: string) {
     if (store.config()?.groups.some((g) => g.dbs.includes(db.id))) throw here('is still protected');
     store.removeDesired(projectKey(slug));
     await run('docker', ['rm', '-f', pg.helperName(db.id)], { timeoutMs: 60_000 });
-    if (existsSync(path.join(dir, 'docker-compose.yml')))
+    if (existsSync(path.join(dir, 'docker-compose.yml'))) {
+      await writeEnv(slug, { COMPOSE_FILE: FILES }); // the layer may be missing or old
       await composeOk(slug, ['--profile', '*', 'down', '-v', '--remove-orphans']);
+    }
     await fs.rm(dir, { recursive: true, force: true });
     store.removeDatabase(db.id);
     return { ok: true };

@@ -115,6 +115,7 @@ KEY="$WORK/backup.agekey"
 RECIPIENT="$(node "$SRC/tools/age-keygen.mjs" "$KEY" | sed -n 's/^public key: //p')"
 
 step "install (README: ./install.sh, caddy mode)"
+ss -ltnp '( sport = :80 or sport = :443 )' # now and then a runner has something here: who?
 HANGAR_PANEL_URL="$PANEL" HANGAR_PROXY_MODE=caddy HANGAR_CADDY_LOCAL_CERTS=true HANGAR_DOMAIN_SUFFIX="$D" \
   HANGAR_BACKUP_AGE_RECIPIENT="$RECIPIENT" HANGAR_YES=1 HANGAR_QUIET=1 "$SRC/install.sh"
 for _ in $(seq 1 60); do docker cp hangar-caddy-1:/data/caddy/pki/authorities/local/root.crt "$CA" 2>/dev/null && break; sleep 2; done

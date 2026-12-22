@@ -287,7 +287,8 @@ if [ "$mode" = caddy ]; then
   for port in 80 443; do
     if ss -ltnH "sport = :$port" 2>/dev/null | grep -q .; then
       if ! docker ps --format '{{.Names}}' | grep -qx hangar-caddy-1; then
-        die "port $port is in use; caddy mode needs 80 and 443 (use nginx mode if a web server already runs here)"
+        by="$(ss -ltnpH "sport = :$port" 2>/dev/null | sed -n 's/.*users:(("\([^"]*\)".*/\1/p' | head -n 1)"
+        die "port $port is in use${by:+ by $by}; caddy mode needs 80 and 443 (use nginx mode if a web server already runs here)"
       fi
     fi
   done

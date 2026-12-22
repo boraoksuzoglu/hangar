@@ -9,6 +9,10 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+### Changed
+
+- The installer says which program uses port 80 or 443 when it cannot start its own proxy.
+
 ### Security
 
 - The panel's web server (`@hono/node-server` 2.1.13) refuses requests whose Host header does not match its own name, or whose path hides `..` in an encoded form, and one bad response header can no longer stop it.

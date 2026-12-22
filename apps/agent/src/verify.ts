@@ -61,18 +61,27 @@ async function manifestOf(prefix: string) {
   };
 }
 
+// By the file's name; a compressed one is looked at once unpacked. Redis goes
+// first: its file is called dump.rdb.
 const MAGIC: [RegExp, string, (h: Buffer) => boolean][] = [
+  [/\.rdb/, 'Redis RDB', (h) => h.subarray(0, 5).toString() === 'REDIS'],
   [/dump/, 'pg_dump', (h) => h.subarray(0, 5).toString() === 'PGDMP'],
-  [/rdb/, 'Redis RDB', (h) => h.subarray(0, 5).toString() === 'REDIS'],
   [/archive|mongo/, 'mongodump', (h) => h.length >= 4 && h.readUInt32LE(0) === 0x8199e26d],
 ];
+
+/** What a backup file must be (undefined: not known), and whether these first bytes are that. */
+export function dumpFormat(name: string, head: Buffer): { format: string; ok: boolean } | undefined {
+  const m = MAGIC.find(([re]) => re.test(name));
+  return m && { format: m[1], ok: m[2](head) };
+}
 
 // Decrypt an object and look at it: a tar listing, or size + first bytes.
 async function checkObject(idFile: string, key: string, name: string): Promise<Check> {
   const { s3 } = requireConfig();
   const tar = name.endsWith('.tar.age');
   const sql = name.endsWith('.sql.gz.age');
-  const sink = tar ? spawnLogged('tar', ['-tf', '-']) : sql ? spawnLogged('gzip', ['-dc']) : spawnLogged('cat', []);
+  const gz = name.endsWith('.gz.age');
+  const sink = tar ? spawnLogged('tar', ['-tf', '-']) : gz ? spawnLogged('gzip', ['-dc']) : spawnLogged('cat', []);
   let end = '';
   let head = Buffer.alloc(0);
   let bytes = 0;
@@ -87,11 +96,11 @@ async function checkObject(idFile: string, key: string, name: string): Promise<C
     return { name, ok: false, detail: (e as Error).message.slice(0, 300) };
   }
   if (tar) return { name, ok: true, detail: 'the archive opens' };
-  const m = MAGIC.find(([re]) => re.test(name));
+  const m = dumpFormat(name, head);
   if (bytes === 0) return { name, ok: false, detail: 'empty' };
   if (sql && !SQL_DUMP_END.test(end)) return { name, ok: false, detail: 'the SQL dump is not complete' };
-  if (m && !m[2](head)) return { name, ok: false, detail: `not in ${m[1]} format` };
-  return { name, ok: true, detail: `${(bytes / 1e6).toFixed(1)} MB${m ? `, ${m[1]}` : ''}` };
+  if (m && !m.ok) return { name, ok: false, detail: `not in ${m.format} format` };
+  return { name, ok: true, detail: `${(bytes / 1e6).toFixed(1)} MB${m ? `, ${m.format}` : ''}` };
 }
 
 async function tarCount(idFile: string, key: string): Promise<number> {

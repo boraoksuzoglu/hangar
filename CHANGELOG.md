@@ -14,6 +14,10 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 - Apps with **persistent folders can move to another server**. The app stops, a fresh backup of its folders is restored on the new server, and it starts there; if anything fails, it starts again where it was. The move needs the backup key. A service such an app uses can move too.
 - **Backup verification and the restore drill open the backups of persistent folders**: verification checks that every archive opens, the drill unpacks them and counts the files.
 
+### Fixed
+
+- Backup verification no longer reports good Redis and MongoDB backups as damaged.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added

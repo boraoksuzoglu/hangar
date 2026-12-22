@@ -380,6 +380,8 @@ step "backup verification and restore drill (newest backups opened in throwaway 
 check "nightly backup of everything" cli backup nightly admin
 docker exec -i hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts backup verify admin < "$KEY" | tee "$WORK/verify.txt" || true
 check "verify: a project" grep -q 'verify project:demo2: ok' "$WORK/verify.txt"
+check "verify: every backup opens" bash -c "! grep -q ': FAILED' '$WORK/verify.txt'"
+check "verify: Redis" grep -q 'verify service:cicache: ok' "$WORK/verify.txt"
 check "verify: persistent folders of an app" grep -q 'verify app:ciphp: ok /app/uploads=ok' "$WORK/verify.txt"
 drill_view() { api GET /restore-drill | node -e 'let s=""; process.stdin.on("data", (d) => (s += d)).on("end", () => { const v = JSON.parse(s); console.log(v.running ? "running" : "ended"); for (const i of v.last?.items ?? []) for (const c of i.checks) console.log(i.key, c.level, c.name, c.detail); })'; }
 # The drill asks for a code that is at most 10 minutes old.

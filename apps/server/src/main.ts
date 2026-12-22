@@ -1153,6 +1153,23 @@ api.put('/projects/:slug/features', async (c) => {
   return c.json(await setComponents(c.get('user'), p, await body(c)));
 });
 
+// ---- where the Storage files are: the server's disk or a bucket (admin) ----
+api.get('/projects/:slug/files', adminOnly, async (c) =>
+  c.json(
+    await (await import('./project-files.ts')).filesView(projectForUser(c.get('user'), c.req.param('slug') ?? '')),
+  ),
+);
+api.post('/projects/:slug/files/move', adminOnly, async (c) => {
+  fresh(c);
+  const p = projectForUser(c.get('user'), c.req.param('slug') ?? '');
+  return c.json(await (await import('./project-files.ts')).moveFiles(c.get('user'), p, await body(c)), 202);
+});
+api.delete('/projects/:slug/files/disk', adminOnly, async (c) => {
+  fresh(c);
+  const p = projectForUser(c.get('user'), c.req.param('slug') ?? '');
+  return c.json(await (await import('./project-files.ts')).dropLocalFiles(c.get('user'), p));
+});
+
 // ---- savings suggestions (unused components; never applied by themselves) ----
 api.get('/projects/:slug/savings', async (c) =>
   c.json({

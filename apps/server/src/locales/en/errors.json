@@ -538,5 +538,12 @@
   "FAILOVER_SERVICE_KIND": "This app uses {{service}}. Failover can only copy PostgreSQL services live so far: the data of {{service}} would be missing on the other server.",
   "FAILOVER_SERVICE_NOT_RUNNING": "{{service}} is not running, or is being changed right now. Try again when it runs.",
   "FAILOVER_SERVICE_PROTECTED": "Failover protects {{service}} together with the apps that use it. Turn failover off in one of these apps first.",
-  "FAILOVER_SERVICE_PUBLIC": "{{service}} is open to the internet. Its address would change with the server, so close it first."
+  "FAILOVER_SERVICE_PUBLIC": "{{service}} is open to the internet. Its address would change with the server, so close it first.",
+  "STORAGE_ALREADY_THERE": "The files are already there.",
+  "STORAGE_BACKUP_BUCKET": "This is the bucket of the backups. Files in it are deleted by age or locked, so the files of a project need a bucket of their own.",
+  "STORAGE_BUCKET_REFUSED": "Hangar cannot write, read and delete in this bucket: {{detail}}. Check the address, the name and the rights of the key.",
+  "STORAGE_NO_SPACE": "The disk of this server is too small for the files: {{needed}} GB are needed, {{free}} GB are free.",
+  "STORAGE_NOT_RUNNING": "The project has to run for this.",
+  "STORAGE_ON_DISK": "The files of this project are on this disk and in use.",
+  "STORAGE_WHERE": "Choose where the files go: \"bucket\" or \"disk\"."
 }

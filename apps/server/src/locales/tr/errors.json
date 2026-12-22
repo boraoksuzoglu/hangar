@@ -538,5 +538,12 @@
   "FAILOVER_SERVICE_KIND": "Bu uygulama {{service}} servisini kullanıyor. Yedek sunucuya şimdilik yalnızca PostgreSQL servisleri canlı kopyalanabiliyor; {{service}} verileri diğer sunucuda olmazdı.",
   "FAILOVER_SERVICE_NOT_RUNNING": "{{service}} çalışmıyor ya da şu anda değiştiriliyor. Çalışınca yeniden dene.",
   "FAILOVER_SERVICE_PROTECTED": "{{service}}, kendisini kullanan uygulamalarla birlikte yedek sunucuyla korunuyor. Önce bu uygulamalardan birinde korumayı kapat.",
-  "FAILOVER_SERVICE_PUBLIC": "{{service}} internete açık. Adresi sunucuyla birlikte değişirdi; önce dışarıya kapat."
+  "FAILOVER_SERVICE_PUBLIC": "{{service}} internete açık. Adresi sunucuyla birlikte değişirdi; önce dışarıya kapat.",
+  "STORAGE_ALREADY_THERE": "Dosyalar zaten orada.",
+  "STORAGE_BACKUP_BUCKET": "Bu, yedeklerin bucket'ı. Oradaki dosyalar süresi dolunca silinir ya da kilitlidir; proje dosyaları için ayrı bir bucket gerekir.",
+  "STORAGE_BUCKET_REFUSED": "Hangar bu bucket'a yazıp okuyamıyor ya da silemiyor: {{detail}}. Adresi, adı ve anahtarın yetkilerini kontrol edin.",
+  "STORAGE_NO_SPACE": "Bu sunucunun diski dosyalar için yetersiz: {{needed}} GB gerekli, {{free}} GB boş.",
+  "STORAGE_NOT_RUNNING": "Bunun için projenin çalışıyor olması gerekir.",
+  "STORAGE_ON_DISK": "Bu projenin dosyaları bu diskte ve kullanımda.",
+  "STORAGE_WHERE": "Dosyaların nereye gideceğini seçin: \"bucket\" ya da \"disk\"."
 }

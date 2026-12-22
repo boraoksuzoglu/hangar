@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { COMPONENT_INFO, ComponentsPicker, type Components } from '../SupabaseComponents.tsx';
 import { MoveCard } from '../MoveCard.tsx';
+import { StorageFiles } from '../StorageFiles.tsx';
 import { CodeBlock } from '../CodeBlock.tsx';
 import { Link, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router';
 import { api, errorText, fmtMem, type Project, type Service } from '../api.ts';
@@ -792,6 +793,7 @@ function Danger({ p, reload }: { p: Project; reload: () => void }) {
   // (only the ones on the page: moving needs a second server, for example).
   useSideNavSections([
     { label: t('manage.sections.components'), anchor: 'p-components' },
+    { label: t('files.title'), anchor: 'p-files' },
     { label: t('common:fields.server'), anchor: 'p-move' },
     { label: t('manage.sections.domains'), anchor: 'p-domains' },
     { label: t('common:fields.version'), anchor: 'p-version' },
@@ -803,6 +805,7 @@ function Danger({ p, reload }: { p: Project; reload: () => void }) {
   return (
     <SettingsStack>
       <Features id="p-components" slug={p.slug} />
+      <StorageFiles id="p-files" slug={p.slug} />
       <MoveCard id="p-move" kind="project" slug={p.slug} current={p.serverName ?? null} onMoved={reload} />
       <DomainsSection id="p-domains" p={p} />
       <UpgradeSection id="p-version" p={p} reload={reload} />

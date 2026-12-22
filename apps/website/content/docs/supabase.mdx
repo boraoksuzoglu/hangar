@@ -36,6 +36,15 @@ Change them under **Management → Components**. Turning a component off removes
 
 When a running project has not used a component for at least 14 days (counted from request statistics, nginx mode only), Hangar suggests turning it off. Nothing is ever turned off automatically.
 
+## Where Storage files are kept
+
+Files uploaded to Supabase Storage are on the server's disk by default. Under **Management → Storage files** an admin can move them into a bucket on Cloudflare R2, AWS S3 or a compatible service instead, and back again. A bucket is the better place for many or large files: they take no space on the server.
+
+- Use a bucket of its own, not the one the [backups](/docs/backups) go to, and do not make it public: Supabase still serves the files, with your policies. The key needs to read, write and delete there. Several projects can share a bucket; each gets a folder with a random name.
+- The project keeps running while the files are copied. At the end Storage stops for a moment for what was uploaded meanwhile. If something goes wrong, the project stays as it was.
+- The old copy stays: on the disk until you delete it in the panel, in the bucket for good. Hangar never deletes your files in a bucket, not even when you delete the project.
+- Backups include the files wherever they are. A restored project, a copy, or a project moved to another server starts with its files on that server's disk, so it never touches the files of the original.
+
 ## Keys and connection details
 
 The project's **General** page shows the project URL and the keys:

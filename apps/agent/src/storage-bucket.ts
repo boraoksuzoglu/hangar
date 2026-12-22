@@ -294,6 +294,16 @@ export function readBucket(slug: string, input: BucketInput): Bucket {
   return b;
 }
 
+export async function checkBucket(slug: string, input: BucketInput) {
+  const bucket = readBucket(slug, input);
+  await tryBucket(bucket).catch((e: Error) => {
+    throw new AgentError(400, `the bucket cannot be used: ${e.message}`, 'STORAGE_BUCKET_REFUSED', {
+      detail: e.message,
+    });
+  });
+  return { ok: true, bucket };
+}
+
 /** Files whose content is stored compressed; the database does not know that. */
 async function encodings(root: string) {
   const out = new Map<string, string>();
@@ -326,11 +336,7 @@ export async function moveStorage(slug: string, input: BucketInput | null) {
     const env = parseEnv(await readEnvFile(slug));
     const from = bucketOf(env);
     if (!from === !input) throw new AgentError(409, 'the files are already there', 'STORAGE_ALREADY_THERE');
-    const to = input ? readBucket(slug, input) : null;
-    if (to)
-      await tryBucket(to).catch((e: Error) => {
-        throw new AgentError(400, `the bucket cannot be used: ${e.message}`, 'STORAGE_BUCKET_REFUSED');
-      });
+    const to = input ? await checkBucket(slug, input).then((r) => r.bucket) : null;
     const up = (await status(slug)).services.filter((s) => s.state === 'running').map((s) => s.service);
     if (!up.includes('db')) throw new AgentError(409, 'the project is not running', 'STORAGE_NOT_RUNNING');
 
@@ -340,7 +346,10 @@ export async function moveStorage(slug: string, input: BucketInput | null) {
       for await (const [, , , , , size] of storageObjects(dir)) need += size ?? 0;
       const st = await fs.statfs(dir);
       if (st.bavail * st.bsize < need * 1.1 + 2e9)
-        throw new AgentError(409, 'not enough space on the disk of this server', 'STORAGE_NO_SPACE');
+        throw new AgentError(409, 'not enough space on the disk of this server', 'STORAGE_NO_SPACE', {
+          needed: (need / 1e9).toFixed(1),
+          free: ((st.bavail * st.bsize) / 1e9).toFixed(1),
+        });
       // From before, when they were on disk: a file with the same version is the same.
     }
     const packed = to ? await encodings(root) : new Map<string, string>();

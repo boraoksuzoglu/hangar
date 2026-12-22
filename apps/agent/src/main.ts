@@ -27,7 +27,7 @@ import {
   reapMeta,
   projectDir,
 } from './projects.ts';
-import { dropDiskFiles, moveStorage, storageView } from './storage-bucket.ts';
+import { checkBucket, dropDiskFiles, moveStorage, storageView } from './storage-bucket.ts';
 import { checkFileTypes } from './storage-files.ts';
 import { markOrigin, receiptOf, requireOrigin, requireReceipt, verifyOrigin } from './receipts.ts';
 import { confirmWithdrawn, siteStatus, syncSites, type Site } from './proxy-nginx.ts';
@@ -179,6 +179,10 @@ route('GET', '/ports/:port', async (p) => ({ free: await portFree(Number(p.port)
 route('POST', '/projects/:slug', async (p, b) => createProject(p.slug, b));
 route('GET', '/projects/:slug/features', async (p) => features(p.slug));
 route('GET', '/projects/:slug/storage', async (p) => storageView(p.slug));
+route('POST', '/projects/:slug/storage/check', async (p, b) => {
+  await checkBucket(p.slug, b ?? {}); // its answer has the keys
+  return { ok: true };
+});
 route('POST', '/projects/:slug/storage/move', async (p, b) => moveStorage(p.slug, b?.bucket ? b : null));
 route('DELETE', '/projects/:slug/storage/disk', async (p) => dropDiskFiles(p.slug));
 route('PUT', '/projects/:slug/features', async (p, b) => setFeatures(p.slug, b ?? {}));

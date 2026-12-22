@@ -16,6 +16,7 @@
     "title": "Move to another server",
     "current": "Current server: <b>{{server}}</b>.",
     "appDesc": "It’s built and started on the new server, then the address switches over and the original stops. If the build fails, the app stays where it is.",
+    "foldersDesc": "It stops first, so nothing written to its persistent folders during the move is lost. A fresh backup brings them to the new server, where the app is built and started; then the address switches over. It is down until then. If anything fails, it starts again here. The original stays on the old server, stopped, until you remove it.",
     "backupDesc": "It stops first (apps that use a service stop with it), so nothing written during the move is lost. A fresh backup moves it to the target server. It is down until the restore on the target finishes. The original stays on the old server, stopped, until you remove it.",
     "serviceApps": "Apps that use this service move too.",
     "target": "Target server",

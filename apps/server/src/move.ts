@@ -4,7 +4,10 @@
 //   it is built and started there, then the domain follows (proxy + DNS).
 //   The old container keeps serving until the new one is live and the proxy
 //   took the address; then it stops. If the build fails the app stays where
-//   it was.
+//   it was. An app with data in persistent folders stops first: a fresh
+//   backup of them is restored on the target before it is built there (as a
+//   service, this needs the backup's private key); if anything fails it
+//   starts again where it was.
 // - Service / Supabase project: writes stop first, then a fresh backup on the
 //   old server is restored on the target (the backup is encrypted; restoring
 //   needs the backup's private key, which Hangar never keeps), then the
@@ -46,7 +49,7 @@ import {
 } from './projects.ts';
 import * as A from './apps.ts';
 import * as S from './services.ts';
-import { foldersWithData } from './app-folders.ts';
+import { backupFolders, foldersFree, foldersOf, foldersWithData, MAX_FOLDERS } from './app-folders.ts';
 import * as nodes from './nodes.ts';
 import * as quota from './quotas.ts';
 import * as J from './jobs.ts';
@@ -57,6 +60,7 @@ import {
   keptOn,
   leftoverGone,
   leftoverOf,
+  noteAppMove,
   patchMove,
   readMoves,
   runningMove,
@@ -230,8 +234,11 @@ async function startAgain(r: MoveRecord, path: string, server: number | null = r
 
 // ---------------- apps ----------------
 
-/** Refuses a move of the app to `to`. `withService`: a service it uses that moves along. */
-async function checkAppMove(user: User, a: A.App, to: number | null, withService?: string) {
+/**
+ * Refuses a move of the app to `to`. `withService`: a service it uses that
+ * moves along. Returns whether data of persistent folders has to travel.
+ */
+async function checkAppMove(user: User, a: A.App, to: number | null, identity: unknown, withService?: string) {
   // Not started against a project or service disaster recovery did not bring
   // back (or one being restored): the move's deploy would start it there.
   const held = A.recoveryBlockers(a);
@@ -242,9 +249,6 @@ async function checkAppMove(user: User, a: A.App, to: number | null, withService
   keptThere('app', a.slug, to);
   const left = leftoverOf(db, 'app', a.slug, to);
   if (left && !left.receipts) throw new HttpError(409, 'MOVE_DESTINATION_EXISTS', { slug: a.slug, server: label(to) });
-  // The data of its persistent folders does not travel yet.
-  if (a.folders !== '[]' || (await foldersWithData(a)).length)
-    throw new HttpError(409, 'MOVE_APP_HAS_FOLDERS', { app: a.slug });
   // Linked services have to be there already (or move them: they take their apps along).
   for (const slug of JSON.parse(a.services || '[]') as string[]) {
     if (slug === withService) continue;
@@ -260,13 +264,96 @@ async function checkAppMove(user: User, a: A.App, to: number | null, withService
   }
   // A catch-all app needs a target server without one.
   catchAllFree(a, to);
+  if (!(await foldersWithData(a)).length) return false;
+  // Data disaster recovery did not bring back yet: empty folders would travel.
+  if (a.folders_hold) throw new HttpError(409, 'APP_RECOVERY_INCOMPLETE', { what: 'its persistent folders' });
+  identityOf({ identity });
+  await backupsOn();
+  await nodes.agentOn(to, 'GET', `/apps/${a.slug}/folders`, undefined, 60_000).catch((e) => {
+    if ((e as { status?: number }).status !== 404) throw e;
+    throw new HttpError(409, 'MOVE_TARGET_OUTDATED', { server: label(to) });
+  });
+  return true;
 }
 
-export async function moveApp(user: User, a: A.App, input: { server?: unknown }) {
+/** `deploymentId` null: its persistent folders move first, in the background; the deploy follows. */
+export async function moveApp(user: User, a: A.App, input: { server?: unknown; identity?: unknown }) {
   const to = target(input.server, a.server_id ?? null);
-  await checkAppMove(user, a, to);
-  const m = await startAppMove(user, a, to);
-  return { deploymentId: m.deploymentId, from: label(m.from), to: label(to) };
+  const from = a.server_id ?? null;
+  if (!(await checkAppMove(user, a, to, input.identity))) {
+    const m = await startAppMove(user, a, to);
+    return { deploymentId: m.deploymentId, from: label(from), to: label(to) };
+  }
+  // The checks above awaited: read it again. No await from here to the
+  // journal record (startAppMove), so what is refused is told now.
+  const now = A.getApp(a.slug);
+  if (!now || !same(now.server_id, from)) throw new HttpError(409, 'MOVE_CHANGED_MEANWHILE');
+  if (moving.has(`app:${a.slug}`)) throw new HttpError(409, 'MOVE_IN_PROGRESS');
+  if (A.heldForMove(now)) throw new HttpError(409, 'APP_MOVING');
+  busyForMove(now);
+  foldersFree(now);
+  void startAppMove(user, now, to, { identity: identityOf(input) }).then(
+    (m) => m.finished.catch((e) => log.error('move', `move ${a.slug}: ${(e as Error).message}`)),
+    (e) => log.error('move', `move ${a.slug}: ${(e as Error).message}`),
+  );
+  return { deploymentId: null, from: label(from), to: label(to) };
+}
+
+/**
+ * The data of the app's persistent folders to the target: the app stops, so
+ * nothing written after the backup is lost, and a fresh backup is restored
+ * there. Its deploy on the target then finds the folders in place.
+ */
+async function bringFolders(user: User, a: A.App, r: MoveRecord, identity: string | undefined) {
+  const data = await foldersWithData(a);
+  if (!data.length) return;
+  // Data that came into being after the checks.
+  if (!identity) throw new HttpError(400, 'MOVE_BACKUP_KEY_REQUIRED');
+  const running = a.status === 'live' && !A.liveSite(a).static;
+  // Recorded first: a restart in between must not leave it reading as running.
+  step(r, 'freeze', { sourceStopped: true, stoppedApps: running ? [a.slug] : [] });
+  if (running) await A.appAction(user, a, 'stop', { move: true });
+  if (a.live_deployment_id) await J.stopWorkers(a);
+  const jobs = J.runningJobsOf(a);
+  if (jobs.length) throw new Error(`a cron job is still running (${jobs.join(', ')})`);
+  step(r, 'backup');
+  const b = await backupFolders(a, 'manual', user.id, { move: true });
+  if (b?.status !== 'ok' || !b.prefix) throw new Error(`the backup of its persistent folders failed: ${b?.message}`);
+  step(r, 'restore');
+  // Folders taken off the list keep their data until it is deleted, so they
+  // travel too, except one inside (or around) a folder in use: both cannot be
+  // mounted. That one, and any past the limit, stays with the original and in
+  // the backup.
+  const listed = foldersOf(a);
+  const rank = (f: { path: string; used: boolean }) => (listed.includes(f.path) ? 0 : f.used ? 1 : 2);
+  const folders: string[] = [];
+  for (const { path: p } of [...data].sort((x, y) => rank(x) - rank(y)))
+    if (folders.length < MAX_FOLDERS && !folders.some((x) => x.startsWith(`${p}/`) || p.startsWith(`${x}/`)))
+      folders.push(p);
+  const res = await nodes.agentOn<{ left?: string[] }>(
+    r.to,
+    'POST',
+    `/apps/${a.slug}/folders/restore`,
+    { source: b.prefix, identity, folders },
+    6 * 3600_000,
+  );
+  if (res.left?.length) throw new Error(`the backup lacks ${res.left.join(', ')}`);
+}
+
+/** After a move that gave up: the app runs again where it was, if the move stopped it. Returns what went wrong. */
+async function startStopped(user: User, r: MoveRecord): Promise<string> {
+  // A failed deploy leaves "live" (its last version), but it is stopped.
+  if (r.sourceStopped)
+    db.prepare(`UPDATE apps SET status = 'stopped' WHERE slug = ? AND live_deployment_id IS NOT NULL`).run(r.slug);
+  if (!r.stoppedApps.includes(r.slug)) return '';
+  try {
+    await A.appAction(user, A.getApp(r.slug)!, 'start', { move: true });
+    step(r, r.phase, { sourceStopped: false, stoppedApps: [] });
+    return '';
+  } catch (e) {
+    log.error('move', `move ${r.slug}: starting it again: ${(e as Error).message}`);
+    return ` It did not start again there (${(e as Error).message}): start it.`;
+  }
 }
 
 const containerOf = (deployment: number | null | undefined) =>
@@ -296,8 +383,14 @@ async function stopOriginalApp(r: MoveRecord) {
 
 // The move itself. `finished` resolves with the deploy's outcome once the
 // app runs on the target (its original stopped and kept) or is back where it
-// was. `parent`: the service move it is part of.
-async function startAppMove(user: User, a: A.App, to: number | null, parent?: string) {
+// was. `parent`: the service move it is part of. `identity`: for the backup
+// of its persistent folders.
+async function startAppMove(
+  user: User,
+  a: A.App,
+  to: number | null,
+  { parent, identity }: { parent?: string; identity?: string } = {},
+) {
   const from = a.server_id ?? null;
   const once_ = once(`app:${a.slug}`);
   // No other deploy of the app until the move is over (apps.ts holdForMove).
@@ -343,6 +436,7 @@ async function startAppMove(user: User, a: A.App, to: number | null, parent?: st
       }),
     );
     if (!a.repo_url) await copySource(a.slug, from, to);
+    await bringFolders(user, a, rec, identity);
     const portA = await allocatePort([], to);
     const portB = await allocatePort([portA], to);
     // The switch: the registry, the old ports held for the original, and the
@@ -381,7 +475,9 @@ async function startAppMove(user: User, a: A.App, to: number | null, parent?: st
             end(
               rec,
               'done',
-              `Moved ${label(from)} → ${label(to)}. The original on ${label(from)} keeps serving until the proxy there takes the change (${proxy}), then it stops; it is kept until you remove it.`,
+              rec.sourceStopped
+                ? `Moved ${label(from)} → ${label(to)}, but its address did not follow yet: ${proxy}. The original is kept on ${label(from)}, stopped, until you remove it.`
+                : `Moved ${label(from)} → ${label(to)}. The original on ${label(from)} keeps serving until the proxy there takes the change (${proxy}), then it stops; it is kept until you remove it.`,
             );
           } else {
             await stopOriginalApp(rec);
@@ -398,8 +494,10 @@ async function startAppMove(user: User, a: A.App, to: number | null, parent?: st
           // Only its own copy, and only once no build runs there (the agent
           // refuses otherwise; the next move removes it).
           await dropCreated(rec, 'app');
+          const down = await startStopped(user, rec);
+          if (down) noteAppMove(db, a.slug, `Moving to ${label(to)} failed; the app stays on ${label(from)}.${down}`);
           await syncProxy().catch((e) => log.error('move', `move ${a.slug}: proxy: ${(e as Error).message}`));
-          end(rec, 'failed', `deploy ${status}`);
+          end(rec, 'failed', `deploy ${status}${down}`);
         }
         return status;
       } finally {
@@ -413,7 +511,11 @@ async function startAppMove(user: User, a: A.App, to: number | null, parent?: st
     if (r) {
       if (r.switched) back(r);
       await dropCreated(r, 'app');
-      end(r, 'failed', (e as Error).message);
+      const text = `${(e as Error).message}${await startStopped(user, r)}`;
+      // Nobody waits for the answer of a move with folders (moveApp).
+      if (identity && !parent)
+        noteAppMove(db, a.slug, `Moving to ${label(to)} failed; the app stays on ${label(from)}: ${text}`);
+      end(r, 'failed', text);
     }
     done();
     throw e;
@@ -517,7 +619,7 @@ export async function moveService(user: User, s: S.Service, input: { server?: un
   const apps = appsUsing(s.slug);
   // Every app that follows must be able to (its other services, its project,
   // the catch-all, its owner's servers): checked before anything changes.
-  for (const a of apps) await checkAppMove(user, a, to, s.slug);
+  for (const a of apps) await checkAppMove(user, a, to, identity, s.slug);
   const env = await serviceEnv(from, s.slug);
   if (!env) throw new HttpError(409, 'MOVE_SERVICE_ENV_MISSING', { server: label(from) });
   const left = await destination('service', s.slug, to);
@@ -643,7 +745,7 @@ export async function moveService(user: User, s: S.Service, input: { server?: un
       const behind: string[] = [];
       for (const a of apps) {
         try {
-          const m = await startAppMove(user, A.getApp(a.slug)!, to, r.id);
+          const m = await startAppMove(user, A.getApp(a.slug)!, to, { parent: r.id, identity });
           const status = await m.finished;
           if (status !== 'live') throw new Error(`its deploy on ${label(to)} ended ${status}`);
         } catch (e) {

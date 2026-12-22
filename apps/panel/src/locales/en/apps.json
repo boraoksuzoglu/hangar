@@ -111,6 +111,8 @@
   "deploys": {
     "domainPending": "Waiting for the domain's certificate: {{message}}",
     "domainProblem": "Domain problem: {{message}}",
+    "moving": "Moving to {{server}}. It keeps running here until the new copy is live.",
+    "movingStopped": "Moving to {{server}} with its persistent folders. It is down until the copy there is live.",
     "secretFilesChanged": "Secret files changed; the live version doesn't have them yet. Redeploy to apply them.",
     "baseImageUpdated": "A new version of the base image is out; it usually includes security fixes. Redeploy to get it.",
     "title": "Deploys",

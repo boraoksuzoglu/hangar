@@ -138,13 +138,16 @@ blocked_until_2fa() { # 403 with the error code until TOTP is set up
 }
 check "blocked until 2FA" blocked_until_2fa
 TOTP_SECRET="$(api POST /me/2fa/totp/start '{}' | sed -n 's/.*"secret":"\([A-Z2-7]*\)".*/\1/p')"
-TOTP_CODE="$(node -e '
+totp_code() {
+  node -e '
 const s = process.argv[1], A = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 let bits = 0, val = 0; const bytes = [];
 for (const ch of s) { val = (val << 5) | A.indexOf(ch); bits += 5; if (bits >= 8) { bytes.push((val >>> (bits - 8)) & 255); bits -= 8; } }
 const msg = Buffer.alloc(8); msg.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
 const h = require("crypto").createHmac("sha1", Buffer.from(bytes)).update(msg).digest(), o = h[h.length - 1] & 15;
-console.log(String((h.readUInt32BE(o) & 0x7fffffff) % 1000000).padStart(6, "0"));' "$TOTP_SECRET")"
+console.log(String((h.readUInt32BE(o) & 0x7fffffff) % 1000000).padStart(6, "0"));' "$TOTP_SECRET"
+}
+TOTP_CODE="$(totp_code)"
 totp_enrolled() { grep -q recoveryCodes <<<"$(api POST /me/2fa/totp/confirm "{\"code\":\"$TOTP_CODE\"}")"; }
 check "TOTP enrolled" totp_enrolled
 
@@ -372,6 +375,23 @@ phpin sh -c 'echo broken > /app/uploads/ci.txt; echo x > /app/uploads/later.txt'
 check "folders: restore" bash -c "docker exec -i hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts app restore admin ciphp '$SRC_APP' < '$KEY' | grep -q 'restored /app/uploads'"
 check "folders: the file is back" test "$(phpin cat /app/uploads/ci.txt)" = 'ci photo'
 check "folders: what came after the backup is gone" bash -c "! docker exec \$(docker ps -q --filter label=hangar.app=ciphp | head -n 1) test -e /app/uploads/later.txt"
+
+step "backup verification and restore drill (newest backups opened in throwaway containers)"
+check "nightly backup of everything" cli backup nightly admin
+docker exec -i hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts backup verify admin < "$KEY" | tee "$WORK/verify.txt" || true
+check "verify: a project" grep -q 'verify project:demo2: ok' "$WORK/verify.txt"
+check "verify: persistent folders of an app" grep -q 'verify app:ciphp: ok /app/uploads=ok' "$WORK/verify.txt"
+drill_view() { api GET /restore-drill | node -e 'let s=""; process.stdin.on("data", (d) => (s += d)).on("end", () => { const v = JSON.parse(s); console.log(v.running ? "running" : "ended"); for (const i of v.last?.items ?? []) for (const c of i.checks) console.log(i.key, c.level, c.name, c.detail); })'; }
+# The drill asks for a code that is at most 10 minutes old.
+reauth() { grep -q '"ok":true' <<<"$(api POST /me/reauth "{\"method\":\"totp\",\"code\":\"$(totp_code)\"}")"; }
+check "drill: signed in again with a code" reauth
+node -e 'console.log(JSON.stringify({ identity: require("node:fs").readFileSync(process.argv[1], "utf8") }))' "$KEY" |
+  curl -sS --cacert "$CA" -b "$JAR" -c "$JAR" -X POST "$PANEL/api/restore-drill/run" -H 'content-type: application/json' -H 'x-hangar: 1' -d @- -o /dev/null -w 'drill: %{http_code}\n'
+for _ in $(seq 1 120); do drill_view > "$WORK/drill.txt"; grep -q '^running' "$WORK/drill.txt" || break; sleep 5; done
+cat "$WORK/drill.txt"
+check "drill: a project's database" grep -q '^project:demo2 ok database' "$WORK/drill.txt"
+check "drill: persistent folders of an app" grep -q '^app:ciphp ok /app/uploads [1-9]' "$WORK/drill.txt"
+check "drill: nothing left behind" bash -c "[ -z \"\$(docker ps -aq --filter label=hangar.drill)\$(docker volume ls -q --filter label=hangar.drill)\" ]"
 cli app delete admin ciphp
 check "folders: deleted with the app" test -z "$(docker volume ls -q --filter label=hangar.appfolder=ciphp)"
 for s in cidb cicache; do cli service delete admin $s --no-backup; done
@@ -400,10 +420,6 @@ cli service delete admin ciwp --no-backup
 check "wordpress: its images went with it" bash -c "! docker image inspect wordpress:7-php8.4-apache mariadb:11.8 >/dev/null 2>&1"
 
 rm -f "$HANGAR_HOME/data/.ci-all" "$HANGAR_HOME/data/.ci-ro"
-
-step "backup verification (newest backups opened in a throwaway Postgres)"
-cli backup run admin demo2 >/dev/null
-check "verify backups" bash -c "docker exec -i hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts backup verify admin < '$KEY' | tee /dev/stderr | grep -q 'verify project:demo2: ok'"
 
 step "point-in-time recovery: back to a moment between two inserts"
 check "pitr on" bash -c "docker exec hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts pitr enable admin demo2 | grep -q enabled.:true"

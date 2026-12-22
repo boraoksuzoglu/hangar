@@ -10,9 +10,9 @@
 //     files unpacked and counted; the settings archive listed.
 //   - Services: Postgres (pg_restore), MongoDB (mongorestore), Redis (RDB
 //     loaded into a throwaway Redis), volume archives unpacked.
-//   - Apps (no data backups): does the registry backup hold what a redeploy
-//     needs (Git source or the uploaded code, env, secret files' key,
-//     addresses)?
+//   - Apps: does the registry backup hold what a redeploy needs (Git source
+//     or the uploaded code, env, secret files' key, addresses)? The backup of
+//     their persistent folders is unpacked and its files counted.
 // Every step is timed; the report estimates the total recovery time.
 //
 // The private key follows the verification's rules (verify.ts): pasted for
@@ -96,12 +96,12 @@ const label = (id: number | null) => (id ? (nodes.serverName(id) ?? `#${id}`) : 
 
 // ---------------- plan ----------------
 
-function latest(key: string) {
+function latest(key: string, since = '') {
   return db
     .prepare(
-      `SELECT prefix, bytes FROM backups WHERE project_slug = ? AND status = 'ok' AND prefix IS NOT NULL ORDER BY id DESC LIMIT 1`,
+      `SELECT prefix, bytes FROM backups WHERE project_slug = ? AND status = 'ok' AND prefix IS NOT NULL AND started_at >= ? ORDER BY id DESC LIMIT 1`,
     )
-    .get(key) as { prefix: string; bytes: number } | undefined;
+    .get(key, since) as { prefix: string; bytes: number } | undefined;
 }
 
 function plan(): Planned[] {
@@ -195,12 +195,34 @@ function plan(): Planned[] {
       }),
     );
   }
-  for (const a of db.prepare(`SELECT slug, name, server_id FROM apps ORDER BY slug`).all() as {
+  for (const a of db
+    .prepare(`SELECT slug, name, server_id, folders, created_at, live_deployment_id FROM apps ORDER BY slug`)
+    .all() as {
     slug: string;
     name: string;
     server_id: number | null;
-  }[])
-    out.push(base({ key: `app:${a.slug}`, kind: 'app', slug: a.slug, name: a.name, serverId: a.server_id }));
+    folders: string;
+    created_at: string;
+    live_deployment_id: number | null;
+  }[]) {
+    const keeps = a.folders !== '[]';
+    const b = keeps ? latest(`app:${a.slug}`, a.created_at) : undefined;
+    out.push(
+      base({
+        key: `app:${a.slug}`,
+        kind: 'app',
+        slug: a.slug,
+        name: a.name,
+        serverId: a.server_id,
+        source: b?.prefix ?? null,
+        bytes: b?.bytes ?? 0,
+        // Not deployed yet: nothing in its folders.
+        ...(keeps && !b && a.live_deployment_id
+          ? { checks: [missing(`app:${a.slug}`, 'the files in its persistent folders')] }
+          : {}),
+      }),
+    );
+  }
   for (const i of out) if (i.checks.length) i.level = P.levelOf(i.checks);
   return out;
 }
@@ -278,7 +300,7 @@ export async function startDrill(user: User | null, input: { identity?: unknown 
 
   // Disk space and images, on every server that opens something.
   const per = new Map<number | null, Planned[]>();
-  for (const i of items) if (i.source && i.kind !== 'app') per.set(runsOn(i), [...(per.get(runsOn(i)) ?? []), i]);
+  for (const i of items) if (i.source) per.set(runsOn(i), [...(per.get(runsOn(i)) ?? []), i]);
   const space: DrillReport['space'] = [];
   const problems: string[] = [];
   for (const [server, list] of per) {
@@ -401,7 +423,7 @@ async function execute(identity: string) {
             .then((x) => Object.keys(x.values ?? {}).length > 0)
             .catch(() => null);
         }
-        item.checks = registry?.summary
+        const rebuild: P.DrillCheck[] = registry?.summary
           ? P.appChecks(backed, registry.files, liveApps.get(item.slug) ?? null, liveEnv)
           : [
               {
@@ -410,8 +432,10 @@ async function execute(identity: string) {
                 detail: "the Hangar registry backup could not be opened: this app's settings would not come back",
               },
             ];
+        item.checks = [...rebuild, ...item.checks];
         item.level = P.levelOf(item.checks);
-      } else if (item.source) {
+      }
+      if (item.source) {
         const on = runsOn(item);
         r.at = on;
         item.ranOn = label(on);
@@ -462,6 +486,8 @@ async function execute(identity: string) {
               });
             if (item.kind === 'service' && registry?.files.length)
               checks.push(P.serviceEnvCheck(item.slug, item.serverId ? item.server : null, registry.files));
+            // An app's own checks come first (above).
+            if (item.kind === 'app') checks.unshift(...item.checks);
             Object.assign(item, {
               level: P.levelOf(checks),
               checks,
@@ -519,7 +545,7 @@ async function finish(r: NonNullable<typeof running>) {
   };
   for (const i of r.plan) {
     if (i.kind === 'app') group(i).appBuildMs.push(builds.get(i.slug) ?? null);
-    else if (i.source)
+    if (i.source)
       group(i).items.push({ kind: i.kind, ms: i.durations.downloadMs + i.durations.decryptMs + i.durations.restoreMs });
   }
   if (!groups.has('')) groups.set('', { name: nodes.mainLabel(), main: true, items: [], appBuildMs: [] });

@@ -118,6 +118,8 @@ The copy is a Docker volume labelled `hangar.prerestore=<service>`, removed when
 - **Verify now** asks for the private key for that run.
 - **Verify automatically every Saturday** stores the private key on the server, encrypted with the server's data key, and runs on Saturdays after 03:30 UTC. This is a trade-off: whoever has root on the main server, or a copy of its data folder, can then decrypt the key and read every backup. The stored key is also sent, for that run only, to joined servers that verify or drill their own services, and it is inside the registry backup (encrypted with the data key, which is in the same backup, so only someone with the private key can open either). Turning automatic verification off in the panel deletes the stored key; through the API, send `removeKey: true`.
 
+The backups of apps' [persistent folders](/docs/apps#persistent-folders) are opened as well: every folder's archive must decrypt and list.
+
 ## Restore drill
 
 **Settings → Backups → Restore drill** opens the latest backup of everything, without a second server and without touching anything live, and checks it:
@@ -125,7 +127,7 @@ The copy is a Docker volume labelled `hangar.prerestore=<service>`, removed when
 - **Hangar registry**: downloaded, decrypted and unpacked; compared with the live registry (users, projects, apps, services, groups, addresses, channels, schema version, age). What was added after the backup shows as a warning.
 - **Supabase projects**: the database is restored into a temporary Postgres; row counts are compared with the counts taken at backup time (exactly) and with the live database (the 10 largest tables; a large drop is a warning); Storage files are unpacked and counted; the settings archive is checked for the `.env`.
 - **Services**: Postgres with `pg_restore`, MongoDB with `mongorestore`, Redis's RDB loaded into a temporary Redis (key counts compared with the live one), volume archives (Uptime Kuma, Plausible) unpacked.
-- **Apps**: everything needed to rebuild them is checked in the registry backup. The backups of their persistent folders are not opened by the drill or by backup verification yet; they are checked when they are restored.
+- **Apps**: everything needed to rebuild them is checked in the registry backup. The backup of their persistent folders is unpacked into a temporary volume and its files are counted; a folder without files in the backup that has files now shows as a warning, a deployed app whose folders have no backup as an error.
 - Items on joined servers are opened on that server (on the main server, without live comparison, if it is offline).
 
 Each item's download, decryption and restore time is measured, and the report gives an **estimated total recovery time** per server.

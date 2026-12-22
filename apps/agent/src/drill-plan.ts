@@ -41,14 +41,19 @@ export function sweepable(lines: string, id?: string): string[] {
 
 // ---------------- disk space ----------------
 
-export type SpaceItem = { kind: 'registry' | 'project' | 'service'; bytes: number };
+export type SpaceItem = { kind: ItemKind; bytes: number };
 const GB = 1024 ** 3;
 const MB = 1024 ** 2;
 // Per item: the encrypted download, the decrypted copy and what it becomes
 // once restored (a pg_dump -Fc grows a few times in Postgres; an empty
 // Supabase database alone is a few hundred MB).
-const EXPAND: Record<SpaceItem['kind'], number> = { registry: 1, project: 4, service: 4 };
-const BASE: Record<SpaceItem['kind'], number> = { registry: 10 * MB, project: 600 * MB, service: 200 * MB };
+const EXPAND: Record<SpaceItem['kind'], number> = { registry: 1, project: 4, service: 4, app: 1 };
+const BASE: Record<SpaceItem['kind'], number> = {
+  registry: 10 * MB,
+  project: 600 * MB,
+  service: 200 * MB,
+  app: 10 * MB,
+};
 
 export function itemNeed(item: SpaceItem): number {
   const b = Math.max(0, item.bytes || 0);
@@ -166,6 +171,21 @@ export function compareKeys(restored: number, live: number | null): DrillCheck {
       detail: `${restored} keys in the backup, ${live} live (possibly deleted or expired since)`,
     };
   return { name: 'keys', level: 'ok', detail: `${restored} keys restored, ${live} live` };
+}
+
+/**
+ * A persistent folder unpacked from its backup. `live`: files there now, asked
+ * only when the backup has none (null: unknown, or not on this server).
+ */
+export function folderCheck(folder: string, files: number, bytes: number, live: number | null): DrillCheck {
+  if (files > 0)
+    return {
+      name: folder,
+      level: 'ok',
+      detail: `${files} file${files === 1 ? '' : 's'} restored${bytes >= MB ? ` (${fmtBytes(bytes)})` : ''}`,
+    };
+  if (live) return { name: folder, level: 'warn', detail: `the backup has no files, ${live} are there now` };
+  return { name: folder, level: 'ok', detail: `no files in the backup${live === 0 ? ', and none there now' : ''}` };
 }
 
 // "db0:keys=12,expires=0,avg_ttl=0" lines of INFO keyspace -> total keys.
@@ -470,7 +490,8 @@ export function isAppSourceKey(key: string, slug: string): boolean {
 }
 
 // Can this app be deployed again from what the registry backup holds?
-// (Apps have no data backups: the code comes from Git or the stored upload.)
+// (The code comes from Git or the stored upload; the backup of an app's
+// persistent folders is opened by the agent, drill.ts.)
 // `liveEnv`: whether the app has environment variables now (null: unknown).
 // An app without any (a static site, say) needs no env file in the backup.
 export function appChecks(

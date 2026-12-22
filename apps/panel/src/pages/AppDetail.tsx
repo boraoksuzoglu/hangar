@@ -310,6 +310,11 @@ function Deploys({ d, reload }: { d: Detail; reload: () => void }) {
 
   return (
     <div className="space-y-6">
+      {a.moving && (
+        <Notice tone="warn">
+          {t(a.moving.stopped ? 'deploys.movingStopped' : 'deploys.moving', { server: a.moving.to })}
+        </Notice>
+      )}
       {d.domainStatus && d.domainStatus.state !== 'ok' && (
         <Notice tone="warn">
           {d.domainStatus.state === 'pending'
@@ -1051,7 +1056,7 @@ function Manage({ a }: { a: AppItem; reload: () => void }) {
 
   return (
     <SettingsStack>
-      <MoveCard kind="app" slug={a.slug} current={a.serverName ?? null} />
+      <MoveCard kind="app" slug={a.slug} current={a.serverName ?? null} folders={keeps} />
       <Section title={t('manage.delete.title')} desc={t('manage.delete.desc')}>
         <Button variant="danger" onClick={() => setDel(true)} disabled={a.building}>
           {t('manage.delete.title')}

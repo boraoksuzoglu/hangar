@@ -488,7 +488,7 @@ function ItemsSection({ d, onSaved }: { d: Data; onSaved: () => void }) {
 type VCheck = { name: string; ok: boolean; detail: string };
 type VResult = {
   key: string;
-  kind: string;
+  kind: 'project' | 'service' | 'app';
   slug: string;
   source: string;
   ok: boolean;
@@ -538,7 +538,7 @@ function VerifySection({ configured }: { configured: boolean }) {
                   <Dot color={r.ok ? 'var(--ok)' : 'var(--bad)'} />
                   {r.slug}{' '}
                   <span className="text-xs text-muted">
-                    {t(r.kind === 'project' ? 'kinds.project' : 'kinds.service')}
+                    {t(r.kind === 'app' ? 'kinds.appFolders' : `kinds.${r.kind}`)}
                   </span>
                 </span>
                 <span className="text-xs text-muted">

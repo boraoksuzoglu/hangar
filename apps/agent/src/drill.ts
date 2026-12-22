@@ -36,6 +36,7 @@ import * as P from './drill-plan.ts';
 import { inside, isSafeObjectName, manifestObjectNames } from './safe-names.ts';
 import { VAULT_KEY_OBJECT, parseVaultKey, vaultKeyDeclared } from './vault-key.ts';
 import { agentConfig } from './config.ts';
+import { folderManifest, FOLDERS_SOURCE_RE, folderVolumeHere } from './folders.ts';
 
 const TEMPLATES = agentConfig().templates;
 const DIR = path.join(HANGAR_HOME, 'drill');
@@ -806,13 +807,91 @@ async function serviceItem(
   res.durations.restoreMs = Date.now() - t;
 }
 
+// ---------------- persistent folders of apps ----------------
+
+async function appItem(
+  a: Active,
+  n: number,
+  slug: string,
+  source: string,
+  live: boolean,
+  idFile: string,
+  work: string,
+  res: ItemResult,
+) {
+  const man = await folderManifest(source);
+  res.backupAt = man.createdAt ?? null;
+  await ensureSpace(
+    'app',
+    Object.values(man.objects).reduce((x, y) => x + y, 0),
+  );
+  const got = await fetchObjects(
+    a,
+    idFile,
+    source,
+    man.folders.map((f) => f.object),
+    work,
+    res.durations,
+  );
+  res.bytes = got.bytes;
+  const t = Date.now();
+  const count = 'find /v -type f | wc -l && du -sk /v | cut -f1';
+  let k = 0;
+  for (const f of man.folders) {
+    k++;
+    const inVolume = async (vol: string, ro: boolean, script: string, input?: string) => {
+      const name = P.drillName(a.id, n * 10 + k, ro ? 'live' : 'load');
+      a.containers.add(name);
+      const mount = `type=volume,source=${vol},target=/v${ro ? ',readonly' : ''}`;
+      const out = await drunOk(
+        a,
+        'docker',
+        [
+          'run',
+          '--rm',
+          '-i',
+          '--name',
+          name,
+          ...labels(a),
+          '--network',
+          'none',
+          '--mount',
+          mount,
+          HELPER,
+          'sh',
+          '-c',
+          script,
+        ],
+        input ? { input } : {},
+      );
+      const [files, kb] = out
+        .trim()
+        .split('\n')
+        .map((x) => Number(x.trim()));
+      return { files, bytes: (kb || 0) * 1024 };
+    };
+    try {
+      const vol = P.drillName(a.id, n * 10 + k, 'vol');
+      await volume(a, vol);
+      const r = await inVolume(vol, false, `tar -C /v -xf - && ${count}`, got.files[f.object]);
+      const real = !r.files && live ? await folderVolumeHere(slug, f.path) : null;
+      const now = real ? (await inVolume(real, true, count)).files : null;
+      res.checks.push(P.folderCheck(f.path, r.files, r.bytes, now));
+    } catch (e) {
+      stop(a);
+      res.checks.push({ name: f.path, level: 'error', detail: `not restored: ${(e as Error).message.slice(0, 300)}` });
+    }
+  }
+  res.durations.restoreMs = Date.now() - t;
+}
+
 // ---------------- the core's calls ----------------
 
 export async function drillPreflight(input: { id?: unknown; items?: unknown }) {
   if (typeof input.id !== 'string' || !P.DRILL_ID_RE.test(input.id)) throw new AgentError(400, 'invalid drill id');
   const items = (Array.isArray(input.items) ? input.items : []).filter(
-    (i): i is { kind: 'registry' | 'project' | 'service'; bytes: number; template?: string } =>
-      !!i && ['registry', 'project', 'service'].includes(i.kind) && typeof i.bytes === 'number',
+    (i): i is { kind: P.ItemKind; bytes: number; template?: string } =>
+      !!i && ['registry', 'project', 'service', 'app'].includes(i.kind) && typeof i.bytes === 'number',
   );
   const st = await fs.statfs(HANGAR_HOME);
   const total = st.blocks * st.bsize;
@@ -821,6 +900,7 @@ export async function drillPreflight(input: { id?: unknown; items?: unknown }) {
   // Images the throwaway containers use (pulled on first use if missing).
   const want = new Set<string>();
   if (items.some((i) => i.kind === 'project')) want.add(await pgImage().catch(() => ''));
+  if (items.some((i) => i.kind === 'app')) want.add(HELPER);
   for (const t of new Set(items.map((i) => i.template).filter((x): x is string => !!x && /^[a-z0-9-]+$/.test(x)))) {
     const tm = await templateManifest(t).catch(() => null);
     if (!tm) continue;
@@ -877,7 +957,7 @@ export async function drillSweep() {
 const SOURCE_RE = /^[a-z][a-z0-9-]{1,30}[a-z0-9]\/\d{4}-\d{2}-\d{2}\/\d{6}Z$/;
 const SERVICE_SOURCE_RE = /^_services\/([a-z][a-z0-9-]{1,30}[a-z0-9])\/\d{4}-\d{2}-\d{2}\/\d{6}Z$/;
 
-// One project or service: download, decrypt, restore into throwaway
+// One project, service or app (its persistent folders): download, decrypt, restore into throwaway
 // containers, check, remove. Failures come back as a result, not an error.
 export async function drillItem(input: {
   id?: unknown;
@@ -894,7 +974,9 @@ export async function drillItem(input: {
       ? !SOURCE_RE.test(source) || !source.startsWith(`${slug}/`)
       : kind === 'service'
         ? SERVICE_SOURCE_RE.exec(source)?.[1] !== slug || !SERVICE_SLUG_RE.test(slug)
-        : true
+        : kind === 'app'
+          ? FOLDERS_SOURCE_RE.exec(source)?.[1] !== slug
+          : true
   )
     throw new AgentError(400, 'invalid drill item');
   if (a.busy) throw new AgentError(409, 'a drill item is already running on this server');
@@ -914,7 +996,7 @@ export async function drillItem(input: {
     await withIdentity(typeof input.identity === 'string' ? input.identity : '', (idFile) =>
       kind === 'project'
         ? projectItem(a, n, slug, source, it.live === true, idFile, work, res)
-        : serviceItem(a, n, slug, source, it.live === true, idFile, work, res),
+        : (kind === 'app' ? appItem : serviceItem)(a, n, slug, source, it.live === true, idFile, work, res),
     );
   } catch (e) {
     res.cancelled = a.cancelled;

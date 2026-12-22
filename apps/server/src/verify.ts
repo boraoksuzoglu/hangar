@@ -1,7 +1,8 @@
-// Backup verification: the newest backup of every project and service is
-// opened (projects into a throwaway Postgres, see agent/verify.ts) and
-// checked. Needs the backups' private key: pasted for one run, or - only
-// if the admin chooses it - kept on the server (encrypted) for a weekly run.
+// Backup verification: the newest backup of every project, service and app
+// with persistent folders is opened (projects into a throwaway Postgres, see
+// agent/verify.ts) and checked. Needs the backups' private key: pasted for
+// one run, or - only if the admin chooses it - kept on the server (encrypted)
+// for a weekly run.
 
 import { agent } from './agent.ts';
 import { audit, db, kvGet, kvSet, type User } from './db.ts';
@@ -17,7 +18,7 @@ import { heldBack, inRehearsal } from './rehearsal.ts';
 type Check = { name: string; ok: boolean; detail: string };
 export type VerifyResult = {
   key: string;
-  kind: 'project' | 'service';
+  kind: 'project' | 'service' | 'app';
   slug: string;
   source: string;
   ok: boolean;
@@ -67,15 +68,15 @@ export function setVerifySettings(user: User, input: { weekly?: unknown; identit
 }
 
 function targets() {
-  const latestOk = (key: string) =>
+  const latestOk = (key: string, since = '') =>
     (
       db
         .prepare(
-          `SELECT prefix FROM backups WHERE project_slug = ? AND status = 'ok' AND prefix IS NOT NULL ORDER BY id DESC LIMIT 1`,
+          `SELECT prefix FROM backups WHERE project_slug = ? AND status = 'ok' AND prefix IS NOT NULL AND started_at >= ? ORDER BY id DESC LIMIT 1`,
         )
-        .get(key) as { prefix: string } | undefined
+        .get(key, since) as { prefix: string } | undefined
     )?.prefix;
-  const out: { key: string; kind: 'project' | 'service'; slug: string; source: string }[] = [];
+  const out: { key: string; kind: VerifyResult['kind']; slug: string; source: string }[] = [];
   for (const { slug } of db
     .prepare(`SELECT slug FROM projects WHERE status IN ('running', 'stopped') ORDER BY slug`)
     .all() as { slug: string }[]) {
@@ -87,6 +88,13 @@ function targets() {
   }[]) {
     const source = latestOk(`svc:${slug}`);
     if (source) out.push({ key: `service:${slug}`, kind: 'service', slug, source });
+  }
+  // Since the app was created: an earlier app of that name may have left backups.
+  for (const { slug, created_at } of db
+    .prepare(`SELECT slug, created_at FROM apps WHERE folders != '[]' ORDER BY slug`)
+    .all() as { slug: string; created_at: string }[]) {
+    const source = latestOk(`app:${slug}`, created_at);
+    if (source) out.push({ key: `app:${slug}`, kind: 'app', slug, source });
   }
   return out;
 }
@@ -112,7 +120,7 @@ export async function startVerification(user: User | null, identity?: unknown, o
         try {
           r = await agent(
             'POST',
-            t.kind === 'project' ? '/backup/verify' : '/service-backup/verify',
+            { project: '/backup/verify', service: '/service-backup/verify', app: '/app-backup/verify' }[t.kind],
             { source: t.source, identity: id },
             3 * 3600_000,
           );

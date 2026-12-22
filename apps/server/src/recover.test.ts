@@ -381,6 +381,54 @@ test('interrupted app move: a deploy that went live before the restart keeps the
   assert.equal(leftoverOf(db, 'app', 'still-building', 7)?.id, 'a2');
 });
 
+test('interrupted app move: stopped for its persistent folders, it is left stopped and says so', async () => {
+  const { writeMove, readMoves } = await import('./move-journal.ts');
+  const db = new DatabaseSync(':memory:');
+  db.exec(`
+    CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE projects (id INTEGER PRIMARY KEY, slug TEXT, status TEXT, status_message TEXT NOT NULL DEFAULT '');
+    CREATE TABLE services (id INTEGER PRIMARY KEY, slug TEXT, status TEXT, status_message TEXT NOT NULL DEFAULT '');
+    CREATE TABLE backups (id INTEGER PRIMARY KEY, status TEXT, message TEXT NOT NULL DEFAULT '', finished_at TEXT);
+    CREATE TABLE apps (id INTEGER PRIMARY KEY, slug TEXT, status TEXT, server_id INTEGER, port_a INTEGER, port_b INTEGER);
+    CREATE TABLE app_routes (id INTEGER PRIMARY KEY, app_id INTEGER, domain TEXT);
+    CREATE TABLE route_hosts (domain TEXT PRIMARY KEY, server_id INTEGER);
+    CREATE TABLE deployments (id INTEGER PRIMARY KEY, app_id INTEGER, status TEXT, trigger TEXT, error TEXT, finished_at TEXT);
+  `);
+  db.prepare(
+    `INSERT INTO apps (id, slug, status, server_id, port_a, port_b) VALUES (1, 'files', 'live', NULL, 54001, 54002)`,
+  ).run();
+  writeMove(db, {
+    id: 'f1',
+    kind: 'app',
+    slug: 'files',
+    from: null,
+    fromName: 'main',
+    to: 7,
+    toName: 'eu-2',
+    status: 'running',
+    phase: 'restore',
+    created: true,
+    switched: false,
+    sourceStopped: true,
+    sourceDeleted: false,
+    stoppedApps: ['files'],
+    prev: { deployment: 3, active: 54001 },
+    ports: { a: 54001, b: 54002 },
+    startedAt: '2026-12-01T00:00:01Z',
+  });
+  reconcileOnBoot(db);
+  assert.deepEqual(
+    { ...db.prepare('SELECT status, server_id FROM apps').get() },
+    { status: 'stopped', server_id: null },
+  );
+  const text = readMoves(db)[0].message ?? '';
+  assert.match(text, /the app stays on main\..* It was stopped for the move: start it\.$/);
+  assert.deepEqual(
+    { ...db.prepare('SELECT app_id, status, error FROM deployments').get() },
+    { app_id: 1, status: 'failed', error: text },
+  );
+});
+
 test('interrupted moves: the registry placement decides whether it switched (journal and placement disagree)', async () => {
   const { writeMove, readMoves, keptOn } = await import('./move-journal.ts');
   const db = new DatabaseSync(':memory:');

@@ -31,6 +31,7 @@ import * as stats from './stats.ts';
 import * as jobs from './jobs.ts';
 import * as secretFiles from './secret-files.ts';
 import * as appFolders from './app-folders.ts';
+import { runningMove } from './move-journal.ts';
 import * as appRoutes from './app-routes.ts';
 import * as addresses from './domains.ts';
 import { effectiveWatchPaths, watchPathsOf } from './app-watch.ts';
@@ -1303,6 +1304,7 @@ function appView(a: App & { owner_email?: string | null }, live?: { memBytes: nu
   const q = queueState();
   const site = liveSite(a);
   const local = appLocalAddresses(a);
+  const move = runningMove(db, 'app', a.slug);
   return {
     server: a.server_id ?? null,
     serverName: nodes.serverName(a.server_id),
@@ -1347,6 +1349,8 @@ function appView(a: App & { owner_email?: string | null }, live?: { memBytes: nu
     deployStrategy: a.deploy_strategy,
     releaseCommand: a.release_command,
     folders: appFolders.foldersOf(a),
+    // A move to another server under way (`stopped`: down meanwhile, for its persistent folders).
+    moving: move ? { to: move.toName, stopped: move.sourceStopped } : null,
     deployAfterChecks: a.deploy_after_checks === 1,
     requiredChecks: requiredChecksOf(a),
     secretFilesPending: secretFiles.secretFilesPending(a),

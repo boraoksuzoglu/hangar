@@ -6,8 +6,8 @@
 import { audit, db, type User } from './db.ts';
 import { agent } from './agent.ts';
 import { HttpError } from './errors.ts';
-import { appForUser, type App } from './apps.ts';
-import { runningMove } from './move-journal.ts';
+import { appForUser, linkedServices, type App } from './apps.ts';
+import { appInRunningMove } from './move-journal.ts';
 import { mountable } from './secret-files.ts';
 
 export const MAX_FOLDERS = 10;
@@ -82,9 +82,10 @@ export async function deleteFolder(user: User, a: App, path: unknown, confirm: u
 // ---------------- backups ----------------
 
 const running = new Set<string>();
-/** Not while its folders are backed up or restored, or a move runs on the app. */
-export function foldersFree(a: Pick<App, 'slug'>) {
-  if (running.has(a.slug) || runningMove(db, 'app', a.slug)) throw new HttpError(409, 'APP_FOLDERS_BUSY');
+/** Not while its folders are backed up or restored, or it moves (`move`: the move itself asks). */
+export function foldersFree(a: Pick<App, 'slug' | 'services'>, opts: { move?: boolean } = {}) {
+  if (running.has(a.slug) || (!opts.move && appInRunningMove(db, a.slug, linkedServices(a))))
+    throw new HttpError(409, 'APP_FOLDERS_BUSY');
 }
 
 export type FolderBackup = {
@@ -103,8 +104,9 @@ export async function backupFolders(
   a: App,
   trigger: 'nightly' | 'manual' | 'before-delete',
   userId: number | null = null,
+  opts: { move?: boolean } = {},
 ): Promise<FolderBackup | null> {
-  foldersFree(a);
+  foldersFree(a, opts);
   const id = Number(
     db
       .prepare(`INSERT INTO backups (project_slug, status, trigger) VALUES (?, 'running', ?)`)
@@ -115,8 +117,8 @@ export async function backupFolders(
     const m = await agent<{ prefix: string | null; objects: Record<string, number> }>(
       'POST',
       `/apps/${a.slug}/folders/backup`,
-      // The last one: also what is off the list and still there.
-      trigger === 'before-delete' ? { all: true } : {},
+      // The last one here: also what is off the list and still there.
+      trigger === 'before-delete' || opts.move ? { all: true } : {},
       6 * 3600_000,
     );
     if (!m.prefix) {

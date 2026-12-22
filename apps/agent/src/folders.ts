@@ -260,6 +260,11 @@ export async function deleteFolder(slug: string, p: unknown) {
   );
 }
 
+/** The volume of a folder, if it is on this server. */
+export async function folderVolumeHere(slug: string, folder: string): Promise<string | null> {
+  return (await volumesOf(slug)).find((v) => v.path === folder)?.volume ?? null;
+}
+
 /** With the app (its containers are gone already). */
 export async function deleteFolders(slug: string) {
   for (const v of await volumesOf(slug))
@@ -270,8 +275,13 @@ export async function deleteFolders(slug: string) {
 //
 //   _apps/<slug>/<YYYY-MM-DD>/<HHMMSS>Z/<id>.tar.age, manifest.json
 
-const BACKUP_RE = /^_apps\/([a-z][a-z0-9-]{1,30}[a-z0-9])\/\d{4}-\d{2}-\d{2}\/\d{6}Z$/;
-type Manifest = { app: string; folders: { path: string; object: string }[]; objects: Record<string, number> };
+export const FOLDERS_SOURCE_RE = /^_apps\/([a-z][a-z0-9-]{1,30}[a-z0-9])\/\d{4}-\d{2}-\d{2}\/\d{6}Z$/;
+type Manifest = {
+  app: string;
+  createdAt?: string;
+  folders: { path: string; object: string }[];
+  objects: Record<string, number>;
+};
 
 /** While the app runs: a file written meanwhile may be in the copy half-written. */
 export async function backupFolders(slug: string, opts: { all?: boolean } = {}) {
@@ -348,7 +358,7 @@ export async function listFolderBackups(slug: string, s3: S3 = requireConfig().s
   };
 }
 
-async function readManifest(source: string): Promise<Manifest> {
+export async function folderManifest(source: string): Promise<Manifest> {
   const { s3 } = requireConfig();
   const r = await run('rclone', ['cat', `${REMOTE}:${s3.bucket}/${source}/manifest.json`], {
     timeoutMs: 60_000,
@@ -402,9 +412,9 @@ export async function restoreFolders(slug: string, input: { source?: unknown; id
   appDir(slug);
   const { s3 } = requireConfig();
   const source = String(input.source ?? '');
-  if (!BACKUP_RE.test(source)) throw new AgentError(400, 'invalid backup source');
+  if (!FOLDERS_SOURCE_RE.test(source)) throw new AgentError(400, 'invalid backup source');
   const list = parseFolders(input.folders);
-  const m = await readManifest(source);
+  const m = await folderManifest(source);
   const todo = m.folders.filter((f) => list.includes(f.path));
   if (!todo.length) throw new AgentError(400, 'this backup has none of the persistent folders of the app');
   return whileRestoring(slug, () =>

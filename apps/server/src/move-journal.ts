@@ -26,7 +26,8 @@ export type MoveRecord = {
   fromName: string;
   toName: string;
   // checks, freeze, backup, stop-source, create, restore, switch, apps,
-  // cleanup, deploy (app moves), done
+  // cleanup, deploy (app moves; freeze, backup and restore only with
+  // persistent folders), done
   phase: string;
   status: 'running' | 'done' | 'failed' | 'interrupted';
   // The copy on `to` was made by this move (asked for: it may exist).
@@ -39,7 +40,8 @@ export type MoveRecord = {
   // The original on `from` was stopped by this move / removed after it.
   sourceStopped: boolean;
   sourceDeleted: boolean;
-  // Apps stopped for the write freeze of a service move.
+  // Apps stopped for the write freeze of a service move; of an app move: the
+  // app itself, stopped for the backup of its persistent folders.
   stoppedApps: string[];
   // A service move whose apps did not all follow: the ones still on `from`.
   // Its original there cannot be removed until this is empty (move.ts
@@ -198,6 +200,14 @@ export function keptOn(db: DatabaseSync, kind: MoveKind, slug: string, server: n
   return keptMoves(db, kind, slug).find((r) => same(keptCopy(r)!.server, server));
 }
 
+/** An app has no status message: a move that gave up is told on its page as a failed deployment. */
+export function noteAppMove(db: DatabaseSync, slug: string, text: string) {
+  db.prepare(
+    `INSERT INTO deployments (app_id, status, trigger, error, finished_at)
+       SELECT id, 'failed', 'manual', ?, datetime('now') FROM apps WHERE slug = ?`,
+  ).run(text.slice(0, 2000), slug);
+}
+
 function deploymentStatus(db: DatabaseSync, id: number | undefined): string | null {
   if (!id) return null;
   try {
@@ -253,7 +263,8 @@ function interruptedText(r: MoveRecord): string {
  * the restart. Resources that had not switched are where they were (their
  * transient status is already an error, recover.ts); the message says what
  * to do. An app move cut off during its deploy goes back to its old server
- * in the registry (its old container never stopped).
+ * in the registry (its old container never stopped, unless its persistent
+ * folders moved: then it is left stopped, and says so).
  */
 /** Where the registry has a service or project now (undefined: not there, or no such table). */
 function placement(db: DatabaseSync, kind: Exclude<MoveKind, 'app'>, slug: string): number | null | undefined {
@@ -300,6 +311,13 @@ export function reconcileMoves(db: DatabaseSync): MoveRecord[] {
         ).run(r.from, r.slug, r.slug);
         r.switched = false;
         r.message = `Moving to ${r.toName} was interrupted by a restart of Hangar; the app stays on ${r.fromName}. A copy on ${r.toName} may be left: the next move there replaces it.`;
+        if (r.sourceStopped && r.prev?.deployment)
+          db.prepare(`UPDATE apps SET status = 'stopped' WHERE slug = ?`).run(r.slug);
+        // Not one that was stopped before (by its user, or by the move of a service it uses).
+        if (r.stoppedApps.includes(r.slug)) {
+          r.message += ' It was stopped for the move: start it.';
+          noteAppMove(db, r.slug, r.message);
+        }
       } else
         r.message = `Moved to ${r.toName}; a restart of Hangar interrupted the end of the move. The original is kept on ${r.fromName}${r.sourceStopped ? ', stopped,' : ' (it may still be running there)'} until you remove it.`;
     } else {

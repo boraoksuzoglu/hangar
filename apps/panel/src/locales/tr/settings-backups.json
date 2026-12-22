@@ -84,7 +84,7 @@
   },
   "verify": {
     "title": "Yedek doğrulama",
-    "desc": "Son yedekler geçici bir veritabanına geri yüklenir ve satır sayıları karşılaştırılır. Çalışan projeler etkilenmez.",
+    "desc": "Son yedekler açılır: veritabanları geçici bir veritabanına geri yüklenip satır sayıları karşılaştırılır, dosyalar açılıp okunur. Çalışan hiçbir şey etkilenmez.",
     "ok": "doğrulandı",
     "failed": "sorunlu",
     "source": "Yedek: {{source}} · {{duration}}",

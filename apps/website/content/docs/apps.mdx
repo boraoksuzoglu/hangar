@@ -109,7 +109,7 @@ A deploy replaces the app's container, and with it every file the app wrote. Fol
 
 They are backed up with the projects and services ([Backups](/docs/backups)). To restore, choose a backup on the Folders page and paste the private key. The backup is downloaded and checked first; then the app stops while the data is replaced. If that fails, the previous data is put back.
 
-Folders live on one server. An app that has them [cannot be moved](#moving-an-app) to another server yet: create the app there, deploy it, and restore a backup of the old app's folders (`cli.ts app restore <admin> <app> _apps/<old app>/<date>/<time>`, key on stdin).
+Folders live on one server. When the app [moves to another one](#moving-an-app), they go along in a fresh encrypted backup: the move needs the backup private key, and the app is down while it runs.
 
 ## Jobs and workers
 
@@ -150,4 +150,4 @@ An app has a **main domain**, **redirect domains** (up to 10; for example `www.e
 
 ## Moving an app
 
-Admins can move an app to another server: its environment (and uploaded source) is copied, the app is built and started there, then its domain and DNS follow, and the original stops; it is kept on the old server until you remove it (or start it again). The original serves traffic until the new one is live; if the build fails, the app stays where it was. See [Servers](/docs/servers#moving-resources).
+Admins can move an app to another server: its environment (and uploaded source) is copied, the app is built and started there, then its domain and DNS follow, and the original stops; it is kept on the old server until you remove it (or start it again). The original serves traffic until the new one is live; if the build fails, the app stays where it was. An app with data in [persistent folders](#persistent-folders) stops first and moves through a backup. See [Servers](/docs/servers#moving-resources).

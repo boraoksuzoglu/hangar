@@ -84,7 +84,7 @@
   },
   "verify": {
     "title": "Backup verification",
-    "desc": "The latest backups are restored into a temporary database and their row counts compared. Running projects aren’t affected.",
+    "desc": "The latest backups are opened: databases are restored into a temporary one and their row counts compared, and files are unpacked. Nothing running is affected.",
     "ok": "verified",
     "failed": "has problems",
     "source": "Backup: {{source}} · {{duration}}",

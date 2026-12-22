@@ -80,7 +80,7 @@ Admin only. Where Hangar sends alerts: channels (telegram, email, discord, slack
 
 **Restore drill (admin)** · `read-only mode` `admin`
 
-Admin only. The restore drill opens the newest backup of everything (the Hangar registry, every Supabase project, every service) in throwaway containers on the server it belongs to, compares it with the live data, checks that every app can be deployed again from the registry backup, removes everything and estimates the total recovery time per server. Nothing live is touched. Actions: report (default: the last report, a running drill's progress, the history; report_id for an older report), start (only with the backup key the admin keeps on the server for the weekly verification; without it the user starts the drill in the panel, Settings → Backups, and pastes the key there: never ask for the private key), cancel. A drill can take long: poll report. Runbook: https://hangar.borao.dev/docs/disaster-recovery
+Admin only. The restore drill opens the newest backup of everything (the Hangar registry, every Supabase project, every service, the persistent folders of apps) in throwaway containers on the server it belongs to, compares it with the live data, checks that every app can be deployed again from the registry backup, removes everything and estimates the total recovery time per server. Nothing live is touched. Actions: report (default: the last report, a running drill's progress, the history; report_id for an older report), start (only with the backup key the admin keeps on the server for the weekly verification; without it the user starts the drill in the panel, Settings → Backups, and pastes the key there: never ask for the private key), cancel. A drill can take long: poll report. Runbook: https://hangar.borao.dev/docs/disaster-recovery
 
 | Name | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -716,7 +716,7 @@ Creates an app. With repo_url it is built from that Git repo (public, or private
 
 **Move app to another server** · `destructive` `admin`
 
-Moves an app to another server (see hangar_status servers): its env and source are copied, it is built and started there, then its address follows and the original stops; it is kept on the old server until an admin removes it (hangar_moved_originals). If the build fails it stays where it was. Apps that use a service move together with that service (panel: service → Move to another server; services and Supabase projects move from their encrypted backups, which needs the backup key, so only in the panel). Admin only.
+Moves an app to another server (see hangar_status servers): its env and source are copied, it is built and started there, then its address follows and the original stops; it is kept on the old server until an admin removes it (hangar_moved_originals). If the build fails it stays where it was. Apps with data in persistent folders move only in the panel (app → Settings → Move to another server): the data travels through an encrypted backup, which needs the backup key. Apps that use a service move together with that service (panel: service → Move to another server; services and Supabase projects move from their encrypted backups, which needs the backup key, so only in the panel). Admin only.
 
 | Name | Type | Required | Description |
 | --- | --- | --- | --- |

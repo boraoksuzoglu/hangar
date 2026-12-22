@@ -51,7 +51,7 @@ import { hostMetrics, managedContainers, systemOverview } from './system.ts';
 import { stopBuilder } from './apps.ts';
 import { upgradePlan, upgradeProject } from './upgrade.ts';
 import { cloneProject } from './clone.ts';
-import { verifyProjectBackup, verifyServiceBackup } from './verify.ts';
+import { verifyFoldersBackup, verifyProjectBackup, verifyServiceBackup } from './verify.ts';
 import { backupAppSources, restoreAppSources, serverRestoreFromBackup } from './app-sources.ts';
 import { drillBegin, drillCancel, drillEnd, drillItem, drillPreflight, drillRegistry, drillSweep } from './drill.ts';
 import { getLimits, setLimits } from './limits.ts';
@@ -221,6 +221,7 @@ route('POST', '/projects/:slug/pitr/base', async (p) => pitrBaseBackup(p.slug));
 route('POST', '/projects/:slug/pitr/restore', async (p, b) => pitrRestore(p.slug, b?.target ?? '', b ?? {}));
 route('POST', '/backup/verify', async (_p, b) => verifyProjectBackup(b ?? {}));
 route('POST', '/service-backup/verify', async (_p, b) => verifyServiceBackup(b ?? {}));
+route('POST', '/app-backup/verify', async (_p, b) => verifyFoldersBackup(b ?? {}));
 // Restore drill (drill.ts): throwaway restores of the newest backups.
 route('POST', '/drill/preflight', async (_p, b) => drillPreflight(b ?? {}));
 route('POST', '/drill/begin', async (_p, b) => drillBegin(b ?? {}));

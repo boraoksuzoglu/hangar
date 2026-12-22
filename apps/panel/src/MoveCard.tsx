@@ -143,7 +143,8 @@ function KeptCopies({ kind, slug, onChange }: { kind: Kept['kind']; slug: string
 /**
  * "Move to another server" for an app, a service or a Supabase project.
  * Renders nothing on a single-server Hangar. Services and projects move by a
- * fresh backup restored on the target, so they need the backup's private key.
+ * fresh backup restored on the target, so they need the backup's private key;
+ * so does an app with persistent folders (`folders`).
  * readyApp: a ready-made app (a template service) is worded as an app.
  */
 export function MoveCard({
@@ -152,6 +153,7 @@ export function MoveCard({
   current,
   onMoved,
   readyApp = false,
+  folders = false,
   id,
 }: {
   kind: 'app' | 'service' | 'project';
@@ -159,6 +161,7 @@ export function MoveCard({
   current: string | null;
   onMoved?: () => void;
   readyApp?: boolean;
+  folders?: boolean;
   id?: string;
 }) {
   const { t } = useTranslation(['components', 'common']);
@@ -171,6 +174,8 @@ export function MoveCard({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  // The server asked for it: a folder off the list still has data.
+  const [needsKey, setNeedsKey] = useState(false);
   // Kept copies show even when no other server is left to move to.
   if (!data?.servers.length) return <KeptCopies kind={kind} slug={slug} onChange={onMoved} />;
   // `current` is the server's name as the API gives it (for the main server: data.main).
@@ -181,7 +186,7 @@ export function MoveCard({
     { name: 'main', label: mainLabel, online: true },
     ...data.servers.map((s) => ({ name: s.name, label: s.name, online: s.online })),
   ].filter((o) => (atMain ? o.name !== 'main' : o.name !== current));
-  const keyed = kind !== 'app';
+  const keyed = kind !== 'app' || folders || needsKey;
   // A ready-made app is a template service, but people know it as an app.
   const what = readyApp ? 'app' : kind;
   const submit = async () => {
@@ -203,6 +208,7 @@ export function MoveCard({
       );
       onMoved?.();
     } catch (e) {
+      if (e instanceof ApiError && e.code === 'MOVE_BACKUP_KEY_REQUIRED') setNeedsKey(true);
       setErr(errorText(e));
     } finally {
       setBusy(false);
@@ -215,7 +221,7 @@ export function MoveCard({
       desc={
         <>
           <Trans t={t} i18nKey="move.current" values={{ server: here }} components={{ b: <b /> }} />{' '}
-          {kind === 'app' ? t('move.appDesc') : t('move.backupDesc')}
+          {t(kind !== 'app' ? 'move.backupDesc' : keyed ? 'move.foldersDesc' : 'move.appDesc')}
           {kind === 'service' && !readyApp && <> {t('move.serviceApps')}</>}
         </>
       }

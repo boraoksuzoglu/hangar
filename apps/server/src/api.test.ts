@@ -200,6 +200,7 @@ const serviceBackupTimes = new Map<string, string[]>();
 const appFolderData = new Map<string, { path: string; bytes: number; used: boolean }[]>();
 let appFoldersFail: 'backup' | 'restore' | null = null;
 const appFolderCalls: { slug: string; what: string; body: any }[] = [];
+const folderVerifies: { source: string; identity: string }[] = [];
 const serviceListFails = new Set<string>(); // fake agent: the bucket cannot be listed for these
 // Project backups only the bucket has (no registry rows): slug -> times, newest first.
 const bucketOnly = new Map<string, string[]>();
@@ -890,6 +891,11 @@ before(async () => {
         });
       if (appFoldersFail === 'restore') return send({ error: 'the backup is damaged; nothing was changed' }, 400);
       return send({ restored: body.folders, left: [] });
+    }
+    if (url === '/app-backup/verify') {
+      folderVerifies.push(body);
+      const checks = [{ name: '/data', ok: true, detail: 'opens, 3 entries' }];
+      return send({ source: body.source, ok: true, checks, durationMs: 5, backupAt: null });
     }
     if (/^\/apps\/[^/]+\/builds\/\d+\/log/.test(url)) return send({ text: '[hangar] ok\n', offset: 12, size: 12 });
     if (req.method === 'DELETE' && /^\/apps\/[^/]+$/.test(url)) return send({ ok: true });
@@ -5683,6 +5689,21 @@ test('restore drill: guards, key handling, report, cancel, history, monthly sche
       `INSERT INTO apps (slug, name, repo_url, port_a, port_b, status) VALUES ('drillnew', 'Drill New', '', 61901, 61902, 'new')`,
     )
     .run();
+  // Two apps with persistent folders: one backed up, one deployed without a
+  // backup of them. A backup from before the app is not its own.
+  wdb
+    .prepare(
+      `INSERT INTO apps (slug, name, repo_url, port_a, port_b, status, folders, live_deployment_id) VALUES
+         ('drillkeep', 'Drill Keep', 'acme/keep', 61903, 61904, 'live', '["/data"]', 1),
+         ('drillgap', 'Drill Gap', 'acme/gap', 61905, 61906, 'live', '["/data"]', 1)`,
+    )
+    .run();
+  ins.run('app:drillkeep', `_apps/drillkeep/${P}`);
+  wdb
+    .prepare(
+      `INSERT INTO backups (project_slug, prefix, status, trigger, bytes, started_at) VALUES ('app:drillgap', '_apps/drillgap/2025-01-01/003000Z', 'ok', 'nightly', 1, '2025-01-01 00:30:00')`,
+    )
+    .run();
   const ch = await call('/api/notifications/channels', {
     method: 'POST',
     cookie: admin,
@@ -5759,7 +5780,20 @@ test('restore drill: guards, key handling, report, cancel, history, monthly sche
   assert.equal(item('app:drillnew').level, 'error');
   assert.match(item('app:drillnew').checks[0].detail, /not in the Hangar backup/);
   const itemCalls = drillCalls.filter((c) => c.url === '/drill/item');
-  assert.equal(itemCalls.length, projects.length + services.length);
+  assert.equal(itemCalls.length, projects.length + services.length + 1);
+  // Persistent folders: opened next to the check that the app can be rebuilt.
+  assert.deepEqual(itemCalls.find((c) => c.body.item.kind === 'app')!.body.item, {
+    kind: 'app',
+    slug: 'drillkeep',
+    source: `_apps/drillkeep/${P}`,
+    live: true,
+  });
+  assert.ok(pre.items.some((i: { kind: string; bytes: number }) => i.kind === 'app' && i.bytes === 5000));
+  const names = (k: string) => item(k).checks.map((c: { name: string }) => c.name);
+  assert.ok(names('app:drillkeep').includes('source') && names('app:drillkeep').includes('database'));
+  assert.equal(item('app:drillkeep').durations.restoreMs, 4500);
+  assert.equal(item('app:drillgap').level, 'error');
+  assert.match(JSON.stringify(item('app:drillgap').checks), /the files in its persistent folders/);
   assert.ok(itemCalls.every((c) => c.body.identity === KEY && c.body.item.live === true && c.body.id === rep.id));
   assert.equal(drillCalls.filter((c) => c.url === '/drill/begin').length, 1);
   assert.equal(drillCalls.filter((c) => c.url === '/drill/end').length, 1);
@@ -5797,8 +5831,17 @@ test('restore drill: guards, key handling, report, cancel, history, monthly sche
   assert.doesNotMatch(after.text, /DRILLTESTKEY/);
   assert.equal(after.json.hasKey, false);
 
+  // Verification opens them too (and not the backup of the earlier app of that name).
+  const vrun = await call('/api/backup-verify/run', { method: 'POST', cookie: admin, body: { identity: KEY } });
+  assert.equal(vrun.status, 202, vrun.text);
+  const verified = async () => (await call('/api/backup-verify', { cookie: admin })).json;
+  await waitFor(async () => !(await verified()).running, 20_000);
+  assert.deepEqual(folderVerifies, [{ source: `_apps/drillkeep/${P}`, identity: KEY }]);
+  const vres = (await verified()).results.find((x: { key: string }) => x.key === 'app:drillkeep');
+  assert.deepEqual([vres.kind, vres.ok], ['app', true]);
+
   // Cancel: the item in progress is stopped, the rest skipped.
-  wdb.prepare(`DELETE FROM apps WHERE slug = 'drillnew'`).run();
+  wdb.prepare(`DELETE FROM apps WHERE slug LIKE 'drill%'`).run();
   drillGate = new Promise<void>((r) => (open = r));
   drillCalls.length = 0;
   assert.equal((await run({ identity: KEY })).status, 202);
@@ -7213,12 +7256,6 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
     const reg = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
     reg.prepare(`UPDATE apps SET active_port = 54777 WHERE slug = 'farapp'`).run(); // as if live (upload apps wait for files)
     reg.close();
-    // The data of persistent folders does not travel.
-    const keep = (folders: string[]) => call('/api/apps/farapp', { method: 'PATCH', cookie: admin, body: { folders } });
-    assert.equal((await keep(['/data'])).status, 200);
-    const stays = await call('/api/apps/farapp/move', { method: 'POST', cookie: admin, body: { server: 'main' } });
-    assert.deepEqual([stays.status, stays.json.code], [409, 'MOVE_APP_HAS_FOLDERS'], stays.text);
-    assert.equal((await keep([])).status, 200);
     const ca = await call('/api/apps/farapp', { method: 'PATCH', cookie: admin, body: { catchAll: true } });
     assert.equal(ca.status, 200, `one catch-all per server: ${ca.text}`);
     await waitFor(() =>
@@ -10030,6 +10067,11 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   let restoreHold: Promise<void> | null = null;
   const restoreBodies: any[] = [];
   const nodeMarks = new Map<string, string>();
+  // Persistent folders there: an agent that does not know them, a restore that fails or waits.
+  let nodeNoFolders = false;
+  let folderRestoreFails = false;
+  let folderHold: Promise<void> | null = null;
+  const folderRestores: any[] = [];
   const ws = new WebSocket(`ws://127.0.0.1:${CORE_PORT}/api/nodes/connect`);
   const welcome = new Promise<void>((ok) => {
     ws.onmessage = (ev) => {
@@ -10139,11 +10181,18 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
           nodeProxy[site.domain] = { state: 'ok', message: 'active', at: new Date().toISOString() };
       } else if (m.path === '/proxy/status') body = nodeProxy;
       else if (/\/secret-files$/.test(m.path)) body = { count: 0, hash: '' };
-      else if (/\/folders$/.test(m.path)) body = { folders: [] };
-      else if ((bk = /^\/services\/([^/]+)\/backup$/.exec(m.path)))
+      else if (/\/folders$/.test(m.path))
+        [status, body] = nodeNoFolders ? [404, { error: 'not found' }] : [200, { folders: [] }];
+      else if (/\/folders\/restore$/.test(m.path)) {
+        folderRestores.push(m.body);
+        [status, body] = folderRestoreFails
+          ? [400, { error: 'the backup is damaged' }]
+          : [200, { restored: m.body.folders, left: [] }];
+      } else if ((bk = /^\/services\/([^/]+)\/backup$/.exec(m.path)))
         body = { prefix: `_services/${bk[1]}/2026-12-10/010000Z`, objects: { 'db.dump.age': 1 } };
       const reply = () => ws.send(JSON.stringify({ t: 'res', id: m.id, status, body }));
       if (res && res[3] && restoreHold) void restoreHold.then(reply);
+      else if (m.path.endsWith('/folders/restore') && folderHold) void folderHold.then(reply);
       else if (m.method === 'PUT' && /^\/projects\/[^/]+\/pitr$/.test(m.path) && nodePitrHold)
         void nodePitrHold.then(reply);
       else if (res && !res[3] && m.method === 'GET' && destHold) void destHold.then(reply);
@@ -10910,6 +10959,113 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
   assert.equal(gone.error, false, gone.text);
   assert.deepEqual(mainOriginDeletes.at(-1), { path: '/projects/mvproj', body: { confirm: 'mvproj', origin: pm.id } });
   assert.deepEqual(await kept('?kind=project&slug=mvproj'), []);
+
+  // An app with persistent folders: it stops, a fresh backup of them is
+  // restored on the target, then it is built there.
+  {
+    const slug = 'mvfold';
+    const c = await call('/api/apps', {
+      method: 'POST',
+      cookie: admin,
+      body: { name: slug, slug, repoUrl: 'acme/web', domain: `${slug}.example.com`, folders: ['/data'] },
+    });
+    assert.equal(c.status, 201, c.text);
+    await waitApp(slug, admin, (j) => j.app.status === 'live');
+    appFolderData.set(slug, [
+      { path: '/data', bytes: 10, used: true },
+      // Taken off the list earlier; one of them inside a folder in use.
+      { path: '/old', bytes: 5, used: false },
+      { path: '/data/cache', bytes: 5, used: false },
+    ]);
+    const go = (body: object = { identity: KEY }) =>
+      call(`/api/apps/${slug}/move`, { method: 'POST', cookie: admin, body: { server: 'mvnode', ...body } });
+    const last = () => moves().find((x: { kind: string; slug: string }) => x.kind === 'app' && x.slug === slug);
+    const failure = () =>
+      (
+        reg
+          .prepare(
+            `SELECT d.error FROM deployments d JOIN apps a ON a.id = d.app_id WHERE a.slug = ? ORDER BY d.id DESC LIMIT 1`,
+          )
+          .get(slug) as { error: string }
+      ).error;
+    const actions = () => containerActions.filter((x) => x.startsWith(`${slug} `));
+
+    // Refused with nothing stopped: no key, or a server that does not know persistent folders.
+    const quiet = actions().length;
+    r = await go({});
+    assert.deepEqual([r.status, r.json.code], [400, 'MOVE_BACKUP_KEY_REQUIRED'], r.text);
+    nodeNoFolders = true;
+    r = await go();
+    assert.deepEqual([r.status, r.json.code, r.json.params], [409, 'MOVE_TARGET_OUTDATED', { server: 'mvnode' }]);
+    nodeNoFolders = false;
+    assert.equal(last(), undefined);
+    assert.equal(actions().length, quiet);
+
+    // Whatever fails, it runs again where it was, and its page says why.
+    for (const [set, why] of [
+      [(on: boolean) => (appFoldersFail = on ? 'backup' : null), /the backup of its persistent folders failed: .*full/],
+      [(on: boolean) => (folderRestoreFails = on), /the backup is damaged/],
+      [(on: boolean) => (nodeDeployFails = on), /build failed/],
+    ] as const) {
+      const before = { actions: actions().length, id: last()?.id };
+      set(true);
+      seenN.length = 0;
+      r = await go();
+      assert.equal(r.status, 202, r.text);
+      assert.equal(r.json.deploymentId, null, 'its folders come first');
+      await waitFor(() => last()?.id !== before.id && last()?.status === 'failed', 20_000);
+      set(false);
+      assert.deepEqual(actions().slice(before.actions), [`${slug} stop`, `${slug} start`], String(why));
+      assert.deepEqual({ ...appRow(slug) }, { status: 'live', server_id: null });
+      assert.match(failure(), why);
+      assert.ok(seenN.includes(`DELETE /apps/${slug}`), 'the unfinished copy goes');
+      assert.deepEqual([last().sourceStopped, last().stoppedApps], [false, []]);
+    }
+
+    // Stopped before the move: a failure leaves it stopped, and says so.
+    assert.equal((await call(`/api/apps/${slug}/actions/stop`, { method: 'POST', cookie: admin })).status, 200);
+    const wasStopped = { actions: actions().length, id: last().id };
+    nodeDeployFails = true;
+    assert.equal((await go()).status, 202);
+    await waitFor(() => last().id !== wasStopped.id && last().status === 'failed', 20_000);
+    nodeDeployFails = false;
+    assert.equal(appRow(slug).status, 'stopped');
+    assert.equal(actions().length, wasStopped.actions);
+    assert.equal((await call(`/api/apps/${slug}/actions/start`, { method: 'POST', cookie: admin })).status, 200);
+
+    // It moves. Meanwhile its page says so and nothing else touches it.
+    let letRestore = () => {};
+    folderHold = new Promise<void>((ok) => (letRestore = ok));
+    folderRestores.length = 0;
+    seenN.length = 0;
+    const from = agentCalls.length;
+    r = await go();
+    assert.equal(r.status, 202, r.text);
+    await waitFor(() => folderRestores.length === 1);
+    const during = (await call(`/api/apps/${slug}`, { cookie: admin })).json.app;
+    assert.deepEqual(during.moving, { to: 'mvnode', stopped: true });
+    assert.equal(last().phase, 'restore');
+    for (const what of ['folders/backups', 'deploy'])
+      assert.equal((await call(`/api/apps/${slug}/${what}`, { method: 'POST', cookie: admin })).status, 409, what);
+    assert.equal((await go()).json.code, 'MOVE_IN_PROGRESS');
+    letRestore();
+    folderHold = null;
+    await waitFor(() => last().status === 'done', 20_000);
+    assert.deepEqual(folderRestores, [
+      { source: `_apps/${slug}/2026-12-20/003000Z`, identity: KEY, folders: ['/data', '/old'] },
+    ]);
+    const mine = agentCalls.slice(from);
+    const stopped = mine.findIndex((x) => /^POST \/apps\/mvfold\/containers\/.*\/stop$/.test(x));
+    assert.ok(stopped >= 0 && stopped < mine.indexOf(`POST /apps/${slug}/folders/backup`), mine.join('\n'));
+    assert.deepEqual(appFolderCalls.at(-1)!.body, { all: true });
+    assert.ok(seenN.indexOf(`POST /apps/${slug}/folders/restore`) < seenN.indexOf(`POST /apps/${slug}/deploy`));
+    assert.deepEqual({ ...appRow(slug) }, { status: 'live', server_id: nodeId });
+    assert.equal((await call(`/api/apps/${slug}`, { cookie: admin })).json.app.moving, null);
+    assert.ok(!mine.includes(`DELETE /apps/${slug}`), 'the original is kept');
+    assert.doesNotMatch(JSON.stringify(moves()), /MOVETESTKEY/, 'the key is not recorded');
+    appFolderData.delete(slug);
+    reg.prepare('DELETE FROM apps WHERE slug = ?').run(slug);
+  }
 
   reg.prepare(`DELETE FROM projects WHERE slug = 'mvproj'`).run();
   reg.prepare(`DELETE FROM apps WHERE slug = 'mvapp'`).run();

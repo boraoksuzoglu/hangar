@@ -51,6 +51,15 @@ test('space: the largest item counts (items run one by one), a reserve stays fre
   assert.equal(P.fmtBytes(300 * 1024 ** 2), '300 MB');
 });
 
+test('persistent folders of apps: their space, and what counts as wrong', () => {
+  assert.ok(P.itemNeed({ kind: 'app', bytes: GB }) < P.itemNeed({ kind: 'service', bytes: GB }));
+  const level = (files: number, live: number | null) => P.folderCheck('/data', files, 10, live).level;
+  assert.equal(level(3, null), 'ok');
+  assert.equal(level(0, 0), 'ok', 'empty in both');
+  assert.equal(level(0, null), 'ok', 'unknown');
+  assert.equal(level(0, 4), 'warn', 'files now, none in the backup');
+});
+
 test('row counts: against the manifest exactly, against live with drift tolerated', () => {
   const restored = { 'public.orders': 1000, 'public.users': 50, 'auth.users': 40 };
   const ok = P.compareCounts(

@@ -4,7 +4,8 @@
 // Supabase image, no network, removed afterwards) and the row counts are
 // compared with the counts taken when the backup was made. The Storage and
 // config archives are listed. Service backups are decrypted and their
-// format checked (tar listing, pg_dump header, Redis/MongoDB magic bytes).
+// format checked (tar listing, pg_dump header, Redis/MongoDB magic bytes);
+// so are the archives of apps' persistent folders.
 // Vault's key, when the manifest says the backup has it, must decrypt and be
 // a key.
 // Nothing touches the running projects.
@@ -30,6 +31,7 @@ import {
 } from './backup.ts';
 import { vaultKeyDeclared } from './vault-key.ts';
 import { manifestObjectNames } from './safe-names.ts';
+import { folderManifest, FOLDERS_SOURCE_RE } from './folders.ts';
 import { agentConfig } from './config.ts';
 
 const TEMPLATES = agentConfig().templates;
@@ -294,6 +296,26 @@ export async function verifyServiceBackup(input: { source?: string; identity?: s
     return {
       source,
       ok: checks.length > 0 && checks.every((c) => c.ok),
+      checks,
+      durationMs: Date.now() - started,
+      backupAt: man.createdAt ?? null,
+    };
+  });
+}
+
+/** The persistent folders of an app: every archive decrypts and opens. */
+export async function verifyFoldersBackup(input: { source?: string; identity?: string }) {
+  const source = input.source ?? '';
+  if (!FOLDERS_SOURCE_RE.test(source)) throw new AgentError(400, 'invalid backup source');
+  const man = await folderManifest(source);
+  const started = Date.now();
+  return withIdentity(input.identity ?? '', async (idFile) => {
+    const checks: Check[] = [];
+    for (const f of man.folders)
+      checks.push({ ...(await checkObject(idFile, `${source}/${f.object}`, f.object)), name: f.path });
+    return {
+      source,
+      ok: checks.every((c) => c.ok),
       checks,
       durationMs: Date.now() - started,
       backupAt: man.createdAt ?? null,

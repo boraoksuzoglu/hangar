@@ -111,6 +111,8 @@
   "deploys": {
     "domainPending": "Alan adı için sertifika bekleniyor: {{message}}",
     "domainProblem": "Alan adı sorunu: {{message}}",
+    "moving": "{{server}} sunucusuna taşınıyor. Yeni kopya yayına girene kadar burada çalışmaya devam eder.",
+    "movingStopped": "Kalıcı klasörleriyle birlikte {{server}} sunucusuna taşınıyor. Oradaki kopya yayına girene kadar kapalı.",
     "secretFilesChanged": "Gizli dosyalar değişti; yayındaki sürümde henüz yoklar. Uygulamak için yeniden deploy et.",
     "baseImageUpdated": "Temel imajın yeni sürümü çıktı, genellikle güvenlik yaması içerir. Almak için yeniden deploy et.",
     "title": "Deploy'lar",

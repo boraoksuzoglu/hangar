@@ -81,6 +81,8 @@ export type AppItem = {
   releaseCommand?: string;
   // Paths whose content every deploy keeps.
   folders?: string[];
+  // On its way to another server (stopped: down meanwhile).
+  moving?: { to: string; stopped: boolean } | null;
   // Secret files changed since the live version was deployed.
   secretFilesPending?: boolean;
   // CPU limit in cores (container, workers, cron jobs); null = none.

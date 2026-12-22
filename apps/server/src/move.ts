@@ -51,6 +51,7 @@ import * as A from './apps.ts';
 import * as S from './services.ts';
 import { backupFolders, foldersFree, foldersOf, foldersWithData, MAX_FOLDERS } from './app-folders.ts';
 import * as nodes from './nodes.ts';
+import { notProtected } from './failover.ts';
 import * as quota from './quotas.ts';
 import * as J from './jobs.ts';
 import { holdPorts, releasePorts } from './port-reservations.ts';
@@ -283,6 +284,7 @@ async function checkAppMove(user: User, a: A.App, to: number | null, identity: u
 export async function moveApp(user: User, a: A.App, input: { server?: unknown; identity?: unknown }) {
   const to = target(input.server, a.server_id ?? null);
   const from = a.server_id ?? null;
+  notProtected(a.slug);
   if (moving.has(`app:${a.slug}`)) throw new HttpError(409, 'MOVE_IN_PROGRESS');
   const keeps = await checkAppMove(user, a, to, input.identity);
   // The checks above awaited: read it again. No await from here to the
@@ -542,7 +544,7 @@ function catchAllFree(a: A.App, to: number | null) {
   if (h) throw new HttpError(409, 'MOVE_APP_CATCH_ALL_TAKEN', { app: a.slug, holderName: h.name, holderSlug: h.slug });
 }
 
-async function copySource(slug: string, from: number | null, to: number | null) {
+export async function copySource(slug: string, from: number | null, to: number | null) {
   const r = await nodes.agentOn<{ file: string }>(from, 'POST', `/apps/${slug}/source/archive`, {}, 10 * 60_000);
   // The archive goes through the panel's data dir; a joined target downloads it from there.
   let name = r.file;

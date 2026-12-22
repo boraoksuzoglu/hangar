@@ -102,7 +102,7 @@ const portIsFree = (port: number) =>
   });
 
 /** The groups of the pair and where addresses point: the whole list every time. */
-export async function failoverGroups(input: { groups?: unknown; dns?: unknown; ips?: unknown }) {
+export async function failoverGroups(input: { groups?: unknown; dns?: unknown; ips?: unknown; rev?: unknown }) {
   const c = store.config();
   if (!c) throw new AgentError(409, 'this server is not paired', 'FAILOVER_NOT_PAIRED');
   if (!Array.isArray(input.groups) || input.groups.length > 200) throw bad('groups');
@@ -138,6 +138,7 @@ export async function failoverGroups(input: { groups?: unknown; dns?: unknown; i
     groups,
     dns: dns ? { api: dns.api, token: dns.token, proxied: dns.proxied === true } : null,
     ips: { v4: ips.v4 ?? null, v6: ips.v6 ?? null },
+    rev: String(input.rev ?? ''),
     // New access keys for the same place are taken over; another place never.
     s3: sameBucket(c.s3),
   });
@@ -151,6 +152,16 @@ function sameBucket(cur: FailoverConfig['s3']) {
 
 /** The pair ends. What runs here goes on as an ordinary app; copies for the other server go. */
 export async function failoverUnpair() {
+  // Nothing watches them any more: what runs starts by itself again. What
+  // does not run stays as it is (a copy, or an app the other server runs).
+  for (const g of store.config()?.groups ?? [])
+    for (const a of g.apps) {
+      const boxes = (await dockerApi().list([a.slug])).filter((b) => b.running);
+      await restartRule(
+        boxes.map((b) => b.name),
+        'unless-stopped',
+      );
+    }
   await run('docker', ['rm', '-f', GUARD], { timeoutMs: 60_000 });
   await fs.rm(guardSocket(), { force: true });
   store.clear();
@@ -163,6 +174,9 @@ export async function failoverStatus() {
   const { s3 } = backupConfig();
   return {
     paired: true,
+    me: c.me,
+    arch: process.arch,
+    rev: c.rev ?? '',
     bucketChanged: !s3 || s3.endpoint !== c.s3.endpoint || s3.bucket !== c.s3.bucket,
     guard: await guardCall<object>('GET', '/status').catch((e) => ({ error: (e as Error).message })),
   };
@@ -348,8 +362,10 @@ export async function makeCopy(slug: string, input: CopyInput) {
       throw new AgentError(409, `${slug} runs on this server`, 'FAILOVER_RUNS_HERE');
     await writeAppEnv(slug, input.env);
     await writeSecretFiles(slug, { files: input.secretFiles });
+    const tag = Number(/:(\d+)$/.exec(input.image)?.[1]);
+    if (!tag || !input.image.startsWith(`hangar-app/${slug}:`)) throw bad('image');
     if (!(await hasImage(input.image))) {
-      if (input.build) await deployApp(slug, { ...input.build, deployId: input.deploy, copy: true });
+      if (input.build) await deployApp(slug, { ...input.build, deployId: tag, copy: true });
       else await fetchImage(input.image);
     }
     if (input.static) await ensureSite(slug, input.image);
@@ -366,7 +382,7 @@ export async function makeCopy(slug: string, input: CopyInput) {
       stopped: input.stopped,
       deploy: input.deploy,
     });
-    await activate(slug, container ?? '', [input.image], input.static ? [input.deploy] : [], input.deploy);
+    await activate(slug, container ?? '', [input.image], input.static ? [tag] : [], input.deploy);
     if (input.stopped) store.saveDesired(slug, { ...store.desired(slug)!, stopped: true });
     return { ok: true };
   });

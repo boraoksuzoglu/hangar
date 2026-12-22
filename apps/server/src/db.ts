@@ -598,11 +598,44 @@ const migrations: string[] = [
   ALTER TABLE apps ADD COLUMN folders TEXT NOT NULL DEFAULT '[]';
   ALTER TABLE apps ADD COLUMN folders_hold INTEGER NOT NULL DEFAULT 0;
   `,
+  // 39: failover (failover.ts, optional). A pair of servers (NULL = the main
+  // one) watches each other; a group is what moves together. `tag` names the
+  // pair or group in the storage bucket: random, never used twice.
+  `
+  CREATE TABLE failover_pairs (
+    id INTEGER PRIMARY KEY,
+    tag TEXT NOT NULL UNIQUE,
+    server_a INTEGER REFERENCES servers(id),
+    server_b INTEGER REFERENCES servers(id),
+    host_a TEXT NOT NULL,
+    host_b TEXT NOT NULL,
+    port INTEGER NOT NULL,
+    key_enc TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE TABLE failover_groups (
+    id INTEGER PRIMARY KEY,
+    tag TEXT NOT NULL UNIQUE,
+    pair_id INTEGER NOT NULL REFERENCES failover_pairs(id),
+    home INTEGER REFERENCES servers(id),
+    epoch INTEGER NOT NULL DEFAULT 0,
+    way_back TEXT NOT NULL DEFAULT 'button',
+    moves TEXT NOT NULL DEFAULT '[]',
+    copy TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE TABLE failover_members (
+    group_id INTEGER NOT NULL REFERENCES failover_groups(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    slug TEXT NOT NULL,
+    PRIMARY KEY (kind, slug)
+  );
+  `,
 ];
 
 // Bump with every new migration: a deleted or reordered entry then fails at
 // startup instead of silently skipping or repeating schema changes.
-const LATEST = 38;
+const LATEST = 39;
 if (migrations.length !== LATEST)
   throw new Error(`db.ts has ${migrations.length} migrations, expected ${LATEST}: migrations are append-only`);
 

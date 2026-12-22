@@ -183,6 +183,14 @@ export function deleteSecretFile(user: User, a: App, rawPath: unknown) {
   };
 }
 
+/** The app's files with their content (base64), for its server. */
+export function secretFiles(a: Pick<App, 'id'>) {
+  const rows = db
+    .prepare('SELECT path, content_enc FROM app_secret_files WHERE app_id = ? ORDER BY path')
+    .all(a.id) as Pick<Row, 'path' | 'content_enc'>[];
+  return rows.map((r) => ({ path: r.path, content: decrypt(r.content_enc) }));
+}
+
 /**
  * Send the app's files to its server before a container starts. With no
  * files an older agent (404) is fine; with files a failure stops the deploy
@@ -190,10 +198,7 @@ export function deleteSecretFile(user: User, a: App, rawPath: unknown) {
  */
 export async function pushSecretFiles(a: Pick<App, 'id' | 'slug'>): Promise<string> {
   const hash = secretFilesHash(a);
-  const rows = db
-    .prepare('SELECT path, content_enc FROM app_secret_files WHERE app_id = ? ORDER BY path')
-    .all(a.id) as Pick<Row, 'path' | 'content_enc'>[];
-  const files = rows.map((r) => ({ path: r.path, content: decrypt(r.content_enc) }));
+  const files = secretFiles(a);
   try {
     await agent('PUT', `/apps/${a.slug}/secret-files`, { files }, 5 * 60_000);
   } catch (e) {

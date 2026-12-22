@@ -9,6 +9,7 @@
   },
   "events": {
     "servers": "Server unreachable / reconnected",
+    "failover": "A server took over / failover needs attention",
     "down": "Project / app down or recovered",
     "resources": "Disk above 85% / RAM above 90%",
     "certificate": "Certificate / address problem",

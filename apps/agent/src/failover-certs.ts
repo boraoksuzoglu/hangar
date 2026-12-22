@@ -98,11 +98,13 @@ async function caddyCerts(domain: string): Promise<Cert[]> {
 }
 
 /**
- * Keeps certificates from the other server; those of other addresses go. The
+ * Keeps certificates from the other server. Those already here stay for the
+ * addresses in `keep` (this server may be the one that serves them by now)
+ * and go for all others. The
  * names change with the content: neither proxy reads a file again that is
  * still called the same.
  */
-export async function importCerts(input: { certs?: Record<string, Cert> }) {
+export async function importCerts(input: { certs?: Record<string, Cert>; keep?: unknown }) {
   const certs = input.certs ?? {};
   const domains = names(Object.keys(certs));
   const dir = received();
@@ -111,6 +113,10 @@ export async function importCerts(input: { certs?: Record<string, Cert> }) {
   const rejected: Record<string, string> = {};
   const keep = new Set<string>();
   let changed = false;
+  for (const d of names(input.keep)) {
+    const have = domains.includes(d) ? null : await copiedCert(d);
+    if (have) keep.add(have);
+  }
   for (const d of domains) {
     const problem = certProblem(d, certs[d]);
     const before = await copiedCert(d);
@@ -140,6 +146,7 @@ export async function importCerts(input: { certs?: Record<string, Cert> }) {
   }
   for (const f of await fs.readdir(dir))
     if (!keep.has(f.replace(/\.(crt|key)$/, ''))) await fs.rm(path.join(dir, f), { force: true });
+  if (changed && agentConfig().proxyMode === 'nginx') await triggerHelper();
   return { changed, rejected, have: [...keep].map((b) => b.replace(/-[0-9a-f]{12}$/, '')) };
 }
 

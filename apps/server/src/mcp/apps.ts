@@ -363,6 +363,40 @@ export function appTools(): Tool[] {
       },
     },
     {
+      name: 'app_failover',
+      title: 'Failover of an app',
+      description:
+        'Failover (optional): the app has a ready copy on a second server, which starts it by itself within about two and a half minutes when the first one is lost; never on both at once. The two servers are paired in the panel (Settings → Servers). Actions: status (where it runs, whether the copy is ready, what is in the way), protect {way_back?} (also changes way_back), unprotect, switch (moves it to the other server now, also the way back; visitors wait a few seconds, nothing is lost). Admin only.',
+      input: {
+        type: 'object',
+        properties: {
+          slug: appArg,
+          action: { type: 'string', enum: ['status', 'protect', 'unprotect', 'switch'] },
+          way_back: {
+            type: 'string',
+            enum: ['button', 'night'],
+            description:
+              'After a failure: "button" (default) stays on the standby server until someone switches back, "night" returns by itself between 3 and 5 at night once the first server has been well for an hour.',
+          },
+        },
+        required: ['slug', 'action'],
+      },
+      admin: true,
+      readOnlyOk: true,
+      run: async (a, ctx) => {
+        const x = app(ctx.user, a);
+        const f = await import('../failover.ts');
+        const act = need(a, 'action');
+        if (act === 'status') return f.appView(x);
+        if (ctx.readOnly) throw new HttpError(403, 'MCP_FAILOVER_READ_ONLY');
+        if (act === 'protect') return f.protect(ctx.user, x, { wayBack: a.way_back });
+        if (act === 'switch') return f.switchApp(ctx.user, x);
+        if (act !== 'unprotect') throw new HttpError(400, 'MCP_ACTION_FAILOVER');
+        await f.unprotect(ctx.user, x);
+        return f.appView(x);
+      },
+    },
+    {
       name: 'app_update',
       title: 'Update app settings',
       description:

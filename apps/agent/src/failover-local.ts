@@ -41,7 +41,7 @@ export function guardCall<T>(
           for await (const c of res) raw += c;
           const out = JSON.parse(raw);
           if (res.statusCode === 200) resolve(out as T);
-          else reject(new AgentError(res.statusCode ?? 502, out.error ?? 'the guard refused', out.code));
+          else reject(new AgentError(res.statusCode ?? 502, out.error ?? 'the guard refused', out.code, out.params));
         } catch (e) {
           reject(new AgentError(502, `the failover guard: ${(e as Error).message}`, 'FAILOVER_GUARD_DOWN'));
         }

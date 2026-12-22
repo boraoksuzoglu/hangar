@@ -592,6 +592,12 @@ export async function updateApp(user: User, a: App, input: AppInput) {
   if ('supabase_project' in v || 'services' in v)
     checkPlacement(a.server_id ?? null, v.supabase_project ?? a.supabase_project, v.services ?? a.services);
   linksFenced(a, v.services);
+  if (
+    v.catch_all === 1 ||
+    (v.services && v.services !== a.services && v.services !== '[]') ||
+    (v.folders && v.folders !== a.folders && v.folders !== '[]')
+  )
+    (await import('./failover.ts')).notProtected(a.slug);
   // The secret key opens the whole project: turning it on needs access to the
   // project, also when someone else had linked it.
   const linked = 'supabase_project' in v ? v.supabase_project : a.supabase_project;
@@ -667,6 +673,7 @@ export async function deleteApp(user: User, a: App, confirm: unknown, options: {
   if (confirm !== a.slug) throw new HttpError(400, 'APP_CONFIRM_SLUG_MISMATCH');
   if (current?.appId === a.id) throw new HttpError(409, 'APP_DEPLOY_RUNNING');
   if (heldForMove(a)) throw new HttpError(409, 'APP_MOVING');
+  (await import('./failover.ts')).notProtected(a.slug);
   const { backupFolders, foldersFree, foldersWithData } = await import('./app-folders.ts');
   foldersFree(a);
   // Its persistent folders go with it: a last backup first (if backups are
@@ -987,6 +994,42 @@ export function recoveryHold(a: App, trigger: Deployment['trigger'], opts: { mov
   return null;
 }
 
+/** What the agent needs to build and start a version of the app from its source. */
+export async function buildRequest(
+  a: App,
+  id: number,
+  hostPort: number,
+  extraEnv: Record<string, string>,
+  networks: string[],
+) {
+  const gitToken = await githubTokenFor(a);
+  return {
+    deployId: id,
+    source: a.repo_url ? 'git' : 'upload',
+    repoUrl: a.repo_url,
+    branch: a.branch,
+    rootDir: a.root_dir,
+    outputDir: a.output_dir,
+    buildType: a.build_type,
+    containerPort: a.container_port,
+    hostPort,
+    memory: a.memory,
+    // Only sent when set (older agents do not know it).
+    ...(a.cpus ? { cpus: a.cpus } : {}),
+    healthPath: a.health_path,
+    extraEnv,
+    networks,
+    // Static sites need an address the proxy answers on.
+    staticFiles: !!a.domain && config.proxyMode !== 'none',
+    // Only sent when set, so an older agent keeps working for overlap apps.
+    ...(a.deploy_strategy === 'single' ? { single: true } : {}),
+    ...(a.folders !== '[]' ? { folders: JSON.parse(a.folders) } : {}),
+    ...(a.release_command ? { releaseCommand: a.release_command } : {}),
+    ...(a.domain ? { url: `https://${a.domain}` } : {}),
+    ...(gitToken ? { gitToken } : {}),
+  };
+}
+
 async function runDeployment(d: Deployment) {
   const a = db.prepare('SELECT * FROM apps WHERE id = ?').get(d.app_id) as App | undefined;
   if (!a) return finish(d.id, 'cancelled');
@@ -1003,6 +1046,12 @@ async function runDeployment(d: Deployment) {
   // checks hold for it too, except for what that move itself is moving.
   const recovering = recoveryHold(a, d.trigger, { move: !!hold });
   if (recovering) return finish(d.id, 'cancelled', { error: recovering });
+  // Protected by failover and running on the other server (or nobody can say): the registry follows first.
+  if (!(await (await import('./failover.ts')).mayDeploy(a)))
+    return finish(d.id, 'cancelled', {
+      error:
+        'Failover: this server may not run the app right now (it moved, or its guard does not answer). Deploy again in a minute.',
+    });
   // Deployed by hand without its data: accepted as it is.
   if (a.folders_hold) db.prepare('UPDATE apps SET folders_hold = 0 WHERE id = ?').run(a.id);
   db.prepare(`UPDATE deployments SET status = 'building', started_at = datetime('now') WHERE id = ?`).run(d.id);
@@ -1076,7 +1125,6 @@ async function runDeployment(d: Deployment) {
         baseImages: JSON.parse(old.base_images || '{}'),
       };
     } else {
-      const gitToken = await githubTokenFor(a);
       // A push that waited for its checks builds exactly that commit, not a newer one on the branch.
       const gated = pins.get(d.id) ?? (d.checks ? (await import('./app-checks.ts')).buildPin(d) : null);
       pins.delete(d.id);
@@ -1084,29 +1132,7 @@ async function runDeployment(d: Deployment) {
         'POST',
         `/apps/${a.slug}/deploy`,
         {
-          deployId: d.id,
-          source: a.repo_url ? 'git' : 'upload',
-          repoUrl: a.repo_url,
-          branch: a.branch,
-          rootDir: a.root_dir,
-          outputDir: a.output_dir,
-          buildType: a.build_type,
-          containerPort: a.container_port,
-          hostPort,
-          memory: a.memory,
-          // Only sent when set (older agents do not know it).
-          ...(a.cpus ? { cpus: a.cpus } : {}),
-          healthPath: a.health_path,
-          extraEnv,
-          networks,
-          // Static sites need an address the proxy answers on.
-          staticFiles: !!a.domain && config.proxyMode !== 'none',
-          // Only sent when set, so an older agent keeps working for overlap apps.
-          ...(a.deploy_strategy === 'single' ? { single: true } : {}),
-          ...(a.folders !== '[]' ? { folders: JSON.parse(a.folders) } : {}),
-          ...(a.release_command ? { releaseCommand: a.release_command } : {}),
-          ...(a.domain ? { url: `https://${a.domain}` } : {}),
-          ...(gitToken ? { gitToken } : {}),
+          ...(await buildRequest(a, d.id, hostPort, extraEnv, networks)),
           ...(gated ? { commit: gated.commit, notes: gated.notes } : {}),
         },
         45 * 60_000,
@@ -1184,7 +1210,12 @@ async function runDeployment(d: Deployment) {
     // Static: no container to keep ('' removes an older container version);
     // the files of the kept images stay for rollbacks.
     const keepSites = keepImages.map((x) => Number(/:(\d+)$/.exec(x)?.[1])).filter((x) => x > 0);
-    await agent('POST', `/apps/${a.slug}/activate`, { container: r.container ?? '', keepImages, keepSites });
+    await agent('POST', `/apps/${a.slug}/activate`, {
+      container: r.container ?? '',
+      keepImages,
+      keepSites,
+      deploy: d.id,
+    });
     const commit = `${r.commit ? ` · ${esc(r.commit.slice(0, 7))}` : ''}${r.commitMessage ? ` ${esc(r.commitMessage.slice(0, 80))}` : ''}`;
     notify(
       'deploy_ok',

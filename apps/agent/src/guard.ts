@@ -89,7 +89,7 @@ const server = http.createServer(async (req, res) => {
   } catch (e) {
     send(e instanceof FailoverError ? 409 : 500, {
       error: (e as Error).message,
-      ...(e instanceof FailoverError ? { code: e.code } : {}),
+      ...(e instanceof FailoverError ? { code: e.code, params: { detail: e.message } } : {}),
     });
   }
 });

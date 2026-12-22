@@ -31,6 +31,7 @@ import * as stats from './stats.ts';
 import * as jobs from './jobs.ts';
 import * as secretFiles from './secret-files.ts';
 import * as appFolders from './app-folders.ts';
+import * as failover from './failover.ts';
 import { runningMove } from './move-journal.ts';
 import * as appRoutes from './app-routes.ts';
 import * as addresses from './domains.ts';
@@ -1844,6 +1845,28 @@ api.get('/servers/:id/rebuild', adminOnly, async (c) => {
   const { rebuildView } = await import('./dr.ts');
   return c.json({ rebuild: rebuildView(Number(c.req.param('id'))) });
 });
+// ---- failover (optional): two servers that stand in for each other (failover.ts) ----
+api.get('/failover', adminOnly, (c) => c.json(failover.overview()));
+api.post('/failover/pairs', adminOnly, async (c) => {
+  fresh(c);
+  return c.json(await failover.pair(c.get('user'), await body(c)));
+});
+api.delete('/failover/pairs/:id', adminOnly, async (c) => {
+  fresh(c);
+  await failover.unpair(c.get('user'), Number(c.req.param('id')));
+  return c.json({ ok: true });
+});
+api.get('/apps/:slug/failover', (c) => c.json(failover.appView(appOf(c))));
+api.put('/apps/:slug/failover', adminOnly, async (c) =>
+  c.json(await failover.protect(c.get('user'), appOf(c), await body(c))),
+);
+api.delete('/apps/:slug/failover', adminOnly, async (c) => {
+  await failover.unprotect(c.get('user'), appOf(c));
+  return c.json({ ok: true });
+});
+api.post('/apps/:slug/failover/switch', adminOnly, async (c) =>
+  c.json(await failover.switchApp(c.get('user'), appOf(c))),
+);
 api.post('/servers/:id/update', adminOnly, async (c) => {
   const id = Number(c.req.param('id'));
   if (!nodes.serverExists(id)) throw new HttpError(404, 'SERVER_NOT_FOUND');
@@ -2532,6 +2555,7 @@ jobs.startJobScheduler();
 appUpd.startAppUpdates();
 recoverDeployments();
 startChecks();
+failover.startFailover();
 startMonitor();
 startServerWatch();
 maint.startMaintenance();

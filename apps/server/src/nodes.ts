@@ -102,6 +102,8 @@ export function removeServer(user: User, id: number) {
     (db.prepare(`SELECT count(*) AS n FROM ${t} WHERE server_id = ?`).get(id) as { n: number }).n;
   const used = n('apps') + n('services') + n('projects');
   if (used) throw new HttpError(409, 'SERVER_IN_USE', { count: used });
+  if (db.prepare('SELECT 1 FROM failover_pairs WHERE server_a = ?1 OR server_b = ?1').get(id))
+    throw new HttpError(409, 'SERVER_IN_FAILOVER_PAIR');
   db.prepare('DELETE FROM servers WHERE id = ?').run(id);
   conns.get(id)?.ws.close(4401, 'removed');
   conns.delete(id);

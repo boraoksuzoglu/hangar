@@ -61,6 +61,7 @@ export const GROUP_LABELS: Record<(typeof GROUPS)[number], string> = {
 };
 export const EVENTS = {
   servers: { label: 'Server unreachable / reconnected', group: 'server', default: true },
+  failover: { label: 'A server took over / failover needs attention', group: 'server', default: true },
   down: { label: 'Project / app down or recovered', group: 'server', default: true },
   resources: { label: 'Disk above 85% / RAM above 90%', group: 'server', default: true },
   certificate: { label: 'Certificate / address problem', group: 'server', default: true },

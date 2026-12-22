@@ -352,11 +352,34 @@ export function dnsStatus(domain: string) {
   return status.get(domain) ?? null;
 }
 
+/**
+ * Failover changes the records of the addresses it protects itself (from the
+ * server that took over, without the panel). It gets the token for that.
+ */
+export function cloudflareAccess() {
+  const s = stored();
+  return s ? { api: CF_API, token: decrypt(s.tokenEnc), proxied: s.proxied } : null;
+}
+
+/** An address failover let go of: the records it made are Hangar's again. */
+export async function adoptRecords(domain: string) {
+  const own = owned();
+  const z = stored() ? await zoneFor(domain) : null;
+  if (!z || !own[domain]) return;
+  own[domain] = {
+    zoneId: z.id,
+    ids: (await records(z, domain)).filter((r) => r.comment === COMMENT).map((r) => r.id),
+  };
+  saveOwned(own);
+  verified.delete(domain);
+}
+
 // Called by syncProxy with every address Hangar serves.
 // `elsewhere`: domains served by a joined server, with that server's addresses.
 export async function syncDns(
   domains: string[],
   elsewhere: Map<string, { v4: string | null; v6: string | null }> = new Map(),
+  leave: Set<string> = new Set(),
 ) {
   const s = stored();
   if (!s) return;
@@ -367,6 +390,7 @@ export async function syncDns(
   const want = new Set(domains.filter((d) => d !== config.panelHost));
 
   for (const domain of want) {
+    if (leave.has(domain)) continue;
     const ips = elsewhere.get(domain) ?? mainIps;
     if (!ips.v4 && !ips.v6) continue;
     if (Date.now() - (verified.get(domain) ?? 0) < 10 * 60_000) continue;

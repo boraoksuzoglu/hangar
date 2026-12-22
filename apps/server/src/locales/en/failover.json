@@ -1,0 +1,25 @@
+{
+  "at": "Time",
+  "events": {
+    "took-over": {
+      "title": "{{server}} took over {{apps}}",
+      "text": "{{other}} stopped answering, so {{server}} runs it now. The address follows by itself. Look at {{other}} before you switch back."
+    },
+    "unhealthy": {
+      "title": "{{apps}} does not answer well on {{server}}",
+      "text": "It moved there, but its health check fails. Look at its logs."
+    },
+    "not-taken": {
+      "title": "{{server}} could not take over {{apps}}",
+      "text": "{{other}} does not answer, and the copy on {{server}} is not ready."
+    },
+    "fenced": {
+      "title": "{{server}} stopped {{apps}}",
+      "text": "{{server}} lost its permission to run it. {{other}} runs it if it could take over."
+    },
+    "gave-back": {
+      "title": "{{apps}} went back to {{other}}",
+      "text": "It did not become healthy on {{server}}, so the planned switch was undone."
+    }
+  }
+}

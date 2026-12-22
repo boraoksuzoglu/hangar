@@ -39,6 +39,7 @@ export type FailoverConfig = {
   dns: { api: string; token: string; proxied: boolean } | null;
   ips: { v4: string | null; v6: string | null }; // this server's, for the addresses
   groups: FailoverGroup[];
+  rev?: string; // of this list: the core sees whether it is the newest
 };
 
 export type Desired = {

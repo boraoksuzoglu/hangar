@@ -286,10 +286,15 @@ async function syncProxyNow(): Promise<ProxySync> {
   // Cloudflare records first (when a token is saved), so the certificate
   // request that follows can succeed.
   const { syncDns } = await import('./dns.ts');
+  const failover = await import('./failover.ts');
   await syncDns(
     [...sites, ...[...remote.values()].flat()].map((x) => x.domain),
     elsewhere,
+    // Only the guard of the server that runs them moves these.
+    new Set(failover.protectedDomains().keys()),
   ).catch((e) => log.error('projects', `dns sync failed: ${(e as Error).message}`));
+  // The server that stands by serves the same addresses, ready for the switch.
+  failover.addStandbySites(sites, remote);
   const main = await agent<{ revisions?: Record<string, string> }>('PUT', '/proxy/sites', { sites });
   Object.assign(out.revisions, main?.revisions ?? {});
   // Every joined server gets its list (an empty one too: removed sites go away).
@@ -353,6 +358,10 @@ export async function proxyStatus(): Promise<Record<string, ProxyState>> {
   if (config.proxyMode === 'none') return {};
   const main = await agent<Record<string, ProxyState>>('GET', '/proxy/status');
   const nodes = await import('./nodes.ts');
+  // An address that failover protects is served by two servers: the one it points at counts.
+  const { protectedDomains } = await import('./failover.ts');
+  const at = protectedDomains();
+  for (const k of Object.keys(main)) if (at.get(k)) delete main[k];
   for (const s of nodes.listServers()) {
     if (!s.online) continue;
     const theirs = (await nodes.agentOn(s.id, 'GET', '/proxy/status', undefined, 30_000).catch(() => ({}))) as Record<
@@ -362,7 +371,7 @@ export async function proxyStatus(): Promise<Record<string, ProxyState>> {
     // A domain that just moved between servers: the newest result counts
     // (the old server's entry goes once its proxy dropped the site).
     for (const [k, v] of Object.entries(theirs))
-      if (!main[k] || !(Date.parse(main[k].at) > Date.parse(v.at))) main[k] = v;
+      if (at.has(k) ? at.get(k) === s.id : !(main[k] && Date.parse(main[k].at) > Date.parse(v.at))) main[k] = v;
   }
   return main;
 }

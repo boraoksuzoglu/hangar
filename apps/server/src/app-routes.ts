@@ -22,6 +22,7 @@ import { HttpError } from './errors.ts';
 import { checkDomain, domainTaken, type ProxySite } from './projects.ts';
 import { canAccessApp, getApp, liveSite, type App } from './apps.ts';
 import * as quota from './quotas.ts';
+import { notProtected } from './failover.ts';
 import { log } from '../../agent/src/log.ts';
 
 export const MAX_ROUTES = 20;
@@ -206,10 +207,13 @@ export function checkRoute(
   const timeout = parseTimeout(x.timeoutS ?? x.timeout_s ?? x.timeout, 60)!;
   if (!domain) throw new HttpError(400, 'ROUTE_DOMAIN_REQUIRED');
   if (domain === a.domain) throw new HttpError(400, 'ROUTE_DOMAIN_IS_OWN', { domain });
+  // Paths of a protected app would have to move with it.
+  if (a.slug) notProtected(a.slug);
   let owner: number | null = null;
   let newHost = false;
   const o = db.prepare('SELECT * FROM apps WHERE domain = ?').get(domain) as App | undefined;
   const host = o ? undefined : routeHost(domain);
+  if (o) notProtected(o.slug);
   if (o && canAccessApp(user, o)) {
     if ((o.server_id ?? null) !== (a.server_id ?? null))
       throw new HttpError(400, 'ROUTE_OWNER_OTHER_SERVER', { domain, owner: o.slug });

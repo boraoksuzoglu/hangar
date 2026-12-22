@@ -110,7 +110,7 @@ async function watch() {
     await import('./nodes.ts')
   ).onEveryServer<{ containers: C[] }>('GET', '/containers', undefined, 30_000);
   if (!all.some((x) => x.server === null)) throw new Error('agent unreachable');
-  const containers = all.flatMap((x) => x.r.containers);
+  const containers = all.flatMap((x) => x.r.containers.map((c) => ({ ...c, server: x.server })));
   // A joined server that is not connected: one problem for it, none for what runs there.
   const reached = new Set(all.map((x) => x.server ?? 0));
   const away = (server: number | null) => !!server && !reached.has(server);
@@ -153,7 +153,10 @@ async function watch() {
     .all() as { slug: string; name: string; container: string }[];
   for (const a of apps) {
     if (away((a as { server_id?: number | null }).server_id ?? null)) continue;
-    const c = containers.find((x) => x.name === a.container);
+    // On its own server: with failover the other one has a stopped copy of the same name.
+    const c = containers.find(
+      (x) => x.name === a.container && x.server === ((a as { server_id?: number | null }).server_id ?? null),
+    );
     if (!c || c.state !== 'running')
       problems.set(
         `app:${a.slug}`,

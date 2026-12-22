@@ -1,0 +1,25 @@
+{
+  "at": "Zaman",
+  "events": {
+    "took-over": {
+      "title": "{{apps}} artık {{server}} üzerinde",
+      "text": "{{other}} yanıt vermeyi kesti, bu yüzden {{server}} devraldı. Adres kendiliğinden geçiyor. Geri dönmeden önce {{other}} sunucusuna bak."
+    },
+    "unhealthy": {
+      "title": "{{apps}}, {{server}} üzerinde düzgün yanıt vermiyor",
+      "text": "Oraya geçti ama sağlık kontrolü başarısız. Kayıtlarına bak."
+    },
+    "not-taken": {
+      "title": "{{server}}, {{apps}} için görevi devralamadı",
+      "text": "{{other}} yanıt vermiyor ve {{server}} üzerindeki kopya hazır değil."
+    },
+    "fenced": {
+      "title": "{{server}}, {{apps}} uygulamasını durdurdu",
+      "text": "{{server}} çalıştırma iznini kaybetti. Devralabildiyse uygulamayı {{other}} çalıştırıyor."
+    },
+    "gave-back": {
+      "title": "{{apps}} yeniden {{other}} üzerinde",
+      "text": "{{server}} üzerinde sağlıklı duruma gelmedi, planlı geçiş geri alındı."
+    }
+  }
+}

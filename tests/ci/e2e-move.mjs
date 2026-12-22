@@ -174,6 +174,8 @@ async function main() {
   await must('POST', '/apps/photos/deploy', {});
   await sleep(1000);
   check('the app uses it', (await deployed()) === 'live');
+  // The one before it stops for a while after the new one is live.
+  await until('the old container to be gone', 60, () => /^\w+$/.test(container(SECOND)));
   const now = contents(SECOND);
   m = await move('services', 'cache', null, key);
   check(
@@ -185,7 +187,7 @@ async function main() {
     "the service's data came along",
     tryOn(MAIN, 'docker', 'exec', 'hangar-svc-cache', 'redis-cli', 'get', 'k') === 'moved',
   );
-  check("the app's files came along", contents(MAIN) === now, contents(MAIN));
+  check("the app's files came along", contents(MAIN) === now, `${now}\n---- now\n${contents(MAIN)}`);
   await until('the address on the main server', 60, () => visit(MAIN).endsWith(' 200')).catch(() => {});
   check('its address answers there', visit(MAIN).endsWith(' 200'), visit(MAIN));
 }

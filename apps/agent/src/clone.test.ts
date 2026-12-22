@@ -51,6 +51,16 @@ process.exit(0);
 `,
   { mode: 0o755 },
 );
+// Hangar's image has GNU tar; the one of macOS does not know these options.
+if (process.platform === 'darwin')
+  fs.writeFileSync(
+    path.join(bin, 'tar'),
+    `#!/bin/sh
+for a; do shift; case $a in --xattrs*) ;; *) set -- "$@" "$a" ;; esac; done
+exec /usr/bin/tar "$@"
+`,
+    { mode: 0o755 },
+  );
 process.env.PATH = `${bin}:${process.env.PATH}`;
 
 const src = path.join(home, 'projects', 'src');

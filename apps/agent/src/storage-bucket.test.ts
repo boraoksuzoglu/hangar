@@ -27,11 +27,16 @@ else if (a.includes('json_build_array')) for (const r of JSON.parse(fs.readFileS
 `,
   { mode: 0o755 },
 );
-fs.writeFileSync(at('bin/getfattr'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+// The first look finds nothing compressed, the next one what `packed.txt` says.
+fs.writeFileSync(
+  at('bin/getfattr'),
+  `#!/bin/sh\n[ -e '${at('looked')}' ] && cat '${at('packed.txt')}'\ntouch '${at('looked')}'\n`,
+  { mode: 0o755 },
+);
 fs.writeFileSync(at('bin/setfattr'), `#!/bin/sh\ncat >> '${at('attributes.txt')}'\n`, { mode: 0o755 });
 process.env.PATH = `${at('bin')}:${process.env.PATH}`;
 
-const objects = new Map<string, { body: Buffer; type?: string; cache?: string }>();
+const objects = new Map<string, { body: Buffer; type?: string; cache?: string; encoding?: string }>();
 let fault: (method: string, key: string) => number | null = () => null;
 const s3 = http.createServer((req, res) => {
   const key = decodeURIComponent(req.url!).replace('/files/', '');
@@ -42,7 +47,12 @@ const s3 = http.createServer((req, res) => {
     if (bad) return res.writeHead(bad).end();
     if (req.method === 'PUT') {
       const h = req.headers;
-      objects.set(key, { body: Buffer.concat(parts), type: h['content-type'], cache: h['cache-control'] });
+      objects.set(key, {
+        body: Buffer.concat(parts),
+        type: h['content-type'],
+        cache: h['cache-control'],
+        encoding: h['content-encoding'],
+      });
       return res.end();
     }
     if (req.method === 'DELETE') return void (objects.delete(key), res.writeHead(204).end());
@@ -96,6 +106,8 @@ beforeEach(() => {
   fs.writeFileSync(at('rows.json'), JSON.stringify(rows));
   fs.writeFileSync(at('calls.txt'), '');
   fs.writeFileSync(at('attributes.txt'), '');
+  fs.writeFileSync(at('packed.txt'), '');
+  fs.rmSync(at('looked'), { force: true });
 });
 
 test('to a bucket: every file with its type, in a folder of the project, and back', async () => {
@@ -158,6 +170,35 @@ test('a bucket that fails while a backup reads it: an error, and the reader ends
   const { stdout, done } = await m.storageArchive(dir);
   await Promise.all([assert.rejects(done, /HTTP 403/), stdout.toArray()]);
   await assert.rejects(m.copyStorageFiles(dir, at('copy')));
+});
+
+test('uploaded compressed while the rest was copied: it says so in the bucket too', async () => {
+  const file = path.join(root, 'pics/deep/c.txt/v2');
+  fs.writeFileSync(at('packed.txt'), `# file: ${file}\nuser.supabase.content-encoding="gzip"\n`);
+  await m.moveStorage('shop', input);
+  const of = (end: string) => [...objects].find(([k]) => k.endsWith(end))![1].encoding;
+  assert.deepEqual([of('v1'), of('v2')], [undefined, 'gzip']);
+});
+
+test('names as getfattr writes them', () => {
+  assert.equal(m.unescape('/x/caf\\303\\251.js'), '/x/café.js');
+  assert.equal(m.unescape('/x/café 😀 \\134.js'), '/x/café 😀 \\.js');
+});
+
+test('the list of files breaks off: nothing goes on behind it', async () => {
+  let running = 0;
+  const list = (async function* () {
+    yield 1;
+    yield 2;
+    throw new Error('the database went away');
+  })();
+  const work = async () => {
+    running++;
+    await new Promise((ok) => setTimeout(ok, 30));
+    running--;
+  };
+  await assert.rejects(m.several(list, work), /went away/);
+  assert.equal(running, 0);
 });
 
 test('refused before anything is copied: a bad key, and the bucket of the backups', async () => {

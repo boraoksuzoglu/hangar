@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
+import { signed } from './s3-sign.ts';
 import { bucketRecords, conditionalWrites } from './failover-bucket.ts';
 
 /** A small S3: `strict: false` ignores conditions, as some stores do. */
@@ -34,6 +35,19 @@ async function store(opts: { strict?: boolean; status?: number } = {}) {
   });
   return { records, seen, close: () => server.close() };
 }
+
+test('a header is signed as the other side reads it', () => {
+  const at = new Date('2026-01-01T00:00:00Z');
+  const s3 = {
+    endpoint: 'https://s3.example.com',
+    region: 'auto',
+    bucket: 'b',
+    accessKeyId: 'k',
+    secretAccessKey: 's',
+  };
+  const of = (v: string) => signed(s3, 'PUT', 'x', null, { 'Content-Type': v }, at).headers;
+  assert.deepEqual(of(' text/plain;  charset=utf-8 '), of('text/plain; charset=utf-8'));
+});
 
 test('a write only succeeds on the version it was made for', async (t) => {
   const { records, seen, close } = await store();

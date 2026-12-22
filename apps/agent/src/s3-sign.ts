@@ -24,8 +24,10 @@ export function signed(
   const time = at.toISOString().replace(/[-:]|\.\d{3}/g, '');
   const day = time.slice(0, 8);
   const region = s3.region || 'auto';
+  // Signed the way the other side reads them: without spaces it leaves out.
+  const clean = Object.entries(extra).map(([k, v]) => [k.toLowerCase(), v.trim().replace(/ +/g, ' ')]);
   const headers: Record<string, string> = {
-    ...extra,
+    ...Object.fromEntries(clean),
     host: url.host,
     'x-amz-content-sha256': hash,
     'x-amz-date': time,

@@ -101,14 +101,17 @@ export async function restoreFileTypes(dir: string): Promise<number> {
   const set = spawnLogged('setfattr', ['-h', '--restore=-']);
   set.done.catch(() => {}); // seen below
   let n = 0;
-  for await (const row of storageObjects(dir)) {
-    const file = row[3] ? objectFile(root, row) : null;
-    if (!file || !(await fs.lstat(file).catch(() => null))?.isFile()) continue;
-    if (!set.child.stdin!.write(attributes(file, { type: row[3], cache: row[4] })))
-      await Promise.race([new Promise((ok) => set.child.stdin!.once('drain', ok)), set.done]);
-    n++;
+  try {
+    for await (const row of storageObjects(dir)) {
+      const file = row[3] ? objectFile(root, row) : null;
+      if (!file || !(await fs.lstat(file).catch(() => null))?.isFile()) continue;
+      if (!set.child.stdin!.write(attributes(file, { type: row[3], cache: row[4] })))
+        await Promise.race([new Promise((ok) => set.child.stdin!.once('drain', ok)), set.done]);
+      n++;
+    }
+  } finally {
+    set.child.stdin!.end();
   }
-  set.child.stdin!.end();
   await set.done;
   await fs.writeFile(path.join(dir, CHECKED), '');
   return n;

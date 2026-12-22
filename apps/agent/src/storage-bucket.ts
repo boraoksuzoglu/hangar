@@ -149,15 +149,19 @@ export async function tryBucket(b: Bucket) {
 export async function several<T>(list: AsyncIterable<T>, work: (x: T) => Promise<void>, atOnce = AT_ONCE) {
   const running = new Set<Promise<void>>();
   let failed: { e: unknown } | null = null;
-  for await (const x of list) {
-    if (failed) break;
-    const p: Promise<void> = work(x)
-      .catch((e) => void (failed ??= { e }))
-      .finally(() => running.delete(p));
-    running.add(p);
-    if (running.size >= atOnce) await Promise.race(running);
+  try {
+    for await (const x of list) {
+      if (failed) break;
+      const p: Promise<void> = work(x)
+        .catch((e) => void (failed ??= { e }))
+        .finally(() => running.delete(p));
+      running.add(p);
+      if (running.size >= atOnce) await Promise.race(running);
+    }
+  } finally {
+    // Also when the list itself fails: nothing goes on behind the caller's back.
+    await Promise.all(running);
   }
-  await Promise.all(running);
   if (failed) throw (failed as { e: unknown }).e;
 }
 
@@ -307,6 +311,15 @@ export async function checkBucket(slug: string, input: BucketInput) {
   return { ok: true, bucket };
 }
 
+/** getfattr writes every byte of a name that is not plain ASCII as \\ooo. */
+export const unescape = (name: string) =>
+  Buffer.from(
+    name
+      .replace(/[^\0-\x7f]/gu, (c) => Buffer.from(c).toString('latin1'))
+      .replace(/\\([0-7]{3})/g, (_, o: string) => String.fromCharCode(parseInt(o, 8))),
+    'latin1',
+  ).toString('utf8');
+
 /** Files whose content is stored compressed; the database does not know that. */
 async function encodings(root: string) {
   const out = new Map<string, string>();
@@ -320,8 +333,7 @@ async function encodings(root: string) {
   );
   let file = '';
   for (const line of r.stdout.split('\n')) {
-    if (line.startsWith('# file: '))
-      file = line.slice(8).replace(/\\([0-7]{3})/g, (_, o: string) => String.fromCharCode(parseInt(o, 8)));
+    if (line.startsWith('# file: ')) file = unescape(line.slice(8));
     const m = /^[\w.-]+="(.*)"$/.exec(line);
     if (m && file) out.set(file, m[1]);
   }
@@ -340,8 +352,13 @@ export async function moveStorage(slug: string, input: BucketInput | null) {
     const from = bucketOf(env);
     if (!from === !input) throw new AgentError(409, 'the files are already there', 'STORAGE_ALREADY_THERE');
     const to = input ? await checkBucket(slug, input).then((r) => r.bucket) : null;
-    const up = (await status(slug)).services.filter((s) => s.state === 'running').map((s) => s.service);
-    if (!up.includes('db')) throw new AgentError(409, 'the project is not running', 'STORAGE_NOT_RUNNING');
+    const all = (await status(slug)).services;
+    // One that is just restarting takes uploads again in a moment.
+    const services = all
+      .filter((s) => ['storage', 'imgproxy'].includes(s.service) && !['exited', 'created', 'dead'].includes(s.state))
+      .map((s) => s.service);
+    if (!all.some((s) => s.service === 'db' && s.state === 'running'))
+      throw new AgentError(409, 'the project is not running', 'STORAGE_NOT_RUNNING');
 
     const root = diskRoot(dir, env);
     if (from) {
@@ -355,8 +372,9 @@ export async function moveStorage(slug: string, input: BucketInput | null) {
         });
       // From before, when they were on disk: a file with the same version is the same.
     }
-    const packed = to ? await encodings(root) : new Map<string, string>();
+    let packed = to ? await encodings(root) : new Map<string, string>();
     const copied = new Set<string>();
+    const plain = new Map<string, string>(); // copied as not compressed
     let missing = 0;
     const copy = async (row: Row) => {
       const id = JSON.stringify(row.slice(0, 3));
@@ -368,6 +386,7 @@ export async function moveStorage(slug: string, input: BucketInput | null) {
         if (!st?.isFile()) return void missing++;
         const meta = { type: row[3], cache: row[4], encoding: packed.get(file) ?? null };
         await putObject(to, keyOf(to, row), st.size, meta, () => createReadStream(file));
+        if (!meta.encoding) plain.set(file, id);
       } else {
         const ok = await patiently(async () => {
           const got = await getObject(from!, keyOf(from!, row));
@@ -385,10 +404,14 @@ export async function moveStorage(slug: string, input: BucketInput | null) {
       copied.add(id);
     };
     await several(storageObjects(dir), copy);
-    const services = ['storage', 'imgproxy'].filter((s) => up.includes(s));
-    if (services.length) await runOk('docker', ['compose', 'stop', ...services], { cwd: dir, timeoutMs: 300_000 });
     try {
+      if (services.length) await runOk('docker', ['compose', 'stop', ...services], { cwd: dir, timeoutMs: 300_000 });
       missing = 0;
+      if (to) {
+        // Uploaded after the first look: some may be compressed.
+        packed = await encodings(root);
+        for (const file of packed.keys()) if (plain.has(file)) copied.delete(plain.get(file)!);
+      }
       await several(storageObjects(dir), copy);
       await applyEnv(
         slug,

@@ -9,6 +9,8 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-22
+
 ### Changed
 
 - The installer says which program uses port 80 or 443 when it cannot start its own proxy.

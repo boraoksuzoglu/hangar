@@ -89,7 +89,7 @@ dump_logs() {
 trap 'echo; echo "PASSED $PASS, FAILED $FAIL"; [ $FAIL -eq 0 ] || dump_logs' EXIT
 
 step "hosts, backup target (RustFS, S3-compatible), backup key"
-for h in panel demo demo2 restored; do grep -q " $h.$D\$" /etc/hosts || echo "127.0.0.1 $h.$D" >> /etc/hosts; done
+for h in panel demo demo2 restored ciwp; do grep -q " $h.$D\$" /etc/hosts || echo "127.0.0.1 $h.$D" >> /etc/hosts; done
 S3_USER=hangarci
 S3_PASS="$(openssl rand -hex 16)"
 # RustFS: the S3-compatible store Supabase's own compose uses (MinIO images

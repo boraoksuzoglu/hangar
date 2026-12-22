@@ -9,12 +9,15 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+### Added
+
+- **Supabase Storage in a bucket:** a project can keep its files on Cloudflare R2, AWS S3 or a compatible service instead of the server's disk, and move them back. Backups and copies include them either way.
+
 ## [0.7.0] - 2026-12-22
 
 ### Added
 
 - **Failover** (optional, beta): pair two servers, and each keeps ready copies of the other's protected apps. If one is lost, the other starts them by itself within about two and a half minutes and moves their addresses; an app never runs on both. Going back is one button, or happens at night. PostgreSQL services move along with the apps that use them: their copy is live, and a takeover loses nothing that was saved. Other services, persistent folders and Supabase projects follow. Needs Cloudflare R2 or AWS S3 as backup storage and one open port between the two servers. See [Failover](https://hangar.borao.dev/docs/failover/).
-- **Supabase Storage in a bucket:** a project can keep its files on Cloudflare R2, AWS S3 or a compatible service instead of the server's disk, and move them back. Backups and copies include them either way.
 
 ### Fixed
 

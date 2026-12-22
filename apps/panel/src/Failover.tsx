@@ -258,10 +258,12 @@ const WORDS = {
 
 /** App or project → Manage: its ready copy on the standby server. Nothing without a pair. */
 export function FailoverCard({
+  id,
   kind = 'app',
   slug,
   onChange,
 }: {
+  id?: string;
   kind?: 'app' | 'project';
   slug: string;
   onChange: () => void;
@@ -319,6 +321,7 @@ export function FailoverCard({
   };
   return (
     <SettingsSection
+      id={id}
       title={t('app.title')}
       desc={
         g ? (

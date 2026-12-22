@@ -783,7 +783,7 @@ function Features({ slug, id }: { slug: string; id?: string }) {
 }
 
 function Danger({ p, reload }: { p: Project; reload: () => void }) {
-  const { t } = useTranslation(['projects', 'common']);
+  const { t } = useTranslation(['projects', 'common', 'failover']);
   const navigate = useNavigate();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -795,6 +795,7 @@ function Danger({ p, reload }: { p: Project; reload: () => void }) {
   useSideNavSections([
     { label: t('manage.sections.components'), anchor: 'p-components' },
     { label: t('files.title'), anchor: 'p-files' },
+    { label: t('failover:app.title'), anchor: 'p-failover' },
     { label: t('common:fields.server'), anchor: 'p-move' },
     { label: t('manage.sections.domains'), anchor: 'p-domains' },
     { label: t('common:fields.version'), anchor: 'p-version' },
@@ -807,7 +808,7 @@ function Danger({ p, reload }: { p: Project; reload: () => void }) {
     <SettingsStack>
       <Features id="p-components" slug={p.slug} />
       <StorageFiles id="p-files" slug={p.slug} />
-      <FailoverCard kind="project" slug={p.slug} onChange={reload} />
+      <FailoverCard id="p-failover" kind="project" slug={p.slug} onChange={reload} />
       <MoveCard id="p-move" kind="project" slug={p.slug} current={p.serverName ?? null} onMoved={reload} />
       <DomainsSection id="p-domains" p={p} />
       <UpgradeSection id="p-version" p={p} reload={reload} />

@@ -27,7 +27,7 @@ export async function fetchFromPanel(name: string, dest: string) {
   });
   if (!res.ok) throw new Error(`download of ${name} from the panel failed: HTTP ${res.status}`);
   await fs.mkdir(path.dirname(dest), { recursive: true });
-  await fs.writeFile(dest, Buffer.from(await res.arrayBuffer()), { mode: 0o644 });
+  await fs.writeFile(dest, Buffer.from(await res.arrayBuffer()), { mode: 0o600 });
 }
 
 /** Reads and removes a file this agent wrote under data/uploads (so the panel can stream it). */
@@ -115,7 +115,7 @@ function link(
   panel: string,
   token: string,
   wanted: () => boolean,
-  ended = () => {},
+  ended?: () => void,
 ) {
   const url = panel.replace(/^http/, 'ws') + '/api/nodes/connect';
   let delay = 1_000;
@@ -180,7 +180,8 @@ function link(
       clearInterval(watch);
       linked = false;
       refused = ev.code === 4401;
-      if (!wanted()) return ended();
+      // Back on this server, or with another token: followPanel looks again in a moment.
+      if (!wanted() || (ended && ev.code === 4401)) return ended?.();
       if (ev.code === 4401)
         log.error(
           'node',
@@ -189,7 +190,7 @@ function link(
       else if (welcomed) log.error('node', `connection to the panel closed (${ev.code}); reconnecting`);
       const wait = ev.code === 4401 ? Math.max(delay, 300_000) : delay;
       delay = Math.min(delay * 2, 60_000);
-      setTimeout(() => (wanted() ? open() : ended()), wait).unref?.();
+      setTimeout(() => (wanted() ? open() : ended?.()), wait).unref?.();
     };
     ws.onerror = () => {};
   };

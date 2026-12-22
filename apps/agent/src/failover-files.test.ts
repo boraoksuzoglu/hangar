@@ -428,7 +428,9 @@ test('folders: of a large database only the changes come, also when the last tim
   while (!again.settledDown(shop)) await pause();
   assert.equal(rows(), 302);
   assert.ok(again.complete(shop));
+  assert.ok(!fs.existsSync(path.join(b.data, '.hangar-copy')));
   // The same, but it does not fit: it has to come as a whole, and nothing starts before.
+  fs.mkdirSync(path.join(b.data, '.hangar-copy'));
   await saveRedo(Readable.from(difference(from, Buffer.alloc(0))), [], redo);
   const cutOff = JSON.stringify({ file: 'big.db', size: s.size - 4096, mtime: 0 });
   fs.writeFileSync(`${redo}.json`, cutOff);
@@ -439,6 +441,50 @@ test('folders: of a large database only the changes come, also when the last tim
   assert.ok(b.files.complete(shop));
   assert.equal(rows(), 302);
   db.close();
+});
+
+test('folders: taken over while a copy was being written, it is finished first', async () => {
+  const { saveRedo, difference } = await import('./failover-blocks.ts');
+  const { Readable } = await import('node:stream');
+  const file = path.join(a.data, 'big.db');
+  const db = new DatabaseSync(file);
+  db.exec('CREATE TABLE t (x TEXT)');
+  const add = db.prepare('INSERT INTO t VALUES (?)');
+  for (let i = 0; i < 200; i++) add.run('x'.repeat(2000));
+  db.close();
+  assert.equal(await mirror(b), null);
+  assert.ok(b.files.complete(shop));
+  // Stopped half-way: the file is of no use without what is in TMP.
+  const tmp = path.join(b.data, '.hangar-copy');
+  fs.mkdirSync(tmp);
+  await saveRedo(Readable.from(difference(file, Buffer.alloc(0))), [], path.join(tmp, 'redo-1-1'));
+  const { size, mtimeMs } = fs.statSync(file);
+  const redo = JSON.stringify({ file: 'big.db', size, mtime: Math.floor(mtimeMs) });
+  fs.writeFileSync(path.join(tmp, 'redo-1-1.json'), redo);
+  const copy = path.join(b.data, 'big.db');
+  fs.writeFileSync(copy, fs.readFileSync(copy).fill(0, 0, 50_000));
+  const later = new Files((b.files as unknown as { d: ConstructorParameters<typeof Files>[0] }).d);
+  assert.equal(later.complete(shop), false, 'not before it was looked at');
+  assert.ok(later.missing(shop).length);
+  later.tookOver(shop);
+  await pause();
+  while (!later.settledDown(shop)) await pause();
+  assert.ok(fs.readFileSync(copy).equals(fs.readFileSync(file)));
+  assert.ok(!fs.existsSync(tmp));
+});
+
+test('folders: without a database it is not complete', async () => {
+  const db = new DatabaseSync(path.join(a.data, 'app.db'));
+  db.exec('CREATE TABLE t (x TEXT)');
+  db.close();
+  const files = b.files as unknown as { fetch: () => Promise<boolean> };
+  const fetch = files.fetch;
+  files.fetch = async () => false; // it cannot be read there
+  assert.match(String(await mirror(b)), /app\.db could not be read there/);
+  assert.equal(b.files.complete(shop), false);
+  files.fetch = fetch;
+  assert.equal(await mirror(b), null);
+  assert.ok(b.files.complete(shop));
 });
 
 test('folders: what a folder leaves out stays where it is', async () => {

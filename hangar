@@ -173,8 +173,10 @@ case "${1:-}" in
   restart)
     if [ -n "$GUARDED" ]; then
       dc restart agent
-      # Only where it runs: started by hand it could run on both servers.
-      [ -z "$(docker ps -q --filter 'name=^hangar-core-1$')" ] || dc restart --no-deps core
+      at="$(panel_change begin)" || { echo "the failover guard does not answer; see: docker logs hangar-guard" >&2; exit 1; }
+      # Only where it may run: started by hand it could run on both servers.
+      if [ "$at" = here ]; then dc restart --no-deps core || { panel_change end || true; exit 1; }; fi
+      panel_change end
       wait_core && echo "Hangar restarted."
       exit 0
     fi

@@ -85,7 +85,11 @@ export async function unprotectPanel() {
 /** After an update of this server: another version of the panel is here now. */
 export async function refreshPanel() {
   const d = store.desired(PANEL);
-  if (!d || isCopy() || d.deploy === REGISTRY_SCHEMA) return;
+  if (!d) return;
+  // The main server would renew the copy; it may be the one that is lost.
+  if (isCopy())
+    return withLock('copy:panel', async () => renewCopy(d.port!, await fs.readFile(settingsFile(), 'utf8')));
+  if (d.deploy === REGISTRY_SCHEMA) return;
   store.saveDesired(PANEL, { ...d, deploy: REGISTRY_SCHEMA });
 }
 
@@ -114,34 +118,49 @@ export async function makePanelCopy(input: { port?: unknown; env?: unknown }) {
     });
     // Its own agent on this server: this one.
     const text = [...env, `HANGAR_AGENT_TOKEN=${agentConfig().agentToken}`, ''].join('\n');
-    const image = await hangarImage();
-    const id = (await run('docker', ['image', 'inspect', '-f', '{{.Id}}', image], { timeoutMs: 20_000 })).stdout.trim();
-    if (!id) throw new AgentError(500, 'the Hangar image is missing');
-    const spec = createHash('sha256').update(`${id}\n${text}`).digest('hex');
-    const there = (await run('docker', ['inspect', '-f', '{{.Id}}', PANEL_BOX], { timeoutMs: 20_000 })).code === 0;
-    if (!there || store.desired(PANEL)?.spec !== spec) {
-      await fs.mkdir(DATA, { recursive: true, mode: 0o700 });
-      // This agent has written here already (the code of apps): as root, where the core cannot.
-      for (const at of [DATA, path.join(DATA, 'uploads')]) {
-        await fs.mkdir(at, { recursive: true });
-        await fs.chown(at, CORE_USER, CORE_USER);
-      }
-      await fs.writeFile(settingsFile(), text, { mode: 0o600 });
-      await fs.chmod(settingsFile(), 0o600);
-      await run('docker', ['rm', '-f', PANEL_BOX], { timeoutMs: 60_000 });
-      const r = await run('docker', coreArgs(id), { timeoutMs: 60_000 });
-      if (r.code !== 0) throw new AgentError(500, `could not create the panel's container: ${tail(r.stderr)}`);
-    }
-    store.saveDesired(PANEL, desired(port, spec));
+    await renewCopy(port, text);
     return { ok: true };
   });
 }
 
+/** Its container, from the image and the settings of now. One that runs is left as it is. */
+async function renewCopy(port: number, text: string) {
+  const docker = (...args: string[]) => run('docker', args, { timeoutMs: 60_000 });
+  const id = (await docker('image', 'inspect', '-f', '{{.Id}}', await hangarImage())).stdout.trim();
+  if (!id) throw new AgentError(500, 'the Hangar image is missing');
+  const spec = createHash('sha256').update(`${id}\n${text}`).digest('hex');
+  const was = await docker('inspect', '-f', '{{.State.Running}}', PANEL_BOX);
+  if (was.code === 0 && was.stdout.trim() === 'true') return;
+  if (was.code !== 0 || store.desired(PANEL)?.spec !== spec) {
+    await fs.mkdir(DATA, { recursive: true, mode: 0o700 });
+    // This agent has written here already (the code of apps): as root, where the core cannot.
+    for (const at of [DATA, path.join(DATA, 'uploads')]) {
+      await fs.mkdir(at, { recursive: true });
+      await fs.chown(at, CORE_USER, CORE_USER);
+    }
+    await fs.writeFile(settingsFile(), text, { mode: 0o600 });
+    await fs.chmod(settingsFile(), 0o600);
+    const next = `${PANEL_BOX}-next`;
+    await docker('rm', '-f', next);
+    const r = await run('docker', coreArgs(id, next), { timeoutMs: 60_000 });
+    if (r.code !== 0) throw new AgentError(500, `could not create the panel's container: ${tail(r.stderr)}`);
+    // Without -f: the guard may have started it this very moment.
+    const gone = await docker('rm', PANEL_BOX);
+    if (gone.code !== 0 && !/No such container/i.test(gone.stderr)) {
+      await docker('rm', '-f', next);
+      throw new AgentError(409, 'the panel runs on this server', 'FAILOVER_RUNS_HERE');
+    }
+    const named = await docker('rename', next, PANEL_BOX);
+    if (named.code !== 0) throw new AgentError(500, `docker rename failed: ${tail(named.stderr)}`);
+  }
+  store.saveDesired(PANEL, desired(port, spec));
+}
+
 /** The same as `core` in compose/docker-compose.yml. */
-export function coreArgs(image: string) {
+export function coreArgs(image: string, name = PANEL_BOX) {
   return [
     'create',
-    ...['--name', PANEL_BOX],
+    ...['--name', name],
     ...['--restart', 'no'],
     ...['--network', 'host'],
     ...['--user', `${CORE_USER}:${CORE_USER}`],
@@ -200,7 +219,8 @@ export function registryTooNew(d: Desired, dir = DATA, stat = (f: string) => fsS
       }
     }
     return read.schema > d.deploy ? 'this server has an older version of Hangar: update it' : null;
-  } catch {
-    return null; // not here yet (Files.missing says so), or being replaced right now
+  } catch (e) {
+    // Not here yet: Files.missing says so.
+    return (e as NodeJS.ErrnoException).code === 'ENOENT' ? null : 'its data cannot be read right now';
   }
 }

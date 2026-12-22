@@ -43,6 +43,7 @@ import type { FailoverGroup, FailoverStore } from './failover-store.ts';
 const EVERY_MS = 15_000;
 const SETTLED_MS = 5_000; // its type is written a moment after the file itself
 const AT_ONCE = 6;
+const SAME_TICK_MS = 20; // clocks of file systems are coarse
 const TMP = '.hangar-copy';
 const HEAD_MAX = 256 * 1024;
 
@@ -97,6 +98,9 @@ export class Files {
   /** Files being put in their place right now: what uses them must not start yet. */
   private readonly placing = new Map<string, number>();
   private readonly checked = new Map<string, Promise<void> | true>();
+  /** Files that were being written to when they were read there. */
+  private readonly again = new Set<string>();
+  private readonly retry = 15_000;
 
   constructor(d: Deps) {
     this.d = d;
@@ -128,12 +132,20 @@ export class Files {
     return !this.behind(g).length;
   }
   private behind(g: FailoverGroup) {
-    return this.of(g).filter(({ key }) => this.d.store.files(key)?.epoch !== this.d.epoch(g.id));
+    return this.of(g).filter(
+      ({ key, live }) =>
+        this.d.store.files(key)?.epoch !== this.d.epoch(g.id) ||
+        // Something may still be half written since the last start.
+        (live && this.checked.get(key) !== true),
+    );
   }
 
   missing(g: FailoverGroup) {
     if (!this.d.theirs(g.id)) return [];
-    return this.behind(g).map(({ key }) => `${key.split('@')[0]}: not all of its files are here yet`);
+    const late = this.behind(g);
+    // A database that is being written into right now is neither the old nor the new one.
+    const now = this.of(g).filter((s) => s.live && this.placing.get(s.key) && !late.some((x) => x.key === s.key));
+    return [...late, ...now].map(({ key }) => `${key.split('@')[0]}: not all of its files are here yet`);
   }
 
   /**
@@ -144,21 +156,27 @@ export class Files {
     let ok = true;
     for (const { key, root, live } of this.of(g)) {
       if (this.placing.get(key)) ok = false;
+      if (live && this.d.mine(g.id) && this.d.store.files(key)?.epoch === DAMAGED) {
+        this.problems.set(key, 'a database was cut off while it was copied');
+        ok = false;
+      }
       if (!live || this.checked.get(key) === true) continue;
       ok = false;
       if (this.checked.has(key)) continue;
       this.checked.set(
         key,
-        redoAll(root).then(
-          (whole) => {
+        redoAll(root)
+          .then(async (whole) => {
+            // In use here, there is no other one to fetch: better not started than on damaged data.
+            if (!whole && this.d.mine(g.id)) throw new Error('a database was cut off while it was copied');
             if (!whole) this.damaged(key);
+            await fs.rm(path.join(root, TMP), { recursive: true, force: true });
             this.checked.set(key, true);
-          },
-          (e: Error) => {
+          })
+          .catch((e: Error) => {
             this.problems.set(key, e.message);
-            this.checked.delete(key); // tried again
-          },
-        ),
+            setTimeout(() => this.checked.delete(key), this.retry).unref(); // tried again
+          }),
       );
     }
     return ok;
@@ -176,9 +194,10 @@ export class Files {
 
   /** Called when this server took the group over from one that is lost. */
   tookOver(g: FailoverGroup) {
-    for (const { key, root, rescue } of this.of(g)) {
-      // Half a file, if one was just on its way.
-      if (!this.placing.get(key)) void fs.rm(path.join(root, TMP), { recursive: true, force: true }).catch(() => {});
+    for (const { key, root, live, rescue } of this.of(g)) {
+      // Half a file, if one was just on its way; never what a cut off copy is finished with.
+      if (!this.placing.get(key) && (!live || this.checked.get(key) === true))
+        void fs.rm(path.join(root, TMP), { recursive: true, force: true }).catch(() => {});
       const s = this.d.store.files(key);
       if (!s) continue;
       if (rescue !== undefined) this.d.store.saveFiles(key, { ...s, rescue: true });
@@ -213,6 +232,8 @@ export class Files {
 
   /** The other server has stopped the group: the rest of its files. */
   async last(g: FailoverGroup) {
+    for (const until = Date.now() + 30_000; !this.settledDown(g); await new Promise((ok) => setTimeout(ok, 50)))
+      if (Date.now() > until) throw new Error('an earlier copy could not be finished');
     for (const set of this.of(g)) {
       while (this.busy.has(set.key)) await this.busy.get(set.key);
       await this.alone(set.key, () => this.mirror(g, set, true));
@@ -256,12 +277,14 @@ export class Files {
         if (x && x.t !== 'f' && x.t !== 'q') return putSimple(root, e as LiveEntry, aside);
         const there = mine && mine[4]?.t !== 'd' && mine[4]?.t !== 'l';
         // A snapshot has a size of its own.
-        if (there && same({ size: x?.t === 'q' ? e[1] : mine[1], mtime: mine[2] }, e[1], e[2]))
+        const again = this.again.delete(`${key}:${e[0]}`);
+        if (there && !again && same({ size: x?.t === 'q' ? e[1] : mine[1], mtime: mine[2] }, e[1], e[2]))
           return x && setRights(path.join(root, e[0]), x);
         if (!live && !last && now - e[3] < this.settled) return void (young = true); // the next time
         if (there && x?.t === 'q' && !owned && (await this.update(set, e, still))) return;
         if (await this.fetch(set, e, still, last, mine ? aside : null)) return;
-        if (last) throw new Error(`${e[0]} could not be read there`);
+        // Without a database, or with half of one, the folder is of no use.
+        if (last || x?.t === 'q') throw new Error(`${e[0]} could not be read there`);
         young = true;
       },
       (x) => setRights(root, x),
@@ -386,7 +409,8 @@ export class Files {
       const head = new Head();
       await pipeline(from, head, createWriteStream(tmp, { mode: 0o644 }));
       if (!head.text) throw new Error(`${file} broke off`);
-      const h = JSON.parse(head.text) as { attributes: string; end: number; mtime?: number };
+      const h = JSON.parse(head.text) as { attributes: string; end: number; mtime?: number; fresh?: true };
+      if (h.fresh) this.again.add(`${key}:${file}`);
       const got = (await fs.stat(tmp)).size;
       if (got !== h.end) throw new Error(`${file} broke off`);
       if (!live && got !== size) return false; // still being written: the next time
@@ -410,7 +434,7 @@ export class Files {
 
   /** Not to be used before it has come as a whole again. */
   private damaged(key: string) {
-    this.d.store.saveFiles(key, { at: 0, ...this.d.store.files(key), epoch: -1 });
+    this.d.store.saveFiles(key, { at: 0, ...this.d.store.files(key), epoch: DAMAGED });
   }
 
   /** A database that is here already: only what changed in it. false: it has to come as a whole. */
@@ -429,16 +453,21 @@ export class Files {
     try {
       const head = new Head();
       await saveRedo(from, [head], part);
-      const h = JSON.parse(head.text) as { end: number; mtime: number; blocks?: true };
+      const h = JSON.parse(head.text) as { end: number; mtime: number; blocks?: true; fresh?: true };
       if (!h.blocks) throw new Error('invalid answer');
+      if (h.fresh) this.again.add(`${key}:${file}`);
       return await this.place(key, async () => {
         still();
-        await dropBeside(root, file, async (f) => fs.rm(path.join(root, f), { force: true }));
-        // From here on it is finished even if this machine stops.
         await fs.writeFile(`${redo}.json`, JSON.stringify({ file, size: h.end, mtime: h.mtime }), { flush: true });
+        await syncFolder(path.dirname(redo));
         await fs.rename(part, redo);
         await syncFolder(path.dirname(redo));
-        const whole = await applyRedo(redo, to, h.end, h.mtime);
+        // From here on it is finished even if this machine stops (redoAll).
+        await dropBeside(root, file, async (f) => fs.rm(path.join(root, f), { force: true }));
+        const whole = await applyRedo(redo, to, h.end, h.mtime).catch((e) => {
+          this.damaged(key); // no space, for example
+          throw e;
+        });
         if (!whole) this.damaged(key);
         await fs.rm(redo, { force: true });
         await fs.rm(`${redo}.json`, { force: true });
@@ -513,13 +542,16 @@ export class Files {
         if (!(await snapshot(root, file, made))) throw new Error(GONE);
         open = await fs.open(made, 'r');
       }
+      // Written to a moment ago: one more write could get the same time and
+      // never be noticed. The other side compares it once more.
+      const fresh = !stopped && Date.now() - mtime < SAME_TICK_MS;
       const { size } = await open.stat();
       if (have) {
         if (!made) throw new Error(GONE); // no database any more
-        out.write(`${JSON.stringify({ blocks: true, end: size, mtime: Math.floor(mtime) })}\n`);
+        out.write(`${JSON.stringify({ blocks: true, end: size, mtime: Math.floor(mtime), fresh })}\n`);
         return await pipeline(difference(made, have), out);
       }
-      out.write(`${JSON.stringify({ attributes: '', end: size, mtime: Math.floor(mtime) })}\n`);
+      out.write(`${JSON.stringify({ attributes: '', end: size, mtime: Math.floor(mtime), fresh })}\n`);
       await pipeline(size ? open.createReadStream({ end: size - 1 }) : [], out);
     } finally {
       await open?.close();
@@ -544,8 +576,8 @@ async function redoAll(root: string): Promise<boolean> {
     const redo = path.join(dir, name);
     const { file, size, mtime } = JSON.parse(await fs.readFile(`${redo}.json`, 'utf8')) as Record<string, never>;
     const to = path.join(await folderInside(root, file), path.basename(file));
+    await dropBeside(root, file, async (f) => fs.rm(path.join(root, f), { force: true }));
     whole = (await applyRedo(redo, to, size, mtime)) && whole;
-    await fs.rm(redo, { force: true });
   }
   return whole;
 }
@@ -555,6 +587,7 @@ async function syncFolder(dir: string) {
   await open.sync().finally(() => open.close());
 }
 
+const DAMAGED = -1; // as the epoch of a folder
 const REDO = 'redo-';
 const GONE = 'no such file';
 let count = 0;

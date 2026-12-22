@@ -339,10 +339,12 @@ export async function watchGuard(now = sinceBoot(), docker = dockerApi()) {
 export function startFailover() {
   const once = (what: string, fn: () => Promise<unknown>) => () =>
     fn().catch((e) => log.error('failover', `${what}: ${(e as Error).message}`));
-  void once('the panel', refreshPanel)();
   const guard = once('the guard', () => (newKeys(), startGuard()));
   void guard();
   setInterval(guard, 60_000).unref();
+  const panel = once('the panel', refreshPanel);
+  void panel();
+  setInterval(panel, 60_000).unref();
   setInterval(
     once('watching the guard', () => watchGuard()),
     5_000,

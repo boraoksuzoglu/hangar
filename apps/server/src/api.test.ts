@@ -7538,7 +7538,7 @@ test('savings suggestions: only after the grace period, only for used projects, 
   const add = sdb.prepare(
     'INSERT OR REPLACE INTO request_stats (key, ts, n, e4, e5, bytes, api) VALUES (?, ?, ?, 0, 0, 0, ?)',
   );
-  add.run('project-saver', now - 19 * 86400 + 600, 1, JSON.stringify({ rest: 1 })); // Hangar has been counting for 19 days, not on the edge of what is counted
+  add.run('project-saver', now - 19 * 86400 - 600, 1, JSON.stringify({ rest: 1 })); // Hangar has been counting for 19 days and a bit: this one is just outside of them
   add.run('project-saver', now - 3600, 150, JSON.stringify({ rest: 150 }));
   sdb.close();
   const sv = (await call('/api/projects/saver/savings', { cookie: admin })).json.savings;
@@ -7548,7 +7548,7 @@ test('savings suggestions: only after the grace period, only for used projects, 
     JSON.stringify(sv),
   );
   assert.equal(sv[1].mb, 85);
-  assert.match(sv[1].message, /^151 requests in the last /);
+  assert.match(sv[1].message, /^150 requests in the last 19 days/);
   // "Don't suggest" hides it for good; the overview total follows.
   assert.equal(
     (

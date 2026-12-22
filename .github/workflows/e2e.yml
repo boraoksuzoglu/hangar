@@ -7,6 +7,7 @@ name: E2E
 #
 # Two more jobs use two servers: one moves an app between them
 # (tests/ci/e2e-move.mjs), one lets them fail (tests/ci/e2e-failover.mjs).
+# Another one lets a database with a live copy fail (tests/ci/failover-pg.mjs).
 #
 # The script is destructive, so it only ever runs on a GitHub-hosted runner:
 # a fresh VM that is thrown away after the job. It needs no secrets (the
@@ -90,3 +91,24 @@ jobs:
           node-version: 24
       - name: Kill, cut off and switch two servers
         run: node tests/ci/e2e-failover.mjs
+
+  failover-pg:
+    name: Live copy of a database (${{ matrix.image }})
+    if: github.event_name != 'schedule' || github.repository == 'boraoksuzoglu/hangar'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['postgres:17-alpine', 'supabase/postgres:17.6.1.136']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Copy, kill, rewind and switch back a database
+        run: sudo "$(command -v node)" tests/ci/failover-pg.mjs "$IMAGE"
+        env:
+          IMAGE: ${{ matrix.image }}

@@ -1825,6 +1825,9 @@ api.patch('/servers/:id', adminOnly, async (c) => {
   (await import('./watch.ts')).pushAlertSettings().catch(() => {});
   return c.json(r);
 });
+/** Like the main server; also while that is lost and cannot be asked. */
+const sameCommit = (commit: string | null | undefined, main: { commit?: string | null } | null) =>
+  !!commit && (!main || commit === main.commit);
 api.get('/servers', adminOnly, async (c) => {
   const host = (id: number | null) => nodes.agentOn(id, 'GET', '/system/host', undefined, 8_000).catch(() => null);
   const [mainHost, mainVersion] = await Promise.all([host(null), maint.version().catch(() => null)]);
@@ -1842,7 +1845,7 @@ api.get('/servers', adminOnly, async (c) => {
     servers: list.map((s, i) => ({
       ...s,
       host: hosts[i],
-      upToDate: !!s.info.commit && s.info.commit === mainVersion?.commit,
+      upToDate: sameCommit(s.info.commit, mainVersion),
     })),
   });
 });
@@ -1953,7 +1956,7 @@ api.get('/system', adminOnly, async (c) => {
       online: s.online,
       commit: s.info.commit ?? null,
       version: s.info.version ?? null,
-      upToDate: !!s.info.commit && s.info.commit === version?.commit,
+      upToDate: sameCommit(s.info.commit, version),
       disk: s.online ? await maint.diskUsage(s.id).catch(() => null) : null,
       cleanup: maint.lastCleanup(s.id),
       logs: maint.lastLogCleanup(s.id),

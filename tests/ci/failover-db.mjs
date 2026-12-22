@@ -126,22 +126,6 @@ async function follow(d) {
 const complete = (d) =>
   until('the copy to be complete', 25, async () => {
     const s = await e.state(d);
-    console.log(
-      JSON.stringify(s),
-      await maria
-        .sql(
-          d,
-          "SHOW STATUS LIKE 'Rpl_semi_sync_master_%'; SELECT ID,COMMAND,STATE FROM information_schema.PROCESSLIST WHERE USER='hangar_failover'",
-        )
-        .then((x) =>
-          x
-            .replace(/Rpl_semi_sync_master_/g, '')
-            .split('\n')
-            .filter((l) => /^(status|clients|request|get|wait_s|\d)/.test(l))
-            .join('; '),
-        ),
-      JSON.stringify(await e.state(other(d))),
-    );
     if (!s.copy) return false;
     return e.lossless ? s.copy.sync && (await has(other(d), s.at)) : s.copy.near;
   });

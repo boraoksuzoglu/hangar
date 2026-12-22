@@ -20,7 +20,7 @@ import { serviceDir } from './services.ts';
 const KINDS = ['postgres'];
 const OVERRIDE = 'compose.override.yml';
 const FILE_RE = /^[A-Za-z0-9.][A-Za-z0-9._-]{0,80}$/;
-const DIGEST_RE = /^[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}$/;
+export const DIGEST_RE = /^[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}$/;
 
 export const databaseId = (slug: string) => `svc-${slug}`;
 
@@ -70,7 +70,7 @@ async function writeOverride(dir: string, id: string, image: string | null) {
 }
 
 /** The very image a container runs, by its digest. */
-async function imageOf(container: string): Promise<string | null> {
+export async function imageOf(container: string): Promise<string | null> {
   const id = await run('docker', ['inspect', '-f', '{{.Image}}', container], { timeoutMs: 20_000 });
   if (id.code !== 0) throw new AgentError(409, `${container} is missing`);
   const r = await run('docker', ['image', 'inspect', '-f', '{{json .RepoDigests}}', id.stdout.trim()], {
@@ -172,7 +172,7 @@ export async function makeServiceCopy(slug: string, input: CopyInput) {
   });
 }
 
-async function roomFor(bytes: number) {
+export async function roomFor(bytes: number) {
   const s = await fs.statfs(HANGAR_HOME);
   const free = s.bavail * s.bsize;
   const needed = bytes * 1.2 + 2 * 1024 ** 3;
@@ -183,7 +183,7 @@ async function roomFor(bytes: number) {
     });
 }
 
-async function notHere(id: string) {
+export async function notHere(id: string) {
   const group = store.config()?.groups.find((g) => g.dbs.includes(id));
   if (!group) return;
   const { groups } = await guardCall<{ groups: { id: string; mayRun: boolean }[] }>('GET', '/status');

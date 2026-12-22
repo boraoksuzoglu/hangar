@@ -26,6 +26,7 @@ import { backupConfig } from './backup.ts';
 import { agentConfig } from './config.ts';
 import { run, tail, withLock } from './exec.ts';
 import { importCerts } from './failover-certs.ts';
+import { unprotectProject } from './failover-projects.ts';
 import { unprotectService } from './failover-services.ts';
 import { bucketRecords, conditionalWrites } from './failover-bucket.ts';
 import { dockerApi } from './failover-docker.ts';
@@ -112,14 +113,15 @@ export async function failoverGroups(input: { groups?: unknown; dns?: unknown; i
   const groups = (input.groups as FailoverGroup[]).map((g) => {
     if (!ID_RE.test(g.id) || ![c.me, c.peer].includes(g.home)) throw bad('group');
     const dbs = (g.dbs ?? []).map(String);
-    if (!dbs.every((id) => /^svc-[a-z0-9-]+$/.test(id))) throw bad('database');
+    if (!dbs.every((id) => /^(svc|sb)-[a-z0-9-]+$/.test(id))) throw bad('database');
     return {
       id: g.id,
       home: g.home,
       data: dbs.length > 0,
       dbs,
       apps: g.apps.map((a) => {
-        if (!SLUG_RE.test(a.slug) || !a.ports.every(isPort) || !/^\/[^\s]*$/.test(a.health)) throw bad('app');
+        if (!SLUG_RE.test(a.slug.replace(/^sb\./, '')) || !a.ports.every(isPort) || !/^\/[^\s]*$/.test(a.health))
+          throw bad('app');
         return { slug: a.slug, ports: a.ports, health: a.health };
       }),
       domains: g.domains.map((d) => {
@@ -183,7 +185,7 @@ export async function failoverUnpair() {
       if (!db) continue;
       // The database itself goes on without its copy; a copy only stops: it is not what runs elsewhere.
       if (db.mode === 'primary' && (await running(db.pg.container)))
-        await unprotectService(id.replace(/^svc-/, '')).catch((e) =>
+        await (id.startsWith('sb-') ? unprotectProject(id.slice(3)) : unprotectService(id.slice(4))).catch((e) =>
           log.error('failover', `${id}: ${(e as Error).message}`),
         );
       else await run('docker', ['stop', db.pg.container], { timeoutMs: 60_000 });

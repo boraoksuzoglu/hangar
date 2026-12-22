@@ -23,6 +23,7 @@ type WayBack = 'button' | 'night';
 type Group = {
   apps: { slug: string; name: string }[];
   services: { slug: string; name: string }[];
+  projects: { slug: string; name: string }[];
   data: 'complete' | 'copying' | 'behind' | 'unknown' | null;
   dataError: string | null;
   server: string;
@@ -138,9 +139,12 @@ export function FailoverSection({ servers }: { servers: { name: string; label: s
             {p.groups.length ? (
               <ul className="space-y-2 border-t border-line pt-3 text-sm">
                 {p.groups.map((g) => (
-                  <li key={g.apps[0]?.slug} className="flex flex-wrap items-center justify-between gap-2">
+                  <li
+                    key={[...g.projects, ...g.apps][0]?.slug}
+                    className="flex flex-wrap items-center justify-between gap-2"
+                  >
                     <span className="min-w-0 truncate">
-                      {formatList([...g.apps, ...g.services].map((x) => x.name))}{' '}
+                      {formatList([...g.projects, ...g.apps, ...g.services].map((x) => x.name))}{' '}
                       <span className="text-muted">{t('pair.runsOn', { server: nameOf(g.server) })}</span>
                     </span>
                     <StateBadge g={g} />
@@ -235,15 +239,41 @@ function PairModal({
   );
 }
 
-/** App → Manage: its ready copy on the standby server. Nothing without a pair. */
-export function FailoverCard({ slug, onChange }: { slug: string; onChange: () => void }) {
+const WORDS = {
+  app: {
+    desc: 'app.desc',
+    what: 'app.what',
+    away: 'app.away',
+    offTitle: 'app.offTitle',
+    switchTitle: 'app.switchTitle',
+  },
+  project: {
+    desc: 'project.desc',
+    what: 'project.what',
+    away: 'project.away',
+    offTitle: 'project.offTitle',
+    switchTitle: 'project.switchTitle',
+  },
+} as const;
+
+/** App or project → Manage: its ready copy on the standby server. Nothing without a pair. */
+export function FailoverCard({
+  kind = 'app',
+  slug,
+  onChange,
+}: {
+  kind?: 'app' | 'project';
+  slug: string;
+  onChange: () => void;
+}) {
   const { t } = useTranslation(['failover', 'common']);
   const { state } = useAppState();
   const admin = state.user?.role === 'admin';
-  const { data, reload } = usePoll(() => api<AppView>(`/apps/${slug}/failover`), 5_000, [slug]);
+  const { data, reload } = usePoll(() => api<AppView>(`/${kind}s/${slug}/failover`), 5_000, [kind, slug]);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const nameOf = useServerName();
+  const words = WORDS[kind];
   if (!data?.paired || (!admin && !data.group)) return null;
   const g = data.group && {
     ...data.group,
@@ -251,11 +281,18 @@ export function FailoverCard({ slug, onChange }: { slug: string; onChange: () =>
     standby: nameOf(data.group.standby),
     home: nameOf(data.group.home),
   };
+  const along = g
+    ? [
+        ...g.projects.filter((x) => kind !== 'project' || x.slug !== slug),
+        ...g.services,
+        ...g.apps.filter((x) => kind !== 'app' || x.slug !== slug),
+      ].map((x) => x.name)
+    : [];
   const act = async (what: string, method: 'PUT' | 'POST' | 'DELETE', path = '', body?: object) => {
     setBusy(what);
     setErr(null);
     try {
-      await api(`/apps/${slug}/failover${path}`, { method, body });
+      await api(`/${kind}s/${slug}/failover${path}`, { method, body });
     } catch (e) {
       setErr(errorText(e));
     } finally {
@@ -266,7 +303,7 @@ export function FailoverCard({ slug, onChange }: { slug: string; onChange: () =>
   };
   const change = async () => {
     const ok = await ask({
-      title: t('app.switchTitle', { server: g!.standby }),
+      title: t(words.switchTitle, { server: g!.standby }),
       body: t('app.switchBody'),
       confirm: t('app.switchConfirm'),
     });
@@ -274,7 +311,7 @@ export function FailoverCard({ slug, onChange }: { slug: string; onChange: () =>
   };
   const off = async () => {
     const ok = await ask({
-      title: t('app.offTitle'),
+      title: t(words.offTitle),
       body: t('app.offBody', { server: g!.server, standby: g!.standby }),
       confirm: t('app.off'),
     });
@@ -292,7 +329,7 @@ export function FailoverCard({ slug, onChange }: { slug: string; onChange: () =>
             components={{ b: <b /> }}
           />
         ) : (
-          t('app.desc', { standby: nameOf(data.standby ?? '') })
+          t(words.desc, { standby: nameOf(data.standby ?? '') })
         )
       }
       aside={g && <StateBadge g={g} />}
@@ -303,11 +340,13 @@ export function FailoverCard({ slug, onChange }: { slug: string; onChange: () =>
             <Notice>{text(data.obstacle)}</Notice>
           ) : (
             <>
-              <p className="text-sm">{t('app.what')}</p>
-              {data.together.length > 0 && (
+              <p className="text-sm">{t(words.what)}</p>
+              {data.together.length > 0 ? (
                 <Notice>
                   {t('app.together', { names: formatList(data.together), standby: nameOf(data.standby ?? '') })}
                 </Notice>
+              ) : (
+                kind === 'project' && <Notice>{t('project.alone', { standby: nameOf(data.standby ?? '') })}</Notice>
               )}
             </>
           )}
@@ -323,12 +362,10 @@ export function FailoverCard({ slug, onChange }: { slug: string; onChange: () =>
         </>
       ) : (
         <>
-          {!g.atHome && <Notice tone="warn">{t('app.away', { home: g.home, server: g.server })}</Notice>}
-          {g.apps.length + g.services.length > 1 && (
+          {!g.atHome && <Notice tone="warn">{t(words.away, { home: g.home, server: g.server })}</Notice>}
+          {(along.length > 0 || g.data) && (
             <p className="text-sm">
-              {t('app.along', {
-                names: formatList([...g.services, ...g.apps.filter((a) => a.slug !== slug)].map((x) => x.name)),
-              })}
+              {along.length > 0 && t('app.along', { names: formatList(along) })}
               {(g.data === 'complete' || g.data === 'copying') && (
                 <> {t(`data.${g.data}`, { server: g.server, standby: g.standby })}</>
               )}

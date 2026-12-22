@@ -12,6 +12,7 @@ import { log } from '../../agent/src/log.ts';
 export const pitrStatus = (p: Project) => agent('GET', `/projects/${p.slug}/pitr`, undefined, 120_000);
 
 export async function setPitr(user: User, p: Project, enabled: boolean) {
+  if (enabled) (await import('./failover.ts')).projectNotProtected(p);
   if (p.status !== 'running') throw new HttpError(409, 'PROJECT_NOT_RUNNING');
   const r = await agent('PUT', `/projects/${p.slug}/pitr`, { enabled }, 60 * 60_000);
   audit(user.id, enabled ? 'pitr.enable' : 'pitr.disable', p.slug);

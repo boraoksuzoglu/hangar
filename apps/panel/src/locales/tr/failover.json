@@ -70,5 +70,13 @@
   "data": {
     "complete": "Veritabanında ne varsa {{standby}} üzerinde de var: devralmada veri kaybolmaz.",
     "copying": "Veritabanı {{standby}} sunucusuna kopyalanıyor. Bitince görevi devralabilir."
+  },
+  "project": {
+    "desc": "Bu projenin {{standby}} üzerinde hazır bir kopyası.",
+    "what": "Bu sunucu kaybolursa diğeri projeyi yaklaşık iki buçuk dakika içinde, veritabanının onayladığı her şeyle birlikte kendiliğinden başlatır. Proje asla ikisinde birden çalışmaz.",
+    "alone": "Veritabanı şimdi bir kez yeniden başlar (birkaç saniye), sonra canlı olarak {{standby}} sunucusuna kopyalanır.",
+    "offTitle": "Bu proje için yedek sunucu kapatılsın mı?",
+    "away": "Bu projenin yeri {{home}}, şimdilik {{server}} üzerinde çalışıyor.",
+    "switchTitle": "Proje şimdi {{server}} sunucusuna geçsin mi?"
   }
 }

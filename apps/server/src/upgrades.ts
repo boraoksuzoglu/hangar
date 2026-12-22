@@ -61,6 +61,7 @@ const label = (v: Version | null) =>
 
 export async function startUpgrade(user: User, p: Project, options: { skipBackup?: boolean } = {}) {
   if (jobRunning(p.slug)) throw new HttpError(409, 'PROJECT_BUSY');
+  (await import('./failover.ts')).projectNotProtected(p);
   const plan = await upgradePlan(p);
   // A failed start leaves the project in "error"; the upgrade can be retried.
   if (p.status !== 'running' && !(p.status === 'error' && plan.incomplete))

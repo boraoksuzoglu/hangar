@@ -5,6 +5,7 @@
 import http from 'node:http';
 import path from 'node:path';
 import { agentConfig } from './config.ts';
+import { run, tail } from './exec.ts';
 import { AgentError } from './projects.ts';
 import { failoverStore, type Desired } from './failover-store.ts';
 
@@ -86,6 +87,57 @@ export async function whileChanging<T>(slug: string, fn: () => Promise<T>, settl
     clearInterval(again);
     if (settled || !ok) await guardCall('POST', '/pause', { app: slug, ms: 0 }).catch(() => {});
   }
+}
+
+// ---------------- a Supabase project ----------------
+
+/** What the guard knows a project's containers as. */
+export const projectKey = (slug: string) => `sb.${slug}`;
+/** Started when someone opens the panel, never by the guard. */
+const ON_DEMAND = ['studio', 'meta'];
+
+/** The containers that make up a project, apart from its database. */
+export async function projectBoxes(slug: string) {
+  const format = '{{.Label "com.docker.compose.service"}} {{.Names}}';
+  const filter = `label=com.docker.compose.project=hangar-${slug}`;
+  const r = await run('docker', ['ps', '-a', '--filter', filter, '--format', format], { timeoutMs: 30_000 });
+  if (r.code !== 0) throw new AgentError(500, `docker ps failed: ${tail(r.stderr)}`);
+  const all = r.stdout
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => line.split(' '))
+    .filter(([service]) => service !== 'db' && !ON_DEMAND.includes(service));
+  return {
+    gateway: all.find(([service]) => service === 'api-gw')?.[1] ?? null,
+    others: all.filter(([service]) => service !== 'api-gw').map(([, name]) => name),
+  };
+}
+
+const CHANGES = ['up', 'stop', 'restart', 'rm', 'down'];
+/** What a `docker compose` call does: its first word that is not an option. */
+const verb = (args: string[]) => args.find((a, i) => !a.startsWith('-') && args[i - 1] !== '--profile') ?? '';
+
+/**
+ * Around every `docker compose` call for a project. One that starts or stops
+ * something is only made where the project may run, and afterwards the guard
+ * keeps running what is there then (a component may have come or gone).
+ */
+export async function composing<T extends { code: number }>(slug: string, args: string[], fn: () => Promise<T>) {
+  const key = projectKey(slug);
+  if (!CHANGES.includes(verb(args)) || !isProtected(key)) return fn();
+  return whileChanging(key, async () => {
+    const out = await fn();
+    const { gateway, others } = await projectBoxes(slug);
+    const cur = store.desired(key);
+    if (cur && gateway) store.saveDesired(key, { ...cur, container: gateway, workers: others });
+    return out;
+  });
+}
+
+/** Here only as a copy for the other server: nothing but the guard touches it. */
+export function isProjectCopy(slug: string) {
+  const db = store.database(`sb-${slug}`);
+  return !!db && db.mode !== 'primary';
 }
 
 /** What of the app runs from now on, if it is protected. */

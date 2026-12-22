@@ -10,6 +10,7 @@ import { appStats } from '../stats.ts';
 import { outdatedFor } from '../appupdates.ts';
 import { HttpError } from '../errors.ts';
 import { serviceEnvNames } from '../services.ts';
+import type { Protectable } from '../failover.ts';
 import { type Tool, appArg, confirmArg, need, str } from './tool.ts';
 import { effectiveWatchPaths } from '../app-watch.ts';
 import { checksOf, requiredChecksOf } from '../app-checks.ts';
@@ -384,16 +385,16 @@ export function appTools(): Tool[] {
       admin: true,
       readOnlyOk: true,
       run: async (a, ctx) => {
-        const x = app(ctx.user, a);
         const f = await import('../failover.ts');
+        const x: Protectable = { kind: 'app', x: app(ctx.user, a) };
         const act = need(a, 'action');
-        if (act === 'status') return f.appView(x);
+        if (act === 'status') return f.failoverView(x);
         if (ctx.readOnly) throw new HttpError(403, 'MCP_FAILOVER_READ_ONLY');
         if (act === 'protect') return f.protect(ctx.user, x, { wayBack: a.way_back });
-        if (act === 'switch') return f.switchApp(ctx.user, x);
+        if (act === 'switch') return f.switchOver(ctx.user, x);
         if (act !== 'unprotect') throw new HttpError(400, 'MCP_ACTION_FAILOVER');
         await f.unprotect(ctx.user, x);
-        return f.appView(x);
+        return f.failoverView(x);
       },
     },
     {

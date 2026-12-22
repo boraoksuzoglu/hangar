@@ -12,7 +12,7 @@ import { spawnLogged } from './backup.ts';
 import { run, runOk, tail } from './exec.ts';
 import { log } from './log.ts';
 import { parseEnv } from './project-env.ts';
-import { listProjects, projectDir } from './projects.ts';
+import { ownProjects, projectDir } from './projects.ts';
 
 /** For tar, both ways. An archive without them is no problem for it. */
 export const WITH_ATTRIBUTES = ['--xattrs', '--xattrs-include=user.*'];
@@ -119,7 +119,7 @@ export async function restoreFileTypes(dir: string): Promise<number> {
 
 /** Once for every project from before: restored or copied ones may have lost them. */
 export async function checkFileTypes() {
-  for (const slug of await listProjects()) {
+  for (const slug of await ownProjects()) {
     const dir = projectDir(slug);
     if (existsSync(path.join(dir, CHECKED))) continue;
     try {

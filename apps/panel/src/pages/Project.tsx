@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { COMPONENT_INFO, ComponentsPicker, type Components } from '../SupabaseComponents.tsx';
 import { MoveCard } from '../MoveCard.tsx';
+import { FailoverCard } from '../Failover.tsx';
 import { StorageFiles } from '../StorageFiles.tsx';
 import { CodeBlock } from '../CodeBlock.tsx';
 import { Link, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router';
@@ -806,6 +807,7 @@ function Danger({ p, reload }: { p: Project; reload: () => void }) {
     <SettingsStack>
       <Features id="p-components" slug={p.slug} />
       <StorageFiles id="p-files" slug={p.slug} />
+      <FailoverCard kind="project" slug={p.slug} onChange={reload} />
       <MoveCard id="p-move" kind="project" slug={p.slug} current={p.serverName ?? null} onMoved={reload} />
       <DomainsSection id="p-domains" p={p} />
       <UpgradeSection id="p-version" p={p} reload={reload} />

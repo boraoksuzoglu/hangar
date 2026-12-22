@@ -51,7 +51,7 @@ import * as A from './apps.ts';
 import * as S from './services.ts';
 import { backupFolders, foldersFree, foldersOf, foldersWithData, MAX_FOLDERS } from './app-folders.ts';
 import * as nodes from './nodes.ts';
-import { notProtected } from './failover.ts';
+import { notProtected, projectNotProtected } from './failover.ts';
 import * as quota from './quotas.ts';
 import * as J from './jobs.ts';
 import { holdPorts, releasePorts } from './port-reservations.ts';
@@ -1015,6 +1015,7 @@ async function pitrEstablished(r: MoveRecord): Promise<boolean> {
 export async function moveProject(user: User, p: Project, input: { server?: unknown; identity?: unknown }) {
   const to = target(input.server, p.server_id ?? null);
   const from = p.server_id ?? null;
+  projectNotProtected(p);
   await quota.enforce(user, p.owner_id, { kind: 'project', slug: p.slug, server: to });
   const identity = identityOf(input);
   await backupsOn();

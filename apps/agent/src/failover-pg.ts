@@ -231,7 +231,11 @@ export const helperName = (id: string) => `hangar-failover-${id}`;
  * A shell script with the volumes and image of a stopped container. Values
  * go in through the environment, never into the script or the command line.
  */
-async function offline(db: PgDb, script: string, o: { root?: boolean; env?: Record<string, string>; ms: number }) {
+async function offline(
+  db: PgDb,
+  script: string,
+  o: { root?: boolean; env?: Record<string, string>; input?: string; ms: number },
+) {
   const at = await docker(['inspect', '-f', '{{.State.Running}} {{.Image}}', db.container]);
   const [running, image] = at.stdout.trim().split(' ');
   if (at.code !== 0 || !image) throw new PgError(`${db.container} is missing`);
@@ -240,11 +244,21 @@ async function offline(db: PgDb, script: string, o: { root?: boolean; env?: Reco
   const name = helperName(db.id);
   await docker(['rm', '-f', name]); // left over from a guard that was stopped
   const r = await docker(
-    ['run', '--rm', '--name', name, '--network', 'none', '--volumes-from', db.container]
+    [
+      'run',
+      '--rm',
+      ...(o.input === undefined ? [] : ['-i']),
+      '--name',
+      name,
+      '--network',
+      'none',
+      '--volumes-from',
+      db.container,
+    ]
       .concat(['--user', o.root ? 'root' : 'postgres', '--entrypoint', 'sh'])
       .concat(Object.keys(env).flatMap((k) => ['-e', k]))
       .concat([image, '-c', `set -e\n${script}`]),
-    { timeoutMs: o.ms, env: { ...process.env, ...env } },
+    { timeoutMs: o.ms, env: { ...process.env, ...env }, ...(o.input === undefined ? {} : { input: o.input }) },
   );
   if (r.code !== 0) {
     await docker(['rm', '-f', name]);
@@ -252,6 +266,10 @@ async function offline(db: PgDb, script: string, o: { root?: boolean; env?: Reco
   }
   return r.stdout;
 }
+
+/** The folder the data cannot be read without, as the other server has it (a packed tar in base64). */
+export const putKeys = (db: PgDb, packed: string) =>
+  offline(db, `base64 -d | tar -C "$KEYS" -xpzf -`, { root: true, input: packed, ms: 60_000 });
 
 // Turns the data directory into one that follows the other server.
 const FOLLOW = `cd "$DATA"

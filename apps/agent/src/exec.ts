@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 
-// truncated: stdout went past the cap (2 MB) and was cut; output that is
+// truncated: stdout went past the cap (2 MB, or `maxOutput`) and was cut; output that is
 // parsed as a whole (JSON) must not be trusted then.
 export type ExecResult = { code: number; stdout: string; stderr: string; truncated?: boolean };
 
@@ -10,21 +10,21 @@ export type ExecResult = { code: number; stdout: string; stderr: string; truncat
 export function run(
   cmd: string,
   args: string[],
-  opts: { cwd?: string; timeoutMs?: number; input?: string; env?: NodeJS.ProcessEnv } = {},
+  opts: { cwd?: string; timeoutMs?: number; input?: string; env?: NodeJS.ProcessEnv; maxOutput?: number } = {},
 ): Promise<ExecResult> {
   return new Promise((resolve) => {
     const child = spawn(cmd, args, { cwd: opts.cwd, env: opts.env ?? process.env, stdio: ['pipe', 'pipe', 'pipe'] });
     child.stdin.on('error', () => {});
     let stdout = '';
     let stderr = '';
-    const cap = 2_000_000;
+    const cap = opts.maxOutput ?? 2_000_000;
     let truncated = false;
     child.stdout.on('data', (d) => {
       if (stdout.length < cap) stdout += d;
       else truncated = true;
     });
     child.stderr.on('data', (d) => {
-      if (stderr.length < cap) stderr += d;
+      if (stderr.length < 2_000_000) stderr += d;
     });
     const timer = opts.timeoutMs
       ? setTimeout(() => {

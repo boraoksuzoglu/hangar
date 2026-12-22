@@ -10,7 +10,7 @@ import path from 'node:path';
 import { run, tail } from './exec.ts';
 import { log } from './log.ts';
 import { parseEnv } from './project-env.ts';
-import { AgentError, listProjects, projectDir } from './projects.ts';
+import { AgentError, ownProjects, projectDir } from './projects.ts';
 import { hangarImage } from './maintenance.ts';
 
 export const MAX_DAYS = 3650;
@@ -108,7 +108,7 @@ const deleteEvents = (days: number) =>
   `with old as (select ctid from auth.audit_log_entries where created_at < now() - interval '${days} days' limit 20000), gone as (delete from auth.audit_log_entries where ctid = any (array(select ctid from old)) returning 1) select count(*) from gone`;
 
 async function authEvents(out: Result) {
-  for (const slug of await listProjects()) {
+  for (const slug of await ownProjects()) {
     try {
       const days = authLogDays(parseEnv(await fs.readFile(path.join(projectDir(slug), '.env'), 'utf8')));
       if (!days) continue;

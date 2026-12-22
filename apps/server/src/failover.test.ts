@@ -130,7 +130,7 @@ test('an app with a database: everything that uses it moves together', () => {
     UPDATE apps SET services = '["orders"]', live_deployment_id = 21, status = 'live' WHERE id = 2;
     INSERT INTO apps (id, slug, name, owner_id, repo_url, domain, port_a, port_b, services) VALUES (3, 'admin', 'Admin', 1, '', 'admin.example.com', 54504, 54505, '["orders"]');
   `);
-  const view = () => F.appView(getApp('blog')!);
+  const view = () => F.failoverView({ kind: 'app', x: getApp('blog')! });
   assert.deepEqual(view().together, ['Orders', 'Admin']);
   assert.deepEqual(view().obstacle, { code: 'FAILOVER_OTHER_APP', params: { app: 'Admin' } }, 'it was never deployed');
   db.exec(`UPDATE apps SET services = '[]' WHERE id = 3`);

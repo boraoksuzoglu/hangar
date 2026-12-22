@@ -30,6 +30,7 @@ export async function filesView(p: Project) {
 export async function moveFiles(user: User, p: Project, input: Record<string, unknown>) {
   if (jobRunning(p.slug)) throw new HttpError(409, 'PROJECT_BUSY');
   if (p.status !== 'running') throw new HttpError(409, 'STORAGE_NOT_RUNNING');
+  (await import('./failover.ts')).projectNotProtected(p);
   const toBucket = input.to === 'bucket';
   if (!toBucket && input.to !== 'disk') throw new HttpError(400, 'STORAGE_WHERE');
   const pick = (k: string) => (typeof input[k] === 'string' ? (input[k] as string).trim() : '');

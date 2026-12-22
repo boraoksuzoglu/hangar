@@ -622,6 +622,8 @@ export async function setLimits(user: User, p: Project, input: { memory?: unknow
 export async function projectAction(user: User, p: Project, act: string) {
   if (!['start', 'stop', 'restart'].includes(act)) throw new HttpError(400, 'UNKNOWN_ACTION');
   if (busy(p.slug)) throw new HttpError(409, 'PROJECT_BUSY');
+  // Only the guards stop its database and start it again.
+  (await import('./failover.ts')).projectNotProtected(p);
   // Starting a stopped project takes memory again (the owner's quota).
   if (act === 'start' && p.status === 'stopped')
     await quota.enforce(user, p.owner_id, {
@@ -652,6 +654,7 @@ export async function projectAction(user: User, p: Project, act: string) {
 export async function deleteProject(user: User, p: Project, confirm: unknown, options: { skipBackup?: boolean } = {}) {
   if (confirm !== p.slug) throw new HttpError(400, 'CONFIRM_SLUG_MISMATCH');
   if (busy(p.slug)) throw new HttpError(409, 'PROJECT_BUSY');
+  (await import('./failover.ts')).projectNotProtected(p);
   audit(user.id, 'project.delete', p.slug, options.skipBackup ? 'without a last backup' : '');
   setStatus(p.id, 'deleting');
   const job = (async () => {

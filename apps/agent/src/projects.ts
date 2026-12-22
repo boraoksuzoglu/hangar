@@ -11,6 +11,7 @@ import { READABLE_KEYS, WRITABLE_KEYS, validateSetting } from './settings.ts';
 import { stampNewProject } from './upgrade.ts';
 import { parseCpus } from './cpus.ts';
 import { agentConfig } from './config.ts';
+import { composing, isProjectCopy } from './failover-local.ts';
 import { log } from './log.ts';
 import { DOMAIN_RE } from './patterns.ts';
 import { receiptOf, requireReceipt } from './receipts.ts';
@@ -43,7 +44,7 @@ export function projectDir(slug: string): string {
 }
 
 function compose(slug: string, args: string[], timeoutMs = 600_000) {
-  return run('docker', ['compose', ...args], { cwd: projectDir(slug), timeoutMs });
+  return composing(slug, args, () => run('docker', ['compose', ...args], { cwd: projectDir(slug), timeoutMs }));
 }
 
 async function composeOk(slug: string, args: string[], timeoutMs = 600_000) {
@@ -308,7 +309,7 @@ export async function ensureMeta(slug: string) {
   metaUsed.set(slug, Date.now());
 }
 export async function reapMeta() {
-  for (const slug of await listProjects().catch(() => [] as string[])) {
+  for (const slug of await ownProjects().catch(() => [] as string[])) {
     if (Date.now() - (metaUsed.get(slug) ?? 0) < META_IDLE) continue;
     if (!(await running(slug, 'meta')) || (await running(slug, 'studio'))) continue;
     await withLock(slug, () => composeOk(slug, ['--profile', 'meta', 'rm', '-sf', 'meta'])).catch((e) =>
@@ -320,7 +321,7 @@ export async function reapMeta() {
 
 /** Projects made before components became optional keep what they had (once, on agent start). */
 export async function migrateFeatures() {
-  for (const slug of await listProjects().catch(() => [] as string[])) {
+  for (const slug of await ownProjects().catch(() => [] as string[])) {
     try {
       const next = upgradeComponentEnv(await readEnvFile(slug));
       if (next) await writeEnvFile(slug, next);
@@ -433,6 +434,9 @@ export async function logs(slug: string, service: string, lines: number, since =
 export async function listProjects(): Promise<string[]> {
   return (await readDirsOrNone(PROJECTS)).filter((e) => SLUG_RE.test(e)).sort();
 }
+
+/** Without the ones that are here only as a copy for another server (failover). */
+export const ownProjects = async () => (await listProjects()).filter((slug) => !isProjectCopy(slug));
 
 /** Folder names in `dir`; [] only when `dir` does not exist. */
 export async function readDirsOrNone(dir: string): Promise<string[]> {

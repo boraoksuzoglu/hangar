@@ -11,6 +11,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { run, tail, withLock } from './exec.ts';
 import { formatValue, parseEnv, patchEnv } from './project-env.ts';
+import { composing } from './failover-local.ts';
 import { AgentError, projectDir } from './projects.ts';
 import { agentConfig } from './config.ts';
 
@@ -72,7 +73,7 @@ async function patchProjectEnv(slug: string, values: Record<string, string>) {
 }
 
 function compose(slug: string, args: string[], timeoutMs = 300_000) {
-  return run('docker', ['compose', ...args], { cwd: projectDir(slug), timeoutMs });
+  return composing(slug, args, () => run('docker', ['compose', ...args], { cwd: projectDir(slug), timeoutMs }));
 }
 async function composeOk(slug: string, args: string[], timeoutMs = 300_000) {
   const r = await compose(slug, args, timeoutMs);

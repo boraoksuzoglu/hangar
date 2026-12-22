@@ -154,7 +154,6 @@ Generated from the error catalog in the server code. `code` never changes with t
 | `FAILOVER_PEER_UNREACHABLE` | The other server does not answer, so the app stays here. |
 | `FAILOVER_PORT_INVALID` | The port must be between 1024 and 65535. |
 | `FAILOVER_PORT_TAKEN` | Port &#123;&#123;port&#125;&#125; is already in use on one of the servers. Choose another one. |
-| `FAILOVER_PROJECT_FILES` | The Storage files of a Supabase project are on this server's disk, so they would be missing on the other one. Move them to a bucket first (project → Manage → Storage files). |
 | `FAILOVER_PROJECT_PITR` | Point-in-time recovery is on for the Supabase project. Failover cannot protect such projects yet: turn it off first. |
 | `FAILOVER_PROTECTED` | &#123;&#123;app&#125;&#125; is protected by failover. Turn failover off for it first. |
 | `FAILOVER_ROLLBACK_UPLOAD` | The live version is a rollback of uploaded files, and the other server has a different processor type: it cannot be built there. Deploy the app again. |

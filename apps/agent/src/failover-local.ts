@@ -93,6 +93,9 @@ export async function whileChanging<T>(slug: string, fn: () => Promise<T>, settl
 
 /** What the guard knows a project's containers as. */
 export const projectKey = (slug: string) => `sb.${slug}`;
+/** Where it keeps its Storage files, unless they are in a bucket. */
+export const projectFiles = (key: string) =>
+  path.join(agentConfig().home, 'projects', key.replace(/^sb\./, ''), 'volumes/storage');
 /** Started when someone opens the panel, never by the guard. */
 const ON_DEMAND = ['studio', 'meta'];
 

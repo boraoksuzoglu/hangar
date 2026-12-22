@@ -1878,7 +1878,7 @@ const protectedProject = (c: Context<Env>): failover.Protectable => ({
   kind: 'project',
   x: projectForUser(c.get('user'), c.req.param('slug') ?? ''),
 });
-api.get('/apps/:slug/failover', (c) => c.json(failover.failoverView(protectedApp(c))));
+api.get('/apps/:slug/failover', async (c) => c.json(await failover.failoverCard(protectedApp(c))));
 api.put('/apps/:slug/failover', adminOnly, async (c) =>
   c.json(await failover.protect(c.get('user'), protectedApp(c), await body(c))),
 );
@@ -1889,7 +1889,7 @@ api.delete('/apps/:slug/failover', adminOnly, async (c) => {
 api.post('/apps/:slug/failover/switch', adminOnly, async (c) =>
   c.json(await failover.switchOver(c.get('user'), protectedApp(c))),
 );
-api.get('/projects/:slug/failover', (c) => c.json(failover.failoverView(protectedProject(c))));
+api.get('/projects/:slug/failover', async (c) => c.json(await failover.failoverCard(protectedProject(c))));
 api.put('/projects/:slug/failover', adminOnly, async (c) =>
   c.json(await failover.protect(c.get('user'), protectedProject(c), await body(c))),
 );

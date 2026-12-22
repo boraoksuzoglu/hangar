@@ -7,6 +7,8 @@
 //   databases/<id>.json  a database of a group: written by the agent
 //   modes/<id>.json      what it is on this server (failover-data.ts): written
 //                        by the guard, and by the agent before it is in a group
+//   files/<app>.json     how far its files on disk are the same here
+//                        (failover-files.ts): written by the guard
 //   pg/<id>/             the socket its live copy reaches the other one through
 //   state.json           the guard's own memory (failover-guard.ts Saved)
 //   events.json          what happened, for the panel
@@ -55,7 +57,10 @@ export type Desired = {
   stopped: boolean; // by an admin
   deploy: number; // the version
   spec?: string; // of a copy: what its container was made with
+  files?: boolean; // it keeps files on this server's disk (a Supabase project's Storage)
 };
+/** `at`: everything the other server had at that moment (its clock) is here. */
+export type FilesState = { epoch: number; at: number; rescue?: boolean };
 
 export type DbMode = 'primary' | 'handed' | 'standby' | 'empty';
 export type Database = { pg: PgDb; spec?: string; mode: DbMode };
@@ -103,7 +108,12 @@ export function failoverStore(home: string, boot = bootId) {
     saveConfig: (c: FailoverConfig) => write('config.json', c),
     desired: (slug: string) => read<Desired>(desiredFile(slug)),
     saveDesired: (slug: string, d: Desired) => write(desiredFile(slug), d),
-    removeDesired: (slug: string) => remove(desiredFile(slug)),
+    removeDesired(slug: string) {
+      remove(desiredFile(slug));
+      remove(`files/${slug}.json`);
+    },
+    files: (slug: string) => read<FilesState>(`files/${slug}.json`),
+    saveFiles: (slug: string, s: FilesState) => write(`files/${slug}.json`, s),
     database(id: string): Database | null {
       const d = read<Omit<Database, 'mode'>>(databaseFile(id));
       return d && { ...d, mode: read<{ mode: DbMode }>(`modes/${id}.json`)?.mode ?? 'empty' };

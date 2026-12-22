@@ -61,6 +61,7 @@ type GuardGroup = {
   missing: string[];
   versions: Record<string, number | null>;
   databases?: { id: string; mode: string | null; complete: boolean; receiving: boolean; error: string | null }[];
+  files?: { complete: boolean | null; error: string | null } | null;
 };
 type GuardEvent = { id: number; at: string; type: string; groups: string[]; detail?: string };
 type GuardStatus = {
@@ -883,6 +884,8 @@ const TOLD: Record<string, 'critical' | 'warn' | 'info'> = {
   'took-over': 'critical',
   unhealthy: 'critical',
   'not-taken': 'warn',
+  'files-until': 'warn',
+  'files-rescued': 'info',
   fenced: 'warn',
   'gave-back': 'warn',
   alone: 'warn',
@@ -903,9 +906,13 @@ function tell(p: Pair, s: Server, status: Status | null) {
       'failover',
       {
         title: notifyT(`failover:events.${e.type}.title`, { apps: names.join(', '), server: label(s) }),
-        text: notifyT(`failover:events.${e.type}.text`, { server: label(s), other: label(other(p, s)) }),
+        text: notifyT(`failover:events.${e.type}.text`, {
+          server: label(s),
+          other: label(other(p, s)),
+          detail: e.detail ?? '',
+        }),
         severity: TOLD[e.type],
-        icon: e.type === 'took-over' ? '🔁' : e.type === 'protected' ? '🟢' : '⚠️',
+        icon: e.type === 'took-over' ? '🔁' : TOLD[e.type] === 'info' ? '🟢' : '⚠️',
         link: `${config.panelUrl}/settings/servers`,
         fields: [{ name: notifyT('failover:at'), value: e.at }],
       },
@@ -1054,6 +1061,7 @@ function groupView(p: Pair, g: Group) {
     ...(!working(seenOf(to)?.status ?? null) ? ['standby-unreachable'] : []),
     ...(c.error ? ['copy-failed'] : []),
     ...(data === 'behind' ? ['data-behind'] : []),
+    ...(there?.files?.error ? ['files-behind'] : []),
     ...(missingCerts.some((d) => !have.includes(d)) ? ['certificates-missing'] : []),
     ...(!cloudflareAccess() && addressesOf(g).length ? ['dns-by-hand'] : []),
   ];
@@ -1063,6 +1071,7 @@ function groupView(p: Pair, g: Group) {
     projects: projects.map((x) => ({ slug: x.slug, name: x.name })),
     data,
     dataError: data === 'complete' ? null : dataError,
+    files: !here?.files ? null : there?.files?.complete ? ('complete' as const) : ('copying' as const),
     server: label(at),
     standby: label(to),
     home: label(g.home),
@@ -1102,6 +1111,20 @@ export function overview() {
       groups: groupsOf(p).map((g) => groupView(p, g)),
     })),
   };
+}
+
+/** With what an admin has to know before turning it on: which projects keep files on the server's disk. */
+export async function failoverCard(t: Protectable) {
+  const view = failoverView(t);
+  if (view.group || !view.paired || view.obstacle) return { ...view, filesOnDisk: [] };
+  const all = await Promise.all(
+    together(t).projects.map(async (x) => {
+      const url = `/projects/${x.slug}/storage`;
+      const s = await nodes.agentOn<{ backend: string }>(x.server_id ?? null, 'GET', url).catch(() => null);
+      return s?.backend === 'disk' ? [x.name] : [];
+    }),
+  );
+  return { ...view, filesOnDisk: all.flat() };
 }
 
 export function failoverView(t: Protectable) {

@@ -546,6 +546,5 @@
   "STORAGE_NOT_RUNNING": "Bunun için projenin çalışıyor olması gerekir.",
   "STORAGE_ON_DISK": "Bu projenin dosyaları bu diskte ve kullanımda.",
   "STORAGE_WHERE": "Dosyaların nereye gideceğini seçin: \"bucket\" ya da \"disk\".",
-  "FAILOVER_PROJECT_FILES": "Supabase projesinin Storage dosyaları bu sunucunun diskinde; diğer sunucuda olmazlardı. Önce onları bir bucket'a taşı (proje → Yönet → Storage dosyaları).",
   "FAILOVER_PROJECT_PITR": "Supabase projesinde belirli bir ana dönme (PITR) açık. Yedek sunucu böyle projeleri henüz koruyamıyor; önce onu kapat."
 }

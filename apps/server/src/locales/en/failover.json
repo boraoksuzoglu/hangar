@@ -28,6 +28,14 @@
     "protected": {
       "title": "The copy of {{apps}} is complete",
       "text": "{{other}} has everything the database on {{server}} has and can take over."
+    },
+    "files-until": {
+      "title": "Files of {{apps}} may be missing",
+      "text": "The Storage files are on the servers’ disks. {{server}} has everything uploaded until {{detail}}. What came later is on {{other}} and is fetched from there by itself once it is back."
+    },
+    "files-rescued": {
+      "title": "The missing files of {{apps}} are back",
+      "text": "{{server}} fetched the files that were only on {{other}} ({{detail}}): everything uploaded before the outage is there again."
     }
   }
 }

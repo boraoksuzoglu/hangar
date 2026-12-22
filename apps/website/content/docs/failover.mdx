@@ -48,10 +48,11 @@ A project moves as a whole: its database, sign-in, Data API, Realtime, Edge Func
 
 Before you turn it on:
 
-- **Storage files have to be in a bucket** ([Where Storage files are kept](/docs/supabase#where-storage-files-are-kept)). Files on the server's disk would be missing on the other one. Projects without Storage need nothing.
+- **Storage files are best kept in a bucket** ([Where Storage files are kept](/docs/supabase#where-storage-files-are-kept)), for example Cloudflare R2: both servers use the same files, and nothing can be missing.
+- **Files on the server's disk** work too. The other server fetches new ones every 15 seconds, and a planned switch waits for the last ones. After a crash, files uploaded in the last seconds can be missing: the database knows them, but opening them fails. Hangar tells you up to which moment everything is there, and fetches the rest by itself when the lost server returns. If that server never returns, those files are lost.
 - **Point-in-time recovery has to be off** for now. Nightly backups go on.
 
-While a project is protected, it cannot be stopped, upgraded, moved or deleted, and its files stay in the bucket. Turn failover off for that, then on again.
+While a project is protected, it cannot be stopped, upgraded, moved or deleted, and its files stay where they are (disk or bucket). Turn failover off for that, then on again.
 
 ## When a server is lost
 

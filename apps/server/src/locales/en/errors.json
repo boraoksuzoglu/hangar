@@ -546,6 +546,5 @@
   "STORAGE_NOT_RUNNING": "The project has to run for this.",
   "STORAGE_ON_DISK": "The files of this project are on this disk and in use.",
   "STORAGE_WHERE": "Choose where the files go: \"bucket\" or \"disk\".",
-  "FAILOVER_PROJECT_FILES": "The Storage files of a Supabase project are on this server's disk, so they would be missing on the other one. Move them to a bucket first (project → Manage → Storage files).",
   "FAILOVER_PROJECT_PITR": "Point-in-time recovery is on for the Supabase project. Failover cannot protect such projects yet: turn it off first."
 }

@@ -65,7 +65,8 @@
     "copy-failed": "The copy on {{standby}} could not be made. Hangar tries again.",
     "certificates-missing": "{{standby}} does not have the certificate of an address yet. Hangar copies it once it exists.",
     "dns-by-hand": "Hangar does not manage the DNS of these addresses, so visitors do not follow by themselves after an outage. Connect Cloudflare in Settings, or change the records by hand.",
-    "data-behind": "{{standby}} does not have everything the database has right now. If {{server}} is lost before it has caught up, {{standby}} does not take over, so that no data is lost."
+    "data-behind": "{{standby}} does not have everything the database has right now. If {{server}} is lost before it has caught up, {{standby}} does not take over, so that no data is lost.",
+    "files-behind": "The Storage files can’t be copied to {{standby}} right now. If {{server}} is lost meanwhile, the newest ones are missing until it returns."
   },
   "data": {
     "complete": "{{standby}} has everything the database has: a takeover loses nothing.",
@@ -78,5 +79,9 @@
     "offTitle": "Turn off failover for this project?",
     "away": "This project belongs on {{home}} and runs on {{server}} for now.",
     "switchTitle": "Move the project to {{server}} now?"
+  },
+  "files": {
+    "disk": "The Storage files of {{names}} are on this server’s disk. They are copied to {{standby}} every few seconds, so a file uploaded right before a crash can be missing until this server returns. With the files in a bucket such as Cloudflare R2 nothing can be missing: see Storage files.",
+    "copying": "The Storage files are being copied to {{standby}}. It can take over once that is done."
   }
 }

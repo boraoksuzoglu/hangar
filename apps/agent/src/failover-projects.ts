@@ -16,11 +16,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { run, tail, withLock } from './exec.ts';
 import { dockerApi } from './failover-docker.ts';
-import { projectBoxes, projectKey, store } from './failover-local.ts';
+import { projectBoxes, projectFiles, projectKey, store } from './failover-local.ts';
 import * as pg from './failover-pg.ts';
 import { DIGEST_RE, imageOf, notHere, roomFor } from './failover-services.ts';
 import { parseEnv, patchEnv } from './project-env.ts';
-import { AgentError, componentsOf, HANGAR_HOME, portFree, projectDir } from './projects.ts';
+import { AgentError, HANGAR_HOME, portFree, projectDir } from './projects.ts';
 import { bucketOf } from './storage-bucket.ts';
 
 export const projectDb = (slug: string) => `sb-${slug}`;
@@ -97,11 +97,9 @@ const UP = ['up', '-d', '--wait', '--wait-timeout', '600'];
 // ---------------- where it runs ----------------
 
 /** Why this project cannot be protected (yet). */
-async function check(slug: string, env: Map<string, string>) {
+function check(slug: string) {
   if (existsSync(path.join(projectDir(slug), '.hangar/pitr.json')))
     throw new AgentError(409, 'point-in-time recovery is on', 'FAILOVER_PROJECT_PITR');
-  if (componentsOf(env).storage && !bucketOf(env))
-    throw new AgentError(409, "its Storage files are on this server's disk", 'FAILOVER_PROJECT_FILES');
 }
 
 /** Fit for failover. Its containers are made anew once. */
@@ -111,7 +109,7 @@ export async function protectProject(slug: string) {
   const db = databaseOf(slug);
   return withLock(slug, async () => {
     const { env } = await envOf(slug);
-    await check(slug, env);
+    check(slug);
     const image = await imageOf(db.container);
     await pg.prepare(db, pg.pgPassword(c.key, db.id));
     store.saveDatabase(db.id, { pg: db });
@@ -123,15 +121,16 @@ export async function protectProject(slug: string) {
       await composeOk(slug, UP, 15 * 60_000);
       if (!(await pg.state(db)).prepared) throw new AgentError(500, `${slug}: the settings did not take effect`);
     }
-    store.saveDesired(projectKey(slug), await desiredNow(slug, Number(env.get('HANGAR_GW_PORT'))));
+    store.saveDesired(projectKey(slug), await desiredNow(slug, env));
     return { ok: true };
   });
 }
 
-async function desiredNow(slug: string, port: number) {
+async function desiredNow(slug: string, env: Map<string, string>) {
   const { gateway, others } = await projectBoxes(slug);
   if (!gateway) throw new AgentError(409, `${slug} has no gateway`);
-  return { container: gateway, port, workers: others, stopped: false, deploy: 0 };
+  const port = Number(env.get('HANGAR_GW_PORT'));
+  return { container: gateway, port, workers: others, stopped: false, deploy: 0, files: !bucketOf(env) };
 }
 
 /** An ordinary project again (its group is no longer in the list, failoverGroups). */
@@ -186,8 +185,7 @@ type CopyInput = { files: string; keys: string; image: string | null; bytes: num
 export async function exportProject(slug: string): Promise<CopyInput> {
   const db = databaseOf(slug);
   return withLock(slug, async () => {
-    const { env } = await envOf(slug);
-    await check(slug, env);
+    check(slug);
     const packed = await run(
       'sh',
       ['-c', 'tar "$@" -czf - . | base64 | tr -d "\\n"', 'sh', ...LEFT_OUT.map((x) => `--exclude=./${x}`)],
@@ -202,7 +200,9 @@ export async function exportProject(slug: string): Promise<CopyInput> {
     );
     if (keys.code !== 0 || !keys.stdout)
       throw new AgentError(500, `the project's keys could not be read: ${tail(keys.stderr)}`);
-    return { files: packed.stdout, keys: keys.stdout, image: await imageOf(db.container), bytes: await pg.size(db) };
+    const du = await run('du', ['-sk', projectFiles(slug)], { timeoutMs: 5 * 60_000 });
+    const bytes = (await pg.size(db)) + (Number(du.stdout.split(/\s/)[0]) || 0) * 1024;
+    return { files: packed.stdout, keys: keys.stdout, image: await imageOf(db.container), bytes };
   });
 }
 
@@ -249,7 +249,7 @@ export async function makeProjectCopy(slug: string, input: CopyInput) {
         await pg.putKeys(db, input.keys);
       }
       store.saveDatabase(db.id, { pg: db, spec });
-      store.saveDesired(key, await desiredNow(slug, port));
+      store.saveDesired(key, await desiredNow(slug, env));
       return { ok: true };
     } finally {
       await fs.rm(fresh, { recursive: true, force: true });

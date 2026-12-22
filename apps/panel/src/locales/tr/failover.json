@@ -65,7 +65,8 @@
     "copy-failed": "{{standby}} üzerindeki kopya hazırlanamadı. Hangar yeniden dener.",
     "certificates-missing": "{{standby}} üzerinde bir adresin sertifikası henüz yok. Oluşunca Hangar kopyalar.",
     "dns-by-hand": "Bu adreslerin DNS kayıtlarını Hangar yönetmiyor; kesintiden sonra ziyaretçiler kendiliğinden geçmez. Ayarlar bölümünden Cloudflare bağla ya da kayıtları elle değiştir.",
-    "data-behind": "{{standby}} şu anda veritabanındaki her şeye sahip değil. O yetişmeden {{server}} çökerse veri kaybolmasın diye {{standby}} devralmaz."
+    "data-behind": "{{standby}} şu anda veritabanındaki her şeye sahip değil. O yetişmeden {{server}} çökerse veri kaybolmasın diye {{standby}} devralmaz.",
+    "files-behind": "Storage dosyaları şu anda {{standby}} sunucusuna kopyalanamıyor. {{server}} bu sırada çökerse en yeni dosyalar o geri gelene kadar eksik kalır."
   },
   "data": {
     "complete": "Veritabanında ne varsa {{standby}} üzerinde de var: devralmada veri kaybolmaz.",
@@ -78,5 +79,9 @@
     "offTitle": "Bu proje için yedek sunucu kapatılsın mı?",
     "away": "Bu projenin yeri {{home}}, şimdilik {{server}} üzerinde çalışıyor.",
     "switchTitle": "Proje şimdi {{server}} sunucusuna geçsin mi?"
+  },
+  "files": {
+    "disk": "{{names}} projesinin Storage dosyaları bu sunucunun diskinde. {{standby}} sunucusuna birkaç saniyede bir kopyalanır; çökmeden hemen önce yüklenen bir dosya bu sunucu geri gelene kadar eksik kalabilir. Dosyalar Cloudflare R2 gibi bir bucket’ta olursa hiçbir dosya eksik kalmaz: Storage dosyaları bölümüne bak.",
+    "copying": "Storage dosyaları {{standby}} sunucusuna kopyalanıyor. Bitince görevi devralabilir."
   }
 }

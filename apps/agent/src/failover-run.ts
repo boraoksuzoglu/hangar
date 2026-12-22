@@ -14,6 +14,7 @@ import type { Records } from './failover-bucket.ts';
 import { dnsClient } from './failover-dns.ts';
 import { processStart, type Box, type Docker } from './failover-docker.ts';
 import { Databases, type Pg } from './failover-data.ts';
+import { Files } from './failover-files.ts';
 import { Guard, NOBODY } from './failover-guard.ts';
 import { join, linkClient, linkServer, type Link } from './failover-link.ts';
 import type { FailoverApp, FailoverConfig, FailoverGroup, FailoverStore } from './failover-store.ts';
@@ -28,6 +29,8 @@ export type RunnerDeps = {
   sendImage?: (image: string, out: NodeJS.WritableStream) => Promise<void>;
   dns?: (domain: string, to: FailoverConfig['ips']) => Promise<boolean>;
   pg?: Pg;
+  /** Where an app keeps its files on this server. */
+  filesOf?: (app: string) => string;
   tickMs?: number;
   healthMs?: number;
 };
@@ -37,6 +40,7 @@ const HEALTH_MS = 120_000;
 const STOP_GRACE_S = 10; // permission lost: 25 s are left before everything is killed
 const SWITCH_GRACE_S = 30; // planned: nobody is waiting for the time to run out
 const SYNC_WAIT_MS = 30_000;
+const LAST_FILES_MS = 5 * 60_000; // most came before: only what is seconds old
 const DNS_CHECK_MS = 5 * 60_000;
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 
@@ -53,6 +57,7 @@ type PeerGroup = { runs: boolean; open: boolean; ready: boolean };
 export class Runner {
   readonly guard: Guard;
   readonly data: Databases;
+  readonly files: Files;
   private readonly d: RunnerDeps;
   private config: FailoverConfig;
   private readonly link: Link;
@@ -103,6 +108,16 @@ export class Runner {
       ask: (name, body, ms = 5_000) => this.link.ask(name, body, ms),
       event: (type, group, detail) => this.event(type, [group], detail || undefined),
     });
+    this.files = new Files({
+      store: d.store,
+      root: d.filesOf ?? (() => '/nonexistent'),
+      now: d.now,
+      epoch: (id) => this.guard.owner(id)?.epoch ?? 0,
+      theirs: (id) => this.guard.owner(id)?.server === this.config.peer,
+      mine: (id) => this.guard.mayRun(id),
+      stream: (name) => this.link.stream(name),
+      event: (type, group, detail) => this.event(type, [group], detail),
+    });
     this.guard = new Guard({
       me: c.me,
       peer: c.peer,
@@ -117,13 +132,19 @@ export class Runner {
       load: d.store.state,
       save: d.store.saveState,
       event: (e) => {
-        if (e.type === 'took-over') e.groups.forEach((g) => this.planned.delete(g));
+        if (e.type === 'took-over')
+          for (const id of e.groups) {
+            this.planned.delete(id);
+            const g = this.config.groups.find((x) => x.id === id);
+            if (g) this.files.tookOver(g);
+          }
         this.event(e.type, 'groups' in e ? e.groups : []);
       },
     });
     this.server = linkServer(key, {
       ask: (name, body) => this.answer(name, (body ?? {}) as Record<string, unknown>),
       stream: async (name, out) => {
+        if (await this.files.send(name, this.config.groups, out)) return;
         const image = /^image:(hangar-app\/[a-z0-9-]+:\d+)$/.exec(name)?.[1];
         if (!image || !d.sendImage) throw new Error('unknown request');
         await d.sendImage(image, out);
@@ -222,6 +243,7 @@ export class Runner {
       const mine = this.guard.mayRun(g.id) && !this.frozen.has(g.id);
       if (mine && this.guard.owner(g.id)?.open === false) void this.letIn(g);
       const theirs = this.guard.owner(g.id)?.server === this.config.peer;
+      this.files.tick(g);
       this.data.tick(g, mine, theirs && !this.frozen.has(g.id));
       const elsewhere = theirs || this.frozen.has(g.id);
       for (const a of g.apps) for (const port of a.ports) await this.door(g, a, port, elsewhere);
@@ -250,7 +272,7 @@ export class Runner {
 
   /** Why this group could not be started on this server. */
   private missing(g: FailoverGroup): string[] {
-    const out = this.data.missing(g);
+    const out = [...this.data.missing(g), ...this.files.missing(g)];
     for (const a of g.apps) {
       const d = this.d.store.desired(a.slug);
       if (!d) out.push(`${a.slug}: no copy here yet`);
@@ -499,6 +521,12 @@ export class Runner {
       await this.stopAll(g);
       if (g.dbs.length && !(await this.data.allThere(g)))
         throw new FailoverError('FAILOVER_NOT_HANDED_OVER', 'the other server does not have everything; it stays here');
+      await this.link.ask('last-files', { group: id }, LAST_FILES_MS).catch((e: Error) => {
+        throw new FailoverError(
+          'FAILOVER_NOT_HANDED_OVER',
+          `the last files did not arrive (${e.message}); it stays here`,
+        );
+      });
       let handed: boolean;
       try {
         handed = await this.guard.handOver(id);
@@ -543,6 +571,7 @@ export class Runner {
       return { ok: true };
     }
     if (['database', 'has-all', 'new-slot'].includes(name)) return this.data.answer(name, g, body);
+    if (name === 'last-files') return (await this.files.last(g), { ok: true });
     if (name === 'handed') {
       if (body.back !== true) this.planned.add(g.id);
       await this.guard.readOwners();
@@ -633,7 +662,7 @@ export class Runner {
   }
 
   private visitorFromPeer(name: string) {
-    const slug = /^app:([a-z0-9-]+)$/.exec(name)?.[1];
+    const slug = /^app:([a-z0-9.-]+)$/.exec(name)?.[1];
     const g = this.config.groups.find((x) => x.apps.some((a) => a.slug === slug));
     const a = g?.apps.find((x) => x.slug === slug);
     // Never on to another server: two that both think it is elsewhere would
@@ -694,6 +723,7 @@ export class Runner {
           missing: this.missing(g),
           versions: this.versions(g),
           databases: this.data.status(g),
+          files: this.files.status(g),
         };
       }),
       events: this.d.store.events(),

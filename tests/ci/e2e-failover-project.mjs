@@ -1,8 +1,9 @@
 // Failover of a whole Supabase project between two real servers: sign-in,
-// the Data API, Storage (files in a bucket) and Vault have to work on the
+// the Data API, Storage (files in a bucket, with --disk on
+// the servers' disks) and Vault have to work on the
 // other server after a switch and after a crash, with every confirmed write.
 //
-//   node tests/ci/e2e-failover-project.mjs [--keep]
+//   node tests/ci/e2e-failover-project.mjs [--disk] [--keep]
 //
 // Both servers are containers (two-servers.mjs), removed at the end (--keep
 // leaves them). The committed state (HEAD) is tested. Needs: Docker, Node 24,
@@ -11,9 +12,11 @@
 import { spawn } from 'node:child_process';
 import { twoServers } from './two-servers.mjs';
 
-const t2 = twoServers('foproj');
+const DISK = process.argv.includes('--disk');
+const NAME = DISK ? 'fodisk' : 'foproj';
+const t2 = twoServers(NAME);
 const { S3, MAIN, SECOND, step, check, sleep, docker, on, tryOn, long, until, api, must, freshCode } = t2;
-const SITE = 'shop.foproj.test';
+const SITE = `shop.${NAME}.test`;
 const DB = 'hangar-shop-db-1';
 
 const sql = (s, q) => on(s, 'docker', 'exec', DB, 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-Atc', q);
@@ -104,21 +107,27 @@ async function writesGoOn(what, seconds) {
 
 const EMAIL = 'someone@example.com';
 const PASS = `p-${Math.random().toString(36).slice(2)}-A1`;
+const FILES = '/storage/v1/object/authenticated/papers';
+const signIn = async (s, when = '') =>
+  (
+    await until(`sign-in ${when}`, 90, () => {
+      const r = visit(s, '/auth/v1/token?grant_type=password', {
+        method: 'POST',
+        body: JSON.stringify({ email: EMAIL, password: PASS }),
+      });
+      return r.code === 200 && r;
+    })
+  ).json.access_token;
+const upload = (s, name, body, token) =>
+  visit(s, `/storage/v1/object/papers/${name}`, { method: 'POST', token, type: 'text/plain', body });
 /** Everything a visitor uses. */
 async function works(s, when) {
-  const login = await until(`sign-in ${when}`, 90, () => {
-    const r = visit(s, '/auth/v1/token?grant_type=password', {
-      method: 'POST',
-      body: JSON.stringify({ email: EMAIL, password: PASS }),
-    });
-    return r.code === 200 && r;
-  });
-  const token = login.json.access_token;
-  const file = visit(s, '/storage/v1/object/authenticated/papers/hello.txt', { token });
+  const token = await signIn(s, when);
+  const file = visit(s, `${FILES}/hello.txt`, { token });
   check(`the file is there ${when}`, file.code === 200 && file.text === 'hello', `${file.code} ${file.text}`);
   const name = `from-${Date.now()}.txt`;
-  const up = visit(s, `/storage/v1/object/papers/${name}`, { method: 'POST', token, type: 'text/plain', body: 'new' });
-  const back = visit(s, `/storage/v1/object/authenticated/papers/${name}`, { token });
+  const up = upload(s, name, 'new', token);
+  const back = visit(s, `${FILES}/${name}`, { token });
   check(`uploads work ${when}`, up.code === 200 && back.text === 'new', `${up.code} ${up.text} ${back.text}`);
   const secret = sql(s, `SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'zz'`);
   check(`Vault can be read ${when}`, secret === 'vault works', secret);
@@ -128,7 +137,7 @@ async function main() {
   const { second } = await t2.setUp();
   const names = (await must('GET', '/servers')).main.name;
 
-  step('a project on the main server, with its files in a bucket');
+  step('a project on the main server');
   await must('POST', '/projects', { name: 'Shop', slug: 'shop', domain: SITE });
   await until('the project', 900, async () => {
     const { project } = await must('GET', '/projects/shop');
@@ -156,38 +165,35 @@ async function main() {
   await must('POST', '/failover/pairs', {
     a: 'main',
     b: 'second',
-    hostA: 'panel.foproj.test',
-    hostB: 'second.foproj.test',
+    hostA: `panel.${NAME}.test`,
+    hostB: `second.${NAME}.test`,
   });
-  const refused = await api('PUT', '/projects/shop/failover', {});
-  check('refused while its files are on the disk', refused.code === 'FAILOVER_PROJECT_FILES', JSON.stringify(refused));
-  // Through the panel only an https address is allowed, which this store does
-  // not have; moving files has its own tests (storage-bucket.test.ts).
-  t2.makeBucket('shop-files');
-  const at = docker('inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', S3);
-  const settings = {
-    BACKEND: 's3',
-    ENDPOINT: `http://${at}:9000`,
-    REGION: 'us-east-1',
-    BUCKET: 'shop-files',
-    ACCESS_KEY_ID: t2.s3.user,
-    SECRET_ACCESS_KEY: t2.s3.pass,
-    FOLDER: 'shop-test',
-  };
-  const lines = Object.entries(settings).map(([k, v]) => `HANGAR_STORAGE_${k}=${v}`);
-  await long(
-    MAIN,
-    'bucket',
-    `cd /opt/hangar/projects/shop && sed -i '/^HANGAR_STORAGE_/d' .env && printf '%s\\n' ${lines.join(' ')} >> .env && docker compose up -d --wait`,
-  );
+  if (!DISK) {
+    // Through the panel only an https address is allowed, which this store does
+    // not have; moving files has its own tests (storage-bucket.test.ts).
+    t2.makeBucket('shop-files');
+    const at = docker('inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', S3);
+    const settings = {
+      BACKEND: 's3',
+      ENDPOINT: `http://${at}:9000`,
+      REGION: 'us-east-1',
+      BUCKET: 'shop-files',
+      ACCESS_KEY_ID: t2.s3.user,
+      SECRET_ACCESS_KEY: t2.s3.pass,
+      FOLDER: 'shop-test',
+    };
+    const lines = Object.entries(settings).map(([k, v]) => `HANGAR_STORAGE_${k}=${v}`);
+    await long(
+      MAIN,
+      'bucket',
+      `cd /opt/hangar/projects/shop && sed -i '/^HANGAR_STORAGE_/d' .env && printf '%s\\n' ${lines.join(' ')} >> .env && docker compose up -d --wait`,
+    );
+  }
   const files = await must('GET', '/projects/shop/files');
-  check('its files go to a bucket now', files.backend === 'bucket', JSON.stringify(files));
-  const first = visit(MAIN, '/storage/v1/object/papers/hello.txt', {
-    method: 'POST',
-    token: signup.json.access_token,
-    type: 'text/plain',
-    body: 'hello',
-  });
+  check(`its files are kept ${DISK ? 'on the disk' : 'in a bucket'}`, files.backend === (DISK ? 'disk' : 'bucket'));
+  const card = await must('GET', '/projects/shop/failover');
+  check('the panel says so before', card.filesOnDisk.length > 0 === DISK, JSON.stringify(card));
+  const first = upload(MAIN, 'hello.txt', 'hello', signup.json.access_token);
   check('someone uploads a file', first.code === 200, first.text);
 
   step('protecting');
@@ -220,6 +226,9 @@ async function main() {
   await writesGoOn('writes at home', 60);
   nothingLost(MAIN, 'by the way back');
 
+  // Seconds before: on the disk this one is not on the other server yet.
+  const token = await signIn(MAIN);
+  upload(MAIN, 'late.txt', 'late', token);
   step('the main server dies');
   docker('kill', MAIN);
   const t = Date.now();
@@ -229,6 +238,9 @@ async function main() {
   nothingLost(SECOND, 'with the server');
   await works(SECOND, 'after the crash');
 
+  const late = () => visit(SECOND, `${FILES}/late.txt`, { token: tokenThere });
+  const tokenThere = await signIn(SECOND);
+  if (!DISK) check('also the file from the last second', late().text === 'late');
   step('the main server comes back');
   docker('start', MAIN);
   await until('Docker on the main server', 120, () => !tryOn(MAIN, 'docker', 'info').startsWith('error'));
@@ -236,6 +248,10 @@ async function main() {
   await until('the panel', 180, async () => (await api('GET', '/apps').catch(() => ({}))).status === 200);
   await ready('second');
   const { project } = await must('GET', '/projects/shop');
+  await until('the file from the last second', 60, () => late().text === 'late');
+  // The door at the old server passes visitors on.
+  const passed = visit(MAIN, `${FILES}/hello.txt`, { token: tokenThere });
+  check('visitors at the main server are passed on', passed.text === 'hello', `${passed.code} ${passed.text}`);
   check('the panel followed', project.server === second, JSON.stringify(project));
   check('nothing of it runs on the main server', running(MAIN).length === 0, running(MAIN).join());
   await must('POST', '/projects/shop/failover/switch', {});

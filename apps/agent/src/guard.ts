@@ -14,7 +14,7 @@ import { createGzip } from 'node:zlib';
 import { startConfig } from './config.ts';
 import { bucketRecords } from './failover-bucket.ts';
 import { dockerApi } from './failover-docker.ts';
-import { guardSocket, store } from './failover-local.ts';
+import { guardSocket, projectFiles, store } from './failover-local.ts';
 import { FailoverError, Runner } from './failover-run.ts';
 import { sinceBoot } from './failover-store.ts';
 import { log } from './log.ts';
@@ -73,6 +73,7 @@ const runner = new Runner({
   records: { get: (key) => records().get(key), put: (key, body, only) => records().put(key, body, only) },
   now: sinceBoot,
   sendImage,
+  filesOf: projectFiles,
 });
 
 const routes: Record<string, (body: Record<string, unknown>) => unknown> = {

@@ -18,7 +18,13 @@ import {
 
 type State = 'ready' | 'preparing' | 'switching';
 type Problem =
-  'owner-unreachable' | 'standby-unreachable' | 'copy-failed' | 'data-behind' | 'certificates-missing' | 'dns-by-hand';
+  | 'owner-unreachable'
+  | 'standby-unreachable'
+  | 'copy-failed'
+  | 'data-behind'
+  | 'files-behind'
+  | 'certificates-missing'
+  | 'dns-by-hand';
 type WayBack = 'button' | 'night';
 type Group = {
   apps: { slug: string; name: string }[];
@@ -26,6 +32,7 @@ type Group = {
   projects: { slug: string; name: string }[];
   data: 'complete' | 'copying' | 'behind' | 'unknown' | null;
   dataError: string | null;
+  files: 'complete' | 'copying' | null;
   server: string;
   standby: string;
   home: string;
@@ -52,6 +59,7 @@ type AppView = {
   standby: string | null;
   obstacle: { code: string; params?: Record<string, unknown> } | null;
   together: string[];
+  filesOnDisk: string[];
   group: Group | null;
 };
 
@@ -353,6 +361,11 @@ export function FailoverCard({
               )}
             </>
           )}
+          {data.filesOnDisk.length > 0 && (
+            <Notice tone="warn">
+              {t('files.disk', { names: formatList(data.filesOnDisk), standby: nameOf(data.standby ?? '') })}
+            </Notice>
+          )}
           <ErrorBox error={err} />
           <Button
             variant="primary"
@@ -374,6 +387,7 @@ export function FailoverCard({
               )}
             </p>
           )}
+          {g.files === 'copying' && <p className="text-sm">{t('files.copying', { standby: g.standby })}</p>}
           {g.dataError && <p className="text-xs break-words text-muted">{g.dataError}</p>}
           {g.problems.map((p) => (
             <Notice key={p} tone={p === 'dns-by-hand' ? 'info' : 'warn'}>

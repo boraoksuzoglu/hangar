@@ -28,6 +28,14 @@
     "protected": {
       "title": "{{apps}} kopyası tam",
       "text": "{{server}} üzerindeki veritabanında ne varsa {{other}} üzerinde de var; görevi devralabilir."
+    },
+    "files-until": {
+      "title": "{{apps}} içinde eksik dosyalar olabilir",
+      "text": "Storage dosyaları sunucuların diskinde duruyor. {{server}} üzerinde {{detail}} anına kadar yüklenen her şey var. Sonra yüklenenler {{other}} üzerinde; o geri gelince oradan kendiliğinden alınır."
+    },
+    "files-rescued": {
+      "title": "{{apps}} içindeki eksik dosyalar geri geldi",
+      "text": "{{server}}, {{other}} üzerinden {{detail}} dosya aldı: kesintiden önce yüklenen her şey yeniden yerinde."
     }
   }
 }

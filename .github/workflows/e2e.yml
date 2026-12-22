@@ -90,6 +90,7 @@ jobs:
           - { name: failover, script: e2e-failover.mjs }
           - { name: failover with a database, script: e2e-failover-data.mjs }
           - { name: failover of a Supabase project, script: e2e-failover-project.mjs }
+          - { name: failover of a project with files on disk, script: e2e-failover-project.mjs, args: --disk }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -99,9 +100,10 @@ jobs:
         with:
           node-version: 24
       - name: Kill, cut off and switch two servers
-        run: node "tests/ci/$SCRIPT"
+        run: node "tests/ci/$SCRIPT" ${ARGS:+"$ARGS"}
         env:
           SCRIPT: ${{ matrix.script }}
+          ARGS: ${{ matrix.args }}
 
   failover-pg:
     name: Live copy of a database (${{ matrix.image }})

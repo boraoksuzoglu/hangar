@@ -270,6 +270,9 @@ export function guardArgs(image: string) {
     '/var/run/docker.sock:/var/run/docker.sock',
     '-v',
     `${HANGAR_HOME}/failover:${HANGAR_HOME}/failover`,
+    // Storage files on disk, for the copy on the other server.
+    '-v',
+    `${HANGAR_HOME}/projects:${HANGAR_HOME}/projects`,
     '-v',
     `hangar_hangar-run:${runDir}`,
     // Taken from this process: never on a command line. Nothing else of

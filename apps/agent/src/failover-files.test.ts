@@ -246,7 +246,8 @@ test('right after a hand-over: this server had everything and can take it back',
   put(a, 'stub/docs/one/v1', '1');
   await b.files.last(group);
   Object.assign(owner, { server: 'b', epoch: 2 });
-  a.files.handed(group, Date.now());
+  // Linux stamps files with a clock a few ms behind; the real margin is SETTLED_MS.
+  a.files.handed(group, Date.now() - 50);
   assert.deepEqual(a.files.missing(group), []);
   // Uploaded there afterwards, then that server is lost before any comparison.
   put(b, 'stub/docs/two/v1', '2');

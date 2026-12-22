@@ -11574,6 +11574,7 @@ test('failover: only admins, only between paired servers, and a protected app is
     obstacle: null,
     together: [],
     group: null,
+    filesOnDisk: [],
   });
   const send = (method: string, p: string, body: unknown = {}, cookie = admin) =>
     call(`/api${p}`, { method, cookie, body });

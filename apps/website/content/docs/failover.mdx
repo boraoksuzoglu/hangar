@@ -1,20 +1,18 @@
 ---
 title: Failover
-description: 'Optional: two servers that stand in for each other. If one is lost, the other starts its apps by itself, and never both at once.'
+description: 'Optional: two servers that stand in for each other. If one is lost, the other starts its apps, and the panel, by itself, and never both at once.'
 ---
 
-Failover is **optional** and off until you turn it on. You pair two of your servers and choose which apps and Supabase projects are protected. Each keeps a ready copy on the other server. If its server is lost, the other one starts the copy within about two and a half minutes, without anyone pressing a button.
+Failover is **optional** and off until you turn it on. You pair two of your servers and choose what is protected: apps, services, Supabase projects, and the panel itself. Each keeps a ready copy on the other server. If its server is lost, the other one starts the copy within about two and a half minutes, without anyone pressing a button.
 
 <Callout type="warn">
-  Failover is in **beta**. It protects apps, the [PostgreSQL services](/docs/services) they use and [Supabase
-  projects](/docs/supabase). An app that uses another service (Redis, MariaDB…) or persistent folders cannot be
-  protected yet: the panel says so. Failover does not replace [backups](/docs/backups): a table deleted by mistake is
-  deleted in the copy at once.
+  Failover is in **beta**. A few [services](#services-and-files) cannot be protected yet; the panel says so. Failover
+  does not replace [backups](/docs/backups): a table deleted by mistake is deleted in the copy at once.
 </Callout>
 
 ## What you need
 
-- **Two servers in the panel** ([joining a server](/docs/servers#joining-a-server)). Put them at **different providers**: an outage of a whole provider or data centre then takes only one of them. The processor type may differ for apps without a database; the copy is then built on the second server. A database needs the same type on both.
+- **Two servers in the panel** ([joining a server](/docs/servers#joining-a-server)). Put them at **different providers**: an outage of a whole provider or data centre then takes only one of them. The processor type may differ for apps, the copy is then built on the second server. PostgreSQL and Supabase projects need the same type on both.
 - **Backup storage that can refuse a second write** (conditional writes): Cloudflare R2 and AWS S3 can. Both servers write there who is in charge. Hangar tests this when you pair them.
 - **One open TCP port** on both servers (7443 unless you choose another). Allow only the other server's address in both firewalls. The connection is encrypted and each side proves that it holds the pair's key.
 - **DNS that Hangar can change**: [Cloudflare connected](/docs/domains#dns-automation). Without it the app still moves, but visitors only follow through the first server while that one is up; after an outage you change the records by hand.
@@ -24,15 +22,16 @@ A pair makes about 260,000 small writes to the storage per month. Cloudflare R2 
 ## Turning it on
 
 1. **Settings → Servers → Failover → Pair servers.** Choose the two servers. Hangar checks the storage, the port in both directions and starts a small **guard** on each.
-2. **App or project → Manage → Failover → Turn on.** The copy is made in the background. It is protected once it says **Copy ready**.
+2. **App, service or project → Manage → Failover → Turn on.** The copy is made in the background. It is protected once it says **Copy ready**.
+3. **Settings → Servers → Failover of the panel → Turn on**, if one of the two is the main server ([the panel itself](#the-panel-itself)).
 
 From then on every deploy also goes to the copy, with the app's settings, secret files and certificates.
 
 ## Apps with a database
 
-An app moves together with the PostgreSQL services it uses, and with every other app that uses the same ones. The panel lists what would move along before you turn failover on. Turning it on (and off) restarts the database once, which takes a few seconds; then it is copied to the other server while it keeps running, and followed live from there.
+An app moves together with the services it uses, and with every other app that uses the same ones. The panel lists what would move along before you turn failover on. Turning it on (and off) restarts the database once, which takes a few seconds; then it is copied to the other server while it keeps running, and followed live from there.
 
-While the copy is complete, the database confirms a change only once **both servers have it on disk**. A takeover therefore loses nothing that an app was told is saved. Three things follow from that:
+While the copy is complete, PostgreSQL and MariaDB confirm a change only once **both servers have it**. A takeover therefore loses nothing that an app was told is saved. Three things follow from that:
 
 - **Each change waits for the other server and back.** Between two data centres in the same country that is usually a few milliseconds per transaction. Put the servers on different continents and every write takes that much longer.
 - **If the copy cannot be reached**, changes wait for about 10 to 15 seconds. Then the database goes on without the copy, and you are told. The copy catches up by itself later.
@@ -42,6 +41,19 @@ When a lost server returns, its old database is wound back to where the two part
 
 A program that sets `synchronous_commit` to `off` or `local` for itself does not wait for the copy, and can lose its last changes in a takeover.
 
+**Redis is different:** it confirms a change at once and passes it on right after. A planned switch loses nothing, but in a crash the last moment of changes can be missing. That is fine for a cache, sessions and most queues. Keep what must not be lost in PostgreSQL or MariaDB.
+
+## Services and files
+
+These services can be protected, with an address of their own or as part of an app: **PostgreSQL, MariaDB, Redis, WordPress, Umami and Uptime Kuma**. Others (Plausible, MongoDB…) cannot yet.
+
+Files that live on the server's disk are copied too: the persistent folders of an app, the files of WordPress, the database file of Uptime Kuma. The other server fetches what changed every 15 seconds.
+
+- **A planned switch** waits for the last files: nothing is missing.
+- **After a crash**, what was written in the last seconds can be missing. Hangar tells you up to which moment everything is there.
+- **When the lost server returns**, new uploads of WordPress are fetched from it. Whatever else is different there is not mixed in: it is put aside on that server for 14 days, in `/opt/hangar/failover/kept`, and you are told.
+- **SQLite files** are copied as a consistent snapshot, also while they are in use. A folder that holds the files of another kind of database is not safe to copy this way: use a database service for that.
+
 ## Supabase projects
 
 A project moves as a whole: its database, sign-in, Data API, Realtime, Edge Functions and the secrets in Vault. Apps on the same server that are linked to it move along, and turning failover on for one of them turns it on for the project too. Its database is copied as described above. Settings, functions and e-mail templates can still be changed; the copy follows within a minute.
@@ -50,9 +62,19 @@ Before you turn it on:
 
 - **Storage files are best kept in a bucket** ([Where Storage files are kept](/docs/supabase#where-storage-files-are-kept)), for example Cloudflare R2: both servers use the same files, and nothing can be missing.
 - **Files on the server's disk** work too. The other server fetches new ones every 15 seconds, and a planned switch waits for the last ones. After a crash, files uploaded in the last seconds can be missing: the database knows them, but opening them fails. Hangar tells you up to which moment everything is there, and fetches the rest by itself when the lost server returns. If that server never returns, those files are lost.
-- **Point-in-time recovery has to be off** for now. Nightly backups go on.
+- **Point-in-time recovery** goes on, on whichever server the project runs. Turn it on or off before you turn failover on: it cannot be changed while the project is protected. After each switch a new full copy is made for it; until that is there (usually a few minutes) you can go back to moments before the switch, but not to newer ones.
 
 While a project is protected, it cannot be stopped, upgraded, moved or deleted, and its files stay where they are (disk or bucket). Turn failover off for that, then on again.
+
+## The panel itself
+
+Apps move without the panel: the guards do that. But as long as the main server is down there is no panel, no deploys, no nightly backups and no scheduled jobs. If the main server is part of a pair, you can protect the panel as well: it starts on the other server by itself, at the same address, with the same accounts and sessions.
+
+- **The registry** (accounts, settings, what runs where) is copied every few seconds. A change made right before a crash can be missing; a planned switch loses nothing.
+- **The other server can then read everything the panel can**, the encrypted secrets and their key included. Only pair a server you trust as much as the main one.
+- **While the panel runs there**, everything works as usual: the main server is managed over the network, like a joined one. Three things wait until it is back: updating Hangar, adding servers and changing the backup storage.
+- **The address** moves if Hangar manages the panel's proxy and its DNS. If you reach the panel in another way, you have to open the way to the other server yourself.
+- **`./hangar`** knows about it: `up`, `update` and `restart` never start a second panel. After an update of the main server, the other one is updated by itself. Until then it does not take the panel over: an older Hangar cannot read a newer registry.
 
 ## When a server is lost
 
@@ -60,7 +82,7 @@ While a project is protected, it cannot be stopped, upgraded, moved or deleted, 
 2. A server that has neither for 60 seconds stops its protected apps by itself, and ends them by force at 85 seconds. This is what makes sure that an app never runs twice, even if the server is alive but cut off.
 3. After 120 seconds of silence the other server takes over: it records that in the storage, starts the apps, checks them, points their DNS records at itself and tells you through your [notification channels](/docs/notifications).
 
-The guards do this without the panel. It also works when the lost server is the main one; the panel itself is not protected yet and comes back with its server.
+The guards do this without the panel, so it also works when the lost server is the main one.
 
 A reboot is usually over before the 120 seconds are.
 
@@ -92,9 +114,9 @@ Open WebSocket connections are closed by a switch; clients reconnect.
 - When a machine freezes for minutes and wakes up, an app that moved away meanwhile runs there for a moment until the guard ends it.
 - A protected database cannot be stopped, resized, restored, opened to the internet or moved. Turn failover off for that, then on again.
 - The other server needs free disk space for the whole database, and both keep up to 4 GB of changes for a copy that is away. One that was away for longer is made anew.
-- Path routes, **Send unknown domain names to this app**, persistent folders and services other than PostgreSQL are not supported yet.
-- The guard reaches Docker and the folders of Supabase projects on its server, like the agent does. The storage key and the DNS token are kept on both servers.
+- Path routes and **Send unknown domain names to this app** are not supported yet.
+- The guard reaches Docker and the folders of Supabase projects on its server, like the agent does, and the data folder of the panel. The storage key and the DNS token are kept on both servers.
 
 ## With AI tools
 
-The MCP tools `app_failover` and `supabase_failover` show the state, turn protection on or off and switch an app or a project ([MCP tools](/docs/mcp/tools)). Pairing servers is only possible in the panel.
+The MCP tools `app_failover`, `service_failover`, `supabase_failover` and `hangar_failover` show the state, turn protection on or off and switch an app, a service, a project or the panel ([MCP tools](/docs/mcp/tools)). Pairing servers is only possible in the panel.

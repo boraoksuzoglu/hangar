@@ -1842,6 +1842,7 @@ api.get('/servers', adminOnly, async (c) => {
   });
 });
 api.post('/servers', adminOnly, async (c) => {
+  nodes.notAway(); // it gets its code from the main server
   fresh(c);
   return c.json(nodes.addServer(c.get('user'), await body(c)));
 });

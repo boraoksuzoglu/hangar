@@ -9,6 +9,13 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+### Added
+
+- **Failover for the panel itself** (beta): if the main server is lost, the panel starts on the other one by itself, at the same address and with the same accounts, and goes on managing everything. Turn it on in Settings → Servers.
+- **Failover for WordPress, MariaDB, Redis, Umami and Uptime Kuma**, and for apps with persistent folders (beta). MariaDB loses no confirmed change; Redis and files can lack the last seconds after a crash. When a lost server returns, what only it had is kept, not overwritten.
+- **Failover for Supabase projects with point-in-time recovery**: it goes on, on whichever server the project runs.
+- `service_failover` and `hangar_failover` for AI clients.
+
 ## [0.8.1] - 2026-12-22
 
 ### Fixed

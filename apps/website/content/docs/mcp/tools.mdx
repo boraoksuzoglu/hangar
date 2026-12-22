@@ -18,7 +18,18 @@ This page is generated from the tool definitions in the server code, so it alway
 
 ## Hangar (`hangar_*`)
 
-11 tools.
+12 tools.
+
+### hangar_failover
+
+**Failover of the panel** · `read-only mode` `admin`
+
+Failover (optional) for Hangar itself: the panel, its API and this MCP server have a ready copy on a second server, which starts them by itself within about two and a half minutes when the main server is lost, at the same address; never on both at once. The registry is copied every few seconds. Apps, services and projects have their own (app_failover, service_failover, supabase_failover). The two servers are paired in the panel (Settings → Servers). While the panel runs on the other server, Hangar cannot be updated and no server can be added. Actions: status, protect &#123;way_back?&#125; (also changes way_back), unprotect, switch (moves it to the other server now, also the way back: this connection drops and works again after a few seconds). Admin only.
+
+| Name | Type | Required | Description |
+| --- | --- | --- | --- |
+| `action` | `"status" \| "protect" \| "unprotect" \| "switch"` | yes |  |
+| `way_back` | `"button" \| "night"` |  | After a failure: "button" (default) stays on the standby server until someone switches back, "night" returns by itself between 3 and 5 at night once the first server has been well for an hour. |
 
 ### hangar_status
 

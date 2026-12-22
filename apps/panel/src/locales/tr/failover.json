@@ -95,7 +95,7 @@
     "switchTitle": "Servis şimdi {{server}} sunucusuna geçsin mi?"
   },
   "panel": {
-    "name": "panel",
+    "name": "Panel",
     "title": "Panelin yedek sunucusu",
     "desc": "Bu panelin {{standby}} üzerinde hazır bir kopyası.",
     "what": "Ana sunucu kaybolursa panel yaklaşık iki buçuk dakika içinde diğer sunucuda kendiliğinden başlar; adresi ve hesaplar aynı kalır. Asla ikisinde birden çalışmaz.",

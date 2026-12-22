@@ -95,7 +95,7 @@
     "switchTitle": "Move the service to {{server}} now?"
   },
   "panel": {
-    "name": "the panel",
+    "name": "The panel",
     "title": "Failover of the panel",
     "desc": "A ready copy of this panel on {{standby}}.",
     "what": "If the main server is lost, the panel starts on the other one by itself within about two and a half minutes, at the same address and with the same accounts. It never runs on both.",

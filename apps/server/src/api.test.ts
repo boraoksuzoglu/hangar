@@ -11575,10 +11575,19 @@ test('failover: only admins, only between paired servers, and a protected app is
     together: [],
     group: null,
     filesOnDisk: [],
+    folders: [],
   });
   const send = (method: string, p: string, body: unknown = {}, cookie = admin) =>
     call(`/api${p}`, { method, cookie, body });
   assert.equal((await send('PUT', '/apps/fo-app/failover', {}, member)).status, 403);
+  assert.equal((await get('/failover/panel', member)).status, 403);
+  for (const [method, p] of [
+    ['PUT', '/failover/panel'],
+    ['DELETE', '/failover/panel'],
+    ['POST', '/failover/panel/switch'],
+  ])
+    assert.equal((await send(method, p, {}, member)).status, 403, `${method} ${p}`);
+  assert.equal((await send('PUT', '/failover/panel')).json.code, 'FAILOVER_NOT_PAIRED');
   assert.equal((await send('PUT', '/apps/fo-app/failover')).json.code, 'FAILOVER_NOT_PAIRED');
   assert.equal((await send('POST', '/apps/fo-app/failover/switch')).json.code, 'FAILOVER_NOT_PROTECTED');
   assert.equal((await send('POST', '/failover/pairs', { a: 'main', b: 'main' })).json.code, 'FAILOVER_SAME_SERVER');

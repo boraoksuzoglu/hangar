@@ -471,9 +471,12 @@ export function FailoverCard({
               >
                 {t(g.atHome ? 'app.switch' : 'app.back', { server: g.standby })}
               </Button>
-              <Button variant="ghost" loading={busy === 'off'} disabled={!!busy} onClick={off}>
-                {t('app.off')}
-              </Button>
+              {/* The panel only at home: ./hangar there looks after its container. */}
+              {(kind !== 'panel' || g.atHome) && (
+                <Button variant="ghost" loading={busy === 'off'} disabled={!!busy} onClick={off}>
+                  {t('app.off')}
+                </Button>
+              )}
             </div>
           )}
         </>

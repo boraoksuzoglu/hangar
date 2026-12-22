@@ -2,6 +2,7 @@
 // the Data API, Storage (files in a bucket, with --disk on
 // the servers' disks) and Vault have to work on the
 // other server after a switch and after a crash, with every confirmed write.
+// Without --disk it also has point-in-time recovery, which has to go on there.
 //
 //   node tests/ci/e2e-failover-project.mjs [--disk] [--keep]
 //
@@ -133,8 +134,47 @@ async function works(s, when) {
   check(`Vault can be read ${when}`, secret === 'vault works', secret);
 }
 
+/** Goes back to a moment between two rows that were written on server `s`. */
+async function recovery(s, slug, identity) {
+  sql(s, `INSERT INTO notes VALUES (-1)`);
+  await sleep(3000);
+  const time = new Date().toISOString();
+  await sleep(3000);
+  sql(s, `INSERT INTO notes VALUES (-2)`);
+  sql(s, 'SELECT pg_switch_wal()');
+  const state = () => must('GET', '/projects/shop/pitr');
+  await until('that moment to be in the archive', 420, async () => {
+    const x = await state().catch(() => null);
+    return x?.windows?.some((w) => w.current && w.bases > 0 && w.to && w.to > time);
+  }).catch(async (e) => {
+    throw new Error(`${e.message}: ${JSON.stringify(await state().catch((x) => x.message))}`);
+  });
+  const now = await state();
+  check('point-in-time recovery goes on there', now.enabled && !now.issues.length, JSON.stringify(now));
+  await freshCode();
+  await must('POST', '/projects/shop/pitr/restore', {
+    time,
+    identity,
+    name: slug,
+    slug,
+    domain: `${slug}.${NAME}.test`,
+  });
+  const r = await until('the restored project', 900, async () => {
+    const { project } = await must('GET', `/projects/${slug}`);
+    return project.status !== 'restoring' && project;
+  });
+  check('a new project from that moment', r.status === 'running', JSON.stringify(r));
+  const psql = ['psql', '-U', 'supabase_admin', '-d', 'postgres', '-Atc'];
+  const there = (q) => on(s, 'docker', 'exec', `hangar-${slug}-db-1`, ...psql, q);
+  check('with what was there then, and nothing later', there('SELECT n FROM notes WHERE n < 0') === '-1');
+  const people = there('SELECT count(*) FROM auth.users');
+  check('and its people', people === '1', people);
+  await must('DELETE', `/projects/${slug}`, { confirm: slug });
+  sql(s, 'DELETE FROM notes WHERE n < 0');
+}
+
 async function main() {
-  const { second } = await t2.setUp();
+  const { second, key: identity } = await t2.setUp();
   const names = (await must('GET', '/servers')).main.name;
 
   step('a project on the main server');
@@ -196,6 +236,11 @@ async function main() {
   const first = upload(MAIN, 'hello.txt', 'hello', signup.json.access_token);
   check('someone uploads a file', first.code === 200, first.text);
 
+  if (!DISK) {
+    await freshCode();
+    await must('PUT', '/projects/shop/pitr', { enabled: true });
+  }
+
   step('protecting');
   await must('PUT', '/projects/shop/failover', {});
   await ready(names);
@@ -254,6 +299,10 @@ async function main() {
   check('visitors at the main server are passed on', passed.text === 'hello', `${passed.code} ${passed.text}`);
   check('the panel followed', project.server === second, JSON.stringify(project));
   check('nothing of it runs on the main server', running(MAIN).length === 0, running(MAIN).join());
+  if (!DISK) {
+    step('on the second server, back to a moment after the crash');
+    await recovery(SECOND, 'once', identity);
+  }
   await must('POST', '/projects/shop/failover/switch', {});
   await ready(names);
   await works(MAIN, 'at home again');

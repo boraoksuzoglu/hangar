@@ -91,6 +91,8 @@ jobs:
           - { name: failover with a database, script: e2e-failover-data.mjs }
           - { name: failover of a Supabase project, script: e2e-failover-project.mjs }
           - { name: failover of a project with files on disk, script: e2e-failover-project.mjs, args: --disk }
+          - { name: failover of WordPress and services with files, script: e2e-failover-services.mjs }
+          - { name: failover of the panel, script: e2e-failover-panel.mjs }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -113,7 +115,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ['postgres:17-alpine', 'supabase/postgres:17.6.1.136']
+        include:
+          - { image: 'postgres:17-alpine', script: failover-pg.mjs }
+          - { image: 'supabase/postgres:17.6.1.136', script: failover-pg.mjs }
+          - { image: 'mariadb:11.8', script: failover-db.mjs }
+          - { image: 'redis:8-alpine', script: failover-db.mjs }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -122,6 +128,7 @@ jobs:
         with:
           node-version: 24
       - name: Copy, kill, rewind and switch back a database
-        run: sudo "$(command -v node)" tests/ci/failover-pg.mjs "$IMAGE"
+        run: sudo "$(command -v node)" "tests/ci/$SCRIPT" "$IMAGE"
         env:
+          SCRIPT: ${{ matrix.script }}
           IMAGE: ${{ matrix.image }}

@@ -19,7 +19,7 @@ import { notifyLocale, notifyT, savedUserLocale, setNotifyLocale, setUserLocale 
 import { startUpgrade, upgradePlan, upgradesAvailable } from './upgrades.ts';
 import * as svc from './services.ts';
 import * as maint from './maintenance.ts';
-import { runningChangelog, runningVersion } from './releases.ts';
+import { runningChangelog, runningCommit, runningVersion } from './releases.ts';
 import * as fns from './functions.ts';
 import * as smtp from './smtp.ts';
 import * as mig from './migrate.ts';
@@ -1825,9 +1825,9 @@ api.patch('/servers/:id', adminOnly, async (c) => {
   (await import('./watch.ts')).pushAlertSettings().catch(() => {});
   return c.json(r);
 });
-/** Like the main server; also while that is lost and cannot be asked. */
+/** Like the main server; while that is lost and cannot be asked, like this core. */
 const sameCommit = (commit: string | null | undefined, main: { commit?: string | null } | null) =>
-  !!commit && (!main || commit === main.commit);
+  !!commit && commit === (main ? main.commit : runningCommit());
 api.get('/servers', adminOnly, async (c) => {
   const host = (id: number | null) => nodes.agentOn(id, 'GET', '/system/host', undefined, 8_000).catch(() => null);
   const [mainHost, mainVersion] = await Promise.all([host(null), maint.version().catch(() => null)]);

@@ -11,7 +11,7 @@ function header(name: string, size: number, type: string): Buffer {
   const octal = (v: number, at: number, length: number) =>
     b.write(`${v.toString(8).padStart(length - 1, '0')}\0`, at, 'latin1');
   b.write(name, 0, 100, 'utf8');
-  octal(0o644, 100, 8);
+  octal(type === '5' ? 0o755 : 0o644, 100, 8);
   octal(0, 108, 8);
   octal(0, 116, 8);
   // Past 8 GB the real size is in the extended header.

@@ -49,6 +49,7 @@ const tgMessages: { chat_id: string; text: string }[] = [];
 const hookCalls: { path: string; body: any; headers: http.IncomingHttpHeaders }[] = [];
 const tgUpdates: unknown[] = [{ message: { chat: { id: 4242, first_name: 'Ada', type: 'private' }, text: '/start' } }];
 const agentCalls: string[] = [];
+let filesIn = ''; // the bucket of the Storage files
 const features = new Map<string, boolean>(); // fake agent: realtime per project
 const created = new Set<string>();
 let studioUp = false;
@@ -415,6 +416,13 @@ before(async () => {
     if ((m = /^\/projects\/([^/]+)\/features$/.exec(url))) {
       if (req.method === 'PUT') features.set(m[1], body.realtime === true);
       return send({ realtime: features.get(m[1]) ?? false });
+    }
+    if ((m = /^\/projects\/([^/]+)\/storage(\/check|\/move|\/disk)?$/.exec(url))) {
+      if (m[2] === '/check' && body.secretAccessKey === 'wrong')
+        return send({ error: 'no', code: 'STORAGE_BUCKET_REFUSED', params: { detail: 'HTTP 403' } }, 400);
+      if (m[2] === '/check') return send({ ok: true });
+      if (m[2] === '/move') filesIn = body.bucket ?? '';
+      return send({ backend: filesIn ? 'bucket' : 'disk', bucket: filesIn, left: 0, copied: 3, missing: 0 });
     }
     if ((m = /^\/projects\/([^/]+)$/.exec(url))) {
       if (req.method === 'POST') {
@@ -11595,6 +11603,34 @@ test('failover: only admins, only between paired servers, and a protected app is
     DELETE FROM servers WHERE id = 990; DELETE FROM apps WHERE slug = 'fo-app';
   `);
   reg.close();
+});
+
+test("a project's Storage files: admins move them to a bucket and back", async () => {
+  const made = await call('/api/projects', {
+    method: 'POST',
+    cookie: admin,
+    body: { name: 'Files', slug: 'filesproj', domain: 'files.example.com' },
+  });
+  assert.ok(made.status < 300, made.text);
+  await waitFor(
+    async () => (await call('/api/projects/filesproj', { cookie: admin })).json.project.status === 'running',
+  );
+  const url = '/api/projects/filesproj/files';
+  const move = (body: unknown, cookie = admin) => call(`${url}/move`, { method: 'POST', cookie, body });
+  const bucket = { to: 'bucket', endpoint: 'https://s3.example.com', bucket: 'demo-files', accessKeyId: 'key' };
+  assert.equal((await call(url, { cookie: member })).json.code, 'ADMIN_REQUIRED');
+  assert.equal((await move({ to: 'disk' }, member)).json.code, 'ADMIN_REQUIRED');
+  assert.equal((await call(url, { cookie: admin })).json.backend, 'disk');
+  assert.equal((await move({ to: 'moon' })).json.code, 'STORAGE_WHERE');
+  const no = await move({ ...bucket, secretAccessKey: 'wrong' });
+  assert.deepEqual([no.status, no.json.code], [400, 'STORAGE_BUCKET_REFUSED']);
+  assert.equal((await move({ ...bucket, secretAccessKey: 'right' })).status, 202);
+  await waitFor(async () => !(await call(url, { cookie: admin })).json.moving);
+  const now = (await call(url, { cookie: admin })).json;
+  assert.deepEqual([now.backend, now.last.copied, now.last.error], ['bucket', 3, null]);
+  assert.ok(!(await call('/api/audit', { cookie: admin })).text.includes('right'));
+  await move({ to: 'disk' });
+  await waitFor(async () => (await call(url, { cookie: admin })).json.backend === 'disk');
 });
 
 test('logout ends the session', async () => {

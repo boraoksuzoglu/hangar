@@ -494,6 +494,13 @@ Generated from the error catalog in the server code. `code` never changes with t
 | `SMTP_SENDER_NAME_BAD_CHARS` | The sender name cannot contain a single quote or a line break. |
 | `SMTP_TO_INVALID` | Invalid recipient address. |
 | `SMTP_USER_BAD_CHARS` | The user name cannot contain a single quote or a line break. |
+| `STORAGE_ALREADY_THERE` | The files are already there. |
+| `STORAGE_BACKUP_BUCKET` | This is the bucket of the backups. Files in it are deleted by age or locked, so the files of a project need a bucket of their own. |
+| `STORAGE_BUCKET_REFUSED` | Hangar cannot write, read and delete in this bucket: &#123;&#123;detail&#125;&#125;. Check the address, the name and the rights of the key. |
+| `STORAGE_NOT_RUNNING` | The project has to run for this. |
+| `STORAGE_NO_SPACE` | The disk of this server is too small for the files: &#123;&#123;needed&#125;&#125; GB are needed, &#123;&#123;free&#125;&#125; GB are free. |
+| `STORAGE_ON_DISK` | The files of this project are on this disk and in use. |
+| `STORAGE_WHERE` | Choose where the files go: "bucket" or "disk". |
 | `STUDIO_DOMAIN_REQUIRED` | Studio needs the project to have a domain. |
 | `SUPABASE_API_ERROR` | supabase.com &#123;&#123;method&#125;&#125; &#123;&#123;path&#125;&#125;: &#123;&#123;status&#125;&#125; &#123;&#123;detail&#125;&#125; |
 | `SUPABASE_DB_CONNECT_FAILED` | Could not connect to the supabase.com database: &#123;&#123;detail&#125;&#125; |

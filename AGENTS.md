@@ -9,7 +9,7 @@ Rules for AI coding agents (Claude Code, Codex, Cursor and others) working on Ha
 
 ## Before you change anything
 
-- **Hangar is a root-level control plane.** Only `apps/agent` holds the Docker socket; `apps/server` (core) has no Docker access and talks to the agent over a token-authenticated socket. Keep this split. Never give the core Docker access, and never add a generic "run this command" route to the agent.
+- **Hangar is a root-level control plane.** Only `apps/agent` holds the Docker socket (the agent, and on paired servers the failover guard it starts, `guard.ts`); `apps/server` (core) has no Docker access and talks to the agent over a token-authenticated socket. Keep this split. Never give the core Docker access, and never add a generic "run this command" route to the agent.
 - Improve what exists; don't rewrite. Add no new framework, ORM, state library, UI kit or package without a concrete reason agreed in an issue.
 - Read the code around your change first, and follow its patterns:
   - REST, MCP and CLI share one service layer in `apps/server/src`;

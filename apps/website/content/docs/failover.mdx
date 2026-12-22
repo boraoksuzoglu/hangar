@@ -1,0 +1,71 @@
+---
+title: Failover
+description: 'Optional: two servers that stand in for each other. If one is lost, the other starts its apps by itself, and never both at once.'
+---
+
+Failover is **optional** and off until you turn it on. You pair two of your servers and choose which apps are protected. Each protected app keeps a ready copy on the other server. If its server is lost, the other one starts the copy within about two and a half minutes, without anyone pressing a button.
+
+<Callout type="warn">
+  Failover is in **beta** and protects apps that keep no data on their server. An app that uses a service (PostgreSQL,
+  Redis…) or persistent folders cannot be protected yet: the panel says so. An app that uses a Supabase project can be,
+  but the project itself does not move. Failover does not replace [backups](/docs/backups).
+</Callout>
+
+## What you need
+
+- **Two servers in the panel** ([joining a server](/docs/servers#joining-a-server)). Put them at **different providers**: an outage of a whole provider or data centre then takes only one of them. The processor type may differ; the copy is then built on the second server.
+- **Backup storage that can refuse a second write** (conditional writes): Cloudflare R2 and AWS S3 can. Both servers write there who is in charge. Hangar tests this when you pair them.
+- **One open TCP port** on both servers (7443 unless you choose another). Allow only the other server's address in both firewalls. The connection is encrypted and each side proves that it holds the pair's key.
+- **DNS that Hangar can change**: [Cloudflare connected](/docs/domains#dns-automation). Without it the app still moves, but visitors only follow through the first server while that one is up; after an outage you change the records by hand.
+
+A pair makes about 260,000 small writes to the storage per month. Cloudflare R2 includes one million for free.
+
+## Turning it on
+
+1. **Settings → Servers → Failover → Pair servers.** Choose the two servers. Hangar checks the storage, the port in both directions and starts a small **guard** on each.
+2. **App → Manage → Failover → Turn on.** The copy is made in the background. The app is protected once it says **Copy ready**.
+
+From then on every deploy also goes to the copy, with the app's settings, secret files and certificates.
+
+## When a server is lost
+
+1. Both servers renew a permission every 20 seconds, in the storage and with each other. One of the two is enough to keep running, so an outage of the storage alone, or of the connection between the servers alone, stops nothing.
+2. A server that has neither for 60 seconds stops its protected apps by itself, and ends them by force at 85 seconds. This is what makes sure that an app never runs twice, even if the server is alive but cut off.
+3. After 120 seconds of silence the other server takes over: it records that in the storage, starts the apps, checks them, points their DNS records at itself and tells you through your [notification channels](/docs/notifications).
+
+The guards do this without the panel. It also works when the lost server is the main one; the panel itself is not protected yet and comes back with its server.
+
+A reboot is usually over before the 120 seconds are.
+
+<Callout>
+  If two of the three (first server, second server, storage) are unreachable at the same moment, protected apps stop
+  rather than risk running twice.
+</Callout>
+
+## The way back
+
+When the lost server returns, it starts none of the apps that moved. It becomes the standby of the server that replaced it, so the apps are protected again, in the other direction. Nothing is urgent.
+
+You choose per app what happens next:
+
+- **Return when I say so** (preselected): the app stays until you press **Return to…** on its page. The server has just failed; somebody should look at why first.
+- **Return at night**: by itself between 3 and 5 (in the time zone of your reports), once its own server has been well for an hour. Not if servers were lost three times within seven days: then it waits for you.
+
+## Switching by hand
+
+**Switch to…** on the app's page moves it now, for maintenance or as a test. Visitors wait a few seconds and are then passed on. If the app does not become healthy on the other server, it goes back by itself.
+
+Open WebSocket connections are closed by a switch; clients reconnect.
+
+## What to know
+
+- Protected apps are started by the guard, not by Docker. After a reboot it takes a few seconds longer until they run.
+- An app cannot be moved or deleted while it is protected; turn failover off first.
+- Failover reacts to a lost **server**. An app that is broken itself, by a bad deploy for example, would be just as broken on the other one.
+- When a machine freezes for minutes and wakes up, an app that moved away meanwhile runs there for a moment until the guard ends it.
+- Path routes, **Send unknown domain names to this app** and apps with services or folders are not supported yet.
+- The guard reaches Docker on its server, like the agent does. The storage key and the DNS token are kept on both servers.
+
+## With AI tools
+
+The MCP tool `app_failover` shows the state, turns protection on or off and switches an app ([MCP tools](/docs/mcp/tools)). Pairing servers is only possible in the panel.

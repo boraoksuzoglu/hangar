@@ -11547,6 +11547,55 @@ test('MCP token scopes: chosen projects, apps, services, groups and servers, and
   reg.close();
 });
 
+test('failover: only admins, only between paired servers, and a protected app is left alone', async () => {
+  const reg = new DatabaseSync(path.join(dir, 'hangar.db'));
+  const adminId = (reg.prepare(`SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1`).get() as { id: number })
+    .id;
+  reg
+    .prepare(
+      `INSERT INTO apps (slug, name, owner_id, repo_url, domain, port_a, port_b, status) VALUES ('fo-app', 'FO', ?, '', 'fo.example.org', 54920, 54921, 'live')`,
+    )
+    .run(adminId);
+  const get = (p: string, cookie = admin) => call(`/api${p}`, { cookie });
+  assert.deepEqual((await get('/failover')).json, { defaultPort: 7443, pairs: [] });
+  assert.equal((await get('/failover', member)).status, 403);
+  assert.equal((await get('/apps/fo-app/failover', member)).status, 404);
+  assert.deepEqual((await get('/apps/fo-app/failover')).json, {
+    paired: false,
+    standby: null,
+    obstacle: null,
+    group: null,
+  });
+  const send = (method: string, p: string, body: unknown = {}, cookie = admin) =>
+    call(`/api${p}`, { method, cookie, body });
+  assert.equal((await send('PUT', '/apps/fo-app/failover', {}, member)).status, 403);
+  assert.equal((await send('PUT', '/apps/fo-app/failover')).json.code, 'FAILOVER_NOT_PAIRED');
+  assert.equal((await send('POST', '/apps/fo-app/failover/switch')).json.code, 'FAILOVER_NOT_PROTECTED');
+  assert.equal((await send('POST', '/failover/pairs', { a: 'main', b: 'main' })).json.code, 'FAILOVER_SAME_SERVER');
+
+  // A pair whose other server is away: the app stays protected and cannot be taken out from under it.
+  reg.exec(`
+    INSERT INTO servers (id, name, token_hash) VALUES (990, 'fo-node', 'fo');
+    INSERT INTO failover_pairs (id, tag, server_a, server_b, host_a, host_b, port, key_enc) VALUES (99, 'pfo', NULL, 990, '192.0.2.1', '192.0.2.2', 7443, 'x');
+    INSERT INTO failover_groups (id, tag, pair_id, home) VALUES (99, 'gfo', 99, NULL);
+    INSERT INTO failover_members (group_id, kind, slug) VALUES (99, 'app', 'fo-app');
+  `);
+  const g = (await get('/apps/fo-app/failover')).json.group;
+  assert.equal(g.standby, 'fo-node');
+  assert.ok(g.problems.includes('standby-unreachable'), JSON.stringify(g));
+  const refused = async (method: string, p: string, body?: unknown) => (await send(method, p, body)).json.code;
+  assert.equal(await refused('DELETE', '/apps/fo-app', { confirm: 'fo-app' }), 'FAILOVER_PROTECTED');
+  assert.equal(await refused('POST', '/apps/fo-app/move', { server: 'fo-node' }), 'FAILOVER_PROTECTED');
+  assert.equal(await refused('PATCH', '/apps/fo-app', { folders: ['/data'] }), 'FAILOVER_PROTECTED');
+  assert.equal(await refused('DELETE', '/servers/990'), 'SERVER_IN_FAILOVER_PAIR');
+  assert.equal(await refused('DELETE', '/failover/pairs/99'), 'FAILOVER_PAIR_IN_USE');
+  reg.exec(`
+    DELETE FROM failover_members; DELETE FROM failover_groups; DELETE FROM failover_pairs;
+    DELETE FROM servers WHERE id = 990; DELETE FROM apps WHERE slug = 'fo-app';
+  `);
+  reg.close();
+});
+
 test('logout ends the session', async () => {
   assert.equal((await call('/api/logout', { method: 'POST', cookie: admin })).status, 200);
   assert.equal((await call('/api/projects', { cookie: admin })).status, 401);

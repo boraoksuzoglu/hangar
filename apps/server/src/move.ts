@@ -282,9 +282,9 @@ async function checkAppMove(user: User, a: A.App, to: number | null, identity: u
 
 /** `deploymentId` null: its persistent folders move first, in the background; the deploy follows. */
 export async function moveApp(user: User, a: A.App, input: { server?: unknown; identity?: unknown }) {
+  notProtected(a.slug);
   const to = target(input.server, a.server_id ?? null);
   const from = a.server_id ?? null;
-  notProtected(a.slug);
   if (moving.has(`app:${a.slug}`)) throw new HttpError(409, 'MOVE_IN_PROGRESS');
   const keeps = await checkAppMove(user, a, to, input.identity);
   // The checks above awaited: read it again. No await from here to the

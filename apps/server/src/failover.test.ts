@@ -1,0 +1,95 @@
+// The core's part of failover: it follows what the guards did, keeps its
+// hands off protected apps and knows when the way back is allowed. The guards
+// themselves: apps/agent/src/failover*.test.ts; both together on two real
+// servers: tests/ci/e2e-failover.mjs.
+
+import { after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hangar-failover-'));
+process.env.HANGAR_DATA = dir;
+process.env.HANGAR_PROXY_MODE = 'caddy';
+process.env.HANGAR_PANEL_URL = 'https://panel.example.com';
+after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+const { db, kvSet } = await import('./db.ts');
+const F = await import('./failover.ts');
+const { getApp } = await import('./apps.ts');
+
+db.exec(`
+  INSERT INTO users (id, email, password_hash, role) VALUES (1, 'admin@example.com', 'x', 'admin');
+  INSERT INTO servers (id, name, token_hash, info) VALUES (7, 'edge', 'x', '{"proxyMode":"caddy"}');
+  INSERT INTO apps (id, slug, name, owner_id, repo_url, domain, port_a, port_b) VALUES (1, 'shop', 'Shop', 1, '', 'shop.example.com', 54500, 54501);
+  INSERT INTO apps (id, slug, name, owner_id, repo_url, domain, port_a, port_b) VALUES (2, 'blog', 'Blog', 1, '', 'blog.example.com', 54502, 54503);
+  INSERT INTO failover_pairs (id, tag, server_a, server_b, host_a, host_b, port, key_enc) VALUES (1, 'ptest', NULL, 7, '192.0.2.1', '192.0.2.2', 7443, 'x');
+  INSERT INTO failover_groups (id, tag, pair_id, home) VALUES (1, 'gtest', 1, NULL);
+  INSERT INTO failover_members (group_id, kind, slug) VALUES (1, 'app', 'shop');
+`);
+const pair = F.pairOf(null)!;
+const says = (owner: string, epoch: number) =>
+  ({ paired: true, guard: { groups: [{ id: 'gtest', owner, epoch, missing: [] }] } }) as never;
+
+test('the registry follows the newest record, and never an older one', () => {
+  assert.equal(F.pairOf(7)!.id, pair.id);
+  assert.equal(F.follow(pair, [says('ptest-a', 1), null]), false);
+  assert.equal(getApp('shop')!.server_id, null);
+  // The standby took over; the lost server still says what it knew.
+  assert.equal(F.follow(pair, [says('ptest-a', 1), says('ptest-b', 2)]), true);
+  assert.equal(getApp('shop')!.server_id, 7);
+  // Only the old one answers now.
+  assert.equal(F.follow(pair, [says('ptest-a', 1), null]), false);
+  assert.equal(getApp('shop')!.server_id, 7);
+  // Nobody's: it is being released, the app stays where it is.
+  assert.equal(F.follow(pair, [says('-', 3), null]), false);
+  assert.equal(getApp('shop')!.server_id, 7);
+  assert.equal(F.follow(pair, [says('ptest-a', 4), says('ptest-b', 2)]), true);
+  assert.equal(getApp('shop')!.server_id, null);
+  const moves = JSON.parse(F.groupOfApp('shop')!.moves) as { to: number | null; planned: boolean }[];
+  assert.deepEqual(
+    moves.map((m) => [m.to, m.planned]),
+    [
+      [7, false],
+      [null, false],
+    ],
+  );
+});
+
+test('a protected app is not changed behind the guards’ back', () => {
+  assert.throws(() => F.notProtected('shop'), { code: 'FAILOVER_PROTECTED' });
+  F.notProtected('blog');
+  assert.deepEqual([...F.protectedDomains()], [['shop.example.com', null]]);
+});
+
+test('the standby server gets the same address, once it has the certificate', () => {
+  const site = (domain: string) => ({ domain, port: 54500 }) as never;
+  const main = [site('shop.example.com'), site('blog.example.com')];
+  const remote = new Map<number, never[]>();
+  F.addStandbySites(main, remote);
+  assert.equal(remote.size, 0, 'without a certificate its proxy would ask for one');
+  kvSet('failover_certs', JSON.stringify({ 7: ['shop.example.com'] }));
+  F.addStandbySites(main, remote);
+  assert.deepEqual(remote.get(7), [site('shop.example.com')]);
+  assert.equal(main.length, 2);
+});
+
+test('the way back by itself: at night, to a server that is well, and not again and again', () => {
+  const now = new Date('2026-05-05T03:30:00Z');
+  const lost = (days: number, planned = false) => ({
+    at: new Date(now.getTime() - days * 86400_000).toISOString(),
+    to: 7,
+    planned,
+  });
+  const g = (way_back: 'button' | 'night', moves: object[] = [lost(1)]) => ({ way_back, moves: JSON.stringify(moves) });
+  const well = now.getTime() - 2 * 3600_000;
+  assert.equal(F.mayReturn(g('night'), now, well, 3), true);
+  assert.equal(F.mayReturn(g('button'), now, well, 3), false);
+  for (const hour of [2, 5, 14]) assert.equal(F.mayReturn(g('night'), now, well, hour), false);
+  assert.equal(F.mayReturn(g('night'), now, null, 3), false);
+  assert.equal(F.mayReturn(g('night'), now, now.getTime() - 10 * 60_000, 3), false);
+  assert.equal(F.mayReturn(g('night', [lost(1), lost(2), lost(3)]), now, well, 3), false);
+  assert.equal(F.mayReturn(g('night', [lost(1), lost(2), lost(9)]), now, well, 3), true);
+  assert.equal(F.mayReturn(g('night', [lost(1), lost(2, true), lost(3)]), now, well, 3), true);
+});

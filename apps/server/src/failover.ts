@@ -562,7 +562,7 @@ async function keepCerts(p: Pair) {
 
 // ---------------- following ----------------
 
-function follow(p: Pair, all: (Status | null)[]): boolean {
+export function follow(p: Pair, all: (Status | null)[]): boolean {
   let moved = false;
   for (const g of groupsOf(p)) {
     const best = all

@@ -15,7 +15,7 @@ curl -fsSL https://hangar.example.com/api/nodes/install.sh | sudo sh -s -- hgn_â
 
 Run it on the new machine (Linux with Docker and Compose 2.24+). It downloads Hangar from your panel (GitHub is not needed), builds it on that machine and starts only the agent. The agent then **dials out** to the panel over `wss://<panel>/api/nodes/connect`:
 
-- no open port, VPN or firewall change is needed on the joined server, only outgoing HTTPS;
+- no open port, VPN or firewall change is needed on the joined server, only outgoing HTTPS (the optional [failover](/docs/failover) needs one port between its two servers);
 - the token is stored on the panel only as a hash; removing a server revokes it at once;
 - ARM and x86 servers can be mixed (each builds its own image);
 - the panel keeps the connection alive (every 25 seconds, which also keeps Cloudflare from closing it) and marks a server offline after 75 seconds of silence.
@@ -65,6 +65,10 @@ Admins move projects, apps and services from the resource's page. The source ser
 
 - If a joined server stays disconnected for more than 3 minutes (`HANGAR_SERVER_GRACE_MS`), the panel sends a **Server unreachable** notification, with a reminder every 6 hours, and another when it reconnects.
 - If the **main** server goes away, the panel cannot send anything. So the panel gives every joined server the notification channels subscribed to server and downtime events (Telegram, Discord, Slack, ntfy and webhooks; not e-mail, since joined servers have no SMTP). A joined server that loses both the WebSocket and the panel's address for 3 minutes reports the outage itself, and reports again when the main server is back, with the duration.
+
+## Failover
+
+Two servers can stand in for each other: if one is lost, the other starts its protected apps by itself. Optional, see [Failover](/docs/failover).
 
 ## Lost a server?
 

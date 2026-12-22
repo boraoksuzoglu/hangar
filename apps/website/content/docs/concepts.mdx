@@ -13,6 +13,8 @@ Hangar is one Docker image that runs as two containers on the host network, plus
 | **agent** | Runs Docker, builds, `git`, backups (`rclone`, `age`, `pg_dump`) and writes proxy configuration                                                         | The only process with the Docker socket                             |
 | **proxy** | Terminates TLS and routes every address                                                                                                                 | Caddy (a Hangar container) or your nginx (with a small root helper) |
 
+Two servers paired for [failover](/docs/failover) each run one more container, the **guard**, which starts and stops protected apps and reaches Docker like the agent does.
+
 The core talks to the agent over a Unix socket (mode 0660), authenticated with a shared token. The agent exposes a fixed list of operations, not a generic Docker API, and runs every command without a shell, with timeouts and output limits. If the core were compromised, an attacker could only ask for those operations.
 
 ```text

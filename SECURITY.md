@@ -43,6 +43,7 @@ Read this before you install Hangar or give someone access to it.
 ### Trust boundaries
 
 - **The agent is root-equivalent.** The `agent` container holds `/var/run/docker.sock`, which is equivalent to root on the host. It exposes a fixed list of operations on a unix socket (mode 0660), authenticated with `HANGAR_AGENT_TOKEN`, and runs commands without a shell. The agent refuses to start without a token.
+- **The failover guard** (optional, only on two servers that were paired) reaches Docker like the agent does. It listens on one TCP port for the other server: TLS 1.3 with a key made for this pair, a fixed list of requests, no commands. The key of the backup storage and the DNS token are then kept on both servers.
 - **The core has no Docker access.** The `core` container (API, panel, MCP, Studio gate) runs as an unprivileged user and reaches Docker only through the agent. Still, whoever controls the core controls what the agent does.
 - **Joined servers trust the panel completely.** A joined server's agent dials out to the panel and carries out what the panel asks. If the main server is compromised, every joined server is too. Joined servers also receive the backup bucket credentials (see below).
 - **Admins are root-equivalent** on every server, through the panel and through unrestricted MCP tokens.

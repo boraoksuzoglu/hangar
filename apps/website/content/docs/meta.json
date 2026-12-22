@@ -17,6 +17,7 @@
     "services",
     "domains",
     "servers",
+    "failover",
     "---Operate---",
     "backups",
     "disaster-recovery",

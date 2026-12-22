@@ -29,7 +29,7 @@ type Group = {
   state: State;
   problems: Problem[];
   copyError: string | null;
-  moves: { at: number; to: string; planned: boolean }[];
+  moves: { at: string; to: string; planned: boolean }[];
 };
 type PairServer = {
   name: string;
@@ -329,8 +329,7 @@ export function FailoverCard({ slug, onChange }: { slug: string; onChange: () =>
             <ul className="space-y-1 text-xs text-muted">
               {g.moves.slice(0, 5).map((m) => (
                 <li key={m.at}>
-                  {formatDate(new Date(m.at).toISOString())} ·{' '}
-                  {t(m.planned ? 'app.movePlanned' : 'app.moveTakeover', { server: nameOf(m.to) })}
+                  {formatDate(m.at)} · {t(m.planned ? 'app.movePlanned' : 'app.moveTakeover', { server: nameOf(m.to) })}
                 </li>
               ))}
             </ul>

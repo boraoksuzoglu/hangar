@@ -123,6 +123,41 @@ Generated from the error catalog in the server code. `code` never changes with t
 | `DRILL_VERIFY_RUNNING` | A backup verification is running; start the drill when it has finished. |
 | `EMAIL_INVALID` | Enter a valid email address. |
 | `EMAIL_TAKEN` | An account with this email already exists. |
+| `FAILOVER_ALREADY_PAIRED` | &#123;&#123;server&#125;&#125; already belongs to a failover pair. |
+| `FAILOVER_APP_BUSY` | The app is being deployed. Switch once the deploy is over. |
+| `FAILOVER_APP_CATCH_ALL` | This app answers every unknown host name of its server, so it cannot move to another one by itself. Turn that off first. |
+| `FAILOVER_APP_FOLDERS` | This app keeps files in persistent folders on its server. Failover cannot protect such apps yet: the files would be missing on the other server. |
+| `FAILOVER_APP_NOT_LIVE` | Deploy the app first: only a running version can be protected. |
+| `FAILOVER_APP_ROUTES` | This app shares an address with other apps through path routes. Failover cannot protect such apps yet. |
+| `FAILOVER_APP_SERVICES` | This app uses services on its server (a database, a cache). Failover cannot protect such apps yet: they would be missing on the other server. |
+| `FAILOVER_BUCKETS_DIFFER` | The two servers do not use the same backup storage. Save the backup settings again (Settings → Backups), then try again. |
+| `FAILOVER_BUCKET_UNREACHABLE` | A server could not reach the backup storage. Check it in Settings → Backups. |
+| `FAILOVER_BUCKET_UNSUITABLE` | This storage cannot refuse a second write to the same file (conditional writes), so it cannot decide which server may run an app. Cloudflare R2 and AWS S3 can. |
+| `FAILOVER_BUSY` | Failover is already changing this app. Try again in a moment. |
+| `FAILOVER_GROUP_UNKNOWN` | The server does not know this app's failover yet. Try again in a minute. |
+| `FAILOVER_GUARD_DOWN` | The failover guard on this server does not answer. It is started again within a minute. |
+| `FAILOVER_GUARD_NOT_READY` | The failover guard cannot reach the backup storage yet. Try again in a minute. |
+| `FAILOVER_HOST_INVALID` | Enter an IP address or a host name for the server. |
+| `FAILOVER_HOST_UNKNOWN` | The public address of &#123;&#123;server&#125;&#125; is not known. Enter it by hand. |
+| `FAILOVER_LINK_BLOCKED` | The two servers cannot reach each other on TCP port &#123;&#123;port&#125;&#125;. Open the port in both firewalls (only for the other server's address), then try again. |
+| `FAILOVER_NOT_HANDED_OVER` | The switch could not be recorded in the backup storage. The app stays where it was. |
+| `FAILOVER_NOT_HERE` | Failover: the app may not run on this server right now. It moved to the other one, or this server lost its permission. |
+| `FAILOVER_NOT_PAIRED` | &#123;&#123;server&#125;&#125; has no standby server yet. An admin can pair it in Settings → Servers. |
+| `FAILOVER_NOT_PROTECTED` | This app is not protected by failover. |
+| `FAILOVER_NO_BUCKET` | Failover needs a backup storage: both servers write there who is in charge. Set it up in Settings → Backups. |
+| `FAILOVER_PAIR_CHANGED` | The server belongs to another pair by now. Reload the page. |
+| `FAILOVER_PAIR_IN_USE` | &#123;&#123;count&#125;&#125; apps are still protected by this pair. Turn their failover off first. |
+| `FAILOVER_PAIR_NOT_FOUND` | Failover pair not found. |
+| `FAILOVER_PEER_NOT_READY` | The other server cannot take the app yet: &#123;&#123;detail&#125;&#125; |
+| `FAILOVER_PEER_UNREACHABLE` | The other server does not answer, so the app stays here. |
+| `FAILOVER_PORT_INVALID` | The port must be between 1024 and 65535. |
+| `FAILOVER_PORT_TAKEN` | Port &#123;&#123;port&#125;&#125; is already in use on one of the servers. Choose another one. |
+| `FAILOVER_PROTECTED` | &#123;&#123;app&#125;&#125; is protected by failover. Turn failover off for it first. |
+| `FAILOVER_ROLLBACK_UPLOAD` | The live version is a rollback of uploaded files, and the other server has a different processor type: it cannot be built there. Deploy the app again. |
+| `FAILOVER_RUNS_HERE` | The app runs on this server, so its copy cannot be changed. |
+| `FAILOVER_SAME_SERVER` | Choose two different servers. |
+| `FAILOVER_SERVER_OUTDATED` | &#123;&#123;server&#125;&#125; runs an older Hangar without failover. Update it first. |
+| `FAILOVER_SWITCH_RUNNING` | Another switch is still running. Try again when it is over. |
 | `FILE_INVALID` | Invalid file. |
 | `FUNCTION_FILES_REQUIRED` | Files are required. |
 | `FUNCTION_UNREACHABLE` | Could not reach the function: &#123;&#123;detail&#125;&#125; |
@@ -171,6 +206,7 @@ Generated from the error catalog in the server code. `code` never changes with t
 | `MAIL_TEMPLATE_NO_SWITCH` | "&#123;&#123;template&#125;&#125;" is always sent; only security notices can be turned on and off. |
 | `MAIL_TEMPLATE_UNKNOWN` | Unknown e-mail template: &#123;&#123;template&#125;&#125; |
 | `MAIL_TEMPLATE_UNKNOWN_VARIABLE` | E-mail template "&#123;&#123;template&#125;&#125;" cannot use &#123;&#123;variable&#125;&#125;. Available: &#123;&#123;allowed&#125;&#125; |
+| `MCP_ACTION_FAILOVER` | The action must be status, protect, unprotect or switch. |
 | `MCP_ACTION_LIST_BACKUP` | The action must be list or backup. |
 | `MCP_ACTION_LIST_SET` | The action must be list or set. |
 | `MCP_ACTION_LIST_SET_DELETE` | The action must be list, set or delete. |
@@ -186,6 +222,7 @@ Generated from the error catalog in the server code. `code` never changes with t
 | `MCP_DOMAINS_READ_ONLY` | This token is read-only: only the action "list" is allowed. |
 | `MCP_DRILL_KEY_NOT_STORED` | No backup key is kept on the server: the user starts the drill in the panel (Settings → Backups → Restore drill) and pastes the key there. Do not ask for the private key. |
 | `MCP_ENV_SET_NOT_OBJECT` | "set" must be an object. |
+| `MCP_FAILOVER_READ_ONLY` | This token is read-only: only the action "status" is allowed. |
 | `MCP_GROUPS_ACTION_INVALID` | The action must be list, get, create, rename, delete or set. |
 | `MCP_GROUPS_READ_ONLY` | This token is read-only: only the actions "list" and "get" are allowed. |
 | `MCP_LIMITS_ADMIN_ONLY` | Only administrators can change limits. |
@@ -405,6 +442,7 @@ Generated from the error catalog in the server code. `code` never changes with t
 | `SELECTION_INVALID` | Invalid selection. |
 | `SEND_FAILED` | Could not send: &#123;&#123;detail&#125;&#125; |
 | `SERVER_CONNECTION_LOST` | The connection to the server was lost. |
+| `SERVER_IN_FAILOVER_PAIR` | This server belongs to a failover pair. Remove the pair first. |
 | `SERVER_IN_USE` | This server has &#123;&#123;count&#125;&#125; projects, apps or services. Move or delete them first. |
 | `SERVER_NAME_INVALID` | The name must be at most 31 characters; only lowercase letters, digits and hyphens are allowed. |
 | `SERVER_NAME_RESERVED` | This name is reserved for the main server. |

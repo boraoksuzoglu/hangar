@@ -655,7 +655,7 @@ Progress and result of a move between supabase.com and Hangar (log, errors, and 
 
 ## Apps (`app_*`)
 
-24 tools.
+25 tools.
 
 ### app_list
 
@@ -722,6 +722,18 @@ Moves an app to another server (see hangar_status servers): its env and source a
 | --- | --- | --- | --- |
 | `slug` | `string` | yes |  |
 | `server` | `string` | yes | Target server name ("main" for the main server). |
+
+### app_failover
+
+**Failover of an app** · `read-only mode` `admin`
+
+Failover (optional): the app has a ready copy on a second server, which starts it by itself within about two and a half minutes when the first one is lost; never on both at once. The two servers are paired in the panel (Settings → Servers). Actions: status (where it runs, whether the copy is ready, what is in the way), protect &#123;way_back?&#125; (also changes way_back), unprotect, switch (moves it to the other server now, also the way back; visitors wait a few seconds, nothing is lost). Admin only.
+
+| Name | Type | Required | Description |
+| --- | --- | --- | --- |
+| `slug` | `string` | yes | App slug (from app_list). |
+| `action` | `"status" \| "protect" \| "unprotect" \| "switch"` | yes |  |
+| `way_back` | `"button" \| "night"` |  | After a failure: "button" (default) stays on the standby server until someone switches back, "night" returns by itself between 3 and 5 at night once the first server has been well for an hour. |
 
 ### app_update
 

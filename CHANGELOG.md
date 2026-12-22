@@ -9,6 +9,10 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+### Added
+
+- **Failover** (optional, beta): pair two servers, and each keeps ready copies of the other's protected apps. If one is lost, the other starts them by itself within about two and a half minutes and moves their addresses; an app never runs on both. Going back is one button, or happens at night. For apps that keep no data on their server; databases follow. Needs Cloudflare R2 or AWS S3 as backup storage and one open port between the two servers. See [Failover](https://hangar.borao.dev/docs/failover/).
+
 ## [0.6.1] - 2026-12-22
 
 ### Fixed

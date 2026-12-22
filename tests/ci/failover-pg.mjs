@@ -184,7 +184,8 @@ async function main() {
   writer.stdin.write(
     Array.from({ length: 60_000 }, (_, i) => `INSERT INTO t VALUES (${i + 1}) RETURNING id;\n`).join(''),
   );
-  await sleep(1500);
+  // However slow this machine is.
+  await until('some writes', 60, async () => confirmed.length > 50);
   // On this disk, never confirmed: the link goes first.
   cutLink(true);
   await sleep(300);

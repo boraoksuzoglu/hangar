@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
-import net, { type AddressInfo } from 'node:net';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -26,12 +26,22 @@ async function until(what: string, fn: () => unknown, ms = 10_000) {
   for (const end = Date.now() + ms; !(await fn()); await sleep(20))
     if (Date.now() > end) throw new Error(`timed out: ${what}`);
 }
+// Below the range the system hands out by itself: a port from there could be
+// taken by any other program before it is used here.
+const given = new Set<number>();
 async function freePort() {
-  const s = net.createServer();
-  await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok));
-  const { port } = s.address() as AddressInfo;
-  await new Promise((ok) => s.close(ok));
-  return port;
+  for (;;) {
+    const port = 20_000 + Math.floor(Math.random() * 12_000);
+    if (given.has(port)) continue;
+    const s = net.createServer();
+    const free = await new Promise<boolean>((ok) =>
+      s.once('error', () => ok(false)).listen(port, '127.0.0.1', () => ok(true)),
+    );
+    if (!free) continue;
+    given.add(port);
+    await new Promise((ok) => s.close(ok));
+    return port;
+  }
 }
 
 function bucket(): Records {

@@ -61,6 +61,15 @@ const SYSTEM_DIRS = new Set([
   '/etc/ssl/certs',
 ]);
 
+/** A path in a container that is safe to mount something at. */
+export const mountable = (p: string) =>
+  p.length <= 255 &&
+  PATH_RE.test(p) &&
+  !p.split('/').some((s) => s === '.' || s === '..') &&
+  !SYSTEM_TREES.some((t) => p === t || p.startsWith(`${t}/`)) &&
+  !SYSTEM_FILES.has(p) &&
+  !SYSTEM_DIRS.has(p);
+
 // API messages in English; the panel translates them by key (apps:secretFiles.*).
 export const APPLY_NOTE = t(DEFAULT_LOCALE, 'apps:secretFiles.applyNote');
 

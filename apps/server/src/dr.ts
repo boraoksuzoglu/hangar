@@ -19,6 +19,7 @@ import {
   syncProxy,
 } from './projects.ts';
 import { enqueueDeploy, getApp, type App } from './apps.ts';
+import { foldersOf } from './app-folders.ts';
 import { getService, type Service } from './services.ts';
 import { inRehearsal } from './rehearsal.ts';
 import { log as logger, publicDetail } from '../../agent/src/log.ts';
@@ -317,14 +318,69 @@ function unrestoredDeps(a: App): string[] {
 // the world from the rehearsal copy. Apps stay "restoring" (held); ending
 // rehearsal mode deploys them (deployHeldApps), with the same checks.
 const HELD_AT = 'dr_held_at';
-async function redeployApps(log: Log, server: number | undefined, o: Opts) {
+
+// A failed deployment row carries the reason to the app's page.
+const failApp = (a: App, why: string) => {
+  db.prepare(`UPDATE apps SET status = 'failed' WHERE id = ?`).run(a.id);
+  return Number(
+    db
+      .prepare(
+        `INSERT INTO deployments (app_id, status, trigger, error, finished_at) VALUES (?, 'failed', 'manual', ?, datetime('now'))`,
+      )
+      .run(a.id, why).lastInsertRowid,
+  );
+};
+
+/**
+ * The persistent folders of the apps, before any app is built; also in a
+ * rehearsal (data only, nothing is started). An app whose data did not come
+ * back is left failed: started, it would run with empty folders, and those
+ * would become its newest backup. It is marked so before the restore begins,
+ * so an interrupted one is never deployed by itself either. Returns how many
+ * were lost.
+ */
+async function restoreAppFolders(identity: string, log: Log, server: number | undefined, o: Opts): Promise<number> {
+  const rows = (
+    db.prepare(`SELECT * FROM apps WHERE status = 'restoring'${on(server)} ORDER BY id`).all() as App[]
+  ).filter((a) => foldersOf(a).length);
+  const why = (x: string) =>
+    `Disaster recovery: not started, because its persistent folders were not restored (${x}). Restore them on the app's Folders page, then deploy.`;
+  const marks = new Map(rows.map((a) => [a.id, failApp(a, why('it was interrupted'))]));
+  let lost = 0;
+  for (const a of rows) {
+    const folders = foldersOf(a);
+    try {
+      const listed = await agent<Listed>('GET', `/apps/${a.slug}/folders/backups`, undefined, 120_000);
+      const source = pickBackup(listed.backups, o.at, o.skip)?.prefix;
+      if (source) {
+        const r = await agent<{ left: string[] }>(
+          'POST',
+          `/apps/${a.slug}/folders/restore`,
+          { source, identity, folders },
+          6 * 3600_000,
+        );
+        const left = r.left?.length ? `; not in it, so empty: ${r.left.join(', ')}` : '';
+        log(`app ${a.slug}: persistent folders from ${source}${left}`);
+      } else log(`app ${a.slug}: NO BACKUP of its persistent folders (${folders.join(', ')}): they start empty`);
+      db.prepare('DELETE FROM deployments WHERE id = ?').run(marks.get(a.id)!);
+      db.prepare(`UPDATE apps SET status = 'restoring' WHERE id = ? AND status = 'failed'`).run(a.id);
+    } catch (e) {
+      lost++;
+      db.prepare('UPDATE deployments SET error = ? WHERE id = ?').run(why(errText(e)), marks.get(a.id)!);
+      log(`app ${a.slug}: NOT STARTED, its persistent folders were not restored: ${errText(e)}`);
+    }
+  }
+  return lost;
+}
+
+async function redeployApps(log: Log, server: number | undefined, o: Opts, lost = 0) {
   const rows = db.prepare(`SELECT * FROM apps WHERE status = 'restoring'${on(server)} ORDER BY id`).all() as App[];
   if (inRehearsal()) {
     for (const a of rows)
       log(`app ${a.slug}: held (rehearsal mode): built and started when rehearsal mode is ended in the panel`);
     // The point in time they are to be built at, for later.
     if (rows.length && o.at) kvSet(HELD_AT, o.at);
-    return { ok: 0, total: rows.length, held: rows.length };
+    return { ok: 0, total: rows.length + lost, held: rows.length };
   }
   let ok = 0;
   const wait = async (id: number) => {
@@ -338,18 +394,11 @@ async function redeployApps(log: Log, server: number | undefined, o: Opts) {
     }
     return { status: 'timeout', error: 'still building after an hour' };
   };
-  // A failed deployment row carries the reason to the app's page.
-  const fail = (a: App, why: string) => {
-    db.prepare(`UPDATE apps SET status = 'failed' WHERE id = ?`).run(a.id);
-    db.prepare(
-      `INSERT INTO deployments (app_id, status, trigger, error, finished_at) VALUES (?, 'failed', 'manual', ?, datetime('now'))`,
-    ).run(a.id, why);
-  };
   for (const a of rows) {
     try {
       const blocked = unrestoredDeps(a);
       if (blocked.length) {
-        fail(
+        failApp(
           a,
           `Disaster recovery: not started, because ${blocked.join(', ')} did not come back. Deploy it once they are restored.`,
         );
@@ -387,11 +436,11 @@ async function redeployApps(log: Log, server: number | undefined, o: Opts) {
       );
       if (row.status === 'live') ok++;
     } catch (e) {
-      fail(a, `Disaster recovery: the deploy could not start: ${errText(e)}`);
+      failApp(a, `Disaster recovery: the deploy could not start: ${errText(e)}`);
       log(`app ${a.slug}: FAILED ${errText(e)}`);
     }
   }
-  return { ok, total: rows.length, held: 0 };
+  return { ok, total: rows.length + lost, held: 0 };
 }
 
 /**
@@ -464,7 +513,7 @@ export async function restoreAll(identity: string, log: Log, opts: { at?: string
     projects = await restoreProjects(identity, log, undefined, o);
     services = await restoreServices(identity, log, undefined, o);
     // Apps after services and projects: they connect to them on start.
-    apps = await redeployApps(log, undefined, o);
+    apps = await redeployApps(log, undefined, o, await restoreAppFolders(identity, log, undefined, o));
   } finally {
     // Whatever is still "restoring" here was not brought back (dr apply
     // stopped on an error): in error and held, as after a restart.
@@ -656,7 +705,7 @@ export async function startRebuild(user: User, serverId: number, identity: unkno
       await withdrawRoutes(serverId, name);
       const p = await restoreProjects(identity, log, serverId, o);
       const s = await restoreServices(identity, log, serverId, o);
-      const a = await redeployApps(log, serverId, o);
+      const a = await redeployApps(log, serverId, o, await restoreAppFolders(identity, log, serverId, o));
       await syncProxy().catch((e) => log(`proxy sync: ${(e as Error).message}`));
       state.failed = p.ok < p.total || s.ok < s.total || a.ok + a.held < a.total;
       const summary = `projects ${p.ok}/${p.total}, services ${s.ok}/${s.total}${s.empty ? ` (${s.empty} without a backup, created empty)` : ''}, apps ${a.ok}/${a.total}${a.held ? ` (${a.held} held until rehearsal mode is ended)` : ''} in ${Math.round((Date.now() - t) / 60_000)} min`;

@@ -1,5 +1,5 @@
-// app_secret_files and app_routes: secret files mounted into an app's
-// containers, and path prefixes of other apps' domains an app serves.
+// app_secret_files, app_folders and app_routes: secret files mounted into an
+// app's containers, folders whose content deploys keep, and path prefixes of other apps' domains an app serves.
 
 import { audit } from '../db.ts';
 import * as A from '../apps.ts';
@@ -11,6 +11,7 @@ import {
   secretFilesPending,
   setSecretFile,
 } from '../secret-files.ts';
+import { backupFolders, folderBackupHistory, listFolders } from '../app-folders.ts';
 import { incomingRoutes, routesView, setRoutes } from '../app-routes.ts';
 import { type Tool, appArg, need, str } from './tool.ts';
 
@@ -62,6 +63,29 @@ export function appExtraTools(): Tool[] {
           return { ...r, next: 'Redeploy with app_deploy to apply.' };
         }
         throw new HttpError(400, 'MCP_ACTION_LIST_SET_DELETE');
+      },
+    },
+    {
+      name: 'app_folders',
+      title: 'Persistent folders of an app',
+      description:
+        "The app's persistent folders with the size of their data, and their backups. Choose the folders with app_update (folders). backup takes an encrypted backup now. Restoring a backup and deleting a folder's data are done in the panel.",
+      input: {
+        type: 'object',
+        properties: { app: appArg, action: { type: 'string', enum: ['list', 'backup'] } },
+        required: ['app', 'action'],
+      },
+      readOnlyOk: true,
+      limited: 'app',
+      run: async (a, ctx) => {
+        const x = A.appForUser(ctx.user, need(a, 'app'));
+        const action = str(a.action);
+        if (action === 'list') return { folders: await listFolders(x), backups: folderBackupHistory(x.slug, 20) };
+        if (ctx.readOnly) throw new HttpError(403, 'TOKEN_READ_ONLY');
+        if (action !== 'backup') throw new HttpError(400, 'MCP_ACTION_LIST_BACKUP');
+        const b = await backupFolders(x, 'manual', ctx.user.id);
+        if (!b) throw new HttpError(409, 'APP_FOLDERS_NONE');
+        return b;
       },
     },
     {

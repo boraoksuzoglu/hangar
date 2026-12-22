@@ -25,6 +25,7 @@ import { AgentError, HANGAR_HOME } from './projects.ts';
 import { receiptOf, requireOrigin, requireReceipt, writeReceipt } from './receipts.ts';
 import { deleteSites, ensureSite, extractSite, pruneSites } from './static-sites.ts';
 import { pruneSecretFiles, secretMounts } from './secret-files.ts';
+import { appFolders, deleteFolders, folderMounts, parseFolders, useFolders, writeFolders } from './folders.ts';
 import { cpusArgs, parseCpus } from './cpus.ts';
 import { agentConfig } from './config.ts';
 import { SLUG_RE } from './patterns.ts';
@@ -410,6 +411,8 @@ export type DeployInput = {
   releaseCommand?: string;
   // The app's public address (https://…), for frameworks that need it (APP_URL).
   url?: string;
+  // Folders a deploy keeps (folders.ts); not for static sites.
+  folders?: string[];
   // Lines for the top of the build log (why it deploys now).
   notes?: string[];
 };
@@ -459,6 +462,7 @@ export function validateDeploy(i: DeployInput) {
   // Written into a Dockerfile: a plain origin only.
   if (i.url !== undefined && (typeof i.url !== 'string' || !/^https?:\/\/[a-z0-9.-]+(:\d+)?$/.test(i.url)))
     throw new AgentError(400, 'invalid url');
+  parseFolders(i.folders);
   if (i.extraEnv) validateEnv(i.extraEnv);
   validateNetworks(i.networks);
 }
@@ -545,7 +549,8 @@ async function startContainer(slug: string, id: number, image: string, opts: Run
     await run('docker', ['network', 'create', '--label', `hangar.app=${slug}`, net], { timeoutMs: 20_000 });
   const name = containerName(slug, id);
   // Secret files (secret-files.ts), read-only at their paths.
-  const mounts = await secretMounts(slug);
+  // Persistent folders first: a secret file may be inside one.
+  const mounts = [...(await folderMounts(slug)), ...(await secretMounts(slug))];
   await run('docker', ['rm', '-f', name], { timeoutMs: 60_000 });
   await freePort(slug, opts.hostPort);
   const r = await run('docker', containerArgs(slug, id, image, opts, mounts), { timeoutMs: 120_000 });
@@ -643,6 +648,28 @@ async function healthCheck(
 
 const building = new Set<string>();
 
+// Apps whose folders are being replaced: nothing of theirs starts meanwhile
+// (a job, a worker, the app itself would run on half of the data).
+const restoring = new Set<string>();
+export function notRestoring(slug: string) {
+  if (restoring.has(slug))
+    throw new AgentError(409, 'the persistent folders of this app are being restored', 'APP_FOLDERS_BUSY');
+}
+
+/** The restore of an app's folders: never during a deploy, and no deploy during it. */
+export async function whileRestoring<T>(slug: string, fn: () => Promise<T>): Promise<T> {
+  notRestoring(slug);
+  if (building.has(slug)) throw new AgentError(409, 'a deploy of this app is still running', 'APP_DEPLOY_RUNNING');
+  building.add(slug);
+  restoring.add(slug);
+  try {
+    return await fn();
+  } finally {
+    restoring.delete(slug);
+    building.delete(slug);
+  }
+}
+
 /** Check out one commit in a shallow clone (fetched by SHA if the branch has moved on). */
 export async function checkoutCommit(src: string, commit: string, env: NodeJS.ProcessEnv = process.env) {
   const head = (await run('git', ['-C', src, 'rev-parse', 'HEAD'], { env, timeoutMs: 10_000 })).stdout.trim();
@@ -662,6 +689,7 @@ export async function checkoutCommit(src: string, commit: string, env: NodeJS.Pr
 
 export async function deployApp(slug: string, input: DeployInput) {
   validateDeploy(input);
+  notRestoring(slug);
   if (building.has(slug)) throw new AgentError(409, 'a deploy of this app is already running');
   building.add(slug);
   const dir = appDir(slug);
@@ -669,6 +697,7 @@ export async function deployApp(slug: string, input: DeployInput) {
   await fs.mkdir(path.join(dir, 'builds'), { recursive: true, mode: 0o700 });
   const log = logTo(path.join(dir, 'builds', `${input.deployId}.log`));
   const image = imageName(slug, input.deployId);
+  let foldersBefore: string[] | null = null;
   let started: string | null = null;
   let stopped: string[] = [];
   try {
@@ -808,7 +837,10 @@ export async function deployApp(slug: string, input: DeployInput) {
       };
     }
 
-    // 4. the release command, while the old version still serves
+    // 4. the persistent folders, then the release command, while the old
+    // version still serves
+    foldersBefore = await appFolders(slug);
+    await useFolders(slug, parseFolders(input.folders), image, (s) => log.line(s));
     const release = (input.releaseCommand ?? defaultRelease(plan.framework, env)).trim();
     if (release) {
       const { runRelease } = await import('./jobs.ts');
@@ -862,6 +894,7 @@ export async function deployApp(slug: string, input: DeployInput) {
   } catch (e) {
     log.line(`[hangar] FAILED: ${(e as Error).message}`);
     if (started) await run('docker', ['rm', '-f', started], { timeoutMs: 60_000 });
+    if (foldersBefore) await writeFolders(slug, foldersBefore).catch(() => {});
     if (stopped.length) await startAgain(stopped, log);
     await run('docker', ['image', 'rm', image], { timeoutMs: 60_000 });
     throw e instanceof AgentError ? e : new AgentError(422, (e as Error).message);
@@ -888,6 +921,7 @@ export async function runImage(
     single?: boolean;
   },
 ) {
+  notRestoring(slug);
   if (!new RegExp(`^hangar-app/${slug}:\\d+$`).test(input.image)) throw new AgentError(400, 'invalid image');
   parseCpus(input.cpus);
   if (input.extraEnv) validateEnv(input.extraEnv);
@@ -989,6 +1023,7 @@ export async function activate(slug: string, keep: string, keepImages: string[] 
 }
 
 export async function appAction(slug: string, act: string, container: string) {
+  notRestoring(slug); // also a stop: the restore starts what it stopped
   if (!/^hangar-app-[a-z0-9-]+-\d+$/.test(container)) throw new AgentError(400, 'invalid container');
   const cmd = { stop: 'stop', start: 'start', restart: 'restart' }[act];
   if (!cmd) throw new AgentError(400, 'unknown action');
@@ -1009,6 +1044,7 @@ export async function deleteApp(slug: string, receipt?: unknown, origin?: unknow
   const jobs = await run('docker', ['ps', '-aq', '--filter', `label=hangar.appjob=${slug}`], { timeoutMs: 30_000 });
   for (const id of jobs.stdout.split('\n').filter(Boolean))
     await run('docker', ['rm', '-f', id], { timeoutMs: 60_000 });
+  await deleteFolders(slug);
   const imgs = await run('docker', ['image', 'ls', `hangar-app/${slug}`, '--format', '{{.Repository}}:{{.Tag}}'], {
     timeoutMs: 30_000,
   });

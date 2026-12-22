@@ -196,6 +196,10 @@ const serviceBackupFails = new Set<string>();
 // Services the fake bucket has no backups of, or these (newest first).
 const noServiceBackups = new Set<string>();
 const serviceBackupTimes = new Map<string, string[]>();
+// Persistent folders the fake agent has per app, how its calls end, and what it was asked.
+const appFolderData = new Map<string, { path: string; bytes: number; used: boolean }[]>();
+let appFoldersFail: 'backup' | 'restore' | null = null;
+const appFolderCalls: { slug: string; what: string; body: any }[] = [];
 const serviceListFails = new Set<string>(); // fake agent: the bucket cannot be listed for these
 // Project backups only the bucket has (no registry rows): slug -> times, newest first.
 const bucketOnly = new Map<string, string[]>();
@@ -862,6 +866,30 @@ before(async () => {
     if ((m = /^\/apps\/([^/]+)\/env$/.exec(url))) {
       if (req.method === 'PUT') appEnv[m[1]] = body.values;
       return send({ values: appEnv[m[1]] ?? {} });
+    }
+    if ((m = /^\/apps\/([^/]+)\/folders(\/[a-z]+)?$/.exec(url))) {
+      const what = `${req.method} ${m[2] ?? ''}`.trim();
+      if (what !== 'GET') appFolderCalls.push({ slug: m[1], what, body });
+      const have = appFolderData.get(m[1]) ?? [];
+      if (what === 'GET') return send({ folders: have });
+      if (what === 'DELETE') {
+        appFolderData.set(
+          m[1],
+          have.filter((f) => f.path !== body.path),
+        );
+        return send({ deleted: body.path });
+      }
+      if (what === 'POST /backup') {
+        if (appFoldersFail === 'backup') return send({ error: 'the bucket is full' }, 502);
+        const objects = Object.fromEntries(have.map((f) => [f.path, f.bytes]));
+        return send({ prefix: have.length ? `_apps/${m[1]}/2026-12-20/003000Z` : null, objects });
+      }
+      if (what === 'GET /backups')
+        return send({
+          backups: have.length ? [{ prefix: `_apps/${m[1]}/2026-12-20/003000Z`, complete: true, objects: {} }] : [],
+        });
+      if (appFoldersFail === 'restore') return send({ error: 'the backup is damaged; nothing was changed' }, 400);
+      return send({ restored: body.folders, left: [] });
     }
     if (/^\/apps\/[^/]+\/builds\/\d+\/log/.test(url)) return send({ text: '[hangar] ok\n', offset: 12, size: 12 });
     if (req.method === 'DELETE' && /^\/apps\/[^/]+$/.test(url)) return send({ ok: true });
@@ -3516,6 +3544,158 @@ test('restore-all: the core restart between install and dr apply keeps what is t
   } finally {
     await call('/api/services/drboot', { method: 'DELETE', cookie: member, body: { confirm: 'drboot' } });
     await waitFor(() => !fakeServices.has('drboot'));
+  }
+});
+
+test('persistent folders: the setting, their data, backups, restore and deletion', async () => {
+  const slug = 'keeps';
+  const at = `/api/apps/${slug}`;
+  const c = await call('/api/apps', {
+    method: 'POST',
+    cookie: member,
+    body: {
+      name: 'Keeps',
+      slug,
+      repoUrl: 'acme/keeps',
+      domain: 'keeps.example.com',
+      folders: ['/app/uploads/', '/app/uploads', '/data'],
+    },
+  });
+  assert.equal(c.status, 201, c.text);
+  await waitApp(slug, member, (j) => j.app.status === 'live');
+  assert.deepEqual((appDeploys.at(-1) as any).folders, ['/app/uploads', '/data']);
+  const patch = (folders: unknown) => call(at, { method: 'PATCH', cookie: member, body: { folders } });
+  for (const [folders, code] of [
+    [['/app'], 'APP_FOLDER_INVALID'],
+    [['/etc'], 'APP_FOLDER_INVALID'],
+    [['/app/../x'], 'APP_FOLDER_INVALID'],
+    [['uploads'], 'APP_FOLDER_INVALID'],
+    [['/data', '/data/sub'], 'APP_FOLDER_NESTED'],
+    [Array.from({ length: 11 }, (_, i) => `/d${i}`), 'APP_FOLDERS_TOO_MANY'],
+  ] as const) {
+    const r = await patch(folders);
+    assert.deepEqual([r.status, r.json.code], [400, code], r.text);
+  }
+
+  appFolderData.set(slug, [
+    { path: '/app/uploads', bytes: 2048, used: true },
+    { path: '/old', bytes: 1024, used: false },
+  ]);
+  assert.deepEqual((await patch(['/app/uploads', '/new'])).json.app.folders, ['/app/uploads', '/new']);
+  const listed = (await call(`${at}/folders`, { cookie: member })).json;
+  assert.deepEqual(listed.folders, [
+    { path: '/app/uploads', bytes: 2048, used: true, pending: false },
+    { path: '/new', bytes: null, used: false, pending: true },
+    { path: '/old', bytes: 1024, used: false, pending: false },
+  ]);
+
+  // Only data the app does not use, and only by its name.
+  const del = (path: string, confirm = path) =>
+    call(`${at}/folders`, { method: 'DELETE', cookie: member, body: { path, confirm } });
+  assert.equal((await del('/app/uploads')).json.code, 'APP_FOLDER_IN_USE');
+  assert.equal((await del('/old', 'old')).json.code, 'APP_FOLDER_CONFIRM_MISMATCH');
+  assert.equal((await del('/nope')).json.code, 'APP_FOLDER_NOT_FOUND');
+  assert.equal((await del('/old')).status, 200);
+
+  const b = await call(`${at}/folders/backups`, { method: 'POST', cookie: member });
+  assert.deepEqual([b.json.backup.status, b.json.backup.bytes], ['ok', 2048], b.text);
+  const source = b.json.backup.prefix as string;
+  const restore = (body: object, cookie = member) => call(`${at}/folders/restore`, { method: 'POST', cookie, body });
+  const identity = 'AGE-SECRET-KEY-1TEST';
+  assert.equal((await restore({ source })).json.code, 'BACKUP_KEY_REQUIRED');
+  assert.equal((await restore({ source: '_services/x/2026-12-20/003000Z', identity })).json.code, 'BACKUP_INVALID');
+  // Another app's backup only for someone who can open that app.
+  assert.equal((await restore({ source: '_apps/notmine/2026-12-20/003000Z', identity })).json.code, 'BACKUP_NOT_FOUND');
+  appFoldersFail = 'restore';
+  assert.equal((await restore({ source, identity })).status, 400);
+  appFoldersFail = null;
+  const last = async () => (await call(`${at}/folders`, { cookie: member })).json.restore;
+  assert.match(JSON.stringify(await last()), /"error".*damaged/);
+  assert.equal((await restore({ source, identity })).status, 200);
+  assert.equal((await last()).state, 'ok');
+  assert.deepEqual(appFolderCalls.at(-1)!.body.folders, ['/app/uploads', '/new']);
+  const rdb = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
+  const trail = rdb.prepare(`SELECT target, detail FROM audit WHERE action = 'app.restore'`).all();
+  rdb.close();
+  assert.ok(trail.length && !JSON.stringify(trail).includes('AGE-SECRET'), 'the key is not in the audit log');
+
+  const settings = (await call('/api/backup-settings', { cookie: admin })).json;
+  assert.equal(settings.items.find((i: any) => i.key === `app:${slug}`).last.status, 'ok');
+  assert.equal(
+    (await call('/api/backups/sources', { cookie: admin })).text.includes(`app:${slug}`),
+    false,
+    'not a project to restore',
+  );
+
+  // The last backup fails: the app stays, until that is accepted.
+  const was = backupConfigured;
+  backupConfigured = true;
+  appFoldersFail = 'backup';
+  try {
+    const no = await call(at, { method: 'DELETE', cookie: member, body: { confirm: slug } });
+    assert.deepEqual([no.status, no.json.code], [502, 'APP_LAST_BACKUP_FAILED'], no.text);
+    assert.equal((await call(at, { cookie: member })).status, 200);
+    assert.equal(appFolderCalls.at(-1)!.body.all, true, 'also what is off the list');
+    const yes = await call(at, { method: 'DELETE', cookie: member, body: { confirm: slug, skipBackup: true } });
+    assert.equal(yes.status, 200, yes.text);
+  } finally {
+    appFoldersFail = null;
+    backupConfigured = was;
+    appFolderData.delete(slug);
+  }
+});
+
+test('restore-all: persistent folders come back before the app starts; without them it does not', async () => {
+  for (const slug of ['drkeep', 'drlost', 'drnone']) {
+    const body = { name: slug, slug, repoUrl: `acme/${slug}`, domain: `${slug}.example.com`, folders: ['/data'] };
+    const c = await call('/api/apps', { method: 'POST', cookie: admin, body });
+    assert.equal(c.status, 201, c.text);
+    await waitApp(slug, admin, (j) => j.app.status === 'live');
+  }
+  const run = async (slug: string) => {
+    const rdb = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
+    rdb
+      .prepare(`UPDATE apps SET status = 'restoring', live_deployment_id = NULL, active_port = NULL WHERE slug = ?`)
+      .run(slug);
+    drMarker(rdb);
+    rdb.close();
+    return cli(['dr', 'apply'], 'AGE-SECRET-KEY-1DRTEST\n');
+  };
+  const kept = [{ path: '/data', bytes: 10, used: true }];
+  try {
+    appFolderData.set('drkeep', kept);
+    const calls = agentCalls.length;
+    const ok = await run('drkeep');
+    assert.equal(ok.code, 0, ok.out);
+    assert.match(ok.out, /app drkeep: persistent folders from _apps\/drkeep\/2026-12-20\/003000Z/);
+    const mine = agentCalls.slice(calls);
+    const [data, deploy] = ['/folders/restore', '/deploy'].map((x) => mine.indexOf(`POST /apps/drkeep${x}`));
+    assert.ok(data >= 0 && deploy > data, mine.join('\n'));
+    const j = (await call('/api/apps/drkeep', { cookie: admin })).json;
+    assert.equal(j.app.status, 'live');
+    assert.ok(!j.deployments.some((d: any) => /persistent folders/.test(d.error ?? '')), 'no failure left behind');
+
+    appFolderData.set('drlost', kept);
+    appFoldersFail = 'restore';
+    const deploys = appDeploys.length;
+    const lost = await run('drlost');
+    assert.equal(lost.code, 1, lost.out);
+    assert.match(lost.out, /app drlost: NOT STARTED, its persistent folders were not restored: .*damaged/);
+    assert.match(lost.out, /apps 0\/1/);
+    assert.equal(appDeploys.length, deploys, 'not started with empty folders');
+    const l = (await call('/api/apps/drlost', { cookie: admin })).json;
+    assert.equal(l.app.status, 'failed');
+    assert.match(l.deployments[0].error, /damaged.*Folders page/);
+    appFoldersFail = null;
+
+    const none = await run('drnone');
+    assert.equal(none.code, 0, none.out);
+    assert.match(none.out, /app drnone: NO BACKUP of its persistent folders \(\/data\)/);
+  } finally {
+    appFoldersFail = null;
+    appFolderData.clear();
+    for (const slug of ['drkeep', 'drlost', 'drnone'])
+      await call(`/api/apps/${slug}`, { method: 'DELETE', cookie: admin, body: { confirm: slug } });
   }
 });
 
@@ -6242,6 +6422,8 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
         if (m.method === 'PUT' && m.path === '/proxy/sites')
           nodeSites.push({ at: seen.length - 1, domains: m.body.sites.map((x: { domain: string }) => x.domain) });
         onNodeReq?.(`${m.method} ${m.path}`);
+        if (/^\/apps\/[^/]+\/folders$/.test(m.path))
+          return ws.send(JSON.stringify({ t: 'res', id: m.id, status: 200, body: { folders: [] } }));
         if (m.path === '/proxy/withdrawn') {
           withdrawnAsks.push(m.body.domains);
           const reply = (status: number, body: unknown) =>
@@ -6998,6 +7180,12 @@ test('servers: join over a WebSocket, answer requests, update, remove', async ()
     const reg = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
     reg.prepare(`UPDATE apps SET active_port = 54777 WHERE slug = 'farapp'`).run(); // as if live (upload apps wait for files)
     reg.close();
+    // The data of persistent folders does not travel.
+    const keep = (folders: string[]) => call('/api/apps/farapp', { method: 'PATCH', cookie: admin, body: { folders } });
+    assert.equal((await keep(['/data'])).status, 200);
+    const stays = await call('/api/apps/farapp/move', { method: 'POST', cookie: admin, body: { server: 'main' } });
+    assert.deepEqual([stays.status, stays.json.code], [409, 'MOVE_APP_HAS_FOLDERS'], stays.text);
+    assert.equal((await keep([])).status, 200);
     const ca = await call('/api/apps/farapp', { method: 'PATCH', cookie: admin, body: { catchAll: true } });
     assert.equal(ca.status, 200, `one catch-all per server: ${ca.text}`);
     await waitFor(() =>
@@ -8225,7 +8413,9 @@ test('quotas: counts, memory, CPU ceiling, allowed servers and domains, soft dis
           ? { services: [] }
           : m.path === '/disk/usage'
             ? { bytes: {} }
-            : {};
+            : m.path.endsWith('/folders')
+              ? { folders: [] }
+              : {};
       ws.send(JSON.stringify({ t: 'res', id: m.id, status: 200, body }));
     };
   });
@@ -9916,6 +10106,7 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
           nodeProxy[site.domain] = { state: 'ok', message: 'active', at: new Date().toISOString() };
       } else if (m.path === '/proxy/status') body = nodeProxy;
       else if (/\/secret-files$/.test(m.path)) body = { count: 0, hash: '' };
+      else if (/\/folders$/.test(m.path)) body = { folders: [] };
       else if ((bk = /^\/services\/([^/]+)\/backup$/.exec(m.path)))
         body = { prefix: `_services/${bk[1]}/2026-12-10/010000Z`, objects: { 'db.dump.age': 1 } };
       const reply = () => ws.send(JSON.stringify({ t: 'res', id: m.id, status, body }));
@@ -10991,7 +11182,18 @@ test('MCP token scopes: chosen projects, apps, services, groups and servers, and
   // Exactly these tools: a new one is closed to limited tokens until someone decides otherwise (tool.ts).
   const ANY = ['hangar_check_domain', 'hangar_check_url', 'hangar_status'];
   const APP = [
-    ...['delete_job', 'deploy', 'get', 'get_deployment', 'get_stats', 'list', 'list_env', 'list_files', 'list_jobs'],
+    ...[
+      'delete_job',
+      'deploy',
+      'folders',
+      'get',
+      'get_deployment',
+      'get_stats',
+      'list',
+      'list_env',
+      'list_files',
+      'list_jobs',
+    ],
     ...['logs', 'manage', 'read_files', 'rollback', 'routes', 'run_job', 'save_job', 'secret_files', 'set_env'],
     ...['update', 'write_files'],
   ].map((x) => `app_${x}`);

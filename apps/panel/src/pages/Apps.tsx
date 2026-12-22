@@ -79,6 +79,8 @@ export type AppItem = {
   proxyTimeout?: number | null;
   deployStrategy?: 'overlap' | 'single';
   releaseCommand?: string;
+  // Paths whose content every deploy keeps.
+  folders?: string[];
   // Secret files changed since the live version was deployed.
   secretFilesPending?: boolean;
   // CPU limit in cores (container, workers, cron jobs); null = none.

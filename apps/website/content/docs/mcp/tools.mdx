@@ -655,7 +655,7 @@ Progress and result of a move between supabase.com and Hangar (log, errors, and 
 
 ## Apps (`app_*`)
 
-23 tools.
+24 tools.
 
 ### app_list
 
@@ -706,6 +706,7 @@ Creates an app. With repo_url it is built from that Git repo (public, or private
 | `required_checks` | `array of string` |  | With deploy_after_checks: names of the check runs (job names) or commit status contexts that must pass, e.g. ["test", "lint"]; "test" also matches matrix jobs like "test (20)". [] = every check on the commit (except Hangar's own). |
 | `deploy_strategy` | `"overlap" \| "single"` |  | overlap (default): zero downtime, the new version starts next to the old one and takes over when healthy. single: the old version stops first (a few seconds of downtime); use it for apps with in-process schedulers or cron jobs that must never run twice. |
 | `release_command` | `string` |  | Runs once from the new image, with the app's variables, before the new version starts; if it fails the deploy fails and the old version keeps running. For database migrations, e.g. "npx prisma migrate deploy". Empty = automatic: Laravel apps with a database run "php artisan migrate --force", others nothing. "true" = run nothing. |
+| `folders` | `array of string` |  | Persistent folders: full paths in the container whose content every deploy, restart and rollback keeps (uploads, a SQLite file), e.g. ["/app/storage/app"]. Everything else in the container is replaced by a deploy. At most 10; not /app itself. Applies with the next deploy. Taking a path off the list keeps its data (delete it in the panel). Backed up with the nightly backups; an app with folders cannot be moved to another server. |
 | `proxy_timeout` | `integer \| null` |  | Seconds the proxy waits for data on a connection to the app's own domain before closing it (WebSockets, long polling, slow responses), 10-86400. null = default (1 hour in nginx, none in Caddy). |
 | `catch_all` | `boolean` |  | Host names no other site serves on the app's server go to this app (SaaS apps behind Cloudflare for SaaS, wildcard DNS). At most one app per server; the app needs a domain, whose certificate is used (works behind a TLS-terminating proxy such as Cloudflare in SSL mode Full). |
 | `clean_urls` | `boolean` |  | Static sites: /about serves about.html and /about.html redirects to /about (default true). |
@@ -752,6 +753,7 @@ Changes an app's settings (address, Supabase link, services, build settings, mem
 | `required_checks` | `array of string` |  | With deploy_after_checks: names of the check runs (job names) or commit status contexts that must pass, e.g. ["test", "lint"]; "test" also matches matrix jobs like "test (20)". [] = every check on the commit (except Hangar's own). |
 | `deploy_strategy` | `"overlap" \| "single"` |  | overlap (default): zero downtime, the new version starts next to the old one and takes over when healthy. single: the old version stops first (a few seconds of downtime); use it for apps with in-process schedulers or cron jobs that must never run twice. |
 | `release_command` | `string` |  | Runs once from the new image, with the app's variables, before the new version starts; if it fails the deploy fails and the old version keeps running. For database migrations, e.g. "npx prisma migrate deploy". Empty = automatic: Laravel apps with a database run "php artisan migrate --force", others nothing. "true" = run nothing. |
+| `folders` | `array of string` |  | Persistent folders: full paths in the container whose content every deploy, restart and rollback keeps (uploads, a SQLite file), e.g. ["/app/storage/app"]. Everything else in the container is replaced by a deploy. At most 10; not /app itself. Applies with the next deploy. Taking a path off the list keeps its data (delete it in the panel). Backed up with the nightly backups; an app with folders cannot be moved to another server. |
 | `proxy_timeout` | `integer \| null` |  | Seconds the proxy waits for data on a connection to the app's own domain before closing it (WebSockets, long polling, slow responses), 10-86400. null = default (1 hour in nginx, none in Caddy). |
 | `catch_all` | `boolean` |  | Host names no other site serves on the app's server go to this app (SaaS apps behind Cloudflare for SaaS, wildcard DNS). At most one app per server; the app needs a domain, whose certificate is used (works behind a TLS-terminating proxy such as Cloudflare in SSL mode Full). |
 | `clean_urls` | `boolean` |  | Static sites: /about serves about.html and /about.html redirects to /about (default true). |
@@ -840,7 +842,7 @@ Stops, starts or restarts the running version (and its workers). A static site: 
 
 **Delete app** · `destructive`
 
-Deletes an app: its containers, images, env, source on Hangar, jobs and workers. Ask the user first.
+Deletes an app: its containers, images, env, source on Hangar, jobs, workers and the data of its persistent folders (after a last backup, if backups are set up). Ask the user first.
 
 | Name | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -957,6 +959,17 @@ Files mounted read-only into the app's containers (the app, its workers and cron
 | `path` | `string` |  | Absolute path inside the container, e.g. /run/secrets/apple.p8 (letters, digits and . _ @ + = -; not system paths like /etc/hosts or /proc). |
 | `content` | `string` |  | set: the file content. |
 | `encoding` | `"text" \| "base64"` |  | set: text (default, utf8) or base64 for binary files. |
+
+### app_folders
+
+**Persistent folders of an app** · `read-only mode` `limited token`
+
+The app's persistent folders with the size of their data, and their backups. Choose the folders with app_update (folders). backup takes an encrypted backup now. Restoring a backup and deleting a folder's data are done in the panel.
+
+| Name | Type | Required | Description |
+| --- | --- | --- | --- |
+| `app` | `string` | yes | App slug (from app_list). |
+| `action` | `"list" \| "backup"` | yes |  |
 
 ### app_routes
 

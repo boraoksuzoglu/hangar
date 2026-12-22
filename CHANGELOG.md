@@ -13,6 +13,7 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 - **Laravel, Symfony and plain PHP** apps, from Git or uploaded files, without a Dockerfile. For Laravel, Hangar makes the app key, connects a linked database, runs migrations before a new version goes live, and offers the queue worker and the scheduler on the Jobs tab.
 - **Command before going live** (app settings → Advanced): runs once from the new version before it starts, for example database migrations. If it fails, the old version keeps running.
+- **Persistent folders** for apps (the app's Folders page): uploads, a SQLite file and other files an app writes are kept by every deploy, backed up every night and restored from the panel. Disaster recovery brings them back before the app starts. An app that has them cannot be moved to another server yet.
 
 ## [0.4.0] - 2026-12-22
 

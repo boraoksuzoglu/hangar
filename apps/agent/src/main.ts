@@ -6,6 +6,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { backupFolders, deleteFolder, listFolderBackups, listFolders, restoreFolders } from './folders.ts';
 import { startConfig } from './config.ts';
 import {
   AgentError,
@@ -372,6 +373,11 @@ const originDir = (kind: string, slug: string) => {
 route('PUT', '/origins/:kind/:slug', async (p, b) => markOrigin(originDir(p.kind, p.slug), b?.mark));
 route('POST', '/origins/:kind/:slug/verify', async (p, b) => verifyOrigin(originDir(p.kind, p.slug), b?.mark));
 route('GET', '/apps/:slug/env', async (p) => ({ values: await readAppEnv(p.slug) }));
+route('GET', '/apps/:slug/folders', async (p) => listFolders(p.slug));
+route('DELETE', '/apps/:slug/folders', async (p, b) => deleteFolder(p.slug, b?.path));
+route('POST', '/apps/:slug/folders/backup', async (p, b) => backupFolders(p.slug, { all: b?.all === true }));
+route('GET', '/apps/:slug/folders/backups', async (p) => listFolderBackups(p.slug));
+route('POST', '/apps/:slug/folders/restore', async (p, b) => restoreFolders(p.slug, b ?? {}));
 route('GET', '/apps/:slug/secret-files', async (p) => listSecretFiles(p.slug));
 route('PUT', '/apps/:slug/secret-files', async (p, b) => writeSecretFiles(p.slug, b ?? {}));
 route('PUT', '/apps/:slug/env', async (p, b) => writeAppEnv(p.slug, b?.values ?? {}, b?.receipt));

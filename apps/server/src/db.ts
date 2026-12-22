@@ -591,11 +591,16 @@ const migrations: string[] = [
   `
   ALTER TABLE apps ADD COLUMN release_command TEXT NOT NULL DEFAULT '';
   `,
+  // 38: paths in the app's containers whose content every deploy keeps
+  // (app-folders.ts), a JSON array.
+  `
+  ALTER TABLE apps ADD COLUMN folders TEXT NOT NULL DEFAULT '[]';
+  `,
 ];
 
 // Bump with every new migration: a deleted or reordered entry then fails at
 // startup instead of silently skipping or repeating schema changes.
-const LATEST = 37;
+const LATEST = 38;
 if (migrations.length !== LATEST)
   throw new Error(`db.ts has ${migrations.length} migrations, expected ${LATEST}: migrations are append-only`);
 

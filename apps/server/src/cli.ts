@@ -224,8 +224,26 @@ async function main() {
   } else if (group === 'app' && cmd === 'delete') {
     const a = getApp(args[0] ?? '');
     if (!a) throw new Error('app not found');
-    await deleteApp(user, a, a.slug);
+    await deleteApp(user, a, a.slug, { skipBackup: flags.has('--no-backup') });
     console.log(`app ${a.slug} deleted`);
+  } else if (group === 'app' && (cmd === 'backup' || cmd === 'restore')) {
+    // Its persistent folders. restore: <app> <source>, the private key on stdin.
+    const a = getApp(args[0] ?? '');
+    if (!a) throw new Error('app not found');
+    const f = await import('./app-folders.ts');
+    if (cmd === 'backup') {
+      const b = await f.backupFolders(a, 'manual', user.id);
+      if (!b) throw new Error('this app has no persistent folder with data yet');
+      console.log(`backup: ${b.status} ${b.prefix ?? ''} ${b.bytes} bytes ${b.message}`);
+      if (b.status !== 'ok') process.exitCode = 1;
+    } else {
+      let identity = '';
+      for await (const chunk of process.stdin) identity += chunk;
+      const r = await f.restoreFolders(user, a, { source: args[1], identity });
+      console.log(
+        `app ${a.slug}: restored ${r.restored.join(', ')}${r.left.length ? `; not in the backup: ${r.left.join(', ')}` : ''}`,
+      );
+    }
   } else if (group === 'backup' && cmd === 'verify') {
     let identity = '';
     for await (const chunk of process.stdin) identity += chunk;

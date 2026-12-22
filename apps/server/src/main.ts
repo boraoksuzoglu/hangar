@@ -30,6 +30,7 @@ import * as uptime from './uptime.ts';
 import * as stats from './stats.ts';
 import * as jobs from './jobs.ts';
 import * as secretFiles from './secret-files.ts';
+import * as appFolders from './app-folders.ts';
 import * as appRoutes from './app-routes.ts';
 import * as addresses from './domains.ts';
 import { effectiveWatchPaths, watchPathsOf } from './app-watch.ts';
@@ -1345,6 +1346,7 @@ function appView(a: App & { owner_email?: string | null }, live?: { memBytes: nu
     proxyTimeout: a.proxy_timeout_s ?? null,
     deployStrategy: a.deploy_strategy,
     releaseCommand: a.release_command,
+    folders: appFolders.foldersOf(a),
     deployAfterChecks: a.deploy_after_checks === 1,
     requiredChecks: requiredChecksOf(a),
     secretFilesPending: secretFiles.secretFilesPending(a),
@@ -1392,7 +1394,8 @@ api.patch('/apps/:slug', async (c) => {
 api.delete('/apps/:slug', async (c) => {
   const a = appForUser(c.get('user'), c.req.param('slug'));
   fresh(c);
-  await deleteApp(c.get('user'), a, (await body(c)).confirm);
+  const b = await body(c);
+  await deleteApp(c.get('user'), a, b.confirm, { skipBackup: b.skipBackup === true });
   return c.json({ ok: true });
 });
 
@@ -1451,6 +1454,38 @@ api.put('/apps/:slug/env', async (c) => {
   await writeEnv(c.get('user'), a, b.values);
   if (b.redeploy === true) enqueueDeploy(a, 'env', c.get('user').id);
   return c.json({ ok: true });
+});
+
+// ---- persistent folders: their data and its backups ----
+api.get('/apps/:slug/folders', async (c) => {
+  const a = appForUser(c.get('user'), c.req.param('slug'));
+  const [folders, status] = await Promise.all([appFolders.listFolders(a), backupStatus()]);
+  return c.json({
+    folders,
+    configured: status.configured,
+    history: appFolders.folderBackupHistory(a.slug),
+    restore: appFolders.lastRestore(a.slug),
+  });
+});
+api.delete('/apps/:slug/folders', async (c) => {
+  const a = appForUser(c.get('user'), c.req.param('slug'));
+  fresh(c);
+  const b = await body(c);
+  await appFolders.deleteFolder(c.get('user'), a, b.path, b.confirm);
+  return c.json({ ok: true });
+});
+api.post('/apps/:slug/folders/backups', async (c) => {
+  const a = appForUser(c.get('user'), c.req.param('slug'));
+  if (!(await appFolders.foldersWithData(a)).some((f) => f.used)) throw new HttpError(409, 'APP_FOLDERS_NONE');
+  const done = await appFolders.soon(appFolders.backupFolders(a, 'manual', c.get('user').id));
+  // Still running: its row says so.
+  return c.json({ backup: done ?? appFolders.folderBackupHistory(a.slug, 1)[0] ?? null }, done ? 200 : 202);
+});
+api.post('/apps/:slug/folders/restore', async (c) => {
+  const a = appForUser(c.get('user'), c.req.param('slug'));
+  fresh(c);
+  const done = await appFolders.soon(appFolders.restoreFolders(c.get('user'), a, await body(c)));
+  return c.json(done ?? { running: true }, done ? 200 : 202);
 });
 
 // ---- secret files (write-only: never the content) ----
@@ -2295,6 +2330,23 @@ api.get('/backup-settings', adminOnly, async (c) => {
     lastOk: last[`svc:${x.slug}`]?.finished_at ?? null,
     last: lastAny(`svc:${x.slug}`) ?? null,
   }));
+  const apps = (
+    db.prepare(`SELECT slug, name, status FROM apps WHERE folders != '[]' ORDER BY name`).all() as {
+      slug: string;
+      name: string;
+      status: string;
+    }[]
+  ).map((x) => ({
+    key: `app:${x.slug}`,
+    kind: 'app',
+    slug: x.slug,
+    name: x.name,
+    status: x.status,
+    override: s.items[`app:${x.slug}`] ?? null,
+    frequency: freqOf(s, `app:${x.slug}`),
+    lastOk: last[`app:${x.slug}`]?.finished_at ?? null,
+    last: lastAny(`app:${x.slug}`) ?? null,
+  }));
   const next = (['daily', '12h', '6h'] as const).map((f) => {
     const l = lastSlot(s.time, f)!;
     const every = f === 'daily' ? 24 : f === '12h' ? 12 : 6;
@@ -2303,7 +2355,7 @@ api.get('/backup-settings', adminOnly, async (c) => {
   return c.json({
     settings: s,
     target,
-    items: [...projects, ...services],
+    items: [...projects, ...services, ...apps],
     hangar: lastAny('_hangar') ?? null,
     next: Object.fromEntries(next),
     running: scheduleRunning(),

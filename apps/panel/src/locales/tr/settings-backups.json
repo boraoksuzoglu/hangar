@@ -9,7 +9,8 @@
     "registry": "Hangar",
     "project": "proje",
     "service": "servis",
-    "app": "uygulama"
+    "app": "uygulama",
+    "appFolders": "uygulama klasörleri"
   },
   "target": {
     "title": "Yedek deposu",

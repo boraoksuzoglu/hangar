@@ -358,7 +358,22 @@ check "php: hidden files are not served" test "$(phpget /.hidden)" = ' 404'
 api PATCH /apps/ciphp '{"releaseCommand":"exit 3"}' >/dev/null
 check "php: a failed command fails the deploy" test "$(php_deploy)" != live
 check "php: the old version still answers" test "$(phpget /)" = 'on released user 200'
+
+step "Persistent folders: kept by a deploy, backup, damage, restore"
+api PATCH /apps/ciphp '{"releaseCommand":"php release.php","folders":["/app/uploads"]}' >/dev/null
+check "folders: deployed" test "$(php_deploy)" = live
+phpin() { docker exec "$(docker ps -q --filter label=hangar.app=ciphp | head -n 1)" "$@"; }
+check "folders: the app can write to it" phpin sh -c 'echo "ci photo" > /app/uploads/ci.txt'
+check "folders: deployed again" test "$(php_deploy)" = live
+check "folders: the file is still there" test "$(phpin cat /app/uploads/ci.txt)" = 'ci photo'
+out="$(cli app backup admin ciphp || true)"; echo "$out"; SRC_APP="$(echo "$out" | awk '{print $3}')"
+check "folders: backup" bash -c "[[ '$out' == 'backup: ok '* ]]"
+phpin sh -c 'echo broken > /app/uploads/ci.txt; echo x > /app/uploads/later.txt'
+check "folders: restore" bash -c "docker exec -i hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts app restore admin ciphp '$SRC_APP' < '$KEY' | grep -q 'restored /app/uploads'"
+check "folders: the file is back" test "$(phpin cat /app/uploads/ci.txt)" = 'ci photo'
+check "folders: what came after the backup is gone" bash -c "! docker exec \$(docker ps -q --filter label=hangar.app=ciphp | head -n 1) test -e /app/uploads/later.txt"
 cli app delete admin ciphp
+check "folders: deleted with the app" test -z "$(docker volume ls -q --filter label=hangar.appfolder=ciphp)"
 for s in cidb cicache; do cli service delete admin $s --no-backup; done
 
 step "WordPress: installed by Hangar, backup while it runs, damage, restore"

@@ -60,7 +60,7 @@ For **Laravel**, Hangar also:
 - runs `php artisan migrate --force` before a new version goes live, when there is a database, and `php artisan optimize` when it starts;
 - offers the **queue worker** and the **scheduler** on the Jobs tab.
 
-The files of a container are replaced by every deploy: store uploads on S3-compatible storage (`FILESYSTEM_DISK=s3`).
+The files of a container are replaced by every deploy. Uploads on the local disk need a [persistent folder](#persistent-folders): `/app/storage/app` for Laravel, which the app's **Folders** page offers. Or store them on S3-compatible storage (`FILESYSTEM_DISK=s3`).
 
 ### Command before going live
 
@@ -96,6 +96,20 @@ The Variables tab shows which names come from which link.
 ### Secret files
 
 For files such as an Apple `.p8` key or a Google service-account JSON. Choose an absolute path inside the container (for example `/run/secrets/apple.p8`; system paths such as `/proc` or `/etc/hosts` are refused). At most 20 files per app, 256 KB each. They are encrypted in the registry and **write-only**: the panel, the API and MCP only show the path, size, the start of the SHA-256 and the change time. Before every deploy, rollback and start they are written to the app's server and mounted read-only into the app, its workers and its cron jobs (not into the build). A change is applied by the next deploy.
+
+## Persistent folders
+
+A deploy replaces the app's container, and with it every file the app wrote. Folders you add on the app's **Folders** page are kept: uploads, a SQLite file, generated images.
+
+- Enter the **full path inside the container**. Apps built without a Dockerfile live in `/app`, so an `uploads` folder is `/app/uploads`. Up to 10 folders; `/app` itself and system folders are refused, because the first version's code would stay for ever.
+- The list applies with the **next deploy**. A new folder starts with the files the app ships at that path, and belongs to the user the app runs as.
+- The app, its workers, its scheduled jobs and the command before going live all see the same folders. A rollback changes the code, not the folders.
+- During a zero-downtime deploy the old and the new version run side by side for a moment and share the folders. For a SQLite file, choose **Settings → Advanced → Rollout → Single copy**.
+- Taking a folder off the list never deletes its data. It stays on the server until you delete it on the same page, add the folder again, or delete the app.
+
+They are backed up with the projects and services ([Backups](/docs/backups)). To restore, choose a backup on the Folders page and paste the private key. The backup is downloaded and checked first; then the app stops while the data is replaced. If that fails, the previous data is put back.
+
+Folders live on one server. An app that has them [cannot be moved](#moving-an-app) to another server yet: create the app there, deploy it, and restore a backup of the old app's folders (`cli.ts app restore <admin> <app> _apps/<old app>/<date>/<time>`, key on stdin).
 
 ## Jobs and workers
 

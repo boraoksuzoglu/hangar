@@ -11,9 +11,10 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { run, tail } from './exec.ts';
 import { AgentError } from './projects.ts';
-import { appDir, imageFramework, readAppEnv, validateEnv } from './apps.ts';
+import { appDir, imageFramework, notRestoring, readAppEnv, validateEnv } from './apps.ts';
 import { frameworkEnv } from './php.ts';
 import { secretFilesHash, secretMounts } from './secret-files.ts';
+import { folderMounts, foldersHash } from './folders.ts';
 import { cpusArgs, parseCpus } from './cpus.ts';
 
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,29}$/;
@@ -88,7 +89,7 @@ async function create(name: string, slug: string, kind: string, i: JobSpec, env:
   const net = `hangar-app-${slug}`;
   if ((await run('docker', ['network', 'inspect', net], { timeoutMs: 20_000 })).code !== 0)
     await run('docker', ['network', 'create', '--label', `hangar.app=${slug}`, net], { timeoutMs: 20_000 });
-  const mounts = await secretMounts(slug);
+  const mounts = [...(await folderMounts(slug)), ...(await secretMounts(slug))];
   const r = await run('docker', jobArgs(name, slug, kind, i, env, mounts), { timeoutMs: 120_000 });
   if (r.code !== 0) throw new AgentError(500, `could not create the container: ${tail(r.stderr)}`);
   for (const extra of i.networks ?? []) {
@@ -106,6 +107,7 @@ export async function runJob(
   i: Common & { name?: string; command?: string; memory?: string; timeoutS?: number },
 ) {
   check(slug, i);
+  notRestoring(slug);
   if (!i.command || i.command.length > 4000) throw new AgentError(400, 'command required');
   const memory = i.memory && MEM_RE.test(i.memory) ? i.memory : '256m';
   const name = `hangar-job-${slug}-${(i.name ?? 'run').slice(0, 20)}-${crypto.randomBytes(3).toString('hex')}`;
@@ -212,8 +214,10 @@ async function workerContainers(slug: string) {
 // they are replaced). An empty list stops them all.
 export async function syncWorkers(slug: string, i: Common & { workers?: Worker[] }) {
   const workers = i.workers ?? [];
-  if (workers.length) check(slug, i);
-  else appDir(slug);
+  if (workers.length) {
+    check(slug, i);
+    notRestoring(slug);
+  } else appDir(slug);
   for (const w of workers) {
     if (!NAME_RE.test(w.name)) throw new AgentError(400, `invalid worker name ${w.name}`);
     if (!w.command || w.command.length > 4000) throw new AgentError(400, `${w.name}: command required`);
@@ -222,6 +226,7 @@ export async function syncWorkers(slug: string, i: Common & { workers?: Worker[]
   const appEnv = await readAppEnv(slug);
   // New secret files replace the workers too.
   const files = await secretFilesHash(slug);
+  const folders = await foldersHash(slug);
   const want = new Map(
     workers.map((w) => {
       // A new CPU limit replaces the workers too (absent: same hash as before limits existed).
@@ -237,6 +242,7 @@ export async function syncWorkers(slug: string, i: Common & { workers?: Worker[]
             appEnv,
             i.networks ?? [],
             ...(files ? [files] : []),
+            ...(folders ? [`folders=${folders}`] : []),
             ...(cpus ? [`cpus=${cpus}`] : []),
           ]),
         )

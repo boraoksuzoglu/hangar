@@ -1,30 +1,51 @@
 {
   "backup": {
-    "failed": { "title": "Backup of {{slug}} failed" }
+    "failed": {
+      "title": "Backup of {{slug}} failed"
+    }
   },
   "nightly": {
-    "failed": { "title_one": "Backups: {{count}} failure", "title_other": "Backups: {{count}} failures" },
-    "incomplete": { "title": "Backup taken but incomplete" },
-    "ok": { "title": "Backups done: {{list}}" }
+    "failed": {
+      "title_one": "Backups: {{count}} failure",
+      "title_other": "Backups: {{count}} failures"
+    },
+    "incomplete": {
+      "title": "Backup taken but incomplete"
+    },
+    "ok": {
+      "title": "Backups done: {{list}}"
+    }
   },
   "parts": {
     "projects_one": "{{count}} project",
     "projects_other": "{{count}} projects",
     "services_one": "{{count}} service",
     "services_other": "{{count}} services",
+    "apps_one": "{{count}} app",
+    "apps_other": "{{count}} apps",
     "registry": "Hangar registry"
   },
   "verify": {
-    "failed": { "title": "Backup verification failed" },
+    "failed": {
+      "title": "Backup verification failed"
+    },
     "ok": {
       "text_one": "Backup verification: {{count}} backup restored, the counts match.",
       "text_other": "Backup verification: {{count}} backups restored, the counts match."
     }
   },
   "drill": {
-    "failed": { "title_one": "Restore drill: {{count}} error", "title_other": "Restore drill: {{count}} errors" },
-    "ok": { "title": "Restore drill passed", "titleWarnings": "Restore drill passed (with warnings)" },
-    "monthlyNotStarted": { "title": "The monthly restore drill did not start" }
+    "failed": {
+      "title_one": "Restore drill: {{count}} error",
+      "title_other": "Restore drill: {{count}} errors"
+    },
+    "ok": {
+      "title": "Restore drill passed",
+      "titleWarnings": "Restore drill passed (with warnings)"
+    },
+    "monthlyNotStarted": {
+      "title": "The monthly restore drill did not start"
+    }
   },
   "status": {
     "unavailable": {

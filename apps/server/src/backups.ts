@@ -31,6 +31,7 @@ import { heldBack, inRehearsal } from './rehearsal.ts';
 import { RESTORE_ALL_KEY } from './recover.ts';
 import { runningMove } from './move-journal.ts';
 import type { Service } from './services.ts';
+import type { App } from './apps.ts';
 
 export type BackupRow = {
   id: number;
@@ -167,7 +168,7 @@ export async function backupSources(user: User) {
   const rows = db
     .prepare(
       `SELECT project_slug AS slug, count(*) AS n, max(finished_at) AS last FROM backups
-       WHERE status = 'ok' AND project_slug NOT LIKE 'svc:%' AND project_slug != '_hangar' GROUP BY project_slug ORDER BY project_slug`,
+       WHERE status = 'ok' AND project_slug NOT LIKE '%:%' AND project_slug != '_hangar' GROUP BY project_slug ORDER BY project_slug`,
     )
     .all() as { slug: string; n: number; last: string | null }[];
   const out: { slug: string; n: number; last: string | null; bucket?: boolean }[] = rows.filter((r) => {
@@ -219,7 +220,7 @@ const FREQS: Freq[] = ['off', 'daily', '12h', '6h'];
 export type BackupSettings = {
   time: string; // HH:MM UTC of the first run of the day
   frequency: Freq; // default for projects and services
-  items: Record<string, Freq>; // "project:<slug>" / "service:<slug>" overrides
+  items: Record<string, Freq>; // "project:<slug>" / "service:<slug>" / "app:<slug>" overrides
   hangar: boolean; // Hangar's own state, daily
 };
 
@@ -253,7 +254,7 @@ export function setBackupSettings(
     if (!input.items || typeof input.items !== 'object') throw new HttpError(400, 'LIST_INVALID');
     next.items = {};
     for (const [k, v] of Object.entries(input.items as Record<string, unknown>)) {
-      if (!/^(project|service):[a-z][a-z0-9-]{1,30}[a-z0-9]$/.test(k))
+      if (!/^(project|service|app):[a-z][a-z0-9-]{1,30}[a-z0-9]$/.test(k))
         throw new HttpError(400, 'BACKUP_ITEM_INVALID', { item: k });
       if (v === null || v === 'default') continue;
       if (!FREQS.includes(v as Freq))
@@ -459,6 +460,7 @@ export async function runDue(all = false) {
   const failures: string[] = [];
   let ran = 0;
   let services = 0;
+  let apps = 0;
   try {
     const s = backupSettings();
     // Not yet backed up since the last slot (a failed attempt is retried with backoff).
@@ -490,6 +492,20 @@ export async function runDue(all = false) {
       services++;
       const r = await backupService(slug, 'nightly').catch((e) => ({ status: 'error', message: (e as Error).message }));
       if (r.status !== 'ok') failures.push(`service ${slug}: ${r.message}`);
+    }
+    // Apps' persistent folders. One being restored after a disaster is left
+    // out: empty folders must not become the newest backup.
+    const { backupFolders } = await import('./app-folders.ts');
+    const withFolders = db
+      .prepare(`SELECT * FROM apps WHERE folders != '[]' AND status NOT IN ('new', 'restoring') ORDER BY slug`)
+      .all() as App[];
+    for (const a of withFolders) {
+      if (runningMove(db, 'app', a.slug) || !due(`app:${a.slug}`, `app:${a.slug}`)) continue;
+      const r = await backupFolders(a, 'nightly').catch((e) => ({ status: 'error', message: (e as Error).message }));
+      if (!r) continue; // not deployed with a folder yet
+      ran++;
+      apps++;
+      if (r.status !== 'ok') failures.push(`app ${a.slug}: ${r.message}`);
     }
     // Taken, but incomplete (a joined server was not reachable).
     const warnings: string[] = [];
@@ -532,8 +548,9 @@ export async function runDue(all = false) {
             title: notifyT('backups:nightly.ok.title', {
               list:
                 [
-                  notifyT('backups:parts.projects', { count: ran - services }),
+                  notifyT('backups:parts.projects', { count: ran - services - apps }),
                   services ? notifyT('backups:parts.services', { count: services }) : '',
+                  apps ? notifyT('backups:parts.apps', { count: apps }) : '',
                 ]
                   .filter(Boolean)
                   .join(', ') + (s.hangar ? ` + ${notifyT('backups:parts.registry')}` : ''),

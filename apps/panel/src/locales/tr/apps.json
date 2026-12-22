@@ -100,6 +100,7 @@
     "deploys": "Deploy'lar",
     "source": "Kaynak",
     "env": "Değişkenler",
+    "folders": "Klasörler",
     "jobs": "İşler",
     "monitoring": "İzleme",
     "stats": "İstatistik",
@@ -263,7 +264,10 @@
       "title": "Uygulamayı sil",
       "desc": "Uygulama, değişkenleri ve deploy geçmişi silinir. Git reposu etkilenmez.",
       "confirmLabel": "Onaylamak için kısa adı yaz: {{slug}}",
-      "submit": "Kalıcı olarak sil"
+      "submit": "Kalıcı olarak sil",
+      "folders": "Uygulamanın kalıcı klasörlerindeki veriler de silinir. Yedekleme açıksa önce son bir yedek alınır.",
+      "skipBackup": "Son yedek almadan sil",
+      "skipBackupHint": "Kalıcı klasörlerdeki veriler son bir yedek alınmadan silinir; denetim kaydına yazılır."
     }
   },
   "source": {
@@ -306,6 +310,50 @@
     "pasteHint": "ya da içeriği aşağıya yapıştır (en fazla 256 KB)",
     "tooBig": "Dosya en fazla 256 KB olabilir.",
     "deployQueued": "Deploy sıraya alındı."
+  },
+  "folders": {
+    "title": "Kalıcı klasörler",
+    "desc": "Her deploy uygulamanın dosyalarını değiştirir. Uygulamanın bu klasörlere yazdıkları kalır: yüklenen dosyalar, bir SQLite dosyası. Worker'lar ve zamanlanmış görevler de aynı klasörleri görür.",
+    "pending": "Liste değişti. Uygulamak için yeniden deploy et.",
+    "empty": "Kalıcı klasör yok",
+    "emptyHint": "Uygulamanın çalışırken yazdığı dosyalar bir sonraki deploy'da kaybolur.",
+    "path": "Klasör",
+    "pathHint": "Container içindeki tam yol. Uygulamanın kodu /app içinde.",
+    "add": "Klasör ekle",
+    "addUsual": "{{path}} ekle",
+    "remove": "Listeden çıkar",
+    "keepAgain": "Yeniden sakla",
+    "deleteData": "Veriyi sil",
+    "state": {
+      "adding": "bir sonraki deploy'dan itibaren saklanır",
+      "removing": "bir sonraki deploy'a kadar kullanımda; verisi kalır",
+      "unused": "uygulama kullanmıyor, verisi hâlâ burada"
+    },
+    "deleteTitle": "{{path}} verisi silinsin mi?",
+    "deleteNotice": "Bu klasördeki her şey kalıcı olarak silinir. Alınmış yedekler saklama süresi boyunca durur.",
+    "deleteConfirm": "Onaylamak için yolu yaz: {{path}}",
+    "backups": {
+      "desc": "Gece yedekleriyle birlikte, şifreli alınır.",
+      "now": "Şimdi yedekle",
+      "notConfigured": "Yedekleme ayarlı değil.",
+      "empty": "Henüz yedek yok",
+      "emptyHint": "İlk yedek bu gece alınır.",
+      "running": "yedekleniyor…",
+      "restore": "Geri yükle",
+      "restoreTitle": "Klasörler bu yedekten geri yüklensin mi?",
+      "restoreNotice": "Klasörler bu yedekle değiştirilirken uygulama durur, sonra yeniden başlar. O zamandan beri eklenenler kaybolur; gerekliyse önce şimdiki durumu yedekle.",
+      "restored": "Klasörler geri yüklendi: {{date}}.",
+      "key": "Yedek anahtarı",
+      "keyHint": "AGE-SECRET-KEY-1… ile başlar; saklanmaz.",
+      "trigger": {
+        "nightly": "gece",
+        "manual": "elle",
+        "before-delete": "silmeden önce"
+      },
+      "restoring": "Klasörler geri yükleniyor. Veriler değiştirilirken uygulama durur.",
+      "notInBackup": "O yedekte olmadığı için olduğu gibi bırakılanlar: {{list}}.",
+      "restoreFailed": "Son geri yükleme başarısız oldu: {{reason}}"
+    }
   },
   "links": {
     "title": "Bağlantılar",

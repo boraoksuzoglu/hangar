@@ -37,7 +37,7 @@ type Target = {
 type Last = { status: string; started_at: string; finished_at: string | null; message: string } | null;
 type Item = {
   key: string;
-  kind: 'project' | 'service';
+  kind: 'project' | 'service' | 'app';
   slug: string;
   name: string;
   template?: string;
@@ -413,7 +413,13 @@ function ItemsSection({ d, onSaved }: { d: Data; onSaved: () => void }) {
               className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 border-b border-line py-2.5 last:border-0 sm:grid-cols-[minmax(0,1fr)_9rem_12rem]"
             >
               <Link
-                to={it.kind === 'project' ? `/projects/${it.slug}/backups` : servicePath(it)}
+                to={
+                  it.kind === 'project'
+                    ? `/projects/${it.slug}/backups`
+                    : it.kind === 'app'
+                      ? `/apps/${it.slug}/folders`
+                      : servicePath(it)
+                }
                 className="col-span-2 flex min-w-0 items-center gap-2.5 hover:underline sm:col-span-1"
               >
                 <span className="grid h-7 w-7 shrink-0 place-items-center rounded-tile bg-surface-2">
@@ -421,7 +427,15 @@ function ItemsSection({ d, onSaved }: { d: Data; onSaved: () => void }) {
                 </span>
                 <span className="truncate">{it.name}</span>
                 <span className="text-xs text-muted">
-                  {t(it.kind === 'project' ? 'kinds.project' : isReadyApp(it) ? 'kinds.app' : 'kinds.service')}
+                  {t(
+                    it.kind === 'project'
+                      ? 'kinds.project'
+                      : it.kind === 'app'
+                        ? 'kinds.appFolders'
+                        : isReadyApp(it)
+                          ? 'kinds.app'
+                          : 'kinds.service',
+                  )}
                 </span>
               </Link>
               <div className="min-w-0 text-xs text-muted sm:text-sm">

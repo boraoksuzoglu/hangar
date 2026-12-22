@@ -31,6 +31,7 @@
   "failing": "Failing: {{list}}",
   "hangarRegistry": "Hangar registry",
   "serviceName": "service {{name}}",
+  "appName": "app {{name}}",
   "updates": "Updates",
   "hangarRelease": "Hangar: version {{version}} is out (running {{current}})",
   "hangarCommits": "Hangar: {{count}} new changes",

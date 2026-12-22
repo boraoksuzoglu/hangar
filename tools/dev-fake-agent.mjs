@@ -5,6 +5,7 @@ import http from 'node:http';
 const port = Number(process.argv[2] ?? 54981);
 const projects = new Map();
 const envs = {};
+const folders = {}; // slug -> persistent folders with data
 const services = new Map();
 const apps = new Set();
 const fns = new Map(); // `${project}/${name}` -> { version, files, updated }
@@ -585,12 +586,24 @@ http
     if ((m = /^\/apps\/([^/]+)\/deploy$/.exec(url))) {
       apps.add(m[1]);
       await new Promise((r) => setTimeout(r, 4000));
+      const had = folders[m[1]] ?? [];
+      const want = body.folders ?? [];
+      folders[m[1]] = [
+        ...had.map((f) => ({ ...f, used: want.includes(f.path) })),
+        ...want.filter((p) => !had.some((f) => f.path === p)).map((p) => ({ path: p, bytes: 48_500_000, used: true })),
+      ];
       return send({
         image: `hangar-app/${m[1]}:${body.deployId}`,
         container: `hangar-app-${m[1]}-${body.deployId}`,
         commit: 'a1b2c3d4e5f6',
         commitMessage: 'Add landing page',
-        kind: m[1].includes('web') ? 'node:nextjs' : m[1].includes('landing') ? 'static:vite' : 'node:node',
+        kind: m[1].includes('web')
+          ? 'node:nextjs'
+          : m[1].includes('landing')
+            ? 'static:vite'
+            : m[1].includes('shop')
+              ? 'php:laravel'
+              : 'node:node',
         containerPort: 3000,
       });
     }
@@ -610,6 +623,15 @@ http
     if (/^\/apps\/[^/]+\/secret-files$/.test(url))
       return send(req.method === 'PUT' ? { count: (body.files ?? []).length, hash: '' } : { files: [] });
     if (/^\/apps\/[^/]+\/containers\/[^/]+\/(stop|start|restart)$/.test(url)) return send({ ok: true });
+    if ((m = /^\/apps\/([^/]+)\/folders(\/[a-z]+)?$/.exec(url))) {
+      const list = (folders[m[1]] ??= []);
+      if (m[2] === '/backup')
+        return send({ prefix: `_apps/${m[1]}/2026-01-01/003000Z`, objects: { 'x.tar.age': 48_500_000 } });
+      if (m[2] === '/backups') return send({ backups: [] });
+      if (m[2] === '/restore') return send({ restored: body.folders, left: [] });
+      if (req.method === 'DELETE') folders[m[1]] = list.filter((f) => f.path !== body.path);
+      return send({ folders: folders[m[1]] });
+    }
     if ((m = /^\/apps\/([^/]+)\/env$/.exec(url))) {
       if (req.method === 'PUT') envs[m[1]] = body.values;
       return send({ values: envs[m[1]] ?? { GREETING: 'hello' } });

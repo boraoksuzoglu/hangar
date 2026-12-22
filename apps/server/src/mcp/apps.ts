@@ -14,6 +14,7 @@ import { type Tool, appArg, confirmArg, need, str } from './tool.ts';
 import { effectiveWatchPaths } from '../app-watch.ts';
 import { checksOf, requiredChecksOf } from '../app-checks.ts';
 import { listSecretFiles } from '../secret-files.ts';
+import { foldersOf } from '../app-folders.ts';
 import { routesView } from '../app-routes.ts';
 import { groupRef } from '../groups.ts';
 
@@ -103,6 +104,12 @@ const settingsProps = {
     description:
       'Runs once from the new image, with the app\'s variables, before the new version starts; if it fails the deploy fails and the old version keeps running. For database migrations, e.g. "npx prisma migrate deploy". Empty = automatic: Laravel apps with a database run "php artisan migrate --force", others nothing. "true" = run nothing.',
   },
+  folders: {
+    type: 'array',
+    items: { type: 'string' },
+    description:
+      'Persistent folders: full paths in the container whose content every deploy, restart and rollback keeps (uploads, a SQLite file), e.g. ["/app/storage/app"]. Everything else in the container is replaced by a deploy. At most 10; not /app itself. Applies with the next deploy. Taking a path off the list keeps its data (delete it in the panel). Backed up with the nightly backups; an app with folders cannot be moved to another server.',
+  },
   proxy_timeout: {
     type: ['integer', 'null'],
     description:
@@ -148,6 +155,7 @@ function input(args: Record<string, any>) {
     proxy_timeout: 'proxyTimeout',
     deploy_strategy: 'deployStrategy',
     release_command: 'releaseCommand',
+    folders: 'folders',
     deploy_after_checks: 'deployAfterChecks',
     required_checks: 'requiredChecks',
     catch_all: 'catchAll',
@@ -204,6 +212,7 @@ export function appInfo(a: A.App) {
     proxy_timeout: a.proxy_timeout_s ?? null,
     deploy_strategy: a.deploy_strategy,
     release_command: a.release_command || undefined,
+    folders: foldersOf(a),
     ...(a.github_repo
       ? { deploy_after_checks: a.deploy_after_checks === 1, required_checks: requiredChecksOf(a) }
       : {}),
@@ -562,7 +571,7 @@ export function appTools(): Tool[] {
       name: 'app_delete',
       title: 'Delete app',
       description:
-        'Deletes an app: its containers, images, env, source on Hangar, jobs and workers. Ask the user first.',
+        'Deletes an app: its containers, images, env, source on Hangar, jobs, workers and the data of its persistent folders (after a last backup, if backups are set up). Ask the user first.',
       input: { type: 'object', properties: { app: appArg, confirm: confirmArg('app') }, required: ['app', 'confirm'] },
       destructive: true,
       run: async (a, ctx) => {

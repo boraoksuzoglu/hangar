@@ -1114,7 +1114,7 @@ const COPY_CHECK =
   "a=$(cd /hangar-from && find . | wc -l | tr -d ' ') && b=$(cd /hangar-to && find . | wc -l | tr -d ' ') && " +
   '{ [ "$a" -eq "$b" ] || { echo "the copy is incomplete: $a entries in the source, $b in the copy" >&2; exit 1; }; }';
 
-async function copyVolume(from: string, to: string, wipe: boolean) {
+export async function copyVolume(from: string, to: string, wipe: boolean) {
   await runOk(
     'docker',
     [

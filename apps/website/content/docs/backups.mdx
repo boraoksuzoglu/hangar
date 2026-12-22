@@ -19,6 +19,9 @@ Backups go to any S3-compatible bucket (Cloudflare R2, AWS S3, Backblaze B2, Min
 <project>/pitr/<database id>-<time>/   with point-in-time recovery on: one per archive period
   base/<YYYY-MM-DD>/<HHMMSS>Z/{base.tar.gz.age, label.age, vault-key.age, manifest.json}
   wal/<segment>.gz.age
+_apps/<app>/<YYYY-MM-DD>/<HHMMSS>Z/
+  *.tar.age         the app's persistent folders, one archive each
+  manifest.json     the folders' paths, object names and sizes (not encrypted)
 _services/<service>/<YYYY-MM-DD>/<HHMMSS>Z/
   …                 the service's dump or data volume
   manifest.json     object names and sizes, the template (not encrypted)
@@ -35,11 +38,12 @@ _hangar/<YYYY-MM-DD>/<HHMMSS>Z/
 
 Everything with `.age` at the end is encrypted: the data, the files, keys and settings, and the row counts. Anyone who can list or read the bucket but lacks the private key still sees:
 
-- **Object names**: the names (slugs) of projects and services, the names of joined servers and of the upload apps on them, the date and time of every backup and point-in-time recovery's WAL segment names.
+- **Object names**: the names (slugs) of projects, services and apps with persistent folders, the names of joined servers and of the upload apps on them, the date and time of every backup and point-in-time recovery's WAL segment names.
 - **Object sizes**, and so how large each backup is over time.
 - **`manifest.json`** of each backup, in plain JSON:
   - project: its name, folder, start time and duration, the object names and sizes, whether Vault's key is included, the public key (`age1…`), and the Supabase version (the upstream commit and the project's version);
   - service: its name and template (`postgres`, `redis`…), time and duration, the object names and sizes, the public key;
+  - app: its name, the paths of its persistent folders, time and duration, the object names and sizes, the public key;
   - point-in-time base backup: the project's name, folder, start and end time, the WAL position and file it starts at, its size, whether Vault's key is included;
   - `_hangar`: the time, the paths of the files inside `hangar.tar.age` (such as `apps/<app>/env` and `services/<service>/.env`, so the names of every app and service), and each joined server's name with the names of its apps and services.
 
@@ -59,14 +63,14 @@ The `_hangar` backup is what makes [disaster recovery](/docs/disaster-recovery) 
 
 ## Schedule
 
-- **Frequency**: off, once a day (default), every 12 hours or every 6 hours, with overrides per project and per service.
+- **Frequency**: off, once a day (default), every 12 hours or every 6 hours, with overrides per project, per service and per app with persistent folders.
 - **Time**: when the first backup of the day runs, in UTC (the panel shows your local time); default 00:30 (`HANGAR_BACKUP_TIME_UTC`). A run missed while the server was down happens when it is back. A failed run is tried again after 15 minutes, then 30, 60… (at most every 4 hours) until it succeeds or the next scheduled time comes.
 - **Also back up Hangar settings** (on by default): the `_hangar` backup, daily and within the hour after the registry changes.
 - **Back up all now** runs everything at once.
-- A project or service is backed up before it is deleted (a project also before an upgrade); if that backup fails, Hangar cannot tell whether backups are set up, or the backup settings are there but cannot be used (incomplete storage settings, a missing or malformed public key), the deletion or upgrade does not happen, also when it is tried again. Only a server without backup settings (no settings file, or one with nothing set in it) skips that backup; a settings file that has values but none of the storage settings (damaged, truncated) counts as unusable, not as "never set up". A service whose backup cannot be taken (it no longer starts) can be deleted with **Delete without a last backup**, which the audit log records.
+- A project, a service or an app with persistent folders is backed up before it is deleted (a project also before an upgrade); if that backup fails, Hangar cannot tell whether backups are set up, or the backup settings are there but cannot be used (incomplete storage settings, a missing or malformed public key), the deletion or upgrade does not happen, also when it is tried again. Only a server without backup settings (no settings file, or one with nothing set in it) skips that backup; a settings file that has values but none of the storage settings (damaged, truncated) counts as unusable, not as "never set up". A service whose backup cannot be taken (it no longer starts) can be deleted with **Delete without a last backup**, which the audit log records.
 - `HANGAR_BACKUP_PING_URL` (for example a healthchecks.io URL) is pinged after each scheduled run, or `<url>/fail` when something failed. Failures also send a **Backup failed** notification.
 
-Apps have no data to back up; what is needed to rebuild them (repository or uploaded source, env file, secret-file key, GitHub App, addresses) is in the `_hangar` backup. Uploaded source is limited to 300 MB per app (unpacked). A joined server that is offline during a run, or source over the limit, leaves that backup **taken, incomplete**: the backup list and the notification say what is missing, and a restore then uses the code from an older backup.
+Of an app, only its [persistent folders](/docs/apps#persistent-folders) are data; they are copied while the app runs, so a file being written at that moment can be half-written in the copy (for a busy SQLite file, let the app write its own dump into the folder too). What is needed to rebuild apps (repository or uploaded source, env file, secret-file key, GitHub App, addresses) is in the `_hangar` backup. Uploaded source is limited to 300 MB per app (unpacked). A joined server that is offline during a run, or source over the limit, leaves that backup **taken, incomplete**: the backup list and the notification say what is missing, and a restore then uses the code from an older backup.
 
 ## Restoring
 
@@ -101,6 +105,8 @@ docker exec -i hangar-core-1 node apps/server/src/cli.ts \
 
 Services are restored from their **Backups** section; the backup replaces the service's data. The backup is downloaded, decrypted and checked first, and a copy of the service's current data is kept during the restore: a wrong key, a damaged backup or a failed restore leaves the service as it was (the error says so). A Postgres service is restored in one transaction. The copy needs as much free disk as the service's data; it is taken of every data volume of the service and checked (as many files as the original) before the live data is touched, otherwise the restore does not start.
 
+An app's persistent folders are restored from its **Folders** page in the same way: downloaded and checked first, the app stopped while they are replaced, and the previous data put back if that fails. The copy kept meanwhile is labelled `hangar.appprerestore=<app>`.
+
 Each step has a deadline: reading a dump's table of contents 30 minutes, loading the data 5 hours; a step past it is stopped and the copy goes back. One transaction locks every table, index and sequence it replaces: a Postgres database with many thousands of them can exceed PostgreSQL's lock table (`max_locks_per_transaction`). The restore then fails with a message that says so, and nothing is changed; raise it for that service (`ALTER SYSTEM SET max_locks_per_transaction = 256;` as its superuser, then restart the service) and restore again.
 
 The copy is a Docker volume labelled `hangar.prerestore=<service>`, removed when the restore ends. If putting it back failed, or Hangar stopped in the middle of the restore, it stays: the service's status (and the agent's log when it starts) names it, and no later restore removes or overwrites it. Check the service's data, then remove the copies yourself (`docker volume ls --filter label=hangar.prerestore=<service>`, `docker volume rm …`); deleting the service removes them too. Point-in-time recovery for projects is described in [Supabase projects](/docs/supabase#backups-and-point-in-time-recovery).
@@ -119,7 +125,7 @@ The copy is a Docker volume labelled `hangar.prerestore=<service>`, removed when
 - **Hangar registry**: downloaded, decrypted and unpacked; compared with the live registry (users, projects, apps, services, groups, addresses, channels, schema version, age). What was added after the backup shows as a warning.
 - **Supabase projects**: the database is restored into a temporary Postgres; row counts are compared with the counts taken at backup time (exactly) and with the live database (the 10 largest tables; a large drop is a warning); Storage files are unpacked and counted; the settings archive is checked for the `.env`.
 - **Services**: Postgres with `pg_restore`, MongoDB with `mongorestore`, Redis's RDB loaded into a temporary Redis (key counts compared with the live one), volume archives (Uptime Kuma, Plausible) unpacked.
-- **Apps**: everything needed to rebuild them is checked in the registry backup.
+- **Apps**: everything needed to rebuild them is checked in the registry backup. The backups of their persistent folders are not opened by the drill or by backup verification yet; they are checked when they are restored.
 - Items on joined servers are opened on that server (on the main server, without live comparison, if it is offline).
 
 Each item's download, decryption and restore time is measured, and the report gives an **estimated total recovery time** per server.

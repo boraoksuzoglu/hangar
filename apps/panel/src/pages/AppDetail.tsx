@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type HTMLAttributes, type 
 import { MoveCard } from '../MoveCard.tsx';
 import { Link, Navigate, Route, Routes, useNavigate, useParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { api, errorText } from '../api.ts';
+import { api, ApiError, errorText } from '../api.ts';
 import { formatDate, formatDuration, formatList, formatNumber } from '../i18n/format.ts';
 import { GroupPicker } from '../Groups.tsx';
 import {
@@ -32,6 +32,7 @@ import { SourceTab } from './AppSource.tsx';
 import { StatsTab } from './Stats.tsx';
 import { AppStatus, BuildTypeOptions, repoLabel, type AppItem } from './Apps.tsx';
 import { SecretFilesSection } from './AppExtras.tsx';
+import { FoldersTab } from './AppFolders.tsx';
 import { LinkedEnv, LinksSection, type EnvSource } from './AppLinks.tsx';
 import { cpuHint, useMyQuota } from '../Quota.tsx';
 import { AddressesSection } from './Addresses.tsx';
@@ -172,7 +173,8 @@ export function AppDetailPage() {
         { label: t('nav.deploys'), to: base, end: true },
         ...(!a.repoUrl ? [{ label: t('nav.source'), to: `${base}/source` }] : []),
         { label: t('nav.env'), to: `${base}/env` },
-        // A static site runs no process: no jobs, no runtime logs, no secret files.
+        // A static site runs no process: no folders, jobs, runtime logs or secret files.
+        ...(!a.static ? [{ label: t('nav.folders'), to: `${base}/folders` }] : []),
         ...(!a.static ? [{ label: t('nav.jobs'), to: `${base}/jobs` }] : []),
       ],
     },
@@ -258,6 +260,10 @@ export function AppDetailPage() {
             }
           />
           <Route path="source" element={<SourceTab slug={slug} onDeployed={reload} />} />
+          <Route
+            path="folders"
+            element={a.static ? <Navigate to={base} replace /> : <FoldersTab a={a} reload={reload} />}
+          />
           <Route
             path="jobs"
             element={
@@ -1038,6 +1044,10 @@ function Manage({ a }: { a: AppItem; reload: () => void }) {
   const [err, setErr] = useState<string | null>(null);
   const [del, setDel] = useState(false);
   const [confirmText, setConfirmText] = useState('');
+  const [skipBackup, setSkipBackup] = useState(false);
+  // Only offered when the last backup of its folders failed.
+  const [backupFailed, setBackupFailed] = useState(false);
+  const keeps = (a.folders ?? []).length > 0;
 
   return (
     <SettingsStack>
@@ -1054,18 +1064,31 @@ function Manage({ a }: { a: AppItem; reload: () => void }) {
             e.preventDefault();
             setBusy('delete');
             try {
-              await api(`/apps/${a.slug}`, { method: 'DELETE', body: { confirm: confirmText } });
+              await api(`/apps/${a.slug}`, {
+                method: 'DELETE',
+                body: { confirm: confirmText, ...(skipBackup ? { skipBackup: true } : {}) },
+              });
               navigate('/apps');
             } catch (e2) {
               setErr(errorText(e2));
+              if (e2 instanceof ApiError && e2.code === 'APP_LAST_BACKUP_FAILED') setBackupFailed(true);
             } finally {
               setBusy(null);
             }
           }}
         >
+          {keeps && <Notice tone="warn">{t('manage.delete.folders')}</Notice>}
           <Field label={t('manage.delete.confirmLabel', { slug: a.slug })}>
             <input value={confirmText} onChange={(e) => setConfirmText(e.target.value)} autoFocus />
           </Field>
+          {backupFailed && (
+            <Toggle
+              checked={skipBackup}
+              onChange={setSkipBackup}
+              label={t('manage.delete.skipBackup')}
+              hint={t('manage.delete.skipBackupHint')}
+            />
+          )}
           <ErrorBox error={err} />
           <div className="flex justify-end gap-2">
             <Button type="button" onClick={() => setDel(false)}>

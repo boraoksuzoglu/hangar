@@ -46,6 +46,7 @@ import {
 } from './projects.ts';
 import * as A from './apps.ts';
 import * as S from './services.ts';
+import { foldersWithData } from './app-folders.ts';
 import * as nodes from './nodes.ts';
 import * as quota from './quotas.ts';
 import * as J from './jobs.ts';
@@ -241,6 +242,9 @@ async function checkAppMove(user: User, a: A.App, to: number | null, withService
   keptThere('app', a.slug, to);
   const left = leftoverOf(db, 'app', a.slug, to);
   if (left && !left.receipts) throw new HttpError(409, 'MOVE_DESTINATION_EXISTS', { slug: a.slug, server: label(to) });
+  // The data of its persistent folders does not travel yet.
+  if (a.folders !== '[]' || (await foldersWithData(a)).length)
+    throw new HttpError(409, 'MOVE_APP_HAS_FOLDERS', { app: a.slug });
   // Linked services have to be there already (or move them: they take their apps along).
   for (const slug of JSON.parse(a.services || '[]') as string[]) {
     if (slug === withService) continue;

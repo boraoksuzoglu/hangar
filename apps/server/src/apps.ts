@@ -77,6 +77,7 @@ export type App = {
   deploy_after_checks: number;
   required_checks: string; // JSON array of check names; [] = all
   cpus: number | null; // CPU limit (cores) of its containers, workers and cron jobs; null = none
+  folders: string; // JSON array of persistent paths (app-folders.ts)
   release_command: string; // before a new version starts; '' = the framework's own
 };
 
@@ -169,6 +170,7 @@ type AppInput = {
   catchAll?: unknown;
   cpus?: unknown;
   releaseCommand?: unknown;
+  folders?: unknown;
   address?: unknown;
 };
 
@@ -269,6 +271,8 @@ async function validateSettings(
       throw new HttpError(400, 'APP_DEPLOY_STRATEGY_INVALID');
     out.deploy_strategy = input.deployStrategy;
   }
+  if (input.folders !== undefined)
+    out.folders = JSON.stringify((await import('./app-folders.ts')).parseFolders(input.folders));
   if (input.releaseCommand !== undefined) {
     const c = str(input.releaseCommand);
     if (c.length > 4000 || /[\r\n\0]/.test(c)) throw new HttpError(400, 'APP_RELEASE_COMMAND_INVALID');
@@ -524,6 +528,7 @@ export async function createApp(user: User, input: AppInput) {
       slug,
     );
   if (v.deploy_strategy) db.prepare('UPDATE apps SET deploy_strategy = ? WHERE slug = ?').run(v.deploy_strategy, slug);
+  if (v.folders) db.prepare('UPDATE apps SET folders = ? WHERE slug = ?').run(v.folders, slug);
   if (v.release_command) db.prepare('UPDATE apps SET release_command = ? WHERE slug = ?').run(v.release_command, slug);
   if (v.deploy_after_checks !== undefined || v.required_checks !== undefined)
     db.prepare('UPDATE apps SET deploy_after_checks = ?, required_checks = ? WHERE slug = ?').run(
@@ -657,12 +662,23 @@ export async function updateApp(user: User, a: App, input: AppInput) {
   return getApp(a.slug)!;
 }
 
-export async function deleteApp(user: User, a: App, confirm: unknown) {
+export async function deleteApp(user: User, a: App, confirm: unknown, options: { skipBackup?: boolean } = {}) {
   if (confirm !== a.slug) throw new HttpError(400, 'APP_CONFIRM_SLUG_MISMATCH');
   if (current?.appId === a.id) throw new HttpError(409, 'APP_DEPLOY_RUNNING');
   if (heldForMove(a)) throw new HttpError(409, 'APP_MOVING');
-  audit(user.id, 'app.delete', a.slug);
-  await agent('DELETE', `/apps/${a.slug}`);
+  // Its persistent folders go with it: a last backup first (if backups are
+  // set up). No backup, no delete; skipping it is an explicit choice.
+  if (!options.skipBackup) {
+    const { backupFolders, foldersWithData } = await import('./app-folders.ts');
+    const { backupsConfigured } = await import('./backups.ts');
+    if ((await foldersWithData(a)).length && (await backupsConfigured())) {
+      const b = await backupFolders(a, 'before-delete', user.id);
+      if (b && b.status !== 'ok')
+        throw new HttpError(502, 'APP_LAST_BACKUP_FAILED', { reason: b.message.slice(0, 300) });
+    }
+  }
+  audit(user.id, 'app.delete', a.slug, options.skipBackup ? 'without a last backup' : '');
+  await agent('DELETE', `/apps/${a.slug}`, undefined, 15 * 60_000);
   db.prepare('DELETE FROM apps WHERE id = ?').run(a.id);
   db.prepare('DELETE FROM monitors WHERE target = ?').run(`app:${a.slug}`); // its uptime monitors go with it
   await syncProxy().catch((e) => log.error('apps', `proxy sync failed: ${e.message}`));
@@ -1071,6 +1087,7 @@ async function runDeployment(d: Deployment) {
           staticFiles: !!a.domain && config.proxyMode !== 'none',
           // Only sent when set, so an older agent keeps working for overlap apps.
           ...(a.deploy_strategy === 'single' ? { single: true } : {}),
+          ...(a.folders !== '[]' ? { folders: JSON.parse(a.folders) } : {}),
           ...(a.release_command ? { releaseCommand: a.release_command } : {}),
           ...(a.domain ? { url: `https://${a.domain}` } : {}),
           ...(gitToken ? { gitToken } : {}),

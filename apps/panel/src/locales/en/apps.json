@@ -100,6 +100,7 @@
     "deploys": "Deploys",
     "source": "Source",
     "env": "Variables",
+    "folders": "Folders",
     "jobs": "Jobs",
     "monitoring": "Monitoring",
     "stats": "Stats",
@@ -263,7 +264,10 @@
       "title": "Delete app",
       "desc": "Deletes the app, its variables and its deploy history. The Git repo isn't affected.",
       "confirmLabel": "Type the short name to confirm: {{slug}}",
-      "submit": "Delete permanently"
+      "submit": "Delete permanently",
+      "folders": "The data in the app's persistent folders is deleted too. If backups are on, a last backup is taken first.",
+      "skipBackup": "Delete without a last backup",
+      "skipBackupHint": "The data in the persistent folders is then deleted without a final backup; the audit log records it."
     }
   },
   "source": {
@@ -306,6 +310,50 @@
     "pasteHint": "or paste the content below (up to 256 KB)",
     "tooBig": "A file can be at most 256 KB.",
     "deployQueued": "Deploy queued."
+  },
+  "folders": {
+    "title": "Persistent folders",
+    "desc": "Every deploy replaces the app's files. What the app writes into these folders stays: uploads, a SQLite file. Its workers and scheduled jobs see the same folders.",
+    "pending": "The list changed. Redeploy to apply it.",
+    "empty": "No persistent folders",
+    "emptyHint": "Files the app writes while it runs are lost with the next deploy.",
+    "path": "Folder",
+    "pathHint": "The full path inside the container. The app's code is in /app.",
+    "add": "Add folder",
+    "addUsual": "Add {{path}}",
+    "remove": "Take off the list",
+    "keepAgain": "Keep again",
+    "deleteData": "Delete data",
+    "state": {
+      "adding": "kept from the next deploy on",
+      "removing": "in use until the next deploy; its data stays",
+      "unused": "not used by the app, its data is still here"
+    },
+    "deleteTitle": "Delete the data of {{path}}?",
+    "deleteNotice": "Everything in this folder is deleted permanently. Backups already taken are kept for the retention period.",
+    "deleteConfirm": "Type the path to confirm: {{path}}",
+    "backups": {
+      "desc": "Taken with the nightly backups, encrypted.",
+      "now": "Back up now",
+      "notConfigured": "Backups aren't set up.",
+      "empty": "No backups yet",
+      "emptyHint": "The first backup runs tonight.",
+      "running": "backing up…",
+      "restore": "Restore",
+      "restoreTitle": "Restore the folders from this backup?",
+      "restoreNotice": "The app stops while its folders are replaced with this backup, then starts again. What was added to them since is lost; back up the current state first if you need it.",
+      "restored": "Folders restored on {{date}}.",
+      "key": "Backup key",
+      "keyHint": "Starts with AGE-SECRET-KEY-1…; it isn't stored.",
+      "trigger": {
+        "nightly": "nightly",
+        "manual": "manual",
+        "before-delete": "before delete"
+      },
+      "restoring": "Restoring the folders. The app is stopped while its data is replaced.",
+      "notInBackup": "Not in that backup, so left as they were: {{list}}.",
+      "restoreFailed": "The last restore failed: {{reason}}"
+    }
   },
   "links": {
     "title": "Links",

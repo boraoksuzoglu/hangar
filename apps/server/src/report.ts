@@ -176,7 +176,9 @@ export async function buildWeeklyReport(): Promise<string> {
                   ? r('report:hangarRegistry')
                   : f.s.startsWith('svc:')
                     ? r('report:serviceName', { name: f.s.slice(4) })
-                    : f.s,
+                    : f.s.startsWith('app:')
+                      ? r('report:appName', { name: f.s.slice(4) })
+                      : f.s,
               ),
             )
             .join(', '),

@@ -9,7 +9,8 @@
     "registry": "Hangar",
     "project": "project",
     "service": "service",
-    "app": "app"
+    "app": "app",
+    "appFolders": "app folders"
   },
   "target": {
     "title": "Backup storage",

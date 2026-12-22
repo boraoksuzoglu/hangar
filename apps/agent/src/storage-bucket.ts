@@ -39,7 +39,8 @@ export type Bucket = S3 & { folder: string };
 type Meta = { type: string | null; cache: string | null; encoding: string | null };
 
 const AT_ONCE = 8;
-const IDLE_MS = 60_000;
+/** Long: a file also waits here while the backup it goes into is slow. */
+const IDLE_MS = 5 * 60_000;
 
 /** The bucket a project's files are in; null: on disk. */
 export function bucketOf(env: Map<string, string>): Bucket | null {
@@ -177,6 +178,7 @@ export async function storageArchive(dir: string, list = dir) {
   }
   const root = path.relative(path.join(dir, 'volumes'), diskRoot(dir, env));
   const out = new PassThrough();
+  out.on('error', () => {});
   const write = async (x: Buffer) => {
     if (out.destroyed) throw new Error('the archive is not read any more');
     if (!out.write(x))
@@ -215,7 +217,8 @@ export async function storageArchive(dir: string, list = dir) {
       await write(END);
       out.end();
     } catch (e) {
-      out.destroy();
+      // Ends like the output of a tar that failed: whoever reads it ends too.
+      out.end();
       throw e;
     }
   })();

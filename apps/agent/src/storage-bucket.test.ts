@@ -152,6 +152,14 @@ test('a passing fault is tried again; one that stays changes nothing for the pro
   assert.ok(stopped > 0 && calls().lastIndexOf('compose up -d storage') > stopped, 'Storage runs again');
 });
 
+test('a bucket that fails while a backup reads it: an error, and the reader ends', async () => {
+  await m.moveStorage('shop', input);
+  fault = (_m, key) => (key.endsWith('v2') ? 403 : null);
+  const { stdout, done } = await m.storageArchive(dir);
+  await Promise.all([assert.rejects(done, /HTTP 403/), stdout.toArray()]);
+  await assert.rejects(m.copyStorageFiles(dir, at('copy')));
+});
+
 test('refused before anything is copied: a bad key, and the bucket of the backups', async () => {
   fault = () => 403;
   await assert.rejects(m.moveStorage('shop', input), { code: 'STORAGE_BUCKET_REFUSED' });

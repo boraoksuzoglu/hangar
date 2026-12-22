@@ -31,6 +31,12 @@
     "notStarted": "not started",
     "logsTitle": "{{name}} · logs"
   },
+  "laravel": {
+    "title": "Laravel's queue and scheduler",
+    "desc": "Run them as background workers. They use the app's live version and restart on every deploy.",
+    "queue": "Add queue worker",
+    "scheduler": "Add scheduler"
+  },
   "presets": {
     "nightly": "Every night at 03:00",
     "hourly": "Every hour",

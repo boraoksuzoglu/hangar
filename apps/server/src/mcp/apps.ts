@@ -42,17 +42,20 @@ const settingsProps = {
   },
   build_type: {
     type: 'string',
-    enum: ['auto', 'dockerfile', 'node', 'static'],
-    description: 'auto: a Dockerfile wins, then a Node server (Next.js, Express…), then a static site.',
+    enum: ['auto', 'dockerfile', 'node', 'php', 'static'],
+    description:
+      'auto: a Dockerfile wins, then Laravel, a Node server (Next.js, Express…), other PHP (composer.json or index.php), then a static site.',
   },
   root_dir: { type: 'string', description: 'Folder of the app inside the source (monorepos). Default: root.' },
   output_dir: {
     type: 'string',
-    description: 'Static sites: build output folder (dist, build, out). Detected when empty.',
+    description:
+      'Static sites: build output folder (dist, build, out). PHP apps: the web root, the folder with index.php (public, web). Detected when empty.',
   },
   container_port: {
     type: ['integer', 'null'],
-    description: 'Port the app listens on. Hangar sets PORT to it. Default: EXPOSE of the Dockerfile, else 3000.',
+    description:
+      'Port the app listens on. Hangar sets PORT to it. Default: EXPOSE of the Dockerfile, 8080 for PHP, else 3000.',
   },
   memory: { type: 'string', description: 'Memory limit: "512m", "1g" (64m-8g).' },
   cpus: {
@@ -94,6 +97,11 @@ const settingsProps = {
     enum: ['overlap', 'single'],
     description:
       'overlap (default): zero downtime, the new version starts next to the old one and takes over when healthy. single: the old version stops first (a few seconds of downtime); use it for apps with in-process schedulers or cron jobs that must never run twice.',
+  },
+  release_command: {
+    type: 'string',
+    description:
+      'Runs once from the new image, with the app\'s variables, before the new version starts; if it fails the deploy fails and the old version keeps running. For database migrations, e.g. "npx prisma migrate deploy". Empty = automatic: Laravel apps with a database run "php artisan migrate --force", others nothing. "true" = run nothing.',
   },
   proxy_timeout: {
     type: ['integer', 'null'],
@@ -139,6 +147,7 @@ function input(args: Record<string, any>) {
     watch_paths: 'watchPaths',
     proxy_timeout: 'proxyTimeout',
     deploy_strategy: 'deployStrategy',
+    release_command: 'releaseCommand',
     deploy_after_checks: 'deployAfterChecks',
     required_checks: 'requiredChecks',
     catch_all: 'catchAll',
@@ -194,6 +203,7 @@ export function appInfo(a: A.App) {
     ...(a.repo_url ? { watch_paths: effectiveWatchPaths(a) } : {}),
     proxy_timeout: a.proxy_timeout_s ?? null,
     deploy_strategy: a.deploy_strategy,
+    release_command: a.release_command || undefined,
     ...(a.github_repo
       ? { deploy_after_checks: a.deploy_after_checks === 1, required_checks: requiredChecksOf(a) }
       : {}),

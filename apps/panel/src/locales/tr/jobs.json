@@ -31,6 +31,12 @@
     "notStarted": "başlamadı",
     "logsTitle": "{{name}} · loglar"
   },
+  "laravel": {
+    "title": "Laravel kuyruğu ve zamanlayıcısı",
+    "desc": "Bunları arka plan işçisi olarak çalıştır. Uygulamanın yayındaki sürümünü kullanır, her deploy’da yeniden başlarlar.",
+    "queue": "Kuyruk işçisi ekle",
+    "scheduler": "Zamanlayıcı ekle"
+  },
   "presets": {
     "nightly": "Her gece 03:00",
     "hourly": "Saatte bir",

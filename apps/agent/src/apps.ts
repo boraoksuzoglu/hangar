@@ -10,8 +10,8 @@
 // (static-sites.ts). The image is kept for rollbacks.
 //
 // Build: the repo's Dockerfile if there is one, otherwise Hangar's own
-// templates (official node and caddy images only): Node apps (Express,
-// Next.js, …) and static sites (with or without a build step).
+// templates: Node apps (Express, Next.js, …), PHP apps (Laravel, Symfony,
+// plain PHP; php.ts) and static sites (with or without a build step).
 // Repo code runs inside BuildKit and the app container only: neither gets the
 // Docker socket or access to other projects (own network per app).
 
@@ -28,6 +28,18 @@ import { pruneSecretFiles, secretMounts } from './secret-files.ts';
 import { cpusArgs, parseCpus } from './cpus.ts';
 import { agentConfig } from './config.ts';
 import { SLUG_RE } from './patterns.ts';
+import {
+  defaultRelease,
+  frameworkEnv,
+  isLaravel,
+  isPhp,
+  newAppKey,
+  PHP_PORT,
+  phpApp,
+  phpDockerfile,
+  phpIgnore,
+  type FrontEnd,
+} from './php.ts';
 
 const APPS = path.join(HANGAR_HOME, 'apps');
 const BUILDER = 'hangar-builder';
@@ -101,11 +113,11 @@ export async function writeAppEnv(slug: string, values: Record<string, unknown>,
 // ---------------- detection + templates ----------------
 
 type Plan = {
-  kind: 'dockerfile' | 'node' | 'static';
+  kind: 'dockerfile' | 'node' | 'php' | 'static';
   dockerfile: string; // path of the Dockerfile to use
   containerPort: number | null; // null: from the image (EXPOSE) or 3000
   summary: string;
-  framework?: string; // for the panel's logo: nextjs, node, vite, react, html, docker
+  framework?: string; // for the panel's logo: nextjs, node, laravel, php, vite, react, html, docker
 };
 
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -147,7 +159,14 @@ const STATIC_CADDYFILE = `:80 {
 \tfile_server
 }`;
 
-export async function detect(ctx: string, buildType: string, workDir: string, outputDir: string): Promise<Plan> {
+// url: the app's public address, for frameworks that keep it in a setting.
+export async function detect(
+  ctx: string,
+  buildType: string,
+  workDir: string,
+  outputDir: string,
+  url?: string,
+): Promise<Plan> {
   const has = (f: string) => existsSync(path.join(ctx, f));
   if ((buildType === 'auto' && has('Dockerfile')) || buildType === 'dockerfile') {
     if (!has('Dockerfile')) throw new AgentError(400, 'build type is "dockerfile" but the repo has no Dockerfile');
@@ -161,13 +180,15 @@ export async function detect(ctx: string, buildType: string, workDir: string, ou
   }
   const pkg = has('package.json') ? await readJson(path.join(ctx, 'package.json')) : null;
   if (has('package.json') && !pkg) throw new AgentError(400, 'package.json is not valid JSON');
-  if (!has('.dockerignore')) await fs.writeFile(path.join(ctx, '.dockerignore'), 'node_modules\n.git\n.next\n.env*\n');
   const df = path.join(workDir, 'Dockerfile.hangar');
   const deps = { ...(pkg?.dependencies ?? {}), ...(pkg?.devDependencies ?? {}) };
   const scripts = pkg?.scripts ?? {};
   const outDirs = outputDir ? [outputDir] : ['dist', 'build', 'out', 'public', '.'];
   if (outputDir && (outputDir.includes('..') || outputDir.startsWith('/')))
     throw new AgentError(400, 'invalid output directory');
+
+  const hasIgnore = has('.dockerignore');
+  const ignore = (text: string) => (hasIgnore ? undefined : fs.writeFile(path.join(ctx, '.dockerignore'), text));
 
   // A "start" that only runs a dev server (CRA, Vite, Angular, Vue CLI…)
   // means a front-end app: build it and serve the files.
@@ -176,7 +197,38 @@ export async function detect(ctx: string, buildType: string, workDir: string, ou
       scripts.start ?? '',
     );
   const isNodeServer =
-    pkg && buildType !== 'static' && ((scripts.start && !devServerStart) || deps.next || buildType === 'node');
+    pkg &&
+    buildType !== 'static' &&
+    buildType !== 'php' &&
+    ((scripts.start && !devServerStart) || deps.next || buildType === 'node');
+
+  // PHP: Laravel first (its package.json only builds the front end); other
+  // PHP only when the repository is not a Node server.
+  if (buildType === 'php' || (buildType === 'auto' && (isLaravel(ctx) || (isPhp(ctx) && !isNodeServer)))) {
+    if (!isPhp(ctx))
+      throw new AgentError(400, 'build type is "php" but the repo has no composer.json and no index.php');
+    const app = await phpApp(ctx, outputDir).catch((e) => {
+      throw new AgentError(400, (e as Error).message);
+    });
+    const buildScript = ['build', 'production', 'prod'].find((s) => scripts[s]);
+    let frontEnd: FrontEnd | null = null;
+    if (pkg && buildScript) {
+      const pm = packageManager(ctx);
+      // Next to PHP, which is Debian: not the Alpine image.
+      frontEnd = { image: nodeImage(pkg).replace('-alpine', '-slim'), install: pm.install, build: pm.run(buildScript) };
+    }
+    await ignore(phpIgnore(app));
+    await fs.writeFile(df, phpDockerfile(app, { secret: SECRET, withEnv: WITH_ENV, shq, frontEnd, url }));
+    return {
+      kind: 'php',
+      dockerfile: df,
+      containerPort: PHP_PORT,
+      summary: `PHP ${app.version} (${app.framework === 'laravel' ? 'Laravel' : app.symfony ? 'Symfony' : 'plain'}, FrankenPHP${frontEnd ? ', front end built with Node' : ''}), web root /${app.root}`,
+      framework: app.framework,
+    };
+  }
+
+  await ignore('node_modules\n.git\n.next\n.env*\n');
   if (isNodeServer) {
     const pm = packageManager(ctx);
     const start = scripts.start ? pm.run('start') : 'npx next start';
@@ -261,7 +313,7 @@ export async function detect(ctx: string, buildType: string, workDir: string, ou
   }
   throw new AgentError(
     400,
-    'could not detect how to build this repo: add a Dockerfile, a package.json with a "start" or "build" script, or an index.html',
+    'could not detect how to build this repo: add a Dockerfile, a package.json with a "start" or "build" script, a composer.json, or an index.php or index.html',
   );
 }
 
@@ -333,7 +385,7 @@ export type DeployInput = {
   branch: string;
   rootDir?: string;
   outputDir?: string;
-  buildType?: 'auto' | 'dockerfile' | 'node' | 'static';
+  buildType?: 'auto' | 'dockerfile' | 'node' | 'php' | 'static';
   containerPort?: number | null;
   hostPort: number;
   memory?: string;
@@ -352,6 +404,12 @@ export type DeployInput = {
   // Git: build exactly this commit of the branch (a push that waited for its
   // GitHub checks), even if the branch has moved on since.
   commit?: string;
+  // Runs once from the new image before it starts (database migrations); if it
+  // fails, the deploy fails and the old version stays. Absent: the framework's
+  // own (Laravel: migrate), '' = none.
+  releaseCommand?: string;
+  // The app's public address (https://…), for frameworks that need it (APP_URL).
+  url?: string;
   // Lines for the top of the build log (why it deploys now).
   notes?: string[];
 };
@@ -396,8 +454,22 @@ export function validateDeploy(i: DeployInput) {
     (!Array.isArray(i.notes) || i.notes.length > 5 || i.notes.some((n) => typeof n !== 'string' || n.length > 500))
   )
     throw new AgentError(400, 'invalid notes');
+  if (i.releaseCommand !== undefined && (typeof i.releaseCommand !== 'string' || i.releaseCommand.length > 4000))
+    throw new AgentError(400, 'invalid release command');
+  // Written into a Dockerfile: a plain origin only.
+  if (i.url !== undefined && (typeof i.url !== 'string' || !/^https?:\/\/[a-z0-9.-]+(:\d+)?$/.test(i.url)))
+    throw new AgentError(400, 'invalid url');
   if (i.extraEnv) validateEnv(i.extraEnv);
   validateNetworks(i.networks);
+}
+
+/** The framework an image was built for (its label), for the variables it needs. */
+export async function imageFramework(image: string): Promise<string | null> {
+  const r = await run('docker', ['image', 'inspect', '-f', '{{index .Config.Labels "hangar.framework"}}', image], {
+    timeoutMs: 20_000,
+  });
+  const f = r.stdout.trim();
+  return r.code === 0 && /^[a-z]{1,20}$/.test(f) ? f : null;
 }
 
 async function writeEnvFiles(workDir: string, env: Record<string, string>) {
@@ -651,7 +723,7 @@ export async function deployApp(slug: string, input: DeployInput) {
     // 2. plan
     const ctx = path.join(src, input.rootDir ?? '');
     if (!existsSync(ctx)) throw new Error(`directory ${input.rootDir} not found in the source`);
-    const plan = await detect(ctx, input.buildType ?? 'auto', workDir, input.outputDir ?? '');
+    const plan = await detect(ctx, input.buildType ?? 'auto', workDir, input.outputDir ?? '', input.url);
     log.line(`[hangar] build: ${plan.summary}`);
     // What it is built on, for the weekly "base image updated" check.
     const { fromImages, digestOf } = await import('./baseimages.ts');
@@ -662,8 +734,17 @@ export async function deployApp(slug: string, input: DeployInput) {
     }
 
     // 3. build
+    // Laravel does not start without a key, and data encrypted with one is lost
+    // with it: made once, kept with the app's variables.
+    if (plan.framework === 'laravel') {
+      const own = await readAppEnv(slug);
+      if (!own.APP_KEY && !input.extraEnv?.APP_KEY) {
+        await writeAppEnv(slug, { ...own, APP_KEY: newAppKey() });
+        log.line("[hangar] APP_KEY was not set: a new one was added to the app's variables");
+      }
+    }
     // The app's own variables win over generated ones (linked Supabase project).
-    const env = { ...(input.extraEnv ?? {}), ...(await readAppEnv(slug)) };
+    const env = frameworkEnv(plan.framework, { ...(input.extraEnv ?? {}), ...(await readAppEnv(slug)) });
     const files = await writeEnvFiles(workDir, env);
     await ensureBuilder();
     const buildArgs = Object.entries(env)
@@ -727,7 +808,27 @@ export async function deployApp(slug: string, input: DeployInput) {
       };
     }
 
-    // 4. start next to the old version + health check
+    // 4. the release command, while the old version still serves
+    const release = (input.releaseCommand ?? defaultRelease(plan.framework, env)).trim();
+    if (release) {
+      const { runRelease } = await import('./jobs.ts');
+      await runRelease(
+        slug,
+        input.deployId,
+        {
+          image,
+          command: release,
+          memory: input.memory ?? '512m',
+          cpus: input.cpus,
+          networks: input.networks,
+        },
+        files.runFile,
+        (s) => log.line(s),
+        (cmd, args, opts) => runLogged(cmd, args, log, opts),
+      );
+    }
+
+    // 5. start next to the old version + health check
     let containerPort = input.containerPort ?? plan.containerPort;
     if (!containerPort) {
       const exp = await run('docker', ['image', 'inspect', '-f', '{{json .Config.ExposedPorts}}', image], {
@@ -802,7 +903,10 @@ export async function runImage(
     if ((await run('docker', ['image', 'inspect', input.image], { timeoutMs: 20_000 })).code !== 0)
       throw new Error('that image is no longer kept');
     log.line(`[hangar] starting ${input.image} again (rollback)`);
-    const files = await writeEnvFiles(workDir, { ...(input.extraEnv ?? {}), ...(await readAppEnv(slug)) });
+    const files = await writeEnvFiles(
+      workDir,
+      frameworkEnv(await imageFramework(input.image), { ...(input.extraEnv ?? {}), ...(await readAppEnv(slug)) }),
+    );
     if (input.single) stopped = await stopRunning(slug, log);
     started = await startContainer(slug, input.deployId, input.image, {
       hostPort: input.hostPort,

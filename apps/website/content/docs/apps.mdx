@@ -1,6 +1,6 @@
 ---
 title: Apps
-description: Deploy from Git or uploaded source, build types, environment, secret files, jobs and workers, deploys, rollback and GitHub checks.
+description: Deploy from Git or uploaded source, build types, PHP and Laravel, environment, secret files, jobs and workers, deploys, rollback and GitHub checks.
 ---
 
 An app is your own code: a website, an API or a worker. Hangar builds it into an image and runs it in a container, or, for a static site, serves its files straight from the proxy.
@@ -34,15 +34,43 @@ The token is an [MCP token](/docs/mcp#tokens) that is not read-only and not limi
 Hangar looks at the source in this order:
 
 1. **Dockerfile** in the root directory (or the build type set to Dockerfile): built as it is.
-2. **Node server**: a `package.json` with a `start` script that is not a dev server, or `next` as a dependency. Hangar writes the Dockerfile: `node:<version>-alpine` from `engines.node` (18, 20, 22 or 24; default 22), installs with the package manager of your lockfile (pnpm, yarn or npm), runs `build` if there is one and starts with `start` (`next start` for Next.js). The app listens on port 3000 (`PORT=3000`, `HOSTNAME=0.0.0.0`).
-3. **Static site with a build**: a `build` script and no real `start` (Vite, Create React App, Angular, Vue CLI, Parcel…). The output is looked for in `dist`, `build`, `out`, `public` or the folder you set.
-4. **Plain static site**: an `index.html`.
+2. **Laravel**: an `artisan` file next to `composer.json` ([PHP and Laravel](#php-and-laravel)).
+3. **Node server**: a `package.json` with a `start` script that is not a dev server, or `next` as a dependency. Hangar writes the Dockerfile: `node:<version>-alpine` from `engines.node` (18, 20, 22 or 24; default 22), installs with the package manager of your lockfile (pnpm, yarn or npm), runs `build` if there is one and starts with `start` (`next start` for Next.js). The app listens on port 3000 (`PORT=3000`, `HOSTNAME=0.0.0.0`).
+4. **Other PHP**: a `composer.json`, or an `index.php` in the root directory, `public/` or `web/`.
+5. **Static site with a build**: a `build` script and no real `start` (Vite, Create React App, Angular, Vue CLI, Parcel…). The output is looked for in `dist`, `build`, `out`, `public` or the folder you set.
+6. **Plain static site**: an `index.html`.
 
-There are no custom build or start command fields: commands come from your `package.json` scripts or your Dockerfile. Builds run one at a time per server, with 2 GB of memory (`HANGAR_BUILD_MEMORY`) and a 30-minute limit.
+There are no custom build or start command fields: commands come from your `package.json` scripts, your `composer.json` or your Dockerfile. For database migrations there is the [command before going live](#command-before-going-live). Builds run one at a time per server, with 2 GB of memory (`HANGAR_BUILD_MEMORY`) and a 30-minute limit.
+
+### PHP and Laravel
+
+Laravel, Symfony and plain PHP sites need no Dockerfile. Hangar builds them on [FrankenPHP](https://frankenphp.dev) (PHP 8.2 to 8.6 and the Caddy web server in one process) and runs them as a normal user, not root.
+
+- **PHP version**: the newest one that `composer.json` and every package in `composer.lock` allow. PHP 8.6 is used only when the project asks for it.
+- **Extensions**: `bcmath`, `exif`, `gd`, `intl`, `mysqli`, `pcntl`, `pdo_mysql`, `pdo_pgsql`, `pgsql`, `redis`, `zip` and PHP's usual ones, plus every `ext-…` your `composer.json` or its packages ask for. The first build compiles them and takes some minutes; later builds reuse them.
+- **Build**: `composer install --no-dev`, then the `build` script of `package.json` if there is one (Vite, Laravel Mix). PHP is there during the front-end build, for plugins that call `artisan`.
+- **Web root**: `public/` or `web/` if it has an `index.php`, otherwise the root directory; set another one with **Output folder / web root**. Unknown addresses go to `index.php`. `.htaccess` files are not read. Hidden files, and PHP files inside `storage/`, `uploads/`, `files/` and `media/`, are never served.
+- **Limits**: uploads up to 64 MB, 256 MB of memory per request.
+
+For **Laravel**, Hangar also:
+
+- creates an `APP_KEY` on the first deploy when there is none, and keeps it in the app's variables. Keep it when you change the variables: data encrypted with it cannot be read without it;
+- sets `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL` (the app's domain) and `LOG_CHANNEL=stderr` (so logs show on the Logs tab). Your own variables win;
+- fills in `DB_CONNECTION`, `DB_HOST`, `DB_DATABASE` and the rest from a linked **MariaDB** or **Postgres** service, unless you set them yourself. Redis works through `REDIS_URL`. Without a database, sessions and cache use files;
+- runs `php artisan migrate --force` before a new version goes live, when there is a database, and `php artisan optimize` when it starts;
+- offers the **queue worker** and the **scheduler** on the Jobs tab.
+
+The files of a container are replaced by every deploy: store uploads on S3-compatible storage (`FILESYSTEM_DISK=s3`).
+
+### Command before going live
+
+**Settings → Advanced → Command before going live** runs once, from the new version's image and with its variables, before that version starts: `npx prisma migrate deploy`, for example. The old version keeps serving meanwhile, so a migration must not break it. If the command fails, the deploy fails and the old version stays; its output is in the build log. A rollback does not run it. The limit is 30 minutes.
+
+If empty, Laravel apps with a database run their migrations and other apps run nothing. Enter `true` to run nothing for a Laravel app too.
 
 ## Settings
 
-- **Port** the app listens on: what you set, otherwise the image's `EXPOSE`, otherwise 3000.
+- **Port** the app listens on: what you set, otherwise the image's `EXPOSE`, otherwise 3000 (8080 for PHP).
 - **Health check path** (default `/`): after start, Hangar requests it on the container until it answers with a status below 500 (redirects are not followed), for up to 90 seconds.
 - **Memory limit**: default 512 MB (64 MB to 8 GB). **CPU limit** in cores (optional); it applies to workers and cron jobs too.
 - **Connection timeout** on the app's domain: 10 to 86,400 seconds; by default 1 hour with nginx and none with Caddy. WebSockets work in both modes.
@@ -74,7 +102,7 @@ For files such as an Apple `.p8` key or a Google service-account JSON. Choose an
 **Jobs** run commands from the app's live image, with the same environment (not available for static sites):
 
 - **Cron jobs**: a standard five-field schedule (ranges, steps, lists; `@hourly`, `@daily`, `@weekly`, `@monthly`) in a time zone you choose (default UTC). One hour limit; the last 8,000 characters of output are kept, and a failure sends a notification (event **Job failed**). **Run now** starts one at once.
-- **Workers**: always-running processes such as a queue consumer. They restart with every deploy, stop and start, and their memory counts towards the owner's quota.
+- **Workers**: always-running processes such as a queue consumer (for Laravel: `php artisan queue:work` and `php artisan schedule:work`). They restart with every deploy, stop and start, and their memory counts towards the owner's quota.
 
 Names: lowercase letters, digits and `-`, up to 30 characters. Memory: default 256 MB.
 

@@ -59,10 +59,11 @@
       "auto": "Automatic",
       "dockerfile": "Dockerfile",
       "node": "Node server",
+      "php": "PHP (Laravel)",
       "static": "Static site"
     },
     "port": "App port",
-    "portHint": "EXPOSE or 3000 if empty."
+    "portHint": "If empty: EXPOSE, 8080 for PHP, otherwise 3000."
   },
   "form": {
     "fromGit": "From a Git repo",
@@ -202,8 +203,8 @@
     "build": {
       "title": "Build and run",
       "desc": "Build settings apply on the next deploy.",
-      "outputDir": "Static output folder",
-      "outputDirHint": "If empty, Hangar looks for dist, build, out and public.",
+      "outputDir": "Output folder / web root",
+      "outputDirHint": "Static sites: dist, build, out or public if empty. PHP: the folder with index.php; public or web if empty.",
       "memory": "Memory limit",
       "memoryHint": "e.g. 256m, 512m, 1g",
       "staticNote": "A static site runs without a container; port and memory aren't used."
@@ -236,6 +237,8 @@
       "healthPathHint": "The new version goes live once this path responds.",
       "strategy": "Rollout",
       "strategyHint": "Single copy: the old version stops first, with a few seconds of downtime. Choose it if the app runs scheduled jobs inside itself.",
+      "releaseCommand": "Command before going live",
+      "releaseCommandHint": "Runs once from the new version before it starts, e.g. database migrations. If it fails, the old version keeps running. If empty, Laravel apps with a database run their migrations; enter true to run nothing.",
       "overlap": "Zero downtime",
       "single": "Single copy",
       "proxyTimeout": "Connection timeout (s)",

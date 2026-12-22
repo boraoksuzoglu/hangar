@@ -44,6 +44,7 @@
   "APP_REDIRECT_NEEDS_DOMAIN": "Yönlendirme için önce uygulamaya bir alan adı ver.",
   "APP_REPO_OUTSIDE_TOKEN": "Bu token yalnızca kendi uygulamalarının kullandığı depolardan derleyebilir, {{repo}} deposundan değil.",
   "APP_REPO_URL_INVALID": "Repo adresi https:// ile başlamalı ya da \"kullanici/repo\" biçiminde olmalı.",
+  "APP_RELEASE_COMMAND_INVALID": "Yayın öncesi komut tek satır ve en fazla 4000 karakter olmalı.",
   "APP_REQUIRED_CHECKS_NOT_LIST": "Gerekli kontroller bir liste olmalı.",
   "APP_REQUIRED_CHECKS_NOT_TEXT": "Gerekli kontroller metin olmalı.",
   "APP_REQUIRED_CHECKS_TOO_MANY": "En fazla {{max}} gerekli kontrol olabilir.",

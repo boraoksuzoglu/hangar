@@ -1974,6 +1974,9 @@ test('apps: create -> deployed, env, Supabase link, rollback, delete', async () 
 
   // Single instance: only then does the agent get `single` (it stops the old version first).
   assert.equal((appDeploys[0] as any).single, undefined);
+  // Likewise the command before going live; the app's address goes along for frameworks that need it.
+  assert.equal((appDeploys[0] as any).releaseCommand, undefined);
+  assert.equal((appDeploys[0] as any).url, 'https://web.example.com');
   assert.equal(
     (await call('/api/apps/web', { method: 'PATCH', cookie: member, body: { deployStrategy: 'both' } })).status,
     400,
@@ -1981,12 +1984,26 @@ test('apps: create -> deployed, env, Supabase link, rollback, delete', async () 
   const single = await call('/api/apps/web', {
     method: 'PATCH',
     cookie: member,
-    body: { deployStrategy: 'single', repoUrl: 'https://github.com/acme/web' },
+    body: {
+      deployStrategy: 'single',
+      repoUrl: 'https://github.com/acme/web',
+      buildType: 'php',
+      releaseCommand: ' php artisan migrate --force ',
+    },
   });
   assert.equal(single.json.app.deployStrategy, 'single', single.text);
+  assert.deepEqual([single.json.app.buildType, single.json.app.releaseCommand], ['php', 'php artisan migrate --force']);
+  const twoLines = await call('/api/apps/web', {
+    method: 'PATCH',
+    cookie: member,
+    body: { releaseCommand: 'a\nb' },
+  });
+  assert.deepEqual([twoLines.status, twoLines.json.code], [400, 'APP_RELEASE_COMMAND_INVALID'], twoLines.text);
   await call('/api/apps/web/deploy', { method: 'POST', cookie: member });
   await waitApp('web', member, (j) => j.deployments[0].trigger !== 'rollback' && j.deployments[0].status === 'live');
   assert.equal((appDeploys.at(-1) as any).single, true);
+  assert.equal((appDeploys.at(-1) as any).releaseCommand, 'php artisan migrate --force');
+  assert.equal((appDeploys.at(-1) as any).buildType, 'php');
 
   assert.equal((await call('/api/apps/web/deployments/1/log', { cookie: member })).status, 200);
   assert.equal((await call('/api/apps/web', { cookie: admin })).status, 200, 'admin sees all apps');

@@ -59,10 +59,11 @@
       "auto": "Otomatik",
       "dockerfile": "Dockerfile",
       "node": "Node sunucusu",
+      "php": "PHP (Laravel)",
       "static": "Statik site"
     },
     "port": "Uygulama portu",
-    "portHint": "Boşsa EXPOSE ya da 3000."
+    "portHint": "Boşsa EXPOSE, PHP'de 8080, diğerlerinde 3000."
   },
   "form": {
     "fromGit": "Git reposundan",
@@ -202,8 +203,8 @@
     "build": {
       "title": "Build ve çalıştırma",
       "desc": "Build ayarları bir sonraki deploy'da geçerli olur.",
-      "outputDir": "Statik çıktı klasörü",
-      "outputDirHint": "Boşsa dist, build, out, public aranır.",
+      "outputDir": "Çıktı klasörü / web kökü",
+      "outputDirHint": "Statik site: boşsa dist, build, out, public aranır. PHP: index.php dosyasının olduğu klasör; boşsa public ya da web.",
       "memory": "Bellek sınırı",
       "memoryHint": "ör. 256m, 512m, 1g",
       "staticNote": "Statik site container olmadan çalışır; port ve bellek kullanılmaz."
@@ -236,6 +237,8 @@
       "healthPathHint": "Bu yol yanıt verince yeni sürüm yayına alınır.",
       "strategy": "Dağıtım",
       "strategyHint": "Tek kopya: önce eski sürüm durur, birkaç saniye kesinti olur. Uygulama içinde zamanlanmış işler çalışıyorsa seç.",
+      "releaseCommand": "Yayın öncesi komut",
+      "releaseCommandHint": "Yeni sürüm başlamadan önce bir kez çalışır, ör. veritabanı migration’ları. Başarısız olursa eski sürüm çalışmaya devam eder. Boşsa, veritabanı olan Laravel uygulamalarında migration’lar çalışır; hiçbir şey çalışmasın istersen true yaz.",
       "overlap": "Kesintisiz",
       "single": "Tek kopya",
       "proxyTimeout": "Bağlantı zaman aşımı (sn)",

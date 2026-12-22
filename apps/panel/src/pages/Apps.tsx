@@ -42,7 +42,7 @@ export type AppItem = {
   branch: string;
   rootDir: string;
   outputDir: string;
-  buildType: 'auto' | 'dockerfile' | 'node' | 'static';
+  buildType: 'auto' | 'dockerfile' | 'node' | 'php' | 'static';
   containerPort: number | null;
   memory: string;
   healthPath: string;
@@ -78,6 +78,7 @@ export type AppItem = {
   // Seconds the proxy waits for data on the app's own domain (null: default).
   proxyTimeout?: number | null;
   deployStrategy?: 'overlap' | 'single';
+  releaseCommand?: string;
   // Secret files changed since the live version was deployed.
   secretFilesPending?: boolean;
   // CPU limit in cores (container, workers, cron jobs); null = none.
@@ -691,6 +692,7 @@ export function BuildTypeOptions() {
       <option value="auto">{t('build.types.auto')}</option>
       <option value="dockerfile">{t('build.types.dockerfile')}</option>
       <option value="node">{t('build.types.node')}</option>
+      <option value="php">{t('build.types.php')}</option>
       <option value="static">{t('build.types.static')}</option>
     </>
   );

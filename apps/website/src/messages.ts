@@ -162,7 +162,7 @@ export const t = {
       {
         key: 'apps',
         title: 'Apps',
-        body: 'Deploy from a Git repository or uploaded source: Next.js, Node, Vite and static sites, or any Dockerfile. Zero-downtime deploys, rollback, workers and cron jobs. Static sites are served by the proxy, with no container at all.',
+        body: 'Deploy from a Git repository or uploaded source: Next.js, Node, Laravel, PHP, Vite and static sites, or any Dockerfile. Zero-downtime deploys, rollback, workers and cron jobs. Static sites are served by the proxy, with no container at all.',
         tags: ['Push to deploy', 'Rollback', 'Cron and workers', 'Secret files'],
       },
       {

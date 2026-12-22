@@ -44,6 +44,7 @@
   "APP_REDIRECT_NEEDS_DOMAIN": "Give the app a domain before adding redirects.",
   "APP_REPO_OUTSIDE_TOKEN": "This token can build only from repositories its own apps use, not from {{repo}}.",
   "APP_REPO_URL_INVALID": "The repository address must start with https:// or look like \"user/repo\".",
+  "APP_RELEASE_COMMAND_INVALID": "The command before going live must be one line of at most 4000 characters.",
   "APP_REQUIRED_CHECKS_NOT_LIST": "Required checks must be a list.",
   "APP_REQUIRED_CHECKS_NOT_TEXT": "Required checks must be text.",
   "APP_REQUIRED_CHECKS_TOO_MANY": "There can be at most {{max}} required checks.",

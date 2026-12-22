@@ -260,7 +260,13 @@ export function AppDetailPage() {
           <Route path="source" element={<SourceTab slug={slug} onDeployed={reload} />} />
           <Route
             path="jobs"
-            element={a.static ? <Navigate to={base} replace /> : <JobsTab slug={slug} live={!!a.liveDeploymentId} />}
+            element={
+              a.static ? (
+                <Navigate to={base} replace />
+              ) : (
+                <JobsTab slug={slug} live={!!a.liveDeploymentId} framework={a.framework} />
+              )
+            }
           />
           <Route path="stats" element={<StatsTab path={`/apps/${slug}`} sizes={false} />} />
           <Route path="logs" element={a.static ? <Navigate to={base} replace /> : <RuntimeLogs slug={slug} />} />
@@ -607,6 +613,7 @@ const formOf = (a: GatedApp) => ({
   watchPaths: (a.watchPaths ?? []).join('\n'),
   proxyTimeout: a.proxyTimeout ? String(a.proxyTimeout) : '',
   deployStrategy: a.deployStrategy ?? 'overlap',
+  releaseCommand: a.releaseCommand ?? '',
   deployAfterChecks: a.deployAfterChecks ?? false,
   requiredChecks: (a.requiredChecks ?? []).join('\n'),
   // In the language's own decimal form ("0.5" · "0,5"); either separator is read back.
@@ -633,6 +640,7 @@ const FIELD_GROUP: Record<keyof SettingsForm, FieldGroup> = {
   spa: 'static',
   healthPath: 'advanced',
   deployStrategy: 'advanced',
+  releaseCommand: 'advanced',
   proxyTimeout: 'advanced',
   cpus: 'advanced',
   catchAll: 'advanced',
@@ -645,6 +653,7 @@ const NAV: { id: string; key: NavId; groups: FieldGroup[] }[] = [
   { id: 'set-advanced', key: 'advanced', groups: ['advanced'] },
 ];
 const FORM_ID = 'app-settings';
+const RELEASE_EXAMPLE = { laravel: 'php artisan migrate --force', other: 'npx prisma migrate deploy' };
 
 function Settings({
   a,
@@ -699,6 +708,7 @@ function Settings({
           containerPort: f.containerPort ? Number(f.containerPort) : null,
           proxyTimeout: f.proxyTimeout ? Number(f.proxyTimeout) : null,
           deployStrategy: f.deployStrategy,
+          releaseCommand: f.releaseCommand,
           // Only when changed (a member's quota checks every change).
           cpus: undefined,
           ...(f.cpus.trim().replace(',', '.') !== (a.cpus == null ? '' : String(a.cpus))
@@ -949,6 +959,16 @@ function Settings({
                     <option value="single">{t('settings.advanced.single')}</option>
                   </select>
                 </Field>
+                <div className="sm:col-span-2">
+                  <Field label={t('settings.advanced.releaseCommand')} hint={t('settings.advanced.releaseCommandHint')}>
+                    <input
+                      className="font-mono"
+                      value={f.releaseCommand}
+                      onChange={(e) => set('releaseCommand', e.target.value)}
+                      placeholder={RELEASE_EXAMPLE[a.framework === 'laravel' ? 'laravel' : 'other']}
+                    />
+                  </Field>
+                </div>
                 <Field label={t('settings.advanced.proxyTimeout')} hint={t('settings.advanced.proxyTimeoutHint')}>
                   <input
                     value={f.proxyTimeout}

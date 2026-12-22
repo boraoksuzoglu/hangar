@@ -11,7 +11,8 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { run, tail } from './exec.ts';
 import { AgentError } from './projects.ts';
-import { appDir, readAppEnv, validateEnv } from './apps.ts';
+import { appDir, imageFramework, readAppEnv, validateEnv } from './apps.ts';
+import { frameworkEnv } from './php.ts';
 import { secretFilesHash, secretMounts } from './secret-files.ts';
 import { cpusArgs, parseCpus } from './cpus.ts';
 
@@ -68,11 +69,11 @@ export function jobArgs(name: string, slug: string, kind: string, i: JobSpec, en
   ];
 }
 
-async function envFile(slug: string, extra: Record<string, string> = {}) {
+async function envFile(slug: string, image: string, extra: Record<string, string> = {}) {
   const dir = path.join(appDir(slug), 'jobs');
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   const file = path.join(dir, `env-${crypto.randomBytes(6).toString('hex')}`);
-  const env = { ...extra, ...(await readAppEnv(slug)) };
+  const env = frameworkEnv(await imageFramework(image), { ...extra, ...(await readAppEnv(slug)) });
   await fs.writeFile(
     file,
     Object.entries(env)
@@ -108,7 +109,7 @@ export async function runJob(
   if (!i.command || i.command.length > 4000) throw new AgentError(400, 'command required');
   const memory = i.memory && MEM_RE.test(i.memory) ? i.memory : '256m';
   const name = `hangar-job-${slug}-${(i.name ?? 'run').slice(0, 20)}-${crypto.randomBytes(3).toString('hex')}`;
-  const env = await envFile(slug, i.extraEnv);
+  const env = await envFile(slug, i.image!, i.extraEnv);
   const started = Date.now();
   try {
     await create(name, slug, 'cron', { ...i, memory, command: i.command }, env);
@@ -139,6 +140,40 @@ export async function runJob(
   } finally {
     await run('docker', ['rm', '-f', name], { timeoutMs: 60_000 });
     await fs.rm(env, { force: true });
+  }
+}
+
+/**
+ * An app's release command (database migrations…): once, from the image just
+ * built, with the environment and networks of the version about to start.
+ * Throws when it fails; its output goes to the build log.
+ */
+export async function runRelease(
+  slug: string,
+  deployId: number,
+  i: Common & { command: string; memory: string },
+  env: string,
+  say: (line: string) => void,
+  logged: (cmd: string, args: string[], opts: { timeoutMs: number }) => Promise<number>,
+) {
+  check(slug, i);
+  const name = `hangar-release-${slug}-${deployId}`;
+  // One left by a deploy that was cut off (the agent restarted) may still run:
+  // never two migrations at once.
+  const old = await run(
+    'docker',
+    ['ps', '-aq', '--filter', `label=hangar.appjob=${slug}`, '--filter', 'label=hangar.kind=release'],
+    { timeoutMs: 30_000 },
+  );
+  for (const id of old.stdout.split('\n').filter(Boolean)) await run('docker', ['rm', '-f', id], { timeoutMs: 60_000 });
+  say(`[hangar] before the new version starts: ${i.command}`);
+  try {
+    await create(name, slug, 'release', i, env);
+    // `docker start -a` ends with the command's exit code.
+    const code = await logged('docker', ['start', '-a', name], { timeoutMs: 30 * 60_000 });
+    if (code !== 0) throw new Error(`the release command failed (exit code ${code}); the new version was not started`);
+  } finally {
+    await run('docker', ['rm', '-f', name], { timeoutMs: 60_000 });
   }
 }
 
@@ -218,7 +253,7 @@ export async function syncWorkers(slug: string, i: Common & { workers?: Worker[]
   const left = new Set((await workerContainers(slug)).map((c) => c.name));
   for (const [name, w] of want) {
     if (left.has(name)) continue;
-    const env = await envFile(slug, i.extraEnv);
+    const env = await envFile(slug, i.image!, i.extraEnv);
     try {
       await create(
         name,

@@ -47,7 +47,7 @@ export type App = {
   branch: string;
   root_dir: string;
   output_dir: string;
-  build_type: 'auto' | 'dockerfile' | 'node' | 'static';
+  build_type: 'auto' | 'dockerfile' | 'node' | 'php' | 'static';
   container_port: number | null;
   memory: string;
   health_path: string;
@@ -77,6 +77,7 @@ export type App = {
   deploy_after_checks: number;
   required_checks: string; // JSON array of check names; [] = all
   cpus: number | null; // CPU limit (cores) of its containers, workers and cron jobs; null = none
+  release_command: string; // before a new version starts; '' = the framework's own
 };
 
 export const linkedServices = (a: Pick<App, 'services'>): string[] => {
@@ -113,7 +114,7 @@ export type Deployment = {
   finished_at: string | null;
 };
 
-const BUILD_TYPES = ['auto', 'dockerfile', 'node', 'static'];
+const BUILD_TYPES = ['auto', 'dockerfile', 'node', 'php', 'static'];
 
 export function canAccessApp(user: User, a: App) {
   return mayAccess(user, 'app', a);
@@ -167,6 +168,7 @@ type AppInput = {
   requiredChecks?: unknown;
   catchAll?: unknown;
   cpus?: unknown;
+  releaseCommand?: unknown;
   address?: unknown;
 };
 
@@ -266,6 +268,11 @@ async function validateSettings(
     if (input.deployStrategy !== 'overlap' && input.deployStrategy !== 'single')
       throw new HttpError(400, 'APP_DEPLOY_STRATEGY_INVALID');
     out.deploy_strategy = input.deployStrategy;
+  }
+  if (input.releaseCommand !== undefined) {
+    const c = str(input.releaseCommand);
+    if (c.length > 4000 || /[\r\n\0]/.test(c)) throw new HttpError(400, 'APP_RELEASE_COMMAND_INVALID');
+    out.release_command = c;
   }
   if (input.deployAfterChecks !== undefined) out.deploy_after_checks = input.deployAfterChecks === true ? 1 : 0;
   if (input.requiredChecks !== undefined)
@@ -517,6 +524,7 @@ export async function createApp(user: User, input: AppInput) {
       slug,
     );
   if (v.deploy_strategy) db.prepare('UPDATE apps SET deploy_strategy = ? WHERE slug = ?').run(v.deploy_strategy, slug);
+  if (v.release_command) db.prepare('UPDATE apps SET release_command = ? WHERE slug = ?').run(v.release_command, slug);
   if (v.deploy_after_checks !== undefined || v.required_checks !== undefined)
     db.prepare('UPDATE apps SET deploy_after_checks = ?, required_checks = ? WHERE slug = ?').run(
       v.deploy_after_checks ?? 0,
@@ -1063,6 +1071,8 @@ async function runDeployment(d: Deployment) {
           staticFiles: !!a.domain && config.proxyMode !== 'none',
           // Only sent when set, so an older agent keeps working for overlap apps.
           ...(a.deploy_strategy === 'single' ? { single: true } : {}),
+          ...(a.release_command ? { releaseCommand: a.release_command } : {}),
+          ...(a.domain ? { url: `https://${a.domain}` } : {}),
           ...(gitToken ? { gitToken } : {}),
           ...(gated ? { commit: gated.commit, notes: gated.notes } : {}),
         },
@@ -1296,7 +1306,7 @@ export async function appAction(user: User, a: App, act: 'stop' | 'start' | 'res
   );
 }
 
-// For the panel's logo: nextjs, node, vite, react, html, docker (older
+// For the panel's logo: nextjs, node, laravel, php, vite, react, html, docker (older
 // deployments only know node / static / dockerfile).
 export function liveFramework(a: App): string | null {
   if (!a.live_deployment_id) return null;

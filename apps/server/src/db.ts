@@ -586,11 +586,16 @@ const migrations: string[] = [
     WHERE supabase_project = NEW.slug AND owner_id IS NOT NEW.owner_id
       AND NOT EXISTS (SELECT 1 FROM users WHERE id = apps.owner_id AND role = 'admin'); END;
   `,
+  // 37: a command run once from a new version's image before it starts
+  // (database migrations). '' = the framework's own (Laravel: migrate).
+  `
+  ALTER TABLE apps ADD COLUMN release_command TEXT NOT NULL DEFAULT '';
+  `,
 ];
 
 // Bump with every new migration: a deleted or reordered entry then fails at
 // startup instead of silently skipping or repeating schema changes.
-const LATEST = 36;
+const LATEST = 37;
 if (migrations.length !== LATEST)
   throw new Error(`db.ts has ${migrations.length} migrations, expected ${LATEST}: migrations are append-only`);
 

@@ -1344,6 +1344,7 @@ function appView(a: App & { owner_email?: string | null }, live?: { memBytes: nu
     effectiveWatchPaths: effectiveWatchPaths(a),
     proxyTimeout: a.proxy_timeout_s ?? null,
     deployStrategy: a.deploy_strategy,
+    releaseCommand: a.release_command,
     deployAfterChecks: a.deploy_after_checks === 1,
     requiredChecks: requiredChecksOf(a),
     secretFilesPending: secretFiles.secretFilesPending(a),

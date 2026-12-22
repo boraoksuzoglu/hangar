@@ -89,7 +89,7 @@ dump_logs() {
 trap 'echo; echo "PASSED $PASS, FAILED $FAIL"; [ $FAIL -eq 0 ] || dump_logs' EXIT
 
 step "hosts, backup target (RustFS, S3-compatible), backup key"
-for h in panel demo demo2 restored ciwp; do grep -q " $h.$D\$" /etc/hosts || echo "127.0.0.1 $h.$D" >> /etc/hosts; done
+for h in panel demo demo2 restored ciwp ciphp; do grep -q " $h.$D\$" /etc/hosts || echo "127.0.0.1 $h.$D" >> /etc/hosts; done
 S3_USER=hangarci
 S3_PASS="$(openssl rand -hex 16)"
 # RustFS: the S3-compatible store Supabase's own compose uses (MinIO images
@@ -321,6 +321,44 @@ check "restore postgres" bash -c "docker exec -i hangar-core-1 node --disable-wa
 check "restore redis" bash -c "docker exec -i hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts service restore admin cicache '$SRC_CACHE' < '$KEY' | grep -q ': running'"
 check "postgres data back" bash -c "[ \"\$(docker exec hangar-svc-cidb psql -U app -d app -tAc 'select v from t')\" = 'ci ok' ]"
 check "redis data back" bash -c "[ \"\$(docker exec hangar-svc-cicache redis-cli get k)\" = 'ci ok' ]"
+
+step "PHP app: built without a Dockerfile, a command before going live, a failed one"
+mkdir -p "$WORK/php/uploads"
+cat > "$WORK/php/index.php" <<'PHP'
+<?php
+$u = parse_url(getenv('DATABASE_URL'));
+$db = new PDO("pgsql:host={$u['host']};port={$u['port']};dbname=" . ltrim($u['path'], '/'), $u['user'], urldecode($u['pass']));
+echo $_SERVER['HTTPS'] ?? 'http', ' ', $db->query('select v from php_release')->fetchColumn(), ' ', posix_getuid() ? 'user' : 'root';
+PHP
+cat > "$WORK/php/release.php" <<'PHP'
+<?php
+$u = parse_url(getenv('DATABASE_URL'));
+$db = new PDO("pgsql:host={$u['host']};port={$u['port']};dbname=" . ltrim($u['path'], '/'), $u['user'], urldecode($u['pass']));
+$db->exec("create table if not exists php_release(v text); delete from php_release; insert into php_release values ('released')");
+PHP
+echo '<?php echo "ran";' > "$WORK/php/uploads/x.php"
+echo 'SECRET=1' > "$WORK/php/.hidden"
+php_status() { api GET /apps/ciphp | node -e 'let s=""; process.stdin.on("data", (d) => (s += d)).on("end", () => { const d = JSON.parse(s).deployments[0]; console.log(d ? d.status : "none"); })'; }
+php_deploy() { # uploads the source and waits for the deploy to end; prints how it ended
+  tar czf - -C "$WORK/php" . | curl -sS --cacert "$CA" -b "$JAR" -c "$JAR" -H 'x-hangar: 1' -T - "$PANEL/api/apps/ciphp/source/archive?deploy=1" >&2
+  for _ in $(seq 1 180); do
+    st="$(php_status)"
+    case "$st" in live | failed | error) break ;; esac
+    sleep 5
+  done
+  echo "$st"
+}
+phpget() { curl -s --cacert "$CA" -w ' %{http_code}' "https://ciphp.$D$1" || true; }
+api POST /apps "{\"name\":\"CI PHP\",\"slug\":\"ciphp\",\"domain\":\"ciphp.$D\",\"services\":[\"cidb\"],\"releaseCommand\":\"php release.php\"}" >/dev/null
+check "php: deployed" test "$(php_deploy)" = live
+for _ in $(seq 1 30); do [ "$(phpget /)" = 'on released user 200' ] && break; sleep 2; done
+check "php: https, the database and the command before going live" test "$(phpget /)" = 'on released user 200'
+check "php: scripts among the uploads never run" test "$(phpget /uploads/x.php)" = ' 404'
+check "php: hidden files are not served" test "$(phpget /.hidden)" = ' 404'
+api PATCH /apps/ciphp '{"releaseCommand":"exit 3"}' >/dev/null
+check "php: a failed command fails the deploy" test "$(php_deploy)" != live
+check "php: the old version still answers" test "$(phpget /)" = 'on released user 200'
+cli app delete admin ciphp
 for s in cidb cicache; do cli service delete admin $s --no-backup; done
 
 step "WordPress: installed by Hangar, backup while it runs, damage, restore"

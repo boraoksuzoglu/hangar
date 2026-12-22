@@ -51,7 +51,13 @@ const fmt = (s: string) => formatDate(s);
 type KnownResult = 'ok' | 'timeout' | 'error';
 const isKnownResult = (s: string): s is KnownResult => s === 'ok' || s === 'timeout' || s === 'error';
 
-export function JobsTab({ slug, live }: { slug: string; live: boolean }) {
+// Laravel's own background processes, offered while the app has none like it.
+const LARAVEL_WORKERS = [
+  { id: 'queue', command: 'php artisan queue:work --tries=3 --max-time=3600', like: /artisan\s+(queue:|horizon)/ },
+  { id: 'scheduler', command: 'php artisan schedule:work', like: /artisan\s+schedule:/ },
+] as const;
+
+export function JobsTab({ slug, live, framework }: { slug: string; live: boolean; framework?: string | null }) {
   const { t } = useTranslation(['jobs', 'common']);
   const { data, error, reload } = usePoll(() => api<{ jobs: Job[]; workers: Worker[] }>(`/apps/${slug}/jobs`), 10_000, [
     slug,
@@ -75,6 +81,8 @@ export function JobsTab({ slug, live }: { slug: string; live: boolean }) {
   };
   const crons = data.jobs.filter((j) => j.kind === 'cron');
   const workers = data.jobs.filter((j) => j.kind === 'worker');
+  const offered =
+    framework === 'laravel' ? LARAVEL_WORKERS.filter((w) => !data.jobs.some((j) => w.like.test(j.command))) : [];
   const wstate = (name: string) => data.workers.find((w) => w.name === name);
   const result = (s: string) => {
     if (s === 'running') return t('result.running');
@@ -86,6 +94,28 @@ export function JobsTab({ slug, live }: { slug: string; live: boolean }) {
     <div className="space-y-8">
       {!live && <Notice tone="warn">{t('notLive')}</Notice>}
       <ErrorBox error={err} />
+      {offered.length > 0 && (
+        <Notice>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="font-medium">{t('laravel.title')}</div>
+              <div className="text-muted">{t('laravel.desc')}</div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {offered.map((w) => (
+                <Button
+                  key={w.id}
+                  onClick={() =>
+                    setEdit({ kind: 'worker', name: w.id, command: w.command, memory: '256m', enabled: 1 })
+                  }
+                >
+                  {t(`laravel.${w.id}`)}
+                </Button>
+              ))}
+            </div>
+          </div>
+        </Notice>
+      )}
       <SettingsSection
         wide
         plain

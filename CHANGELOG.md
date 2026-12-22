@@ -9,6 +9,8 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-22
+
 ### Added
 
 - **Laravel, Symfony and plain PHP** apps, from Git or uploaded files, without a Dockerfile. For Laravel, Hangar makes the app key, connects a linked database, runs migrations before a new version goes live, and offers the queue worker and the scheduler on the Jobs tab.

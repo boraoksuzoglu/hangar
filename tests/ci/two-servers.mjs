@@ -114,6 +114,16 @@ export function twoServers(name) {
     if (r.status >= 400) throw new Error(`${method} ${url}: ${r.status} ${JSON.stringify(r)}`);
     return r;
   }
+  const s3 = { user: 'hangare2e', pass: crypto.randomBytes(16).toString('hex') };
+  /** Makes a bucket in the backup store. */
+  const makeBucket = (bucket) =>
+    on(
+      MAIN,
+      ...['docker', 'exec', '-e', 'RCLONE_CONFIG_S_TYPE=s3', '-e', 'RCLONE_CONFIG_S_PROVIDER=Other'],
+      ...['-e', `RCLONE_CONFIG_S_ENDPOINT=http://${S3}:9000`, '-e', 'RCLONE_CONFIG_S_REGION=us-east-1'],
+      ...['-e', `RCLONE_CONFIG_S_ACCESS_KEY_ID=${s3.user}`, '-e', `RCLONE_CONFIG_S_SECRET_ACCESS_KEY=${s3.pass}`],
+      ...['hangar-agent-1', 'rclone', 'mkdir', `s:${bucket}`],
+    );
   let totpSecret = '';
   function totp() {
     const bits = [...totpSecret].map((c) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0'));
@@ -155,7 +165,6 @@ export function twoServers(name) {
     step('two empty servers and a backup store');
     removeAll();
     docker('network', 'create', NET);
-    const s3 = { user: 'hangare2e', pass: crypto.randomBytes(16).toString('hex') };
     docker(
       'run',
       '-d',
@@ -230,27 +239,7 @@ export function twoServers(name) {
      HANGAR_PANEL_URL=http://${PANEL} HANGAR_ALLOW_INSECURE_PANEL=1 HANGAR_PROXY_MODE=caddy HANGAR_CADDY_LOCAL_CERTS=true \
      HANGAR_BACKUP_AGE_RECIPIENT=${recipient} HANGAR_YES=1 HANGAR_QUIET=1 /opt/hangar/src/install.sh`,
     );
-    on(
-      MAIN,
-      'docker',
-      'exec',
-      '-e',
-      'RCLONE_CONFIG_S_TYPE=s3',
-      '-e',
-      'RCLONE_CONFIG_S_PROVIDER=Other',
-      '-e',
-      `RCLONE_CONFIG_S_ENDPOINT=http://${S3}:9000`,
-      '-e',
-      'RCLONE_CONFIG_S_REGION=us-east-1',
-      '-e',
-      `RCLONE_CONFIG_S_ACCESS_KEY_ID=${s3.user}`,
-      '-e',
-      `RCLONE_CONFIG_S_SECRET_ACCESS_KEY=${s3.pass}`,
-      'hangar-agent-1',
-      'rclone',
-      'mkdir',
-      's:hangar-e2e',
-    );
+    makeBucket('hangar-e2e');
     const token = on(MAIN, 'cat', '/opt/hangar/data/setup-url.txt').split('#token=')[1].trim();
     await must('POST', '/setup', {
       token,
@@ -319,6 +308,8 @@ export function twoServers(name) {
     api,
     must,
     freshCode,
+    s3,
+    makeBucket,
     openPanel,
     setUp,
     run,

@@ -18,6 +18,7 @@ after(() => fs.rmSync(dir, { recursive: true, force: true }));
 const { db, kvGet, kvSet } = await import('./db.ts');
 const F = await import('./failover.ts');
 const { getApp } = await import('./apps.ts');
+const { getProject } = await import('./projects.ts');
 const { getService, notInFailover } = await import('./services.ts');
 
 db.exec(`
@@ -149,4 +150,38 @@ test('an app with a database: everything that uses it moves together', () => {
   const moved = { paired: true, guard: { groups: [{ id: 'gdata', owner: 'ptest-b', epoch: 2, missing: [] }] } };
   assert.equal(F.follow(pair, [null, moved as never]), true);
   assert.deepEqual([getApp('blog')!.server_id, getService('orders')!.server_id], [7, 7]);
+});
+
+test('a Supabase project: with every app on its server that uses it', () => {
+  db.exec(`
+    DELETE FROM failover_groups WHERE id = 2;
+    DELETE FROM failover_members WHERE group_id = 2;
+    INSERT INTO projects (id, slug, name, domain, gw_port, owner_id, status) VALUES (1, 'base', 'Base', 'base.example.com', 54700, 1, 'running');
+    INSERT INTO project_domains (domain, project_id) VALUES ('api.example.com', 1);
+    UPDATE apps SET server_id = NULL, services = '[]', supabase_project = 'base' WHERE id = 2;
+    UPDATE apps SET server_id = 7, supabase_project = 'base' WHERE id = 3;
+  `);
+  const project = () => ({ kind: 'project' as const, x: getProject('base')! });
+  assert.deepEqual(F.failoverView(project()).together, ['Blog'], 'the one on another server stays there');
+  assert.deepEqual(F.failoverView({ kind: 'app', x: getApp('blog')! }).together, ['Base']);
+  assert.equal(F.failoverView(project()).obstacle, null);
+  db.exec(`UPDATE projects SET status = 'stopped' WHERE id = 1`);
+  assert.equal(F.failoverView(project()).obstacle!.code, 'FAILOVER_SERVICE_NOT_RUNNING');
+  F.projectNotProtected(getProject('base')!);
+  db.exec(`
+    UPDATE projects SET status = 'running' WHERE id = 1;
+    INSERT INTO failover_groups (id, tag, pair_id, home) VALUES (3, 'gproj', 1, NULL);
+    INSERT INTO failover_members (group_id, kind, slug) VALUES (3, 'project', 'base');
+  `);
+  assert.throws(() => F.projectNotProtected(getProject('base')!), { code: 'FAILOVER_PROTECTED' });
+  for (const d of ['base.example.com', 'api.example.com']) assert.equal(F.protectedDomains().get(d), null, d);
+  kvSet('failover_certs', JSON.stringify({ 7: ['base.example.com'] }));
+  const site = { domain: 'base.example.com', port: 54700 } as never;
+  const remote = new Map<number, never[]>();
+  F.addStandbySites([site], remote);
+  assert.deepEqual(remote.get(7), [site]);
+  const moved = { paired: true, guard: { groups: [{ id: 'gproj', owner: 'ptest-b', epoch: 2, missing: [] }] } };
+  assert.equal(F.follow(pair, [null, moved as never]), true);
+  assert.equal(getProject('base')!.server_id, 7);
+  assert.equal(F.protectedDomains().get('api.example.com'), 7);
 });

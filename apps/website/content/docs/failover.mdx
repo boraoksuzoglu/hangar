@@ -3,13 +3,13 @@ title: Failover
 description: 'Optional: two servers that stand in for each other. If one is lost, the other starts its apps by itself, and never both at once.'
 ---
 
-Failover is **optional** and off until you turn it on. You pair two of your servers and choose which apps are protected. Each protected app keeps a ready copy on the other server. If its server is lost, the other one starts the copy within about two and a half minutes, without anyone pressing a button.
+Failover is **optional** and off until you turn it on. You pair two of your servers and choose which apps and Supabase projects are protected. Each keeps a ready copy on the other server. If its server is lost, the other one starts the copy within about two and a half minutes, without anyone pressing a button.
 
 <Callout type="warn">
-  Failover is in **beta**. It protects apps and the [PostgreSQL services](/docs/services) they use. An app that uses
-  another service (Redis, MariaDB…) or persistent folders cannot be protected yet: the panel says so. An app that uses a
-  Supabase project can be, but the project itself does not move. Failover does not replace [backups](/docs/backups): a
-  table deleted by mistake is deleted in the copy at once.
+  Failover is in **beta**. It protects apps, the [PostgreSQL services](/docs/services) they use and [Supabase
+  projects](/docs/supabase). An app that uses another service (Redis, MariaDB…) or persistent folders cannot be
+  protected yet: the panel says so. Failover does not replace [backups](/docs/backups): a table deleted by mistake is
+  deleted in the copy at once.
 </Callout>
 
 ## What you need
@@ -24,7 +24,7 @@ A pair makes about 260,000 small writes to the storage per month. Cloudflare R2 
 ## Turning it on
 
 1. **Settings → Servers → Failover → Pair servers.** Choose the two servers. Hangar checks the storage, the port in both directions and starts a small **guard** on each.
-2. **App → Manage → Failover → Turn on.** The copy is made in the background. The app is protected once it says **Copy ready**.
+2. **App or project → Manage → Failover → Turn on.** The copy is made in the background. It is protected once it says **Copy ready**.
 
 From then on every deploy also goes to the copy, with the app's settings, secret files and certificates.
 
@@ -41,6 +41,17 @@ While the copy is complete, the database confirms a change only once **both serv
 When a lost server returns, its old database is wound back to where the two parted and becomes the copy. If that is not possible, it is copied anew.
 
 A program that sets `synchronous_commit` to `off` or `local` for itself does not wait for the copy, and can lose its last changes in a takeover.
+
+## Supabase projects
+
+A project moves as a whole: its database, sign-in, Data API, Realtime, Edge Functions and the secrets in Vault. Apps on the same server that are linked to it move along, and turning failover on for one of them turns it on for the project too. Its database is copied as described above. Settings, functions and e-mail templates can still be changed; the copy follows within a minute.
+
+Before you turn it on:
+
+- **Storage files have to be in a bucket** ([Where Storage files are kept](/docs/supabase#where-storage-files-are-kept)). Files on the server's disk would be missing on the other one. Projects without Storage need nothing.
+- **Point-in-time recovery has to be off** for now. Nightly backups go on.
+
+While a project is protected, it cannot be stopped, upgraded, moved or deleted, and its files stay in the bucket. Turn failover off for that, then on again.
 
 ## When a server is lost
 

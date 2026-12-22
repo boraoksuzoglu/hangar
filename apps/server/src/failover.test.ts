@@ -185,3 +185,21 @@ test('a Supabase project: with every app on its server that uses it', () => {
   assert.equal(getProject('base')!.server_id, 7);
   assert.equal(F.protectedDomains().get('api.example.com'), 7);
 });
+
+test('the tools for AI clients take what they say they take', async () => {
+  const { appTools } = await import('./mcp/apps.ts');
+  const { supabaseTools } = await import('./mcp/supabase.ts');
+  const user = db.prepare("SELECT * FROM users WHERE role = 'admin'").get();
+  const ctx = { user, onlyProject: null, readOnly: true } as never;
+  const values: Record<string, string> = { app: 'blog', project: 'base', action: 'status' };
+  for (const name of ['app_failover', 'supabase_failover']) {
+    const tool = [...appTools(), ...supabaseTools()].find((x) => x.name === name)!;
+    const args = Object.fromEntries(Object.keys(tool.input.properties).map((k) => [k, values[k]]));
+    assert.ok(
+      tool.input.required!.every((k) => values[k]),
+      name,
+    );
+    assert.equal(((await tool.run(args, ctx)) as { paired: boolean }).paired, true);
+    await assert.rejects(tool.run({ ...args, action: 'protect' }, ctx), { code: 'MCP_FAILOVER_READ_ONLY' });
+  }
+});

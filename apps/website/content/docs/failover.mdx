@@ -93,8 +93,8 @@ Open WebSocket connections are closed by a switch; clients reconnect.
 - A protected database cannot be stopped, resized, restored, opened to the internet or moved. Turn failover off for that, then on again.
 - The other server needs free disk space for the whole database, and both keep up to 4 GB of changes for a copy that is away. One that was away for longer is made anew.
 - Path routes, **Send unknown domain names to this app**, persistent folders and services other than PostgreSQL are not supported yet.
-- The guard reaches Docker on its server, like the agent does. The storage key and the DNS token are kept on both servers.
+- The guard reaches Docker and the folders of Supabase projects on its server, like the agent does. The storage key and the DNS token are kept on both servers.
 
 ## With AI tools
 
-The MCP tool `app_failover` shows the state, turns protection on or off and switches an app ([MCP tools](/docs/mcp/tools)). Pairing servers is only possible in the panel.
+The MCP tools `app_failover` and `supabase_failover` show the state, turn protection on or off and switch an app or a project ([MCP tools](/docs/mcp/tools)). Pairing servers is only possible in the panel.

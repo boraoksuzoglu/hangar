@@ -163,7 +163,7 @@ Every address Hangar serves, grouped by host: main domains of apps, Supabase pro
 
 ## Supabase projects (`supabase_*`)
 
-41 tools.
+42 tools.
 
 ### supabase_list_projects
 
@@ -537,6 +537,18 @@ Status of point-in-time recovery, or turn it on/off (the database restarts for a
 | `project` | `string` |  | Supabase project slug (from supabase_list_projects). |
 | `action` | `"status" \| "enable" \| "disable"` | yes |  |
 
+### supabase_failover
+
+**Failover of a project** · `read-only mode` `admin`
+
+Failover (optional): the project has a ready copy on a second server, which starts it by itself within about two and a half minutes when the first one is lost; never on both at once. Its database is copied live and moves along, with the apps linked to it (turning it on or off restarts the database once). Storage files on the disk (filesOnDisk) are copied every 15 seconds, in a bucket none can be missing. The two servers are paired in the panel (Settings → Servers). Actions: status (where it runs, whether the copy is ready, what would move along, what is in the way), protect &#123;way_back?&#125; (also changes way_back), unprotect, switch (moves it to the other server now, also the way back; visitors wait a few seconds, nothing is lost). Admin only.
+
+| Name | Type | Required | Description |
+| --- | --- | --- | --- |
+| `project` | `string` |  | Supabase project slug (from supabase_list_projects). |
+| `action` | `"status" \| "protect" \| "unprotect" \| "switch"` | yes |  |
+| `way_back` | `"button" \| "night"` |  | After a failure: "button" (default) stays on the standby server until someone switches back, "night" returns by itself between 3 and 5 at night once the first server has been well for an hour. |
+
 ### supabase_upgrade
 
 **Supabase version** · `read-only mode` `limited token`
@@ -727,11 +739,11 @@ Moves an app to another server (see hangar_status servers): its env and source a
 
 **Failover of an app** · `read-only mode` `admin`
 
-Failover (optional): the app has a ready copy on a second server, which starts it by itself within about two and a half minutes when the first one is lost; never on both at once. PostgreSQL services it uses are copied live and move along, with every other app that uses them (turning it on or off restarts the database once). The two servers are paired in the panel (Settings → Servers). Actions: status (where it runs, whether the copy is ready, what would move along, what is in the way), protect &#123;way_back?&#125; (also changes way_back), unprotect, switch (moves it to the other server now, also the way back; visitors wait a few seconds, nothing is lost). Admin only.
+Failover (optional): the app has a ready copy on a second server, which starts it by itself within about two and a half minutes when the first one is lost; never on both at once. PostgreSQL services and the Supabase project it uses are copied live and move along, with every other app that uses them (turning it on or off restarts the database once). The two servers are paired in the panel (Settings → Servers). Actions: status (where it runs, whether the copy is ready, what would move along, what is in the way), protect &#123;way_back?&#125; (also changes way_back), unprotect, switch (moves it to the other server now, also the way back; visitors wait a few seconds, nothing is lost). Admin only.
 
 | Name | Type | Required | Description |
 | --- | --- | --- | --- |
-| `slug` | `string` | yes | App slug (from app_list). |
+| `app` | `string` | yes | App slug (from app_list). |
 | `action` | `"status" \| "protect" \| "unprotect" \| "switch"` | yes |  |
 | `way_back` | `"button" \| "night"` |  | After a failure: "button" (default) stays on the standby server until someone switches back, "night" returns by itself between 3 and 5 at night once the first server has been well for an hour. |
 

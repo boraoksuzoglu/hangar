@@ -5,6 +5,7 @@
 
 import type { User } from '../db.ts';
 import { HttpError } from '../errors.ts';
+import type { Protectable } from '../failover.ts';
 import type { ResourceKind } from '../scope.ts';
 
 export type Ctx = {
@@ -65,4 +66,28 @@ export async function waitFor(check: () => boolean, ms: number) {
     await new Promise((r) => setTimeout(r, 1000));
   }
   return check();
+}
+
+// ---------------- failover: the same for an app and a project ----------------
+
+export const failoverArgs = {
+  action: { type: 'string', enum: ['status', 'protect', 'unprotect', 'switch'] },
+  way_back: {
+    type: 'string',
+    enum: ['button', 'night'],
+    description:
+      'After a failure: "button" (default) stays on the standby server until someone switches back, "night" returns by itself between 3 and 5 at night once the first server has been well for an hour.',
+  },
+};
+
+export async function failoverTool(x: Protectable, a: Record<string, any>, ctx: Ctx) {
+  const f = await import('../failover.ts');
+  const act = need(a, 'action');
+  if (act === 'status') return f.failoverCard(x);
+  if (ctx.readOnly) throw new HttpError(403, 'MCP_FAILOVER_READ_ONLY');
+  if (act === 'protect') return f.protect(ctx.user, x, { wayBack: a.way_back });
+  if (act === 'switch') return f.switchOver(ctx.user, x);
+  if (act !== 'unprotect') throw new HttpError(400, 'MCP_ACTION_FAILOVER');
+  await f.unprotect(ctx.user, x);
+  return f.failoverView(x);
 }

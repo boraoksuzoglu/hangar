@@ -13,6 +13,11 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 - **Failover for Supabase projects** (beta): the database, sign-in, Data API, Realtime, functions and Vault move to the other server together, with the apps that use them, and nothing that was saved is lost. Storage files can stay on the server's disk (copied every 15 seconds) or be in a bucket, where none can be missing.
 - **Supabase Storage in a bucket:** a project can keep its files on Cloudflare R2, AWS S3 or a compatible service instead of the server's disk, and move them back. Backups and copies include them either way.
+- `supabase_failover` for AI clients: the state of a project's failover, turning it on or off, switching.
+
+### Fixed
+
+- The `app_failover` tool for AI clients asked for `slug` but only worked with `app`.
 
 ## [0.7.0] - 2026-12-22
 

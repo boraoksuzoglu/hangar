@@ -10,8 +10,7 @@ import { appStats } from '../stats.ts';
 import { outdatedFor } from '../appupdates.ts';
 import { HttpError } from '../errors.ts';
 import { serviceEnvNames } from '../services.ts';
-import type { Protectable } from '../failover.ts';
-import { type Tool, appArg, confirmArg, need, str } from './tool.ts';
+import { type Tool, appArg, confirmArg, failoverArgs, failoverTool, need, str } from './tool.ts';
 import { effectiveWatchPaths } from '../app-watch.ts';
 import { checksOf, requiredChecksOf } from '../app-checks.ts';
 import { listSecretFiles } from '../secret-files.ts';
@@ -367,35 +366,18 @@ export function appTools(): Tool[] {
       name: 'app_failover',
       title: 'Failover of an app',
       description:
-        'Failover (optional): the app has a ready copy on a second server, which starts it by itself within about two and a half minutes when the first one is lost; never on both at once. PostgreSQL services it uses are copied live and move along, with every other app that uses them (turning it on or off restarts the database once). The two servers are paired in the panel (Settings → Servers). Actions: status (where it runs, whether the copy is ready, what would move along, what is in the way), protect {way_back?} (also changes way_back), unprotect, switch (moves it to the other server now, also the way back; visitors wait a few seconds, nothing is lost). Admin only.',
+        'Failover (optional): the app has a ready copy on a second server, which starts it by itself within about two and a half minutes when the first one is lost; never on both at once. PostgreSQL services and the Supabase project it uses are copied live and move along, with every other app that uses them (turning it on or off restarts the database once). The two servers are paired in the panel (Settings → Servers). Actions: status (where it runs, whether the copy is ready, what would move along, what is in the way), protect {way_back?} (also changes way_back), unprotect, switch (moves it to the other server now, also the way back; visitors wait a few seconds, nothing is lost). Admin only.',
       input: {
         type: 'object',
         properties: {
-          slug: appArg,
-          action: { type: 'string', enum: ['status', 'protect', 'unprotect', 'switch'] },
-          way_back: {
-            type: 'string',
-            enum: ['button', 'night'],
-            description:
-              'After a failure: "button" (default) stays on the standby server until someone switches back, "night" returns by itself between 3 and 5 at night once the first server has been well for an hour.',
-          },
+          app: appArg,
+          ...failoverArgs,
         },
-        required: ['slug', 'action'],
+        required: ['app', 'action'],
       },
       admin: true,
       readOnlyOk: true,
-      run: async (a, ctx) => {
-        const f = await import('../failover.ts');
-        const x: Protectable = { kind: 'app', x: app(ctx.user, a) };
-        const act = need(a, 'action');
-        if (act === 'status') return f.failoverView(x);
-        if (ctx.readOnly) throw new HttpError(403, 'MCP_FAILOVER_READ_ONLY');
-        if (act === 'protect') return f.protect(ctx.user, x, { wayBack: a.way_back });
-        if (act === 'switch') return f.switchOver(ctx.user, x);
-        if (act !== 'unprotect') throw new HttpError(400, 'MCP_ACTION_FAILOVER');
-        await f.unprotect(ctx.user, x);
-        return f.failoverView(x);
-      },
+      run: async (a, ctx) => failoverTool({ kind: 'app', x: app(ctx.user, a) }, a, ctx),
     },
     {
       name: 'app_update',

@@ -16,7 +16,7 @@ import { projectStats } from '../stats.ts';
 import * as mig from '../migrate.ts';
 import { HttpError } from '../errors.ts';
 import { isAdmin } from '../scope.ts';
-import { type Ctx, type Tool, confirmArg, need, projectArg, str, waitFor } from './tool.ts';
+import { type Ctx, type Tool, confirmArg, failoverArgs, failoverTool, need, projectArg, str, waitFor } from './tool.ts';
 
 // The project a call is about: the token's project if it reaches only one.
 export function projectOf(args: Record<string, any>, ctx: Ctx): Project {
@@ -964,6 +964,20 @@ commit;`,
         if (ctx.readOnly) throw new HttpError(403, 'TOKEN_READ_ONLY');
         return setPitr(ctx.user, p, act === 'enable');
       },
+    },
+    {
+      name: 'supabase_failover',
+      title: 'Failover of a project',
+      description:
+        'Failover (optional): the project has a ready copy on a second server, which starts it by itself within about two and a half minutes when the first one is lost; never on both at once. Its database is copied live and moves along, with the apps linked to it (turning it on or off restarts the database once). Storage files on the disk (filesOnDisk) are copied every 15 seconds, in a bucket none can be missing. The two servers are paired in the panel (Settings → Servers). Actions: status (where it runs, whether the copy is ready, what would move along, what is in the way), protect {way_back?} (also changes way_back), unprotect, switch (moves it to the other server now, also the way back; visitors wait a few seconds, nothing is lost). Admin only.',
+      input: {
+        type: 'object',
+        properties: { project: projectArg, ...failoverArgs },
+        required: ['action'],
+      },
+      admin: true,
+      readOnlyOk: true,
+      run: async (a, ctx) => failoverTool({ kind: 'project', x: projectOf(a, ctx) }, a, ctx),
     },
     {
       name: 'supabase_upgrade',

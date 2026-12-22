@@ -1,5 +1,5 @@
 {
-  "total": 85,
+  "total": 86,
   "families": [
     {
       "prefix": "hangar_",
@@ -7,7 +7,7 @@
     },
     {
       "prefix": "supabase_",
-      "count": 41
+      "count": 42
     },
     {
       "prefix": "app_",

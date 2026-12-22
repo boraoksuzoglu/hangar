@@ -1,0 +1,67 @@
+{
+  "state": {
+    "ready": "Kopya hazır",
+    "preparing": "Kopya hazırlanıyor",
+    "switching": "Geçiş yapılıyor",
+    "problem": "Dikkat gerekiyor"
+  },
+  "guard": {
+    "ok": "İzliyor",
+    "alone": "Diğer sunucuya ulaşamıyor",
+    "down": "Çalışmıyor"
+  },
+  "pair": {
+    "title": "Yedek sunucu",
+    "desc": "İsteğe bağlı: birbirinin yerine geçen iki sunucu. Biri kaybolursa diğeri, korunan uygulamaları yaklaşık iki buçuk dakika içinde kendiliğinden başlatır; bir uygulama asla ikisinde birden çalışmaz. Her uygulama için Yönet bölümünden açılır.",
+    "add": "Sunucuları eşleştir",
+    "remove": "Çifti kaldır",
+    "removeTitle": "{{a}} ve {{b}} çifti kaldırılsın mı?",
+    "removeBody": "Sunucular birbirini izlemeyi bırakır. Uygulamalar oldukları yerde çalışmaya devam eder.",
+    "bucketChanged": "Bu sunucular eşleştirildikten sonra yedek deposu değişti. Çifti kaldırıp yeniden ekle.",
+    "runsOn": "{{server}} üzerinde",
+    "noApps": "Henüz korunan uygulama yok. Bir uygulamanın Yönet bölümünden yedek sunucuyu aç."
+  },
+  "add": {
+    "title": "İki sunucuyu eşleştir",
+    "first": "Birinci sunucu",
+    "second": "İkinci sunucu",
+    "host": "Diğer sunucunun kullanacağı adres",
+    "hostAuto": "Açık IP adresi",
+    "port": "Port",
+    "portHint": "TCP, iki sunucuda da açık olmalı. Güvenlik duvarlarında sadece diğer sunucunun adresine izin ver.",
+    "needs": "İki sunucuya da yedek deposu gerekli (Cloudflare R2 ya da AWS S3): kimin görevde olduğunu oraya yazarlar. Tek bir kesinti ikisini birden götürmesin diye farklı sağlayıcılarda olsunlar.",
+    "submit": "Eşleştir"
+  },
+  "app": {
+    "title": "Yedek sunucu",
+    "desc": "Bu uygulamanın {{standby}} üzerinde hazır bir kopyası.",
+    "what": "Bu sunucu kaybolursa diğeri uygulamayı yaklaşık iki buçuk dakika içinde kendiliğinden başlatır. Uygulama asla ikisinde birden çalışmaz.",
+    "runsOn": "<b>{{server}}</b> üzerinde çalışıyor, kopyası <b>{{standby}}</b> üzerinde.",
+    "on": "Yedek sunucuyu aç",
+    "off": "Yedek sunucuyu kapat",
+    "offTitle": "Bu uygulama için yedek sunucu kapatılsın mı?",
+    "offBody": "{{server}} üzerinde çalışmaya devam eder. {{standby}} üzerindeki kopya kaldırılır.",
+    "away": "Bu uygulamanın yeri {{home}}, şimdilik {{server}} üzerinde çalışıyor.",
+    "wayBack": "Devralmadan sonra",
+    "switch": "{{server}} sunucusuna geç",
+    "back": "{{server}} sunucusuna geri dön",
+    "switchTitle": "Uygulama şimdi {{server}} sunucusuna geçsin mi?",
+    "switchBody": "Orada başlarken ziyaretçiler birkaç saniye bekler. Sağlıklı duruma gelmezse olduğu yerde kalır.",
+    "switchConfirm": "Geç",
+    "movePlanned": "{{server}} sunucusuna geçirildi",
+    "moveTakeover": "{{server}} devraldı"
+  },
+  "wayBack": {
+    "button": "Ben söyleyince dönsün",
+    "buttonHint": "Biri geri geçirene kadar yedek sunucuda kalır.",
+    "night": "Gece dönsün",
+    "nightHint": "Kendi sunucusu bir saattir sağlıklıysa 3 ile 5 arasında kendiliğinden."
+  },
+  "problem": {
+    "owner-unreachable": "{{server}} sunucusuna ulaşılamıyor. Dönmezse {{standby}} devralır.",
+    "standby-unreachable": "{{standby}} sunucusuna ulaşılamıyor: şu anda devralamaz.",
+    "copy-failed": "{{standby}} üzerindeki kopya hazırlanamadı. Hangar yeniden dener.",
+    "certificates-missing": "{{standby}} üzerinde bir adresin sertifikası henüz yok. Oluşunca Hangar kopyalar.",
+    "dns-by-hand": "Bu adreslerin DNS kayıtlarını Hangar yönetmiyor; kesintiden sonra ziyaretçiler kendiliğinden geçmez. Ayarlar bölümünden Cloudflare bağla ya da kayıtları elle değiştir."
+  }
+}

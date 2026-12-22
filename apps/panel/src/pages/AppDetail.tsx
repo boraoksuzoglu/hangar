@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type HTMLAttributes, type ReactNode } from 'react';
+import { FailoverCard } from '../Failover.tsx';
 import { MoveCard } from '../MoveCard.tsx';
 import { Link, Navigate, Route, Routes, useNavigate, useParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -1042,7 +1043,7 @@ function RuntimeLogs({ slug }: { slug: string }) {
   );
 }
 
-function Manage({ a }: { a: AppItem; reload: () => void }) {
+function Manage({ a, reload }: { a: AppItem; reload: () => void }) {
   const { t } = useTranslation(['apps', 'common']);
   const navigate = useNavigate();
   const [busy, setBusy] = useState<string | null>(null);
@@ -1056,6 +1057,7 @@ function Manage({ a }: { a: AppItem; reload: () => void }) {
 
   return (
     <SettingsStack>
+      <FailoverCard slug={a.slug} onChange={reload} />
       <MoveCard kind="app" slug={a.slug} current={a.serverName ?? null} folders={keeps} />
       <Section title={t('manage.delete.title')} desc={t('manage.delete.desc')}>
         <Button variant="danger" onClick={() => setDel(true)} disabled={a.building}>

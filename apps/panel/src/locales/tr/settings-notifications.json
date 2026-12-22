@@ -35,6 +35,7 @@
   },
   "events": {
     "servers": "Sunucuya ulaşılamıyor / tekrar bağlandı",
+    "failover": "Yedek sunucu devraldı / dikkat gerekiyor",
     "down": "Proje / uygulama çöktü ya da düzeldi",
     "resources": "Disk %85 / RAM %90 üstünde",
     "certificate": "Sertifika / adres sorunu",

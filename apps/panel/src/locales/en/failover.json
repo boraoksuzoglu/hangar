@@ -1,0 +1,67 @@
+{
+  "state": {
+    "ready": "Copy ready",
+    "preparing": "Preparing the copy",
+    "switching": "Switching",
+    "problem": "Needs attention"
+  },
+  "guard": {
+    "ok": "Watching",
+    "alone": "Can’t reach the other server",
+    "down": "Not working"
+  },
+  "pair": {
+    "title": "Failover",
+    "desc": "Optional: two servers that stand in for each other. If one is lost, the other starts its protected apps by itself within about two and a half minutes; an app never runs on both. Turn it on per app under Manage.",
+    "add": "Pair servers",
+    "remove": "Remove pair",
+    "removeTitle": "Remove the pair {{a}} and {{b}}?",
+    "removeBody": "The servers stop watching each other. Apps keep running where they are.",
+    "bucketChanged": "The backup storage has changed since these servers were paired. Remove the pair and add it again.",
+    "runsOn": "on {{server}}",
+    "noApps": "No app is protected yet. Turn failover on in an app under Manage."
+  },
+  "add": {
+    "title": "Pair two servers",
+    "first": "First server",
+    "second": "Second server",
+    "host": "Address for the other server",
+    "hostAuto": "Its public IP address",
+    "port": "Port",
+    "portHint": "TCP, open on both servers. Allow only the other server’s address in the firewalls.",
+    "needs": "Both servers need the backup storage (Cloudflare R2 or AWS S3): they write there who is in charge. Put them at different providers, so that one outage does not take both.",
+    "submit": "Pair"
+  },
+  "app": {
+    "title": "Failover",
+    "desc": "A ready copy of this app on {{standby}}.",
+    "what": "If this server is lost, the other one starts the app by itself within about two and a half minutes. The app never runs on both.",
+    "runsOn": "Runs on <b>{{server}}</b>, with a copy on <b>{{standby}}</b>.",
+    "on": "Turn on failover",
+    "off": "Turn off failover",
+    "offTitle": "Turn off failover for this app?",
+    "offBody": "It keeps running on {{server}}. The copy on {{standby}} is removed.",
+    "away": "This app belongs on {{home}} and runs on {{server}} for now.",
+    "wayBack": "After a takeover",
+    "switch": "Switch to {{server}}",
+    "back": "Return to {{server}}",
+    "switchTitle": "Move the app to {{server}} now?",
+    "switchBody": "Visitors wait a few seconds while it starts there. If it does not become healthy, it stays where it is.",
+    "switchConfirm": "Switch",
+    "movePlanned": "switched to {{server}}",
+    "moveTakeover": "{{server}} took over"
+  },
+  "wayBack": {
+    "button": "Return when I say so",
+    "buttonHint": "It stays on the standby server until someone switches it back.",
+    "night": "Return at night",
+    "nightHint": "By itself between 3 and 5, once its own server has been well for an hour."
+  },
+  "problem": {
+    "owner-unreachable": "{{server}} can’t be reached. If it stays away, {{standby}} takes over.",
+    "standby-unreachable": "{{standby}} can’t be reached: right now it could not take over.",
+    "copy-failed": "The copy on {{standby}} could not be made. Hangar tries again.",
+    "certificates-missing": "{{standby}} does not have the certificate of an address yet. Hangar copies it once it exists.",
+    "dns-by-hand": "Hangar does not manage the DNS of these addresses, so visitors do not follow by themselves after an outage. Connect Cloudflare in Settings, or change the records by hand."
+  }
+}

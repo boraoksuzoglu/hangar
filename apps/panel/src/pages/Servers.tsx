@@ -13,11 +13,13 @@ import {
   Modal,
   Notice,
   SettingsSection,
+  SettingsStack,
   Spinner,
   StatusPill,
   usePoll,
 } from '../ui.tsx';
 import { CodeBlock } from '../CodeBlock.tsx';
+import { FailoverSection } from '../Failover.tsx';
 
 type Host = {
   cpuPercent: number;
@@ -70,51 +72,69 @@ export function ServersPage() {
   const [renaming, setRenaming] = useState<{ id: number; current: string } | null>(null);
   if (!data) return <LoadGate error={error} onRetry={reload} />;
   return (
-    <SettingsSection
-      wide
-      plain
-      title={t('list.title')}
-      desc={t('list.desc')}
-      aside={
-        <Button variant="primary" onClick={() => setAdding(true)}>
-          + {t('add.title')}
-        </Button>
-      }
-    >
-      <div className="space-y-5">
-        <div className="grid gap-4 lg:grid-cols-2">
-          <ServerCard
-            name={data.main.named ? data.main.name : t('card.main')}
-            main={data.main.named}
-            state="online"
-            subtitle={
-              [data.main.proxyMode !== 'none' && data.main.proxyMode].filter(Boolean).join(' · ') || t('card.mainHere')
-            }
-            host={data.main.host}
-            onRename={() => setRenaming({ id: 0, current: data.main.named ? data.main.name : '' })}
-          />
-          {data.servers.map((s) => (
-            <JoinedCard key={s.id} s={s} reload={reload} onRename={() => setRenaming({ id: s.id, current: s.name })} />
-          ))}
-          <button
-            type="button"
-            onClick={() => setAdding(true)}
-            className="grid min-h-[180px] place-items-center rounded-card border border-dashed border-line p-5 text-center transition hover:border-[var(--line-strong)] hover:bg-surface-0"
-          >
-            <div>
-              <div className="mx-auto grid h-10 w-10 place-items-center rounded-tile border border-line text-xl text-muted">
-                +
+    <SettingsStack>
+      <SettingsSection
+        wide
+        plain
+        title={t('list.title')}
+        desc={t('list.desc')}
+        aside={
+          <Button variant="primary" onClick={() => setAdding(true)}>
+            + {t('add.title')}
+          </Button>
+        }
+      >
+        <div className="space-y-5">
+          <div className="grid gap-4 lg:grid-cols-2">
+            <ServerCard
+              name={data.main.named ? data.main.name : t('card.main')}
+              main={data.main.named}
+              state="online"
+              subtitle={
+                [data.main.proxyMode !== 'none' && data.main.proxyMode].filter(Boolean).join(' · ') ||
+                t('card.mainHere')
+              }
+              host={data.main.host}
+              onRename={() => setRenaming({ id: 0, current: data.main.named ? data.main.name : '' })}
+            />
+            {data.servers.map((s) => (
+              <JoinedCard
+                key={s.id}
+                s={s}
+                reload={reload}
+                onRename={() => setRenaming({ id: s.id, current: s.name })}
+              />
+            ))}
+            <button
+              type="button"
+              onClick={() => setAdding(true)}
+              className="grid min-h-[180px] place-items-center rounded-card border border-dashed border-line p-5 text-center transition hover:border-[var(--line-strong)] hover:bg-surface-0"
+            >
+              <div>
+                <div className="mx-auto grid h-10 w-10 place-items-center rounded-tile border border-line text-xl text-muted">
+                  +
+                </div>
+                <div className="mt-3 text-sm font-medium">{t('add.title')}</div>
+                <div className="mt-0.5 text-xs text-muted">{t('add.cardHint')}</div>
               </div>
-              <div className="mt-3 text-sm font-medium">{t('add.title')}</div>
-              <div className="mt-0.5 text-xs text-muted">{t('add.cardHint')}</div>
-            </div>
-          </button>
+            </button>
+          </div>
+          {data.servers.length > 0 && <Notice>{t('list.monitoring')}</Notice>}
+          <AddModal open={adding} onClose={() => (setAdding(false), reload())} />
+          <RenameModal
+            value={renaming}
+            onClose={() => setRenaming(null)}
+            onDone={() => (setRenaming(null), reload())}
+          />
         </div>
-        {data.servers.length > 0 && <Notice>{t('list.monitoring')}</Notice>}
-        <AddModal open={adding} onClose={() => (setAdding(false), reload())} />
-        <RenameModal value={renaming} onClose={() => setRenaming(null)} onDone={() => (setRenaming(null), reload())} />
-      </div>
-    </SettingsSection>
+      </SettingsSection>
+      <FailoverSection
+        servers={[
+          { name: 'main', label: data.main.name },
+          ...data.servers.map((s) => ({ name: s.name, label: s.name })),
+        ]}
+      />
+    </SettingsStack>
   );
 }
 

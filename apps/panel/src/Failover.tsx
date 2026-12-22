@@ -1,0 +1,358 @@
+import { useState, type FormEvent } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
+import { api, ApiError, errorText } from './api.ts';
+import { useAppState } from './App.tsx';
+import { formatDate, formatList } from './i18n/format.ts';
+import {
+  ask,
+  Button,
+  ErrorBox,
+  Field,
+  Modal,
+  Notice,
+  OptionCards,
+  SettingsSection,
+  StatusPill,
+  usePoll,
+} from './ui.tsx';
+
+type State = 'ready' | 'preparing' | 'switching';
+type Problem = 'owner-unreachable' | 'standby-unreachable' | 'copy-failed' | 'certificates-missing' | 'dns-by-hand';
+type WayBack = 'button' | 'night';
+type Group = {
+  apps: { slug: string; name: string }[];
+  server: string;
+  standby: string;
+  home: string;
+  atHome: boolean;
+  wayBack: WayBack;
+  state: State;
+  problems: Problem[];
+  copyError: string | null;
+  moves: { at: number; to: string; planned: boolean }[];
+};
+type PairServer = {
+  name: string;
+  host: string;
+  arch: string | null;
+  online: boolean;
+  working: boolean;
+  linked: boolean;
+  bucketChanged: boolean;
+  problems: Record<string, string>;
+};
+type Pair = { id: number; port: number; servers: PairServer[]; groups: Group[] };
+type AppView = { paired: boolean; standby: string | null; obstacle: string | null; group: Group | null };
+
+// The API's name for the main server while it has none of its own.
+const useServerName = () => {
+  const { t } = useTranslation('common');
+  return (name: string) => (name === 'Main server' ? t('serverPicker.main') : name);
+};
+const text = (code: string) => errorText(new ApiError(409, code, code));
+
+function StateBadge({ g }: { g: Group }) {
+  const { t } = useTranslation('failover');
+  // Records changed by hand still leave a copy that is ready.
+  const bad = g.problems.some((p) => p !== 'dns-by-hand');
+  const color = bad ? 'var(--bad)' : g.state === 'ready' ? 'var(--ok)' : 'var(--warn)';
+  return (
+    <StatusPill color={color} pulse={!bad && g.state !== 'ready'}>
+      {t(bad ? 'state.problem' : `state.${g.state}`)}
+    </StatusPill>
+  );
+}
+
+/** Settings → Servers: two servers that stand in for each other. */
+export function FailoverSection({ servers }: { servers: { name: string; label: string }[] }) {
+  const { t } = useTranslation(['failover', 'common']);
+  const { data, reload } = usePoll(() => api<{ defaultPort: number; pairs: Pair[] }>('/failover'), 10_000);
+  const nameOf = useServerName();
+  const [adding, setAdding] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  if (!data || (servers.length < 2 && !data.pairs.length)) return null;
+  const paired = new Set(data.pairs.flatMap((p) => p.servers.map((s) => s.name)));
+  const free = servers.filter((s) => !paired.has(s.label)).map((s) => ({ ...s, label: nameOf(s.label) }));
+  const remove = async (p: Pair) => {
+    const ok = await ask({
+      title: t('pair.removeTitle', { a: nameOf(p.servers[0].name), b: nameOf(p.servers[1].name) }),
+      body: t('pair.removeBody'),
+      confirm: t('pair.remove'),
+    });
+    if (!ok) return;
+    setErr(null);
+    try {
+      await api(`/failover/pairs/${p.id}`, { method: 'DELETE' });
+    } catch (e) {
+      setErr(errorText(e));
+    }
+    reload();
+  };
+  return (
+    <SettingsSection
+      wide
+      plain
+      title={t('pair.title')}
+      desc={t('pair.desc')}
+      aside={free.length > 1 && <Button onClick={() => setAdding(true)}>{t('pair.add')}</Button>}
+    >
+      <div className="space-y-4">
+        <ErrorBox error={err} />
+        {data.pairs.map((p) => (
+          <div key={p.id} className="glass space-y-4 rounded-card p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="text-[15px] font-semibold tracking-tight">
+                {p.servers.map((s) => nameOf(s.name)).join(' ↔ ')}
+              </div>
+              <Button variant="ghost" onClick={() => remove(p)} disabled={p.groups.length > 0}>
+                {t('pair.remove')}
+              </Button>
+            </div>
+            <ul className="space-y-2 text-sm">
+              {p.servers.map((s) => (
+                <li key={s.name} className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="min-w-0 truncate">
+                    {nameOf(s.name)}{' '}
+                    <span className="text-muted">
+                      {s.host}:{p.port}
+                    </span>
+                  </span>
+                  <StatusPill color={s.working && s.linked ? 'var(--ok)' : s.working ? 'var(--warn)' : 'var(--bad)'}>
+                    {t(s.working && s.linked ? 'guard.ok' : s.working ? 'guard.alone' : 'guard.down')}
+                  </StatusPill>
+                </li>
+              ))}
+            </ul>
+            {p.servers.some((s) => s.bucketChanged) && <Notice tone="warn">{t('pair.bucketChanged')}</Notice>}
+            {p.groups.length ? (
+              <ul className="space-y-2 border-t border-line pt-3 text-sm">
+                {p.groups.map((g) => (
+                  <li key={g.apps[0]?.slug} className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="min-w-0 truncate">
+                      {formatList(g.apps.map((a) => a.name))}{' '}
+                      <span className="text-muted">{t('pair.runsOn', { server: nameOf(g.server) })}</span>
+                    </span>
+                    <StateBadge g={g} />
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="border-t border-line pt-3 text-sm text-muted">{t('pair.noApps')}</p>
+            )}
+          </div>
+        ))}
+        {adding && (
+          <PairModal
+            servers={free}
+            port={data.defaultPort}
+            onClose={() => setAdding(false)}
+            onDone={() => (setAdding(false), reload())}
+          />
+        )}
+      </div>
+    </SettingsSection>
+  );
+}
+
+function PairModal({
+  servers,
+  port: defaultPort,
+  onClose,
+  onDone,
+}: {
+  servers: { name: string; label: string }[];
+  port: number;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const { t } = useTranslation(['failover', 'common']);
+  const [a, setA] = useState(servers[0].name);
+  const [b, setB] = useState(servers[1].name);
+  const [hostA, setHostA] = useState('');
+  const [hostB, setHostB] = useState('');
+  const [port, setPort] = useState(String(defaultPort));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setErr(null);
+    try {
+      await api('/failover/pairs', { method: 'POST', body: { a, b, hostA, hostB, port: Number(port) } });
+      onDone();
+    } catch (e2) {
+      setErr(errorText(e2));
+      setBusy(false);
+    }
+  };
+  const side = (value: string, set: (v: string) => void, host: string, setHost: (v: string) => void, label: string) => (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <Field label={label}>
+        <select value={value} onChange={(e) => set(e.target.value)}>
+          {servers.map((s) => (
+            <option key={s.name} value={s.name}>
+              {s.label}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label={t('add.host')}>
+        <input value={host} onChange={(e) => setHost(e.target.value)} placeholder={t('add.hostAuto')} />
+      </Field>
+    </div>
+  );
+  return (
+    <Modal open onClose={onClose} title={t('add.title')}>
+      <form onSubmit={submit} className="space-y-4">
+        {side(a, setA, hostA, setHostA, t('add.first'))}
+        {side(b, setB, hostB, setHostB, t('add.second'))}
+        <Field label={t('add.port')} hint={t('add.portHint')}>
+          <input inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, ''))} />
+        </Field>
+        <Notice>{t('add.needs')}</Notice>
+        <ErrorBox error={err} />
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={onClose}>
+            {t('common:actions.cancel')}
+          </Button>
+          <Button type="submit" variant="primary" loading={busy} disabled={a === b || !port}>
+            {t('add.submit')}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+/** App → Manage: its ready copy on the standby server. Nothing without a pair. */
+export function FailoverCard({ slug, onChange }: { slug: string; onChange: () => void }) {
+  const { t } = useTranslation(['failover', 'common']);
+  const { state } = useAppState();
+  const admin = state.user?.role === 'admin';
+  const { data, reload } = usePoll(() => api<AppView>(`/apps/${slug}/failover`), 5_000, [slug]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const nameOf = useServerName();
+  if (!data?.paired || (!admin && !data.group)) return null;
+  const g = data.group && {
+    ...data.group,
+    server: nameOf(data.group.server),
+    standby: nameOf(data.group.standby),
+    home: nameOf(data.group.home),
+  };
+  const act = async (what: string, method: 'PUT' | 'POST' | 'DELETE', path = '', body?: object) => {
+    setBusy(what);
+    setErr(null);
+    try {
+      await api(`/apps/${slug}/failover${path}`, { method, body });
+    } catch (e) {
+      setErr(errorText(e));
+    } finally {
+      setBusy(null);
+      reload();
+      onChange();
+    }
+  };
+  const change = async () => {
+    const ok = await ask({
+      title: t('app.switchTitle', { server: g!.standby }),
+      body: t('app.switchBody'),
+      confirm: t('app.switchConfirm'),
+    });
+    if (ok) await act('switch', 'POST', '/switch', {});
+  };
+  const off = async () => {
+    const ok = await ask({
+      title: t('app.offTitle'),
+      body: t('app.offBody', { server: g!.server, standby: g!.standby }),
+      confirm: t('app.off'),
+    });
+    if (ok) await act('off', 'DELETE');
+  };
+  return (
+    <SettingsSection
+      title={t('app.title')}
+      desc={
+        g ? (
+          <Trans
+            t={t}
+            i18nKey="app.runsOn"
+            values={{ server: g.server, standby: g.standby }}
+            components={{ b: <b /> }}
+          />
+        ) : (
+          t('app.desc', { standby: nameOf(data.standby ?? '') })
+        )
+      }
+      aside={g && <StateBadge g={g} />}
+    >
+      {!g ? (
+        <>
+          {data.obstacle ? <Notice>{text(data.obstacle)}</Notice> : <p className="text-sm">{t('app.what')}</p>}
+          <ErrorBox error={err} />
+          <Button
+            variant="primary"
+            loading={busy === 'on'}
+            disabled={!!data.obstacle}
+            onClick={() => act('on', 'PUT', '', {})}
+          >
+            {t('app.on')}
+          </Button>
+        </>
+      ) : (
+        <>
+          {!g.atHome && <Notice tone="warn">{t('app.away', { home: g.home, server: g.server })}</Notice>}
+          {g.problems.map((p) => (
+            <Notice key={p} tone={p === 'dns-by-hand' ? 'info' : 'warn'}>
+              {t(`problem.${p}`, { server: g.server, standby: g.standby })}
+              {p === 'copy-failed' && g.copyError && (
+                <span className="mt-1 block text-xs break-words">{g.copyError}</span>
+              )}
+            </Notice>
+          ))}
+          {admin && (
+            <Field label={t('app.wayBack')} group>
+              <OptionCards<WayBack>
+                label={t('app.wayBack')}
+                columns={2}
+                value={g.wayBack}
+                disabled={!!busy}
+                onChange={(wayBack) => act('way', 'PUT', '', { wayBack })}
+                options={[
+                  { id: 'button', label: t('wayBack.button'), hint: t('wayBack.buttonHint') },
+                  { id: 'night', label: t('wayBack.night'), hint: t('wayBack.nightHint') },
+                ]}
+              />
+            </Field>
+          )}
+          {g.moves.length > 0 && (
+            <ul className="space-y-1 text-xs text-muted">
+              {g.moves.slice(0, 5).map((m) => (
+                <li key={m.at}>
+                  {formatDate(new Date(m.at).toISOString())} ·{' '}
+                  {t(m.planned ? 'app.movePlanned' : 'app.moveTakeover', { server: nameOf(m.to) })}
+                </li>
+              ))}
+            </ul>
+          )}
+          <ErrorBox error={err} />
+          {admin && (
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="primary"
+                loading={busy === 'switch' || g.state === 'switching'}
+                disabled={!!busy || g.state !== 'ready'}
+                onClick={change}
+              >
+                {t(g.atHome ? 'app.switch' : 'app.back', { server: g.standby })}
+              </Button>
+              <Button variant="ghost" loading={busy === 'off'} disabled={!!busy} onClick={off}>
+                {t('app.off')}
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+    </SettingsSection>
+  );
+}

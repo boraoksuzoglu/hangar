@@ -24,6 +24,7 @@ import serverErrors from '../../../server/src/locales/en/errors.json';
 // in its language (useServiceTexts in ServiceSize.tsx).
 import serverSizes from '../../../server/src/locales/en/sizes.json';
 import serverTemplates from '../../../server/src/locales/en/templates.json';
+import failover from '../locales/en/failover.json';
 import functions from '../locales/en/functions.json';
 import groups from '../locales/en/groups.json';
 import jobs from '../locales/en/jobs.json';
@@ -56,6 +57,7 @@ export const en = {
   components,
   domains,
   errors,
+  failover,
   functions,
   groups,
   jobs,

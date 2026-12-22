@@ -160,7 +160,7 @@ async function main() {
   fs.mkdirSync(DIR, { recursive: true });
   // What the bridge needs of Hangar's image.
   const src = new URL('../../apps/agent/src', import.meta.url).pathname;
-  const from = `FROM node:24-alpine\nWORKDIR /app\nCOPY failover-bridge.ts failover-link.ts apps/agent/src/\n`;
+  const from = `FROM node:24-alpine\nWORKDIR /app\nCOPY failover-bridge.ts failover-link.ts failover-blocks.ts apps/agent/src/\n`;
   execFileSync('docker', ['build', '-q', '-t', 'zz-fo-guard', '-f', '-', src], {
     input: from,
     stdio: ['pipe', 'ignore', 'inherit'],
@@ -328,6 +328,13 @@ try {
   console.log(`FAIL ${x.stack}`);
   for (const c of ['zz-fo-a', 'zz-fo-b', 'hangar-failover-zz-a-link', 'hangar-failover-zz-b-link'])
     console.log(`---- ${c}\n${quiet('logs', '--tail', '25', c) ?? ''}`);
+  // The bridge is gone with its container: once more, to see what it says.
+  for (const at of ['a', 'b'])
+    await promisify(execFile)('docker', [
+      ...['run', '--rm', '--network', `container:zz-fo-${at}`, '-v', `${DIR}/${at}:${LINK}:ro`, '--user', '65534'],
+      ...['--read-only', '--cap-drop', 'ALL', '--memory', '64m', 'zz-fo-guard'],
+      ...['timeout', '3', 'node', 'apps/agent/src/failover-bridge.ts', '7398', `${LINK}/${e.door}`],
+    ]).catch((x) => console.log(`---- bridge of ${at}: exit ${x.code}\n${x.stderr}`));
 }
 clean();
 sockets.forEach((s) => s.close());

@@ -42,6 +42,7 @@ import { isSize, renderSize, sizeForMemory, sizingOf, type ServiceSizing, type S
 import { parseCpus } from './cpus.ts';
 import { agentConfig } from './config.ts';
 import { SLUG_RE } from './patterns.ts';
+import { store as failover } from './failover-local.ts';
 
 const TEMPLATES = agentConfig().templates;
 const TPL = path.join(TEMPLATES, 'services');
@@ -132,6 +133,12 @@ export async function templateManifest(id: string): Promise<Manifest> {
 export function serviceDir(slug: string) {
   if (!SERVICE_SLUG_RE.test(slug)) throw new AgentError(400, 'invalid service slug');
   return path.join(SERVICES, slug);
+}
+
+/** The guard starts and stops a protected database, and its copy must stay the same (failover-services.ts). */
+function notProtected(slug: string) {
+  if (failover.database(`svc-${slug}`))
+    throw new AgentError(409, `failover protects ${slug}`, 'FAILOVER_SERVICE_PROTECTED', { service: slug });
 }
 
 async function readEnv(slug: string): Promise<Map<string, string>> {
@@ -449,6 +456,7 @@ async function redisAofOn(slug: string, service: string) {
 }
 
 export async function setServiceSize(slug: string, input: { size?: unknown; mode?: unknown; cpus?: unknown }) {
+  notProtected(slug);
   const m = await readManifest(slug);
   if (!sizingOf(m.id)) throw new AgentError(400, `${m.id} has no sizes`);
   if (!isSize(input.size)) throw new AgentError(400, 'invalid size');
@@ -482,6 +490,7 @@ export async function setServiceSize(slug: string, input: { size?: unknown; mode
 }
 
 export async function serviceAction(slug: string, act: string) {
+  notProtected(slug);
   const m = await readManifest(slug);
   return withLock(`svc:${slug}`, async () => {
     if (act === 'start') await composeOk(slug, ['up', '-d', '--wait', '--wait-timeout', '600'], 15 * 60_000);
@@ -495,6 +504,7 @@ export async function serviceAction(slug: string, act: string) {
 
 export async function deleteService(slug: string, confirm: string, receipt?: unknown, origin?: unknown) {
   if (confirm !== slug) throw new AgentError(400, 'confirmation does not match the service slug');
+  notProtected(slug);
   const own = receiptOf(receipt);
   const kept = receiptOf(origin);
   await readEnv(slug);
@@ -568,6 +578,7 @@ export async function serviceConnection(slug: string) {
 export async function setServicePublic(slug: string, open: boolean) {
   const m = await readManifest(slug);
   if (!m.tcp) throw new AgentError(400, 'only databases can be opened');
+  notProtected(slug);
   return withLock(`svc:${slug}`, async () => {
     const text = await fs.readFile(path.join(serviceDir(slug), '.env'), 'utf8');
     await writeEnvFile(slug, patchEnv(text, { HANGAR_BIND: open ? '0.0.0.0' : '127.0.0.1' }));
@@ -789,6 +800,7 @@ export async function listServiceBackups(slug: string, s3: S3 = requireConfig().
 // later restore: each restore makes its own (restoreCopies), and only
 // deleting the service removes them.
 export async function restoreService(slug: string, input: { source: string; identity: string }) {
+  notProtected(slug);
   const { s3 } = requireConfig();
   if (!/^_services\/[a-z][a-z0-9-]{1,30}[a-z0-9]\/\d{4}-\d{2}-\d{2}\/\d{6}Z$/.test(input.source))
     throw new AgentError(400, 'invalid backup source');

@@ -141,6 +141,13 @@ import {
   startFailover,
   unprotectApp,
 } from './failover.ts';
+import {
+  exportService,
+  makeServiceCopy,
+  protectService,
+  removeServiceCopy,
+  unprotectService,
+} from './failover-services.ts';
 import { exportCerts, importCerts } from './failover-certs.ts';
 import { guardCall } from './failover-local.ts';
 
@@ -384,6 +391,11 @@ route('POST', '/failover/retire', async () => guardCall('POST', '/retire', {}, 6
 route('POST', '/failover/hold', async (_p, b) => guardCall('POST', '/hold', { ms: Number(b?.ms) || 0 }, 60_000));
 route('PUT', '/failover/apps/:slug', async (p, b) => protectApp(p.slug, b ?? {}));
 route('DELETE', '/failover/apps/:slug', async (p) => unprotectApp(p.slug));
+route('PUT', '/failover/services/:slug', async (p) => protectService(p.slug));
+route('GET', '/failover/services/:slug', async (p) => exportService(p.slug));
+route('DELETE', '/failover/services/:slug', async (p) => unprotectService(p.slug));
+route('PUT', '/failover/service-copies/:slug', async (p, b) => makeServiceCopy(p.slug, b));
+route('DELETE', '/failover/service-copies/:slug', async (p) => removeServiceCopy(p.slug));
 route('PUT', '/failover/copies/:slug', async (p, b) => makeCopy(p.slug, b ?? {}));
 route('DELETE', '/failover/copies/:slug', async (p) => removeCopy(p.slug));
 route('POST', '/failover/certs/export', async (_p, b) => exportCerts(b ?? {}));

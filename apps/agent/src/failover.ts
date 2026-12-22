@@ -26,6 +26,7 @@ import { backupConfig } from './backup.ts';
 import { agentConfig } from './config.ts';
 import { run, tail, withLock } from './exec.ts';
 import { importCerts } from './failover-certs.ts';
+import { unprotectService } from './failover-services.ts';
 import { bucketRecords, conditionalWrites } from './failover-bucket.ts';
 import { dockerApi } from './failover-docker.ts';
 import { KILL_MS } from './failover-guard.ts';
@@ -110,10 +111,13 @@ export async function failoverGroups(input: { groups?: unknown; dns?: unknown; i
   if (!Array.isArray(input.groups) || input.groups.length > 200) throw bad('groups');
   const groups = (input.groups as FailoverGroup[]).map((g) => {
     if (!ID_RE.test(g.id) || ![c.me, c.peer].includes(g.home)) throw bad('group');
+    const dbs = (g.dbs ?? []).map(String);
+    if (!dbs.every((id) => /^svc-[a-z0-9-]+$/.test(id))) throw bad('database');
     return {
       id: g.id,
       home: g.home,
-      data: g.data === true,
+      data: dbs.length > 0,
+      dbs,
       apps: g.apps.map((a) => {
         if (!SLUG_RE.test(a.slug) || !a.ports.every(isPort) || !/^\/[^\s]*$/.test(a.health)) throw bad('app');
         return { slug: a.slug, ports: a.ports, health: a.health };
@@ -174,6 +178,16 @@ export async function failoverUnpair() {
           'unless-stopped',
         ).catch((e) => log.error('failover', `${a.slug}: ${(e as Error).message}`));
       }
+    for (const id of store.config()?.groups.flatMap((g) => g.dbs) ?? []) {
+      const db = store.database(id);
+      if (!db) continue;
+      // The database itself goes on without its copy; a copy only stops: it is not what runs elsewhere.
+      if (db.mode === 'primary' && (await running(db.pg.container)))
+        await unprotectService(id.replace(/^svc-/, '')).catch((e) =>
+          log.error('failover', `${id}: ${(e as Error).message}`),
+        );
+      else await run('docker', ['stop', db.pg.container], { timeoutMs: 60_000 });
+    }
     await run('docker', ['rm', '-f', GUARD], { timeoutMs: 60_000 });
     await fs.rm(guardSocket(), { force: true });
     store.clear();
@@ -181,6 +195,8 @@ export async function failoverUnpair() {
     return { ok: true };
   });
 }
+
+const running = async (container: string) => (await dockerApi().list([], [container])).some((b) => b.running);
 
 export async function failoverStatus() {
   const c = store.config();
@@ -279,7 +295,11 @@ export async function watchGuard(now = sinceBoot(), docker = dockerApi()) {
   if (!c?.groups.length) return;
   const { ok } = store.state();
   if (ok !== undefined && now - ok < KILL_MS) return;
-  const boxes = await docker.list(c.groups.flatMap((g) => g.apps.map((a) => a.slug)));
+  const live = c.groups.flatMap((g) => g.dbs.map((id) => store.database(id))).filter((d) => d && d.mode !== 'standby');
+  const boxes = await docker.list(
+    c.groups.flatMap((g) => g.apps.map((a) => a.slug)),
+    live.map((d) => d!.pg.container),
+  );
   for (const b of boxes.filter((x) => x.running)) {
     log.error('failover', `this server has had no permission for ${KILL_MS / 1000} s: ending ${b.name}`);
     await docker.kill(b.name).catch((e) => log.error('failover', `${b.name}: ${(e as Error).message}`));

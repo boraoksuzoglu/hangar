@@ -98,6 +98,9 @@ class FakeDocker implements Docker {
   async pid() {
     return 0;
   }
+  async ip() {
+    return null;
+  }
 }
 
 type Server = {
@@ -131,6 +134,7 @@ async function pair(name: string) {
           id: 'g1',
           home: 'a',
           data: false,
+          dbs: [],
           apps: [{ slug: 'shop', ports: [port], health: '/' }],
           domains: ['shop.example.com'],
         },

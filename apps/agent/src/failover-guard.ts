@@ -259,6 +259,12 @@ export class Guard {
     });
   }
 
+  /** What the lease says about it; null: not clear right now. */
+  synced(group: string): boolean | null {
+    const own = this.owned.get(group);
+    return own && this.lease ? this.lease.body.sync[group] === own.body.epoch : null;
+  }
+
   private async writeLease(change: (l: Lease) => Lease): Promise<boolean> {
     const { me, records } = this.d;
     // Twice: after a refusal the record is read, and may be this server's

@@ -13,6 +13,7 @@ import type { Duplex } from 'node:stream';
 import type { Records } from './failover-bucket.ts';
 import { dnsClient } from './failover-dns.ts';
 import { processStart, type Box, type Docker } from './failover-docker.ts';
+import { Databases, type Pg } from './failover-data.ts';
 import { Guard, NOBODY } from './failover-guard.ts';
 import { join, linkClient, linkServer, type Link } from './failover-link.ts';
 import type { FailoverApp, FailoverConfig, FailoverGroup, FailoverStore } from './failover-store.ts';
@@ -26,6 +27,7 @@ export type RunnerDeps = {
   /** Sends an image to the other server. */
   sendImage?: (image: string, out: NodeJS.WritableStream) => Promise<void>;
   dns?: (domain: string, to: FailoverConfig['ips']) => Promise<boolean>;
+  pg?: Pg;
   tickMs?: number;
   healthMs?: number;
 };
@@ -34,6 +36,7 @@ const HOLD_VISITOR_MS = 60_000;
 const HEALTH_MS = 120_000;
 const STOP_GRACE_S = 10; // permission lost: 25 s are left before everything is killed
 const SWITCH_GRACE_S = 30; // planned: nobody is waiting for the time to run out
+const SYNC_WAIT_MS = 30_000;
 const DNS_CHECK_MS = 5 * 60_000;
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 
@@ -49,6 +52,7 @@ type PeerGroup = { runs: boolean; open: boolean; ready: boolean };
 
 export class Runner {
   readonly guard: Guard;
+  readonly data: Databases;
   private readonly d: RunnerDeps;
   private config: FailoverConfig;
   private readonly link: Link;
@@ -85,6 +89,20 @@ export class Runner {
         if (!this.config.dns) throw new Error('no Cloudflare token: change the DNS record by hand');
         return dnsClient(this.config.dns).point(domain, to);
       });
+    this.data = new Databases({
+      store: d.store,
+      guard: () => this.guard,
+      config: () => this.config,
+      now: d.now,
+      pg: d.pg,
+      start: (name) => d.docker.start(name),
+      running: (name) => this.boxes.some((b) => b.name === name && b.running),
+      exists: (name) => this.boxes.some((b) => b.name === name),
+      tunnel: (id) => this.link.tunnel(`db:${id}`),
+      // Short: a server that was just lost must not hold up the takeover.
+      ask: (name, body, ms = 5_000) => this.link.ask(name, body, ms),
+      event: (type, group, detail) => this.event(type, [group], detail || undefined),
+    });
     this.guard = new Guard({
       me: c.me,
       peer: c.peer,
@@ -110,7 +128,7 @@ export class Runner {
         if (!image || !d.sendImage) throw new Error('unknown request');
         await d.sendImage(image, out);
       },
-      tunnel: async (name) => this.visitorFromPeer(name),
+      tunnel: async (name) => (name.startsWith('db:') ? this.toDatabase(name.slice(3)) : this.visitorFromPeer(name)),
     });
   }
 
@@ -172,6 +190,7 @@ export class Runner {
     this.timers.forEach(clearInterval);
     this.server?.close();
     this.server?.closeAllConnections();
+    this.data.close();
     for (const d of this.doors.values()) d.server.close();
   }
 
@@ -183,14 +202,14 @@ export class Runner {
     this.config = c;
     this.dnsAt.clear();
     const ports = new Set(c.groups.flatMap((g) => g.apps.flatMap((a) => a.ports)));
+    this.data.forget(c.groups);
     for (const port of this.doors.keys()) if (!ports.has(port)) void this.closeDoor(port);
     return this.guard.readOwners();
   }
 
   async tick() {
-    const apps = this.config.groups.flatMap((g) => g.apps.map((a) => a.slug));
     try {
-      this.boxes = await this.d.docker.list(apps);
+      this.boxes = await this.look();
       this.dockerDownSince = null;
     } catch (e) {
       this.dockerDownSince ??= this.d.now();
@@ -202,20 +221,36 @@ export class Runner {
     for (const g of this.config.groups) {
       const mine = this.guard.mayRun(g.id) && !this.frozen.has(g.id);
       if (mine && this.guard.owner(g.id)?.open === false) void this.letIn(g);
-      const elsewhere = this.guard.owner(g.id)?.server === this.config.peer || this.frozen.has(g.id);
+      const theirs = this.guard.owner(g.id)?.server === this.config.peer;
+      this.data.tick(g, mine, theirs && !this.frozen.has(g.id));
+      const elsewhere = theirs || this.frozen.has(g.id);
       for (const a of g.apps) for (const port of a.ports) await this.door(g, a, port, elsewhere);
     }
   }
 
   // ---------------- containers ----------------
 
-  private boxesOf(g: FailoverGroup) {
+  private look() {
+    const { groups } = this.config;
+    const databases = groups.flatMap((g) => g.dbs.map((id) => this.data.container(id)));
+    return this.d.docker.list(
+      groups.flatMap((g) => g.apps.map((a) => a.slug)),
+      databases.filter((name) => name !== null),
+    );
+  }
+
+  private appBoxes(g: FailoverGroup) {
     return this.boxes.filter((b) => g.apps.some((a) => a.slug === b.app));
+  }
+  /** Everything that must run on one server only: a database that follows the other one is not part of it. */
+  private boxesOf(g: FailoverGroup) {
+    const live = this.data.live(g);
+    return [...this.appBoxes(g), ...this.boxes.filter((b) => live.includes(b.name))];
   }
 
   /** Why this group could not be started on this server. */
   private missing(g: FailoverGroup): string[] {
-    const out: string[] = [];
+    const out = this.data.missing(g);
     for (const a of g.apps) {
       const d = this.d.store.desired(a.slug);
       if (!d) out.push(`${a.slug}: no copy here yet`);
@@ -240,6 +275,7 @@ export class Runner {
     // It is here now. A proxy keeps connections and would send the next
     // visitor into one that ends at the other server, which may be gone.
     for (const t of this.passedOn.get(g.id) ?? []) t.destroy();
+    if (!this.data.up(g)) return;
     for (const a of g.apps) {
       if (this.isPaused(a.slug)) continue;
       const d = this.d.store.desired(a.slug);
@@ -341,6 +377,7 @@ export class Runner {
   }
 
   private async healthy(g: FailoverGroup) {
+    if (!this.data.up(g)) return false;
     for (const a of g.apps) {
       const port = this.portOf(a);
       if (!port) continue;
@@ -375,6 +412,12 @@ export class Runner {
         }
         await sleep(500);
       }
+      // Nothing is urgent in a planned switch: protected first, then open.
+      if (this.planned.has(g.id) && g.dbs.length)
+        for (const until = this.d.now() + SYNC_WAIT_MS; !this.data.synced(g) && this.d.now() < until;) {
+          if (!this.guard.mayRun(g.id) || this.stopped) return;
+          await sleep(200);
+        }
       if (!(await this.guard.open(g.id))) return;
       this.planned.delete(g.id);
       this.dnsAt.delete(g.id);
@@ -416,8 +459,10 @@ export class Runner {
     try {
       for (const until = this.d.now() + (SWITCH_GRACE_S + 15) * 1000; ;) {
         const starting = [...this.starting.values()].includes(g.id);
-        this.boxes = await this.d.docker.list(this.config.groups.flatMap((x) => x.apps.map((a) => a.slug)));
-        const left = this.boxesOf(g).filter((b) => b.running);
+        this.boxes = await this.look();
+        // The databases last: the apps may still have something to write.
+        const apps = this.appBoxes(g).filter((b) => b.running);
+        const left = apps.length || starting ? apps : this.boxesOf(g).filter((b) => b.running);
         if (!left.length && !starting) return;
         if (this.stopped || this.d.now() > until + 60_000)
           throw new FailoverError('FAILOVER_NOT_HANDED_OVER', 'the containers could not be stopped; it stays here');
@@ -441,6 +486,8 @@ export class Runner {
       throw new FailoverError('FAILOVER_SWITCH_RUNNING', 'another switch is still running');
     if (g.apps.some((a) => this.isPaused(a.slug)))
       throw new FailoverError('FAILOVER_APP_BUSY', 'an app of this group is being deployed');
+    if (g.dbs.length && !this.data.synced(g))
+      throw new FailoverError('FAILOVER_PEER_NOT_READY', 'the copy of the database is not complete yet');
     this.frozen.add(id);
     try {
       const other = await this.link
@@ -450,6 +497,8 @@ export class Runner {
         });
       if (!other.ok) throw new FailoverError('FAILOVER_PEER_NOT_READY', other.why ?? 'the other server is not ready');
       await this.stopAll(g);
+      if (g.dbs.length && !(await this.data.allThere(g)))
+        throw new FailoverError('FAILOVER_NOT_HANDED_OVER', 'the other server does not have everything; it stays here');
       let handed: boolean;
       try {
         handed = await this.guard.handOver(id);
@@ -468,6 +517,7 @@ export class Runner {
         }
       }
       if (!handed) throw new FailoverError('FAILOVER_NOT_HANDED_OVER', 'the hand-over was not recorded; it stays here');
+      this.data.handed(g);
       this.event('handed-over', [id]);
       await this.link.ask('handed', { group: id }).catch(() => {}); // it also finds out by itself
     } finally {
@@ -486,11 +536,13 @@ export class Runner {
       const [here, there] = [this.versions(g), body.versions as Record<string, number | null>];
       const old = Object.keys(here).find((slug) => here[slug] !== there?.[slug]);
       if (old) return { ok: false, why: `the newest version of ${old} is not there yet` };
+      if (!this.data.following(g)) return { ok: false, why: 'its copy of the database does not follow' };
       const lease = this.guard.health().lease;
       if (lease === null || lease > 40_000) return { ok: false, why: 'it cannot reach the backup storage' };
       if (this.dockerDownSince !== null) return { ok: false, why: 'Docker does not answer there' };
       return { ok: true };
     }
+    if (['database', 'has-all', 'new-slot'].includes(name)) return this.data.answer(name, g, body);
     if (name === 'handed') {
       if (body.back !== true) this.planned.add(g.id);
       await this.guard.readOwners();
@@ -589,6 +641,16 @@ export class Runner {
     return g && a ? this.localDoor(g, a) : null;
   }
 
+  /** The live copy on the other server reads this one. */
+  private async toDatabase(id: string) {
+    const g = this.config.groups.find((x) => x.dbs.includes(id));
+    const db = this.d.store.database(id);
+    // Also while it stops: that is when the copy gets the last of it.
+    if (!g || db?.mode !== 'primary' || !this.guard.mayRun(g.id)) return null;
+    const host = await this.d.docker.ip(db.pg.container);
+    return host ? net.connect({ host, port: 5432, allowHalfOpen: true }) : null;
+  }
+
   // ---------------- addresses ----------------
 
   /** The addresses of what runs and is open here point here. Repeated: a change by hand is put right. */
@@ -631,6 +693,7 @@ export class Runner {
           switching: this.frozen.has(g.id) || this.opening.has(g.id),
           missing: this.missing(g),
           versions: this.versions(g),
+          databases: this.data.status(g),
         };
       }),
       events: this.d.store.events(),

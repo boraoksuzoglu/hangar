@@ -4,6 +4,10 @@
 //                        Written by the agent on the core's request.
 //   desired/<app>.json   what should run of an app on this server when it may:
 //                        written by the agent with every deploy, start, stop.
+//   databases/<id>.json  a database of a group: written by the agent
+//   modes/<id>.json      what it is on this server (failover-data.ts): written
+//                        by the guard, and by the agent before it is in a group
+//   pg/<id>/             the socket its live copy reaches the other one through
 //   state.json           the guard's own memory (failover-guard.ts Saved)
 //   events.json          what happened, for the panel
 //
@@ -14,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { S3 } from './backup.ts';
 import type { Saved } from './failover-guard.ts';
+import type { PgDb } from './failover-pg.ts';
 
 export type FailoverApp = {
   slug: string;
@@ -25,6 +30,7 @@ export type FailoverGroup = {
   home: string; // the server it belongs to
   data: boolean;
   apps: FailoverApp[];
+  dbs: string[]; // ids of its databases, e.g. svc-cache
   domains: string[]; // the addresses that move along
 };
 export type FailoverConfig = {
@@ -50,6 +56,10 @@ export type Desired = {
   deploy: number; // the version
   spec?: string; // of a copy: what its container was made with
 };
+
+export type DbMode = 'primary' | 'handed' | 'standby' | 'empty';
+export type Database = { pg: PgDb; spec?: string; mode: DbMode };
+const DB_RE = /^[a-z0-9][a-z0-9-]{0,80}$/;
 
 export type FailoverEvent = { id: number; at: string; type: string; groups: string[]; detail?: string };
 
@@ -79,13 +89,43 @@ export function failoverStore(home: string, boot = bootId) {
   };
   const remove = (name: string) => fs.rmSync(file(name), { force: true });
   const desiredFile = (slug: string) => `desired/${slug}.json`;
+  const databaseFile = (id: string) => {
+    if (!DB_RE.test(id)) throw new Error('invalid database');
+    return `databases/${id}.json`;
+  };
   return {
     dir,
-    config: () => read<FailoverConfig>('config.json'),
+    config: () => {
+      const c = read<FailoverConfig>('config.json');
+      // Written before databases could be protected.
+      return c && { ...c, groups: c.groups.map((g) => ({ ...g, dbs: g.dbs ?? [] })) };
+    },
     saveConfig: (c: FailoverConfig) => write('config.json', c),
     desired: (slug: string) => read<Desired>(desiredFile(slug)),
     saveDesired: (slug: string, d: Desired) => write(desiredFile(slug), d),
     removeDesired: (slug: string) => remove(desiredFile(slug)),
+    database(id: string): Database | null {
+      const d = read<Omit<Database, 'mode'>>(databaseFile(id));
+      return d && { ...d, mode: read<{ mode: DbMode }>(`modes/${id}.json`)?.mode ?? 'empty' };
+    },
+    saveDatabase: (id: string, d: Omit<Database, 'mode'>) => write(databaseFile(id), { pg: d.pg, spec: d.spec }),
+    saveMode(id: string, mode: DbMode) {
+      databaseFile(id);
+      write(`modes/${id}.json`, { mode });
+    },
+    removeDatabase(id: string) {
+      remove(databaseFile(id));
+      remove(`modes/${id}.json`);
+      fs.rmSync(file(`pg/${id}`), { recursive: true, force: true });
+    },
+    /** Mounted into the database's container, whose user only has to pass through. */
+    socketDir(id: string) {
+      databaseFile(id);
+      const at = file(`pg/${id}`);
+      fs.mkdirSync(at, { recursive: true, mode: 0o755 });
+      fs.chmodSync(at, 0o755);
+      return at;
+    },
     /** `ok` is a time since boot: it means nothing after a reboot. */
     state(): Saved {
       const s = read<Saved & { boot?: string }>('state.json');

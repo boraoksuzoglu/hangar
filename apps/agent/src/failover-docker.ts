@@ -9,10 +9,15 @@ export type Box = {
   name: string;
   running: boolean;
   /** The app it belongs to: its containers, workers and running jobs. */
-  app: string;
+  app: string; // empty: a container asked for by name
 };
 
 const SOCKET = '/var/run/docker.sock';
+
+type Container = { Names: string[]; State: string; Labels: Record<string, string> };
+const nameOf = (c: Container) => c.Names[0].replace(/^\//, '');
+// Paused and restarting ones count: they can go on at any moment.
+const runs = (c: Container) => !['created', 'exited', 'dead'].includes(c.State);
 
 export function dockerApi(socketPath = SOCKET) {
   const call = (method: string, path: string, timeoutMs: number) =>
@@ -45,25 +50,21 @@ export function dockerApi(socketPath = SOCKET) {
     });
   const at = (name: string) => `/containers/${encodeURIComponent(name)}`;
   return {
-    /** Every container of the given apps, running or not. */
-    async list(apps: string[]): Promise<Box[]> {
-      if (!apps.length) return [];
+    /** Every container of the given apps, running or not, and those with the given names. */
+    async list(apps: string[], names: string[] = []): Promise<Box[]> {
       const boxes: Box[] = [];
+      if (names.length) {
+        const filters = encodeURIComponent(JSON.stringify({ name: names }));
+        const all = (await call('GET', `/containers/json?all=1&filters=${filters}`, 5_000)) as Container[];
+        // Docker's filter also finds names that only contain it.
+        for (const c of all) if (names.includes(nameOf(c))) boxes.push({ name: nameOf(c), running: runs(c), app: '' });
+      }
+      if (!apps.length) return boxes;
       for (const label of ['hangar.app', 'hangar.appjob']) {
         const filters = encodeURIComponent(JSON.stringify({ label: [label] }));
-        const all = (await call('GET', `/containers/json?all=1&filters=${filters}`, 5_000)) as {
-          Names: string[];
-          State: string;
-          Labels: Record<string, string>;
-        }[];
+        const all = (await call('GET', `/containers/json?all=1&filters=${filters}`, 5_000)) as Container[];
         for (const c of all)
-          if (apps.includes(c.Labels[label]))
-            boxes.push({
-              name: c.Names[0].replace(/^\//, ''),
-              // Paused and restarting ones count: they can go on at any moment.
-              running: !['created', 'exited', 'dead'].includes(c.State),
-              app: c.Labels[label],
-            });
+          if (apps.includes(c.Labels[label])) boxes.push({ name: nameOf(c), running: runs(c), app: c.Labels[label] });
       }
       return boxes;
     },
@@ -73,6 +74,13 @@ export function dockerApi(socketPath = SOCKET) {
     async pid(name: string): Promise<number> {
       const c = (await call('GET', `${at(name)}/json`, 5_000)) as { State: { Pid: number } };
       return c.State.Pid;
+    },
+    /** Its address on the first of its networks that has one. */
+    async ip(name: string): Promise<string | null> {
+      const c = (await call('GET', `${at(name)}/json`, 5_000)) as {
+        NetworkSettings: { Networks: Record<string, { IPAddress: string }> };
+      };
+      return Object.values(c.NetworkSettings.Networks).find((n) => n.IPAddress)?.IPAddress ?? null;
     },
   };
 }

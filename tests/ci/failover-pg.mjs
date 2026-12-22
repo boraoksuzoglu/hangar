@@ -93,14 +93,16 @@ function create(x) {
   );
 }
 const up = (d) => until(`${d.container} to answer`, 90, () => pg.state(d));
-const inSync = (d) =>
-  until('the copy to be complete', 60, async () => {
-    const one = (await pg.state(d)).copy;
-    if (!one?.has) return false;
+const inSync = async (d) => {
+  const mark = (await pg.state(d)).at;
+  return until('the copy to be complete', 60, async () => {
+    const one = (await pg.state(d, mark)).copy;
+    if (!one?.sync || !one.has) return false;
     await sleep(1000);
-    const two = (await pg.state(d)).copy;
-    return two?.has && two.pid === one.pid;
+    const two = (await pg.state(d, mark)).copy;
+    return two?.sync && two.has && two.pid === one.pid;
   });
+};
 const count = (d, where) => pg.sql(d, `SELECT count(*) FROM t WHERE ${where};`).then(Number);
 const clean = () => {
   quiet('rm', '-f', '-v', 'zz-fo-a', 'zz-fo-b');

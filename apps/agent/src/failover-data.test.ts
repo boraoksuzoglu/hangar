@@ -1,0 +1,380 @@
+// The databases of a group on two servers. PostgreSQL is a stand-in here: a
+// list of commits that flows to the copy while both are connected. (The real
+// one is tests/ci/failover-pg.mjs.)
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { after, test } from 'node:test';
+import { Databases, type Pg } from './failover-data.ts';
+import type { Guard } from './failover-guard.ts';
+import { failoverStore, type FailoverConfig, type FailoverGroup } from './failover-store.ts';
+
+const dir = fs.mkdtempSync('/tmp/hangar-fd-'); // short: a socket's path has a limit
+const closing: (() => unknown)[] = [];
+after(() => {
+  closing.forEach((f) => f());
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+type Name = 'a' | 'b';
+const ID = 'svc-db';
+const group: FailoverGroup = { id: 'g1', home: 'a', data: true, apps: [], dbs: [ID], domains: [] };
+const other = (n: Name): Name => (n === 'a' ? 'b' : 'a');
+let worlds = 0;
+
+function world(random: () => number = () => 0) {
+  const base = path.join(dir, String(++worlds));
+  const w = {
+    now: 1_000_000,
+    link: true,
+    bucket: true,
+    owner: 'a' as Name,
+    open: true,
+    sync: false,
+    steps: [] as string[],
+    confirmed: [] as number[],
+    pending: [] as number[],
+    commits: 0,
+    pids: 1,
+    stall: false,
+    fail: '' as string,
+  };
+  const make = (me: Name) => {
+    const store = failoverStore(path.join(base, me), () => 'boot');
+    const pg = { id: ID, container: 'hangar-svc-db', user: 'app', database: 'app', dataDir: '/data' };
+    store.saveDatabase(ID, { pg });
+    store.saveMode(ID, me === 'a' ? 'primary' : 'empty');
+    return {
+      store,
+      up: true, // the server itself
+      box: me === 'a',
+      log: [] as number[],
+      recovery: false,
+      // What is set, and what sessions go by (the checkpointer passes it on later).
+      waits: false,
+      waiting: false,
+      pid: 0,
+      clean: false,
+    };
+  };
+  const s = { a: make('a'), b: make('b') };
+  const flows = (from: Name) => {
+    const to = s[other(from)];
+    return (
+      w.link &&
+      s[from].up &&
+      s[from].box &&
+      !s[from].recovery &&
+      to.up &&
+      to.box &&
+      to.recovery &&
+      // It went another way: it only reconnects.
+      to.log.every((x, i) => s[from].log[i] === x)
+    );
+  };
+  const step = (text: string) => void w.steps.push(text);
+  const act = async (me: Name, what: string) => {
+    step(`${me} ${what}`);
+    if (w.fail === `${me} ${what}`) throw new Error(`${what} failed`);
+  };
+  const pgOf = (me: Name): Pg => ({
+    pgPassword: () => 'x',
+    async state(_db, mark) {
+      const x = s[me];
+      if (!x.up || !x.box) throw new Error('not running');
+      const to = s[other(me)];
+      const on = flows(me);
+      return {
+        recovery: x.recovery,
+        waits: x.waits,
+        at: String(x.log.length),
+        copy: on
+          ? { pid: x.pid, near: true, sync: x.waiting, has: to.log.length >= Number(mark ?? x.log.length) }
+          : null,
+        lost: false,
+        receiving: x.recovery && flows(other(me)),
+        prepared: true,
+      };
+    },
+    async setWaits(_db, on) {
+      await act(me, `waits ${on}`);
+      s[me].waits = on;
+      if (!on) s[me].waiting = false;
+      return '';
+    },
+    async settle() {
+      await act(me, 'settle');
+      s[me].waiting = s[me].waits;
+      return '';
+    },
+    makeSlot: async () => '',
+    renewSlot: () => act(me, 'slot'),
+    async promote() {
+      await act(me, 'promote');
+      Object.assign(s[me], { recovery: false, waits: false, waiting: false });
+    },
+    async copy() {
+      await act(me, 'copy');
+      if (!w.link) throw new Error('no link');
+      Object.assign(s[me], { log: [...s[other(me)].log], recovery: true });
+    },
+    async rewind() {
+      await act(me, 'rewind');
+      if (!w.link) throw new Error('no link');
+      Object.assign(s[me], { log: [...s[other(me)].log], recovery: true });
+    },
+    async follow() {
+      await act(me, 'follow');
+      s[me].recovery = true;
+      return '';
+    },
+    endOf: async () => ({ clean: s[me].clean, at: String(s[me].log.length) }),
+    hasAll: async (_db, end) => s[me].log.length >= Number(end),
+  });
+  const guardOf = (me: Name) =>
+    ({
+      mayRun: () => w.owner === me && s[me].up,
+      owner: () => ({ server: w.owner, open: w.open }),
+      synced: () => w.sync,
+      async setSync(_g: string, on: boolean) {
+        if (!w.bucket) return false;
+        step(`sync ${on}`);
+        w.sync = on;
+        return true;
+      },
+    }) as unknown as Guard;
+  const dbs = {} as Record<Name, Databases>;
+  for (const me of ['a', 'b'] as const) {
+    dbs[me] = new Databases({
+      store: s[me].store,
+      guard: () => guardOf(me),
+      config: () => ({ me, peer: other(me), key: '' }) as FailoverConfig,
+      now: () => w.now,
+      pg: pgOf(me),
+      start: async () => void ((s[me].box = true), (s[me].pid = ++w.pids)),
+      running: () => s[me].box,
+      exists: () => true,
+      tunnel: async () => null,
+      ask: async <T>(name: string, body: object) => {
+        if (!w.link || !s[other(me)].up) throw new Error('no answer');
+        return (await dbs[other(me)].answer(name, group, body as Record<string, unknown>)) as T;
+      },
+      event: (type) => step(`event ${type}`),
+    });
+    closing.push(() => dbs[me].close());
+  }
+  /** What is confirmed: what the copy has, or everything when nobody waits for it. */
+  const settleCommits = () => {
+    const x = s[w.owner];
+    if (!x.up || !x.box || x.recovery) return;
+    const to = s[other(w.owner)];
+    w.pending = w.pending.filter((c) => {
+      const ok = !x.waiting || (flows(w.owner) && to.log.includes(c));
+      if (ok) w.confirmed.push(c);
+      return !ok;
+    });
+  };
+  const flow = () => {
+    for (const from of ['a', 'b'] as const) {
+      if (!flows(from)) {
+        s[from].pid = 0;
+        continue;
+      }
+      s[from].pid ||= ++w.pids;
+      if (w.stall || random() > 0.6) continue; // it lags behind
+      const to = s[other(from)];
+      const n = to.log.length + Math.ceil((s[from].log.length - to.log.length) * (1 - random()));
+      to.log = s[from].log.slice(0, n);
+    }
+    settleCommits();
+  };
+  return {
+    ...{ s, dbs, flows, flow },
+    w,
+    commit() {
+      const x = s[w.owner];
+      if (!x.up || !x.box || x.recovery) return;
+      x.log.push(++w.commits);
+      w.pending.push(w.commits);
+      settleCommits();
+    },
+    async tick(n = 1) {
+      for (let i = 0; i < n; i++) {
+        w.now += 1_000;
+        for (const me of ['a', 'b'] as const) {
+          if (!s[me].up) continue;
+          // As the guard does: what was the database never runs beside the other one.
+          if (w.owner !== me && s[me].box && s[me].store.database(ID)!.mode !== 'standby') s[me].box = false;
+          dbs[me].tick(group, w.owner === me, w.owner !== me);
+        }
+        flow();
+        for (let j = 0; j < 12; j++) await new Promise((ok) => setImmediate(ok));
+      }
+    },
+    mode: (me: Name) => s[me].store.database(ID)!.mode,
+    /** Since the last call. */
+    steps: () => w.steps.splice(0),
+  };
+}
+
+test('a first copy is made, commits wait for it, and only then it counts', async () => {
+  const x = world();
+  assert.deepEqual(x.dbs.b.missing(group), ['svc-db: its data is being copied']);
+  x.commit();
+  assert.deepEqual(x.w.confirmed, [1], 'without a copy nobody waits');
+  await x.tick(40);
+  assert.equal(x.mode('b'), 'standby');
+  const steps = x.steps();
+  assert.deepEqual(
+    steps.filter((t) => t !== 'sync false'),
+    ['a slot', 'b copy', 'a waits true', 'a settle', 'sync true', 'event protected'],
+  );
+  assert.ok(x.dbs.a.synced(group) && x.dbs.a.up(group));
+  assert.deepEqual(x.dbs.b.missing(group), []);
+  assert.ok(x.dbs.b.following(group));
+  assert.deepEqual(x.dbs.b.live(group), [], 'a copy may run beside the database');
+  assert.deepEqual(x.dbs.a.live(group), ['hangar-svc-db']);
+});
+
+test('the copy is gone: on record first, and only then the database goes on alone', async () => {
+  const x = world();
+  await x.tick(40);
+  x.steps();
+  x.w.link = false;
+  x.commit();
+  await x.tick(5);
+  assert.deepEqual(x.w.confirmed, [], 'not confirmed: only this server has it');
+  assert.ok(x.w.sync);
+  x.w.bucket = false; // cannot be put on record
+  await x.tick(30);
+  assert.deepEqual(x.w.confirmed, []);
+  x.w.bucket = true;
+  await x.tick(3);
+  assert.deepEqual(x.steps(), ['sync false', 'event alone', 'a waits false']);
+  x.commit();
+  assert.deepEqual(x.w.confirmed, [1, 2]);
+  x.w.link = true;
+  await x.tick(20);
+  assert.deepEqual(x.steps(), ['a waits true', 'a settle', 'sync true', 'event protected']);
+});
+
+test('a copy that is connected but behind does not count', async () => {
+  const x = world();
+  await x.tick(40);
+  x.w.link = false;
+  await x.tick(15);
+  x.commit(); // confirmed: the database is alone
+  assert.deepEqual([x.w.sync, x.w.confirmed], [false, [1]]);
+  Object.assign(x.w, { link: true, stall: true });
+  await x.tick(20);
+  assert.ok(x.s.a.waiting && !x.w.sync);
+  x.w.stall = false;
+  await x.tick(5);
+  assert.ok(x.w.sync);
+});
+
+test('the server is lost: the copy takes over, and the old database becomes a copy', async () => {
+  const x = world();
+  await x.tick(40);
+  x.commit();
+  x.steps();
+  x.s.a.up = x.s.a.box = false;
+  x.w.pending = [];
+  Object.assign(x.w, { owner: 'b', open: false, sync: false });
+  await x.tick(2);
+  assert.equal(x.mode('b'), 'primary');
+  assert.ok(x.dbs.b.up(group));
+  assert.deepEqual(x.dbs.b.live(group), ['hangar-svc-db']);
+  // The old one comes back.
+  x.s.a.up = true;
+  await x.tick(40);
+  assert.equal(x.mode('a'), 'primary', 'kept as it is until visitors are let in over there');
+  assert.equal(x.s.a.box, false);
+  assert.deepEqual(x.dbs.a.missing(group), ['svc-db: it is becoming a copy again']);
+  x.w.open = true;
+  x.commit();
+  await x.tick(40);
+  assert.equal(x.mode('a'), 'standby');
+  const steps = x.steps();
+  assert.ok(steps.includes('a rewind') && !steps.includes('a copy'), steps.join(', '));
+  assert.ok(x.dbs.b.synced(group));
+  assert.deepEqual([x.s.a.log, x.w.confirmed], [[2], [2]], 'the first was never confirmed to anyone');
+});
+
+test('a database that cannot be wound back is copied anew', async () => {
+  const x = world();
+  await x.tick(40);
+  x.w.fail = 'a rewind';
+  Object.assign(x.w, { owner: 'b', sync: false });
+  x.steps();
+  await x.tick(40);
+  assert.deepEqual(
+    x.steps().filter((t) => t.startsWith('a')),
+    ['a rewind', 'a copy'],
+  );
+  assert.equal(x.mode('a'), 'standby');
+});
+
+test('a planned switch: handed over only when everything is there, and nothing is wound back', async () => {
+  const x = world();
+  await x.tick(40);
+  x.commit();
+  x.flow();
+  x.s.a.box = false;
+  assert.equal(await x.dbs.a.allThere(group), false, 'killed, not shut down');
+  x.s.a.clean = true;
+  assert.equal(await x.dbs.a.allThere(group), true);
+  x.dbs.a.handed(group);
+  Object.assign(x.w, { owner: 'b', open: false, sync: false });
+  assert.deepEqual(x.dbs.a.missing(group), [], 'it could go back at once');
+  x.steps();
+  await x.tick(40);
+  const steps = x.steps();
+  assert.ok(steps.includes('a follow') && !steps.includes('a rewind'), steps.join(', '));
+  assert.ok(x.dbs.b.synced(group));
+});
+
+test('whatever goes wrong: what was confirmed is on the server that takes over', async () => {
+  let taken = 0;
+  const from = Number(process.env.SEED ?? 1);
+  for (let seed = from; seed < from + Number(process.env.SEEDS ?? 40); seed++) {
+    let n = seed * 2654435761;
+    const random = () => (n = (n * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+    const x = world(random);
+    let last: Name = 'a';
+    for (let i = 0; i < 250; i++) {
+      const r = random();
+      const [own, copy] = [x.s[x.w.owner], x.s[other(x.w.owner)]];
+      if (r < 0.4) x.commit();
+      else if (r < 0.43) x.w.link = !x.w.link;
+      else if (r < 0.45) x.w.bucket = !x.w.bucket;
+      else if (r < 0.46) copy.up = !copy.up;
+      else if (r < 0.47) copy.box = false;
+      else if (r < 0.48) own.box = false;
+      else if (r < 0.5 && x.w.sync && copy.up) {
+        // Lost, and the record says the copy is complete.
+        const to = other(x.w.owner);
+        assert.ok(['standby', 'handed'].includes(x.mode(to)), `seed ${seed}: ${to} is ${x.mode(to)}`);
+        const gone = x.w.confirmed.filter((c) => !copy.log.includes(c));
+        assert.deepEqual(gone, [], `seed ${seed}, step ${i}: lost`);
+        own.up = own.box = false;
+        x.w.pending = [];
+        Object.assign(x.w, { owner: to, open: false, sync: false });
+        await x.tick(2);
+        x.w.open = true;
+        last = to;
+        taken++;
+      } else if (r < 0.53) x.s.a.up = x.s.b.up = true;
+      else if (r < 0.55) x.w.link = x.w.bucket = true;
+      if (random() < 0.5) await x.tick();
+      x.flow();
+    }
+    Object.assign(x.w, { link: true, bucket: true });
+    x.s.a.up = x.s.b.up = true;
+    await x.tick(400);
+    assert.ok(x.dbs[last].synced(group), `seed ${seed}: protected again at the end`);
+    assert.deepEqual(x.s.a.log, x.s.b.log, `seed ${seed}`);
+  }
+  assert.ok(taken > 20, `only ${taken} takeovers`);
+});

@@ -623,6 +623,8 @@ http
     if (/^\/apps\/[^/]+\/secret-files$/.test(url))
       return send(req.method === 'PUT' ? { count: (body.files ?? []).length, hash: '' } : { files: [] });
     if (/^\/apps\/[^/]+\/containers\/[^/]+\/(stop|start|restart)$/.test(url)) return send({ ok: true });
+    // A move marks its original (and checks the mark before removing or starting it).
+    if (/^\/origins\/[a-z]+\/[^/]+(\/verify)?$/.test(url)) return send({ marked: body.mark, verified: body.mark });
     if ((m = /^\/apps\/([^/]+)\/folders(\/[a-z]+)?$/.exec(url))) {
       const list = (folders[m[1]] ??= []);
       if (m[2] === '/backup')

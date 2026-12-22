@@ -58,6 +58,7 @@ type GuardGroup = {
   running: boolean;
   switching: boolean;
   missing: string[];
+  versions: Record<string, number | null>;
 };
 type GuardEvent = { id: number; at: string; type: string; groups: string[]; detail?: string };
 type GuardStatus = {
@@ -741,6 +742,8 @@ function groupView(p: Pair, g: Group) {
   const at = placeOf(g);
   const to = other(p, at);
   const [here, there] = [inGuard(seenOf(at)?.status, g), inGuard(seenOf(to)?.status, g)];
+  // An older version there would start if this server were lost, but it is not what runs now.
+  const ready = !!there && !there.missing.length && sha(there.versions) === sha(here?.versions ?? there.versions);
   const c = copyOf(g);
   const missingCerts = proxyOn(to) === 'none' ? [] : membersOf(g).flatMap(domainsOf);
   const have = certsOn()[String(to ?? 0)] ?? [];
@@ -758,7 +761,7 @@ function groupView(p: Pair, g: Group) {
     home: label(g.home),
     atHome: same(at, g.home),
     wayBack: g.way_back,
-    state: here?.switching || busy.has(g.tag) ? 'switching' : there && !there.missing.length ? 'ready' : 'preparing',
+    state: here?.switching || busy.has(g.tag) ? 'switching' : ready ? 'ready' : 'preparing',
     problems,
     copyError: c.error ?? null,
     moves: (JSON.parse(g.moves) as Move[]).reverse().map((m) => ({ at: m.at, to: label(m.to), planned: m.planned })),

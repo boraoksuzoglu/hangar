@@ -217,6 +217,10 @@ test('refused before anything stops', async () => {
   assert.equal(a.run.pause('shop', 60_000).allowed, true);
   await assert.rejects(a.run.switchTo('g1'), /being deployed/);
   a.run.pause('shop', 0);
+  b.docker.create('shop-1', 'shop', b.port);
+  await until('b notices', () => !b.run.status().groups[0].missing.length);
+  a.store.saveDesired('shop', { ...a.store.desired('shop')!, deploy: 2 });
+  await assert.rejects(a.run.switchTo('g1'), /newest version of shop is not there/);
   b.run.close();
   await assert.rejects(a.run.switchTo('g1'), /does not answer/);
   assert.equal(await get(a.port), '200 a');

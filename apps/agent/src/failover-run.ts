@@ -218,6 +218,11 @@ export class Runner {
     return out;
   }
 
+  /** The deploy each app of the group has on this server. */
+  private versions(g: FailoverGroup): Record<string, number | null> {
+    return Object.fromEntries(g.apps.map((a) => [a.slug, this.d.store.desired(a.slug)?.deploy ?? null]));
+  }
+
   private isPaused(app: string) {
     return (this.paused.get(app) ?? -Infinity) > this.d.now();
   }
@@ -408,7 +413,7 @@ export class Runner {
       throw new FailoverError('FAILOVER_APP_BUSY', 'an app of this group is being deployed');
     this.frozen.add(id);
     try {
-      const other = await this.link.ask<{ ok: boolean; why?: string }>('can-take', { group: id }).catch((e: Error) => {
+      const other = await this.link.ask<{ ok: boolean; why?: string }>('can-take', { group: id, versions: this.versions(g) }).catch((e: Error) => {
         throw new FailoverError('FAILOVER_PEER_UNREACHABLE', `the other server does not answer (${e.message})`);
       });
       if (!other.ok) throw new FailoverError('FAILOVER_PEER_NOT_READY', other.why ?? 'the other server is not ready');
@@ -444,6 +449,10 @@ export class Runner {
     if (name === 'can-take') {
       const missing = this.missing(g);
       if (missing.length) return { ok: false, why: missing.join('; ') };
+      // A switch on purpose must not bring back an older version.
+      const [here, there] = [this.versions(g), body.versions as Record<string, number | null>];
+      const old = Object.keys(here).find((slug) => here[slug] !== there?.[slug]);
+      if (old) return { ok: false, why: `the newest version of ${old} is not there yet` };
       const lease = this.guard.health().lease;
       if (lease === null || lease > 40_000) return { ok: false, why: 'it cannot reach the backup storage' };
       if (this.dockerDownSince !== null) return { ok: false, why: 'Docker does not answer there' };
@@ -579,7 +588,7 @@ export class Runner {
           running: this.boxesOf(g).some((b) => b.running),
           switching: this.frozen.has(g.id) || this.opening.has(g.id),
           missing: this.missing(g),
-          versions: Object.fromEntries(g.apps.map((a) => [a.slug, this.d.store.desired(a.slug)?.deploy ?? null])),
+          versions: this.versions(g),
         };
       }),
       events: this.d.store.events(),

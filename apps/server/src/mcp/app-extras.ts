@@ -80,7 +80,7 @@ export function appExtraTools(): Tool[] {
       run: async (a, ctx) => {
         const x = A.appForUser(ctx.user, need(a, 'app'));
         const action = str(a.action);
-        if (action === 'list') return { folders: await listFolders(x), backups: folderBackupHistory(x.slug, 20) };
+        if (action === 'list') return { folders: await listFolders(x), backups: folderBackupHistory(x, 20) };
         if (ctx.readOnly) throw new HttpError(403, 'TOKEN_READ_ONLY');
         if (action !== 'backup') throw new HttpError(400, 'MCP_ACTION_LIST_BACKUP');
         const b = await backupFolders(x, 'manual', ctx.user.id);

@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { appAction, deployApp, runImage, whileRestoring } from './apps.ts';
 import { runJob, syncWorkers } from './jobs.ts';
-import { folderVolume, hidesApp, parseFolders } from './folders.ts';
+import { folderVolume, hidesApp, ownerIds, parseFolders } from './folders.ts';
 
 test('a list of folders is checked and sorted', () => {
   assert.deepEqual(parseFolders(undefined), []);
@@ -58,6 +58,19 @@ test('while the folders are restored, nothing of the app starts', async () => {
     /broken/,
   );
   assert.equal(await whileRestoring('shop', async () => 1), 1);
+});
+
+test("the owner of a new folder comes from the image's own users", () => {
+  const passwd = 'root:x:0:0::/root:/bin/sh\nnode:x:1000:1001::/home/node:/bin/sh\nnonroot:x:65532:65532::/:/none\n';
+  const group = 'root:x:0:\nweb:x:33:node\n';
+  const own = (user: string) => ownerIds(user, passwd, group);
+  assert.equal(own('node'), '1000:1001');
+  assert.equal(own('node:web'), '1000:33');
+  assert.equal(own('65532'), '65532:65532');
+  assert.equal(own('1234'), '1234:0'); // as Docker runs it: no such user, root's group
+  assert.equal(own('1234:5'), '1234:5');
+  for (const none of ['', 'root', '0', '0:0', 'ghost', 'node:ghost', '-R /']) assert.equal(own(none), null, none);
+  assert.equal(ownerIds('65532:65532', '', ''), '65532:65532'); // a scratch image has no such files
 });
 
 test('each path has its own volume, always the same one', () => {

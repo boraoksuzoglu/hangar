@@ -592,9 +592,11 @@ const migrations: string[] = [
   ALTER TABLE apps ADD COLUMN release_command TEXT NOT NULL DEFAULT '';
   `,
   // 38: paths in the app's containers whose content every deploy keeps
-  // (app-folders.ts), a JSON array.
+  // (app-folders.ts), a JSON array. folders_hold: disaster recovery has not
+  // brought their data back (apps.ts recoveryHold).
   `
   ALTER TABLE apps ADD COLUMN folders TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE apps ADD COLUMN folders_hold INTEGER NOT NULL DEFAULT 0;
   `,
 ];
 

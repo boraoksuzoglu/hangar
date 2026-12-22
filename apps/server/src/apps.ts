@@ -78,6 +78,7 @@ export type App = {
   required_checks: string; // JSON array of check names; [] = all
   cpus: number | null; // CPU limit (cores) of its containers, workers and cron jobs; null = none
   folders: string; // JSON array of persistent paths (app-folders.ts)
+  folders_hold: number; // 1: their data did not come back from a disaster yet
   release_command: string; // before a new version starts; '' = the framework's own
 };
 
@@ -666,16 +667,20 @@ export async function deleteApp(user: User, a: App, confirm: unknown, options: {
   if (confirm !== a.slug) throw new HttpError(400, 'APP_CONFIRM_SLUG_MISMATCH');
   if (current?.appId === a.id) throw new HttpError(409, 'APP_DEPLOY_RUNNING');
   if (heldForMove(a)) throw new HttpError(409, 'APP_MOVING');
+  const { backupFolders, foldersFree, foldersWithData } = await import('./app-folders.ts');
+  foldersFree(a);
   // Its persistent folders go with it: a last backup first (if backups are
   // set up). No backup, no delete; skipping it is an explicit choice.
   if (!options.skipBackup) {
-    const { backupFolders, foldersWithData } = await import('./app-folders.ts');
     const { backupsConfigured } = await import('./backups.ts');
     if ((await foldersWithData(a)).length && (await backupsConfigured())) {
       const b = await backupFolders(a, 'before-delete', user.id);
       if (b && b.status !== 'ok')
         throw new HttpError(502, 'APP_LAST_BACKUP_FAILED', { reason: b.message.slice(0, 300) });
     }
+    // The backup can take long: what started meanwhile goes first.
+    if (current?.appId === a.id) throw new HttpError(409, 'APP_DEPLOY_RUNNING');
+    if (heldForMove(a)) throw new HttpError(409, 'APP_MOVING');
   }
   audit(user.id, 'app.delete', a.slug, options.skipBackup ? 'without a last backup' : '');
   await agent('DELETE', `/apps/${a.slug}`, undefined, 15 * 60_000);
@@ -953,7 +958,10 @@ export function recoveryBlockers(a: App, opts: { move?: boolean } = {}): string[
  *  - an automatic deploy (a push) of an app disaster recovery has not
  *    brought back yet ("restoring"), or whose project or service is in
  *    error (a failed or empty restore): not; a person deploys it once they
- *    are fixed.
+ *    are fixed;
+ *  - its persistent folders are not back (folders_hold): never while the
+ *    recovery is at it, and afterwards only by a person, who accepts that
+ *    they start empty.
  * The states are the registry's, so the hold outlasts a restart of the core.
  */
 export function recoveryHold(a: App, trigger: Deployment['trigger'], opts: { move?: boolean } = {}): string | null {
@@ -964,6 +972,12 @@ export function recoveryHold(a: App, trigger: Deployment['trigger'], opts: { mov
   const held = deps.filter((x) => x.held);
   if (held.length)
     return `Not deployed: disaster recovery did not bring back ${held.map((x) => x.what).join(', ')} (it may be empty). Restore its data, or start it to accept it as it is, then deploy.`;
+  if (a.folders_hold && a.folders !== '[]') {
+    if (a.status === 'restoring')
+      return 'Not deployed: disaster recovery has not brought back its persistent folders yet. If it was interrupted, restore them on the Folders page or take them off the list, then deploy.';
+    if (trigger !== 'manual')
+      return 'Not deployed automatically: disaster recovery did not bring back its persistent folders. Restore them on the Folders page, or deploy by hand to start with empty ones.';
+  }
   if (trigger !== 'push') return null;
   if (a.status === 'restoring')
     return 'Not deployed: disaster recovery has not brought this app back yet; it is built once its project and services are restored.';
@@ -989,6 +1003,8 @@ async function runDeployment(d: Deployment) {
   // checks hold for it too, except for what that move itself is moving.
   const recovering = recoveryHold(a, d.trigger, { move: !!hold });
   if (recovering) return finish(d.id, 'cancelled', { error: recovering });
+  // Deployed by hand without its data: accepted as it is.
+  if (a.folders_hold) db.prepare('UPDATE apps SET folders_hold = 0 WHERE id = ?').run(a.id);
   db.prepare(`UPDATE deployments SET status = 'building', started_at = datetime('now') WHERE id = ?`).run(d.id);
   db.prepare(`UPDATE apps SET status = 'building' WHERE id = ?`).run(a.id);
   const hostPort = a.active_port === a.port_a ? a.port_b : a.port_a;

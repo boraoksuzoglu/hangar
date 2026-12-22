@@ -1463,7 +1463,7 @@ api.get('/apps/:slug/folders', async (c) => {
   return c.json({
     folders,
     configured: status.configured,
-    history: appFolders.folderBackupHistory(a.slug),
+    history: appFolders.folderBackupHistory(a),
     restore: appFolders.lastRestore(a.slug),
   });
 });
@@ -1479,7 +1479,7 @@ api.post('/apps/:slug/folders/backups', async (c) => {
   if (!(await appFolders.foldersWithData(a)).some((f) => f.used)) throw new HttpError(409, 'APP_FOLDERS_NONE');
   const done = await appFolders.soon(appFolders.backupFolders(a, 'manual', c.get('user').id));
   // Still running: its row says so.
-  return c.json({ backup: done ?? appFolders.folderBackupHistory(a.slug, 1)[0] ?? null }, done ? 200 : 202);
+  return c.json({ backup: done ?? appFolders.folderBackupHistory(a, 1)[0] ?? null }, done ? 200 : 202);
 });
 api.post('/apps/:slug/folders/restore', async (c) => {
   const a = appForUser(c.get('user'), c.req.param('slug'));

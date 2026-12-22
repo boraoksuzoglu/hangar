@@ -493,11 +493,13 @@ export async function runDue(all = false) {
       const r = await backupService(slug, 'nightly').catch((e) => ({ status: 'error', message: (e as Error).message }));
       if (r.status !== 'ok') failures.push(`service ${slug}: ${r.message}`);
     }
-    // Apps' persistent folders. One being restored after a disaster is left
-    // out: empty folders must not become the newest backup.
+    // Apps' persistent folders. One whose data has not come back from a
+    // disaster is left out: empty folders must not become the newest backup.
     const { backupFolders } = await import('./app-folders.ts');
     const withFolders = db
-      .prepare(`SELECT * FROM apps WHERE folders != '[]' AND status NOT IN ('new', 'restoring') ORDER BY slug`)
+      .prepare(
+        `SELECT * FROM apps WHERE folders != '[]' AND folders_hold = 0 AND status NOT IN ('new', 'restoring') ORDER BY slug`,
+      )
       .all() as App[];
     for (const a of withFolders) {
       if (runningMove(db, 'app', a.slug) || !due(`app:${a.slug}`, `app:${a.slug}`)) continue;

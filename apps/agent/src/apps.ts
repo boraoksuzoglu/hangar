@@ -894,7 +894,10 @@ export async function deployApp(slug: string, input: DeployInput) {
   } catch (e) {
     log.line(`[hangar] FAILED: ${(e as Error).message}`);
     if (started) await run('docker', ['rm', '-f', started], { timeoutMs: 60_000 });
-    if (foldersBefore) await writeFolders(slug, foldersBefore).catch(() => {});
+    if (foldersBefore)
+      await writeFolders(slug, foldersBefore).catch((x) =>
+        log.line(`[hangar] the list of persistent folders could not be put back: ${(x as Error).message}`),
+      );
     if (stopped.length) await startAgain(stopped, log);
     await run('docker', ['image', 'rm', image], { timeoutMs: 60_000 });
     throw e instanceof AgentError ? e : new AgentError(422, (e as Error).message);

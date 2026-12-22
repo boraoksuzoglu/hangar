@@ -322,59 +322,75 @@ const HELD_AT = 'dr_held_at';
 // A failed deployment row carries the reason to the app's page.
 const failApp = (a: App, why: string) => {
   db.prepare(`UPDATE apps SET status = 'failed' WHERE id = ?`).run(a.id);
-  return Number(
-    db
-      .prepare(
-        `INSERT INTO deployments (app_id, status, trigger, error, finished_at) VALUES (?, 'failed', 'manual', ?, datetime('now'))`,
-      )
-      .run(a.id, why).lastInsertRowid,
-  );
+  db.prepare(
+    `INSERT INTO deployments (app_id, status, trigger, error, finished_at) VALUES (?, 'failed', 'manual', ?, datetime('now'))`,
+  ).run(a.id, why);
 };
+
+/**
+ * Held until their persistent folders are back (folders_hold): no deploy, no
+ * backup of the empty folders. The hold is in the registry, so it outlasts an
+ * interrupted recovery.
+ */
+const holdAppFolders = (server: number | undefined) =>
+  db.exec(`UPDATE apps SET folders_hold = (folders != '[]') WHERE status = 'restoring'${on(server)}`);
 
 /**
  * The persistent folders of the apps, before any app is built; also in a
  * rehearsal (data only, nothing is started). An app whose data did not come
- * back is left failed: started, it would run with empty folders, and those
- * would become its newest backup. It is marked so before the restore begins,
- * so an interrupted one is never deployed by itself either. Returns how many
- * were lost.
+ * back, or that has no backup of it, is left failed and held: a person
+ * restores it, or deploys it to accept empty folders.
  */
-async function restoreAppFolders(identity: string, log: Log, server: number | undefined, o: Opts): Promise<number> {
-  const rows = (
-    db.prepare(`SELECT * FROM apps WHERE status = 'restoring'${on(server)} ORDER BY id`).all() as App[]
-  ).filter((a) => foldersOf(a).length);
-  const why = (x: string) =>
-    `Disaster recovery: not started, because its persistent folders were not restored (${x}). Restore them on the app's Folders page, then deploy.`;
-  const marks = new Map(rows.map((a) => [a.id, failApp(a, why('it was interrupted'))]));
-  let lost = 0;
+async function restoreAppFolders(identity: string, log: Log, server: number | undefined, o: Opts) {
+  holdAppFolders(server);
+  const rows = db
+    .prepare(`SELECT * FROM apps WHERE status = 'restoring' AND folders_hold = 1${on(server)} ORDER BY id`)
+    .all() as App[];
   for (const a of rows) {
     const folders = foldersOf(a);
     try {
       const listed = await agent<Listed>('GET', `/apps/${a.slug}/folders/backups`, undefined, 120_000);
       const source = pickBackup(listed.backups, o.at, o.skip)?.prefix;
-      if (source) {
-        const r = await agent<{ left: string[] }>(
-          'POST',
-          `/apps/${a.slug}/folders/restore`,
-          { source, identity, folders },
-          6 * 3600_000,
+      if (!source) {
+        failApp(
+          a,
+          `Disaster recovery: not started, because there is no backup of its persistent folders (${folders.join(', ')}). Deploy it to start with empty ones.`,
         );
-        const left = r.left?.length ? `; not in it, so empty: ${r.left.join(', ')}` : '';
-        log(`app ${a.slug}: persistent folders from ${source}${left}`);
-      } else log(`app ${a.slug}: NO BACKUP of its persistent folders (${folders.join(', ')}): they start empty`);
-      db.prepare('DELETE FROM deployments WHERE id = ?').run(marks.get(a.id)!);
-      db.prepare(`UPDATE apps SET status = 'restoring' WHERE id = ? AND status = 'failed'`).run(a.id);
+        log(`app ${a.slug}: NOT STARTED, there is NO BACKUP of its persistent folders (${folders.join(', ')})`);
+        continue;
+      }
+      const r = await agent<{ left: string[] }>(
+        'POST',
+        `/apps/${a.slug}/folders/restore`,
+        { source, identity, folders },
+        6 * 3600_000,
+      );
+      db.prepare('UPDATE apps SET folders_hold = 0 WHERE id = ?').run(a.id);
+      const left = r.left?.length ? `; not in it, so empty: ${r.left.join(', ')}` : '';
+      log(`app ${a.slug}: persistent folders from ${source}${left}`);
     } catch (e) {
-      lost++;
-      db.prepare('UPDATE deployments SET error = ? WHERE id = ?').run(why(errText(e)), marks.get(a.id)!);
+      failApp(
+        a,
+        `Disaster recovery: not started, because its persistent folders were not restored (${errText(e)}). Restore them on the app's Folders page, then deploy.`,
+      );
       log(`app ${a.slug}: NOT STARTED, its persistent folders were not restored: ${errText(e)}`);
     }
   }
-  return lost;
+  return rows.filter((a) => getApp(a.slug)?.folders_hold).length;
 }
 
 async function redeployApps(log: Log, server: number | undefined, o: Opts, lost = 0) {
-  const rows = db.prepare(`SELECT * FROM apps WHERE status = 'restoring'${on(server)} ORDER BY id`).all() as App[];
+  const all = db.prepare(`SELECT * FROM apps WHERE status = 'restoring'${on(server)} ORDER BY id`).all() as App[];
+  // Interrupted before their folders were back (an ended rehearsal).
+  const rows = all.filter((a) => !a.folders_hold);
+  for (const a of all.filter((x) => x.folders_hold)) {
+    lost++;
+    failApp(
+      a,
+      `Disaster recovery: not started, because restoring its persistent folders was interrupted. Restore them on the app's Folders page, then deploy.`,
+    );
+    log(`app ${a.slug}: NOT STARTED, its persistent folders were not restored`);
+  }
   if (inRehearsal()) {
     for (const a of rows)
       log(`app ${a.slug}: held (rehearsal mode): built and started when rehearsal mode is ended in the panel`);
@@ -508,6 +524,7 @@ export async function restoreAll(identity: string, log: Log, opts: { at?: string
   const ids = (t: 'projects' | 'services') =>
     (db.prepare(`SELECT id FROM ${t} WHERE status = 'restoring'`).all() as { id: number }[]).map((r) => r.id);
   const selected = { projects: ids('projects'), services: ids('services') };
+  holdAppFolders(undefined);
   let projects, services, apps;
   try {
     projects = await restoreProjects(identity, log, undefined, o);
@@ -693,7 +710,7 @@ export async function startRebuild(user: User, serverId: number, identity: unkno
           );
         }
         db.prepare(
-          `UPDATE apps SET active_port = NULL, live_deployment_id = NULL, status = 'restoring' WHERE server_id = ?`,
+          `UPDATE apps SET active_port = NULL, live_deployment_id = NULL, status = 'restoring', folders_hold = (folders != '[]') WHERE server_id = ?`,
         ).run(serverId);
         db.exec('COMMIT');
       } catch (e) {

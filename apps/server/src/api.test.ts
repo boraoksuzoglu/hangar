@@ -3567,6 +3567,8 @@ test('persistent folders: the setting, their data, backups, restore and deletion
   const patch = (folders: unknown) => call(at, { method: 'PATCH', cookie: member, body: { folders } });
   for (const [folders, code] of [
     [['/app'], 'APP_FOLDER_INVALID'],
+    [null, 'APP_FOLDER_INVALID'],
+    [[1], 'APP_FOLDER_INVALID'],
     [['/etc'], 'APP_FOLDER_INVALID'],
     [['/app/../x'], 'APP_FOLDER_INVALID'],
     [['uploads'], 'APP_FOLDER_INVALID'],
@@ -3614,6 +3616,16 @@ test('persistent folders: the setting, their data, backups, restore and deletion
   assert.equal((await restore({ source, identity })).status, 200);
   assert.equal((await last()).state, 'ok');
   assert.deepEqual(appFolderCalls.at(-1)!.body.folders, ['/app/uploads', '/new']);
+  // A backup an earlier app of this name left behind: neither listed nor restored for a member.
+  const old = '_apps/keeps/2020-01-01/003000Z';
+  const odb = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
+  odb
+    .prepare(`INSERT INTO backups (project_slug, status, trigger, prefix, started_at) VALUES (?, 'ok', 'manual', ?, ?)`)
+    .run(`app:${slug}`, old, '2020-01-01 00:30:00');
+  odb.close();
+  assert.ok(!(await call(`${at}/folders`, { cookie: member })).text.includes(old));
+  assert.equal((await restore({ source: old, identity })).json.code, 'BACKUP_NOT_FOUND');
+  assert.equal((await restore({ source: old, identity }, admin)).status, 200);
   const rdb = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
   const trail = rdb.prepare(`SELECT target, detail FROM audit WHERE action = 'app.restore'`).all();
   rdb.close();
@@ -3687,10 +3699,31 @@ test('restore-all: persistent folders come back before the app starts; without t
     assert.equal(l.app.status, 'failed');
     assert.match(l.deployments[0].error, /damaged.*Folders page/);
     appFoldersFail = null;
+    // Held: no deploy by itself, no backup of what is there now; restored, it is free again.
+    const held = () => {
+      const h = new DatabaseSync(path.join(dir, 'hangar.db'), { timeout: 10_000 });
+      const r = h.prepare(`SELECT folders_hold FROM apps WHERE slug = 'drlost'`).get() as { folders_hold: number };
+      h.close();
+      return r.folders_hold;
+    };
+    assert.equal(held(), 1);
+    await call('/api/apps/drlost/env', { method: 'PUT', cookie: admin, body: { values: { A: '1' }, redeploy: true } });
+    await waitApp('drlost', admin, (x) => x.deployments[0].status === 'cancelled');
+    assert.equal(appDeploys.length, deploys, 'an automatic deploy does not start it');
+    const source = '_apps/drlost/2026-12-20/003000Z';
+    const fixed = await call('/api/apps/drlost/folders/restore', {
+      method: 'POST',
+      cookie: admin,
+      body: { source, identity: 'AGE-SECRET-KEY-1DRTEST' },
+    });
+    assert.equal(fixed.status, 200, fixed.text);
+    assert.equal(held(), 0);
 
     const none = await run('drnone');
-    assert.equal(none.code, 0, none.out);
-    assert.match(none.out, /app drnone: NO BACKUP of its persistent folders \(\/data\)/);
+    assert.equal(none.code, 1, none.out);
+    assert.match(none.out, /app drnone: NOT STARTED, there is NO BACKUP of its persistent folders \(\/data\)/);
+    await call('/api/apps/drnone/deploy', { method: 'POST', cookie: admin });
+    await waitApp('drnone', admin, (x) => x.app.status === 'live'); // accepted by hand
   } finally {
     appFoldersFail = null;
     appFolderData.clear();

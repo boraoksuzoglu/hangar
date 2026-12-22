@@ -4,6 +4,7 @@
 // (failover-guard.ts, failover-run.ts); nothing here is needed for it.
 
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import net from 'node:net';
@@ -24,6 +25,7 @@ import {
 import { backupConfig } from './backup.ts';
 import { agentConfig } from './config.ts';
 import { run, tail, withLock } from './exec.ts';
+import { importCerts } from './failover-certs.ts';
 import { bucketRecords, conditionalWrites } from './failover-bucket.ts';
 import { dockerApi } from './failover-docker.ts';
 import { KILL_MS } from './failover-guard.ts';
@@ -34,7 +36,7 @@ import { replaceWorkers } from './jobs.ts';
 import { log } from './log.ts';
 import { hangarImage } from './maintenance.ts';
 import { AgentError, HANGAR_HOME } from './projects.ts';
-import { writeSecretFiles } from './secret-files.ts';
+import { secretMounts, writeSecretFiles } from './secret-files.ts';
 import { ensureSite } from './static-sites.ts';
 import { SLUG_RE } from './patterns.ts';
 
@@ -138,34 +140,46 @@ export async function failoverGroups(input: { groups?: unknown; dns?: unknown; i
     groups,
     dns: dns ? { api: dns.api, token: dns.token, proxied: dns.proxied === true } : null,
     ips: { v4: ips.v4 ?? null, v6: ips.v6 ?? null },
-    rev: String(input.rev ?? ''),
-    // New access keys for the same place are taken over; another place never.
+    rev: '',
     s3: sameBucket(c.s3),
   });
-  return guardCall('POST', '/reload', {}, 60_000);
+  const done = await guardCall('POST', '/reload', {}, 60_000);
+  // Only now: until the guard knows it, the core has to send it again.
+  const now = store.config();
+  if (now) store.saveConfig({ ...now, rev: String(input.rev ?? '') });
+  return done;
 }
 
+// New access keys for the same place are taken over; another place never.
 function sameBucket(cur: FailoverConfig['s3']) {
   const { s3 } = backupConfig();
   return s3 && s3.endpoint === cur.endpoint && s3.bucket === cur.bucket ? s3 : cur;
 }
 
+function newKeys() {
+  const c = store.config();
+  if (c && JSON.stringify(sameBucket(c.s3)) !== JSON.stringify(c.s3)) store.saveConfig({ ...c, s3: sameBucket(c.s3) });
+}
+
 /** The pair ends. What runs here goes on as an ordinary app; copies for the other server go. */
 export async function failoverUnpair() {
-  // Nothing watches them any more: what runs starts by itself again. What
-  // does not run stays as it is (a copy, or an app the other server runs).
-  for (const g of store.config()?.groups ?? [])
-    for (const a of g.apps) {
-      const boxes = (await dockerApi().list([a.slug])).filter((b) => b.running);
-      await restartRule(
-        boxes.map((b) => b.name),
-        'unless-stopped',
-      );
-    }
-  await run('docker', ['rm', '-f', GUARD], { timeoutMs: 60_000 });
-  await fs.rm(guardSocket(), { force: true });
-  store.clear();
-  return { ok: true };
+  return withLock('failover-guard', async () => {
+    // Nothing watches them any more: what runs starts by itself again. What
+    // does not run stays as it is (a copy, or an app the other server runs).
+    for (const g of store.config()?.groups ?? [])
+      for (const a of g.apps) {
+        const boxes = (await dockerApi().list([a.slug])).filter((b) => b.running);
+        await restartRule(
+          boxes.map((b) => b.name),
+          'unless-stopped',
+        ).catch((e) => log.error('failover', `${a.slug}: ${(e as Error).message}`));
+      }
+    await run('docker', ['rm', '-f', GUARD], { timeoutMs: 60_000 });
+    await fs.rm(guardSocket(), { force: true });
+    store.clear();
+    await importCerts({}).catch((e) => log.error('failover', `certificates: ${(e as Error).message}`));
+    return { ok: true };
+  });
 }
 
 export async function failoverStatus() {
@@ -275,8 +289,9 @@ export async function watchGuard(now = sinceBoot(), docker = dockerApi()) {
 export function startFailover() {
   const once = (what: string, fn: () => Promise<unknown>) => () =>
     fn().catch((e) => log.error('failover', `${what}: ${(e as Error).message}`));
-  void once('the guard', startGuard)();
-  setInterval(once('the guard', startGuard), 60_000).unref();
+  const guard = once('the guard', () => (newKeys(), startGuard()));
+  void guard();
+  setInterval(guard, 60_000).unref();
   setInterval(
     once('watching the guard', () => watchGuard()),
     5_000,
@@ -357,9 +372,7 @@ type CopyInput = Omit<RunImageInput, 'deployId'> & {
 export async function makeCopy(slug: string, input: CopyInput) {
   return withLock(`copy:${slug}`, async () => {
     const container = input.static ? null : `hangar-app-${slug}-${input.deploy}`;
-    const have = await appContainers(slug);
-    if (have.some((b) => b.state === 'running'))
-      throw new AgentError(409, `${slug} runs on this server`, 'FAILOVER_RUNS_HERE');
+    await notHere(slug);
     await writeAppEnv(slug, input.env);
     await writeSecretFiles(slug, { files: input.secretFiles });
     const tag = Number(/:(\d+)$/.exec(input.image)?.[1]);
@@ -368,10 +381,16 @@ export async function makeCopy(slug: string, input: CopyInput) {
       if (input.build) await deployApp(slug, { ...input.build, deployId: tag, copy: true });
       else await fetchImage(input.image);
     }
-    if (input.static) await ensureSite(slug, input.image);
-    else if (!(await appContainers(slug)).some((b) => b.name === container) || !(await sameMounts(slug, container!)))
-      await createFromImage(slug, { ...input, deployId: input.deploy });
+    // That took a while: the other server may have been lost meanwhile.
+    await notHere(slug);
     const { image, extraEnv, networks, cpus } = input;
+    const spec = createHash('sha256')
+      .update(JSON.stringify([image, input.hostPort, input.containerPort, input.memory, cpus, input.env, extraEnv]))
+      .update(JSON.stringify([networks, await secretMounts(slug)]))
+      .digest('hex');
+    if (input.static) await ensureSite(slug, image);
+    else if (!(await appContainers(slug)).some((b) => b.name === container) || store.desired(slug)?.spec !== spec)
+      await createFromImage(slug, { ...input, deployId: input.deploy });
     const workers = input.static || input.stopped ? [] : input.workers;
     await replaceWorkers(slug, { image, extraEnv, networks, cpus, workers }, false);
     // Only now: until here the guard would have started the version before.
@@ -381,9 +400,11 @@ export async function makeCopy(slug: string, input: CopyInput) {
       workers: workers.map((w) => `hangar-wrk-${slug}-${w.name}`),
       stopped: input.stopped,
       deploy: input.deploy,
+      spec,
     });
     await activate(slug, container ?? '', [input.image], input.static ? [tag] : [], input.deploy);
-    if (input.stopped) store.saveDesired(slug, { ...store.desired(slug)!, stopped: true });
+    // (activate wrote it anew)
+    store.saveDesired(slug, { ...store.desired(slug)!, stopped: input.stopped, spec });
     return { ok: true };
   });
 }
@@ -391,16 +412,16 @@ export async function makeCopy(slug: string, input: CopyInput) {
 const hasImage = async (image: string) =>
   (await run('docker', ['image', 'inspect', '-f', '{{.Id}}', image], { timeoutMs: 20_000 })).code === 0;
 
-// Secret files that came or went since it was created need a new container.
-async function sameMounts(slug: string, container: string) {
-  const { secretMounts } = await import('./secret-files.ts');
-  const want = (await secretMounts(slug)).filter((x) => x.startsWith('type=bind')).length;
-  const r = await run(
-    'docker',
-    ['inspect', '-f', '{{range .HostConfig.Mounts}}{{if eq (print .Type) "bind"}}x{{end}}{{end}}', container],
-    { timeoutMs: 20_000 },
-  );
-  return r.code === 0 && r.stdout.trim().length === want;
+/** A copy is only changed while this server may not run the app: a static site has no container that would show it. */
+async function notHere(slug: string) {
+  const { groups } = store.config() ?? { groups: [] };
+  const g = groups.find((x) => x.apps.some((a) => a.slug === slug));
+  const may =
+    g &&
+    (await guardCall<{ groups: { id: string; mayRun: boolean }[] }>('GET', '/status')).groups.find((x) => x.id === g.id)
+      ?.mayRun;
+  if (may || (await appContainers(slug)).some((b) => b.state === 'running'))
+    throw new AgentError(409, `${slug} runs on this server`, 'FAILOVER_RUNS_HERE');
 }
 
 /** The image over the link: exactly what runs there. */
@@ -425,8 +446,7 @@ async function fetchImage(image: string) {
 /** The copy goes; never something that runs. */
 export async function removeCopy(slug: string) {
   return withLock(`copy:${slug}`, async () => {
-    if ((await appContainers(slug)).some((b) => b.state === 'running'))
-      throw new AgentError(409, `${slug} runs on this server`, 'FAILOVER_RUNS_HERE');
+    await notHere(slug);
     store.removeDesired(slug);
     if (existsSync(appDir(slug))) await deleteApp(slug);
     return { ok: true };

@@ -30,7 +30,8 @@ if (!config) {
 async function sendImage(image: string, out: NodeJS.WritableStream) {
   const child = spawn('docker', ['save', image], { stdio: ['ignore', 'pipe', 'pipe'] });
   let err = '';
-  child.stderr.on('data', (d) => (err += d));
+  child.stderr.on('data', (d) => (err = `${err}${d}`.slice(-2_000)));
+  out.once('close', () => child.kill()); // the other side went away
   const ended = new Promise<number>((ok) => child.on('error', () => ok(-1)).on('close', (c) => ok(c ?? -1)));
   // Nothing is sent before it is clear that the image is there: the other
   // side then gets the reason instead of half a file.
@@ -54,10 +55,22 @@ async function sendImage(image: string, out: NodeJS.WritableStream) {
   );
 }
 
+// The agent writes new access keys for the same bucket (failover.ts).
+let s3 = JSON.stringify(config.s3);
+let bucket = bucketRecords(config.s3);
+const records = () => {
+  const now = store.config()?.s3;
+  if (now && JSON.stringify(now) !== s3) {
+    s3 = JSON.stringify(now);
+    bucket = bucketRecords(now);
+  }
+  return bucket;
+};
+
 const runner = new Runner({
   store,
   docker: dockerApi(),
-  records: bucketRecords(config.s3),
+  records: { get: (key) => records().get(key), put: (key, body, only) => records().put(key, body, only) },
   now: sinceBoot,
   sendImage,
 });

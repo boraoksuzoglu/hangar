@@ -110,3 +110,21 @@ test('a stream, and the reason when there is none', async () => {
   assert.ok(Buffer.concat(got).equals(data));
   await assert.rejects(link.stream('other'), /no such image/);
 });
+
+test('what was sent before a side closed still arrives', async () => {
+  const last = randomBytes(5_000_000);
+  const app = net.createServer((s) => s.end(last));
+  open.push(app);
+  await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok));
+  const to = { host: '127.0.0.1', port: (app.address() as AddressInfo).port };
+  const door = net.createServer({ allowHalfOpen: true }, (s) => join(s, net.connect({ ...to, allowHalfOpen: true })));
+  open.push(door);
+  await new Promise<void>((ok) => door.listen(0, '127.0.0.1', ok));
+  const c = net.connect((door.address() as AddressInfo).port, '127.0.0.1');
+  let n = 0;
+  for await (const d of c) {
+    n += (d as Buffer).length;
+    if (n < 1_000_000) await new Promise((ok) => setTimeout(ok, 5)); // a slow reader
+  }
+  assert.equal(n, last.length);
+});

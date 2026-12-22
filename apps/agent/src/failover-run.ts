@@ -9,10 +9,11 @@
 // waits a moment instead of getting an error.
 
 import net from 'node:net';
+import type { Duplex } from 'node:stream';
 import type { Records } from './failover-bucket.ts';
 import { dnsClient } from './failover-dns.ts';
 import { processStart, type Box, type Docker } from './failover-docker.ts';
-import { Guard } from './failover-guard.ts';
+import { Guard, NOBODY } from './failover-guard.ts';
 import { join, linkClient, linkServer, type Link } from './failover-link.ts';
 import type { FailoverApp, FailoverConfig, FailoverGroup, FailoverStore } from './failover-store.ts';
 import { log } from './log.ts';
@@ -55,13 +56,14 @@ export class Runner {
   private dockerDownSince: number | null = null;
   private pids = new Map<string, { pid: number; start: string | null }>();
   private readonly stopping = new Map<string, number>();
-  private readonly starting = new Set<string>();
+  private readonly starting = new Map<string, string>(); // container -> group
   private readonly crashes = new Map<string, { fails: number; from: number; next: number }>();
   private readonly paused = new Map<string, number>(); // app -> until: a deploy is changing its containers
   private readonly frozen = new Set<string>(); // groups on their way to the other server
   private readonly opening = new Set<string>();
   private readonly planned = new Set<string>(); // groups the other server handed over just now
   private readonly doors = new Map<number, { server: net.Server; group: string; app: string }>();
+  private readonly passedOn = new Map<string, Set<Duplex>>(); // group -> its visitors' connections to the other server
   private readonly dnsAt = new Map<string, number>();
   private readonly problems = new Map<string, string>();
   private readonly timers: NodeJS.Timeout[] = [];
@@ -90,13 +92,16 @@ export class Runner {
       now: d.now,
       records: d.records,
       askPeer: async (epoch) => (await this.link.ask<{ yes: boolean }>('promise', { epoch })).yes === true,
-      ready: (g) => this.missing(this.group(g)).length === 0,
+      ready: (g) => this.dockerDownSince === null && this.missing(this.group(g)).length === 0,
       running: () => this.config.groups.filter((g) => this.boxesOf(g).some((b) => b.running)).map((g) => g.id),
       start: (g) => this.start(this.group(g)),
       stop: (groups, how) => groups.forEach((g) => this.stop(this.group(g), how)),
       load: d.store.state,
       save: d.store.saveState,
-      event: (e) => this.event(e.type, 'groups' in e ? e.groups : []),
+      event: (e) => {
+        if (e.type === 'took-over') e.groups.forEach((g) => this.planned.delete(g));
+        this.event(e.type, 'groups' in e ? e.groups : []);
+      },
     });
     this.server = linkServer(key, {
       ask: (name, body) => this.answer(name, (body ?? {}) as Record<string, unknown>),
@@ -154,9 +159,10 @@ export class Runner {
       return once();
     };
     await every('containers', this.d.tickMs ?? 1_000, () => this.tick());
+    // At once: after a restart while the bucket is down it is what keeps things going.
+    void every('link', 20_000, () => this.guard.ask());
     await every('bucket', 20_000, () => this.guard.renew());
     void every('owners', 20_000, () => this.guard.readOwners());
-    void every('link', 20_000, () => this.guard.ask());
     void every('watch', 10_000, () => this.guard.watch());
     void every('addresses', 15_000, () => this.addresses());
   }
@@ -176,6 +182,8 @@ export class Runner {
       throw new FailoverError('FAILOVER_PAIR_CHANGED', 'another pair: the guard has to start again');
     this.config = c;
     this.dnsAt.clear();
+    const ports = new Set(c.groups.flatMap((g) => g.apps.flatMap((a) => a.ports)));
+    for (const port of this.doors.keys()) if (!ports.has(port)) void this.closeDoor(port);
     return this.guard.readOwners();
   }
 
@@ -184,13 +192,13 @@ export class Runner {
     try {
       this.boxes = await this.d.docker.list(apps);
       this.dockerDownSince = null;
-      await this.rememberPids();
     } catch (e) {
       this.dockerDownSince ??= this.d.now();
       this.guard.enforce(); // with what was running last
       throw e;
     }
     this.guard.enforce();
+    await this.rememberPids();
     for (const g of this.config.groups) {
       const mine = this.guard.mayRun(g.id) && !this.frozen.has(g.id);
       if (mine && this.guard.owner(g.id)?.open === false) void this.letIn(g);
@@ -229,6 +237,9 @@ export class Runner {
 
   private start(g: FailoverGroup) {
     if (this.frozen.has(g.id)) return;
+    // It is here now. A proxy keeps connections and would send the next
+    // visitor into one that ends at the other server, which may be gone.
+    for (const t of this.passedOn.get(g.id) ?? []) t.destroy();
     for (const a of g.apps) {
       if (this.isPaused(a.slug)) continue;
       const d = this.d.store.desired(a.slug);
@@ -243,7 +254,7 @@ export class Runner {
           continue;
         }
         if (!box || (crash && this.d.now() < crash.next)) continue;
-        this.starting.add(name);
+        this.starting.set(name, g.id);
         const fails = (crash?.fails ?? 0) + 1;
         this.crashes.set(name, {
           fails,
@@ -298,11 +309,15 @@ export class Runner {
   private async rememberPids() {
     const running = this.boxes.filter((b) => b.running).map((b) => b.name);
     for (const name of this.pids.keys()) if (!running.includes(name)) this.pids.delete(name);
-    for (const name of running) {
-      if (this.pids.has(name)) continue;
-      const pid = await this.d.docker.pid(name).catch(() => 0);
-      if (pid > 1) this.pids.set(name, { pid, start: processStart(pid) });
-    }
+    await Promise.all(
+      running.map(async (name) => {
+        const known = this.pids.get(name);
+        // Another process by now: the container was restarted in between.
+        if (known?.start && processStart(known.pid) === known.start) return;
+        const pid = await this.d.docker.pid(name).catch(() => 0);
+        if (pid > 1) this.pids.set(name, { pid, start: processStart(pid) });
+      }),
+    );
   }
 
   /** The agent is about to change an app's containers: nothing is started behind its back. */
@@ -376,7 +391,7 @@ export class Runner {
     this.frozen.add(g.id);
     try {
       await this.stopAll(g);
-      await this.guard.handOver(g.id);
+      if (!(await this.guard.handOver(g.id))) return; // read again, then tried again
       this.planned.delete(g.id);
       this.event('gave-back', [g.id], 'it did not become healthy here');
       await this.link.ask('handed', { group: g.id, back: true }).catch(() => {});
@@ -385,19 +400,34 @@ export class Runner {
     }
   }
 
+  /** Returns only when nothing of the group runs, or is about to. */
   private async stopAll(g: FailoverGroup) {
-    for (const until = this.d.now() + (SWITCH_GRACE_S + 15) * 1000; ;) {
-      this.boxes = await this.d.docker.list(this.config.groups.flatMap((x) => x.apps.map((a) => a.slug)));
-      const left = this.boxesOf(g).filter((b) => b.running);
-      // Its ports are taken the moment they become free: visitors wait from
-      // there on instead of being refused.
-      for (let i = 0; i < 20; i++) {
+    // Its ports are taken the moment they become free: visitors wait from
+    // there on instead of being refused.
+    let done = false;
+    const doors = (async () => {
+      const mine = () => g.apps.every((a) => a.ports.every((port) => this.doors.has(port)));
+      for (let last = false; !last && !mine();) {
+        last = done;
         for (const a of g.apps) for (const port of a.ports) await this.door(g, a, port, true);
-        if (!left.length) return;
-        await sleep(5);
+        if (!last) await sleep(5);
       }
-      if (this.d.now() > until) for (const b of left) await this.d.docker.kill(b.name).catch(() => {});
-      else for (const b of left) if (!this.stopping.has(b.name)) void this.stopBox(b.name, SWITCH_GRACE_S);
+    })();
+    try {
+      for (const until = this.d.now() + (SWITCH_GRACE_S + 15) * 1000; ;) {
+        const starting = [...this.starting.values()].includes(g.id);
+        this.boxes = await this.d.docker.list(this.config.groups.flatMap((x) => x.apps.map((a) => a.slug)));
+        const left = this.boxesOf(g).filter((b) => b.running);
+        if (!left.length && !starting) return;
+        if (this.stopped || this.d.now() > until + 60_000)
+          throw new FailoverError('FAILOVER_NOT_HANDED_OVER', 'the containers could not be stopped; it stays here');
+        if (this.d.now() > until) this.stop(g, 'kill');
+        else for (const b of left) if (!this.stopping.has(b.name)) void this.stopBox(b.name, SWITCH_GRACE_S);
+        await sleep(100);
+      }
+    } finally {
+      done = true;
+      await doors;
     }
   }
 
@@ -413,9 +443,11 @@ export class Runner {
       throw new FailoverError('FAILOVER_APP_BUSY', 'an app of this group is being deployed');
     this.frozen.add(id);
     try {
-      const other = await this.link.ask<{ ok: boolean; why?: string }>('can-take', { group: id, versions: this.versions(g) }).catch((e: Error) => {
-        throw new FailoverError('FAILOVER_PEER_UNREACHABLE', `the other server does not answer (${e.message})`);
-      });
+      const other = await this.link
+        .ask<{ ok: boolean; why?: string }>('can-take', { group: id, versions: this.versions(g) })
+        .catch((e: Error) => {
+          throw new FailoverError('FAILOVER_PEER_UNREACHABLE', `the other server does not answer (${e.message})`);
+        });
       if (!other.ok) throw new FailoverError('FAILOVER_PEER_NOT_READY', other.why ?? 'the other server is not ready');
       await this.stopAll(g);
       let handed: boolean;
@@ -428,7 +460,8 @@ export class Runner {
           if (this.stopped) return;
           await this.guard.readOwners().catch(() => {});
           const server = this.guard.owner(id)?.server;
-          if (this.guard.mayRun(id) || server === this.config.peer) {
+          const gone = server === NOBODY || !this.config.groups.some((x) => x.id === id);
+          if (gone || this.guard.mayRun(id) || server === this.config.peer) {
             handed = server === this.config.peer;
             break;
           }
@@ -461,6 +494,8 @@ export class Runner {
     if (name === 'handed') {
       if (body.back !== true) this.planned.add(g.id);
       await this.guard.readOwners();
+      // Late: it has been open here for a while, or is elsewhere again.
+      if (this.guard.owner(g.id)?.server !== this.config.me || this.guard.owner(g.id)?.open) this.planned.delete(g.id);
       return { ok: this.guard.mayRun(g.id) };
     }
     throw new Error('unknown request');
@@ -522,11 +557,18 @@ export class Runner {
       try {
         const local = this.localDoor(g, a);
         const to = local ?? ((await this.peerGroup(g.id))?.open ? await this.link.tunnel(`app:${a.slug}`) : null);
+        if (to && !local) this.remember(g.id, to);
         if (to) return s.destroyed ? void to.destroy() : join(s, to);
       } catch {}
       await sleep(200);
     }
     s.destroy();
+  }
+
+  private remember(group: string, to: Duplex) {
+    const all = this.passedOn.get(group) ?? new Set();
+    this.passedOn.set(group, all.add(to));
+    to.once('close', () => all.delete(to));
   }
 
   /** The app on this server, if it runs here and is open. */

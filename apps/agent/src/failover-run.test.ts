@@ -53,6 +53,8 @@ function bucket(): Records {
 class FakeDocker implements Docker {
   boxes = new Map<string, { app: string; port: number; server: http.Server | null; broken?: boolean }>();
   starts: string[] = [];
+  keepOpen = false;
+  hold: Promise<void> | null = null;
   readonly me: string;
   constructor(me: string) {
     this.me = me;
@@ -68,6 +70,7 @@ class FakeDocker implements Docker {
   async start(name: string) {
     this.starts.push(name);
     const b = this.boxes.get(name)!;
+    await this.hold;
     const server = http.createServer((_q, res) => {
       res.statusCode = b.broken ? 500 : 200;
       setTimeout(() => res.end(this.me), 20);
@@ -78,6 +81,12 @@ class FakeDocker implements Docker {
   }
   async stop(name: string) {
     const b = this.boxes.get(name)!;
+    if (this.keepOpen) {
+      b.server!.closeIdleConnections = () => {};
+      b.server!.close();
+      b.server = null;
+      return;
+    }
     // Finishes what it has, like an app that handles SIGTERM.
     await new Promise((ok) => (b.server ? b.server.close(ok) : ok(null)));
     b.server = null;
@@ -242,4 +251,48 @@ test('a crashed app is started again; a stopped or paused one is not', async () 
   assert.equal(box.server, null, 'the admin stopped it');
   assert.equal(b.run.pause('shop', 60_000).allowed, false, 'nothing may start on the other server');
   assert.equal(b.run.pause('unprotected', 60_000).protected, false);
+});
+
+test('a connection that a proxy keeps does not lead to the other server for ever', async () => {
+  const { a, b } = await pair('kept');
+  await until('the way through', async () => (await get(b.port)) === '200 a');
+  const kept = net.connect(b.port, '127.0.0.1');
+  const ask = () => kept.write('GET / HTTP/1.1\r\nhost: shop\r\n\r\n');
+  let got = '';
+  let closed = false;
+  kept.on('data', (d) => (got += d)).on('error', () => {});
+  kept.on('close', () => (closed = true));
+  ask();
+  await until('an answer', () => got.includes('200 OK'));
+  assert.equal(closed, false);
+  a.docker.keepOpen = true; // lost: it never says goodbye
+  await a.run.switchTo('g1');
+  await until('open on b', () => b.run.status().groups[0].open);
+  await until('its end', () => closed, 2_000);
+  assert.equal(await get(b.port), '200 b');
+});
+
+test('a group that is no longer protected leaves nothing behind', async () => {
+  const { b } = await pair('gone');
+  await until('the way through', async () => (await get(b.port)) === '200 a');
+  b.store.saveConfig({ ...b.config, groups: [] });
+  await b.run.reload();
+  assert.match(await get(b.port), /ECONNREFUSED/);
+  await sleep(200);
+  assert.deepEqual(b.run.status().problems, {});
+});
+
+test('nothing is handed over while a container is still on its way up', async () => {
+  const { a, b } = await pair('late');
+  let go = () => {};
+  a.docker.hold = new Promise<void>((ok) => (go = ok));
+  const before = a.docker.starts.length;
+  await a.docker.kill('shop-1');
+  await until('the restart began', () => a.docker.starts.length > before);
+  const switched = a.run.switchTo('g1');
+  await sleep(500);
+  assert.equal(b.run.status().groups[0].owner, 'a');
+  go();
+  await switched;
+  assert.equal(a.docker.boxes.get('shop-1')!.server, null);
 });

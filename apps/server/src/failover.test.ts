@@ -15,7 +15,7 @@ process.env.HANGAR_PROXY_MODE = 'caddy';
 process.env.HANGAR_PANEL_URL = 'https://panel.example.com';
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-const { db, kvSet } = await import('./db.ts');
+const { db, kvGet, kvSet } = await import('./db.ts');
 const F = await import('./failover.ts');
 const { getApp } = await import('./apps.ts');
 
@@ -55,6 +55,33 @@ test('the registry follows the newest record, and never an older one', () => {
       [null, false],
     ],
   );
+});
+
+test('the server it left keeps the address, to pass visitors on', () => {
+  assert.deepEqual(JSON.parse(kvGet('failover_certs')!), { 0: ['shop.example.com'], 7: ['shop.example.com'] });
+  kvSet('failover_certs', '{}');
+});
+
+test('lost right after a deploy: the version that runs there is the live one', () => {
+  db.exec(`
+    INSERT INTO deployments (id, app_id, trigger, status, image, host_port) VALUES (11, 1, 'manual', 'superseded', 'hangar-app/shop:11', 54500);
+    INSERT INTO deployments (id, app_id, trigger, status, image, host_port) VALUES (12, 1, 'manual', 'live', 'hangar-app/shop:12', 54501);
+    UPDATE apps SET live_deployment_id = 12, active_port = 54501 WHERE id = 1;
+  `);
+  const with11 = { ...(says('ptest-b', 5) as object), guard: { groups: [] as object[] } };
+  with11.guard.groups = [{ id: 'gtest', owner: 'ptest-b', epoch: 5, missing: [], versions: { shop: 11 } }];
+  assert.equal(F.follow(pair, [null, with11 as never]), true);
+  const a = getApp('shop')!;
+  assert.deepEqual([a.server_id, a.live_deployment_id, a.active_port], [7, 11, 54500]);
+  assert.deepEqual(
+    db
+      .prepare('SELECT status FROM deployments ORDER BY id')
+      .all()
+      .map((d) => (d as { status: string }).status),
+    ['live', 'superseded'],
+  );
+  assert.equal(F.follow(pair, [says('ptest-a', 6), null]), true);
+  kvSet('failover_certs', '{}');
 });
 
 test('a protected app is not changed behind the guards’ back', () => {

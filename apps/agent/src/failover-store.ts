@@ -48,6 +48,7 @@ export type Desired = {
   workers: string[];
   stopped: boolean; // by an admin
   deploy: number; // the version
+  spec?: string; // of a copy: what its container was made with
 };
 
 export type FailoverEvent = { id: number; at: string; type: string; groups: string[]; detail?: string };

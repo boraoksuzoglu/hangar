@@ -45,8 +45,9 @@ export type Lease = {
   nonce: string; // every write is a new version, even with the same content
   // active: renewed by its server. fencing: the other server is taking the
   // groups in `taking`. fenced: it is done; the server may start again with
-  // a new epoch and what `owner` still gives it.
-  state: 'active' | 'fencing' | 'fenced';
+  // a new epoch and what `owner` still gives it. retired: the pair ended, its
+  // server goes on without permissions.
+  state: 'active' | 'fencing' | 'fenced' | 'retired';
   // Group -> the owner epoch its live copy is complete for. An epoch, not a
   // flag: a leftover from an earlier time never counts.
   sync: Record<string, number>;
@@ -69,9 +70,14 @@ export type Owner = {
 
 export type Group = { id: string; data: boolean; home: string };
 
-/** What survives a restart of the guard. `ok` is only valid for the same boot. */
+/**
+ * What survives a restart of the guard. The times are only valid for the same
+ * boot: when the newest permission was asked for, and the newest lease.
+ */
 export type Saved = {
   ok?: number;
+  leaseOk?: number;
+  epoch?: number;
   refused?: number;
   takeover?: { epoch: number; etag: string; taking: Record<string, string> };
 };
@@ -132,6 +138,9 @@ export class Guard {
   private owned = new Map<string, Stored<Owner>>();
   private owners = new Map<string, Stored<Owner>>();
   private notHere = new Set<string>(); // `owner` was read and names the other server
+  // The lease was lost: the other server may have taken what still runs here.
+  // Until `owner` is read, only what is confirmed may go on.
+  private unsure = false;
   private retired = false;
   private peerSeen: { etag: string; since: number } | null = null;
   private promisedAt = -Infinity;
@@ -146,7 +155,14 @@ export class Guard {
     this.startedAt = d.now();
     // A restarted guard finds containers running: they keep the time that
     // was left. After a reboot `load` gives none, and nothing runs.
-    if (this.saved.ok !== undefined && this.saved.ok <= this.startedAt) this.leaseAt = this.saved.ok;
+    const { ok, leaseOk, epoch } = this.saved;
+    if (ok !== undefined && ok <= this.startedAt) {
+      this.promiseAt = ok;
+      if (leaseOk !== undefined && leaseOk <= ok) this.leaseAt = leaseOk;
+      // With the bucket down, the other server's promise keeps things going.
+      this.epoch = epoch ?? null;
+    }
+    this.unsure = this.age() >= STOP_MS;
   }
 
   private keep(change: Partial<Saved>) {
@@ -169,12 +185,16 @@ export class Guard {
     const age = this.age();
     const foreign = running.filter((g) => this.notHere.has(g));
     if (foreign.length) this.d.stop(foreign, 'kill');
-    const mine = running.filter((g) => !this.notHere.has(g));
+    const mine = running.filter((g) => !this.notHere.has(g) && this.owner(g)?.server !== NOBODY);
     if (age >= STOP_MS) {
       if (mine.length) this.d.stop(mine, age >= KILL_MS ? 'kill' : 'stop');
       return;
     }
-    for (const g of this.owned.keys()) this.d.start(g);
+    if (this.unsure) {
+      const unclear = mine.filter((g) => !this.owned.has(g));
+      if (unclear.length) this.d.stop(unclear, 'kill');
+    }
+    for (const g of this.d.groups()) if (this.owned.has(g.id)) this.d.start(g.id);
   }
 
   // ---------------- this server's lease ----------------
@@ -184,7 +204,8 @@ export class Guard {
     this.promiseAt = -Infinity;
     this.epoch = null;
     this.owned.clear();
-    this.keep({ ok: undefined });
+    this.unsure = true;
+    this.keep({ ok: undefined, leaseOk: undefined, epoch: undefined });
   }
 
   /** Every 20 s. Throws when the bucket did not answer clearly. */
@@ -200,14 +221,14 @@ export class Guard {
     return this.onLease(async () => {
       if (!(await this.writeLease((l) => l))) return false;
       const own = this.lease!;
-      this.retired = true;
+      this.lease = null; // until the answer is clear
       const done = await this.d.records.put<Lease>(
         leaseKey(this.d.me),
-        { ...own.body, epoch: own.body.epoch + 1, state: 'fenced', sync: {}, nonce: randomUUID() },
+        { ...own.body, epoch: own.body.epoch + 1, state: 'retired', sync: {}, nonce: randomUUID() },
         { etag: own.etag },
       );
-      this.lease = null;
-      return done !== null;
+      this.retired = done !== null;
+      return this.retired;
     });
   }
 
@@ -275,7 +296,7 @@ export class Guard {
         this.lease = done;
         this.epoch = done.body.epoch;
         this.leaseAt = Math.max(this.leaseAt, sent);
-        this.keep({ ok: this.leaseAt });
+        this.keep({ ok: Math.max(this.leaseAt, this.promiseAt), leaseOk: this.leaseAt, epoch: this.epoch });
         return true;
       }
     }
@@ -318,7 +339,11 @@ export class Guard {
   readOwners() {
     return this.onOwners(async () => {
       const { me, records } = this.d;
-      for (const g of this.d.groups()) {
+      const groups = this.d.groups();
+      for (const id of this.owned.keys()) if (!groups.some((g) => g.id === id)) this.owned.delete(id);
+      // Only a full reading that began after the lease was lost counts.
+      const epoch = this.epoch;
+      for (const g of groups) {
         let o = await records.get<Owner>(ownerKey(g.id));
         if (!o && g.home === me)
           o = await records.put<Owner>(
@@ -349,6 +374,7 @@ export class Guard {
         const mine = await this.stamp(o, {});
         if (mine) this.took(mine);
       }
+      if (epoch !== null && this.epoch === epoch) this.unsure = false;
     });
   }
 
@@ -447,7 +473,9 @@ export class Guard {
       return;
     }
     if (this.peerSeen?.etag !== r.etag) this.peerSeen = { etag: r.etag, since: this.d.now() };
-    if (r.body.state !== 'active') return;
+    // Fenced and still not back: groups that could not be started here then
+    // may be ready by now.
+    if (r.body.state !== 'active' && r.body.state !== 'fenced') return;
     const silent = () => this.d.now() - Math.max(this.peerSeen?.since ?? Infinity, this.promisedAt, this.startedAt);
     const needed = TAKE_MS + Math.min(r.body.holdMs ?? 0, MAX_HOLD_MS);
     if (silent() < needed) {
@@ -515,7 +543,7 @@ export class Guard {
       }
       const end = await records.put<Lease>(
         leaseKey(peer),
-        { ...l.body, epoch: l.body.epoch + 1, state: 'fenced', taking: undefined, sync: {}, nonce: randomUUID() },
+        { ...l.body, epoch: l.body.epoch + 1, state: 'fenced', taking: undefined, nonce: randomUUID() },
         { etag: l.etag },
       );
       if (end) this.keep({ refused: end.body.epoch });

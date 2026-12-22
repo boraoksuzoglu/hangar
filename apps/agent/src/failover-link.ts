@@ -28,6 +28,7 @@ const TLS = {
   ciphers: 'TLS_AES_128_GCM_SHA256:TLS_CHACHA20_POLY1305_SHA256',
 };
 const MAX_BODY = 1024 * 1024;
+const IDLE_MS = 5 * 60_000; // Docker may take its time with a large layer
 
 export type LinkHandlers = {
   ask: (name: string, body: unknown) => Promise<unknown>;
@@ -37,16 +38,23 @@ export type LinkHandlers = {
   tunnel?: (name: string) => Promise<Duplex | null>;
 };
 
-/** Joins two connections; either end closing closes both. */
+/**
+ * Joins two connections. When one closes, the other still gets everything
+ * that was sent before; a broken one breaks the other.
+ */
 export function join(a: Duplex, b: Duplex) {
-  const end = () => {
-    a.destroy();
-    b.destroy();
+  const pass = (from: Duplex, to: Duplex) => {
+    // Half-closed connections stay usable (an HTTP client that has sent
+    // everything still waits for its answer).
+    from.pipe(to);
+    from.on('error', () => to.destroy());
+    from.on('close', () => {
+      if (!from.readableEnded || to.writableFinished) to.destroy();
+      else to.once('finish', () => to.destroy());
+    });
   };
-  // Half-closed connections stay usable (an HTTP client that has sent
-  // everything still waits for its answer).
-  a.on('error', end).on('close', end).pipe(b);
-  b.on('error', end).on('close', end).pipe(a);
+  pass(a, b);
+  pass(b, a);
 }
 
 const nameOf = (url: string | undefined) => decodeURIComponent((url ?? '').replace(/^\//, ''));
@@ -80,6 +88,8 @@ export function linkServer(k: LinkKey, handlers: LinkHandlers) {
       }
     },
   );
+  // A server that is gone says nothing: its connections end by themselves.
+  server.on('connection', (s) => (s as Socket).setKeepAlive(true, 10_000));
   server.on('connect', async (req: http.IncomingMessage, socket: Duplex) => {
     socket.on('error', () => socket.destroy());
     const to = await (handlers.tunnel?.(nameOf(req.url)) ?? Promise.resolve(null)).catch(() => null);
@@ -143,6 +153,7 @@ export function linkClient(k: LinkKey, to: LinkEnd) {
     },
     async stream(name: string, connectMs = 30_000): Promise<Readable> {
       const res = await open('GET', name, undefined, connectMs);
+      res.setTimeout(IDLE_MS, () => res.destroy(new Error('the other server stopped sending')));
       if (res.statusCode === 200) return res;
       let raw = '';
       for await (const c of res) raw += c;
@@ -161,6 +172,7 @@ export function linkClient(k: LinkKey, to: LinkEnd) {
           }
           if (head.length) socket.unshift(head);
           socket.on('error', () => socket.destroy());
+          (socket as Socket).setKeepAlive(true, 10_000);
           resolve(socket as Socket);
         });
         req.on('error', (e) => {

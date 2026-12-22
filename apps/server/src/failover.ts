@@ -141,6 +141,14 @@ const certsOn = (): Record<string, string[]> => JSON.parse(kvGet('failover_certs
 const proxyOn = (s: Server) =>
   s ? (nodes.listServers().find((x) => x.id === s)?.info.proxyMode ?? 'none') : config.proxyMode;
 
+const imageTag = (d: Deployment) => Number(/:(\d+)$/.exec(d.image ?? '')?.[1]) || undefined;
+/** The deployment a server's guard would start, when it is not the live one. */
+function versionOn(g: Group, s: Server, a: App) {
+  const id = inGuard(seenOf(s)?.status, g)?.versions?.[a.slug];
+  if (!id || id === a.live_deployment_id) return undefined;
+  return db.prepare('SELECT * FROM deployments WHERE id = ? AND app_id = ?').get(id, a.id) as Deployment | undefined;
+}
+
 /** The same sites on the server that stands by (called by syncProxy). */
 export function addStandbySites(main: ProxySite[], remote: Map<number, ProxySite[]>) {
   const have = certsOn();
@@ -151,8 +159,18 @@ export function addStandbySites(main: ProxySite[], remote: Map<number, ProxySite
         const to = other(p, a.server_id);
         if (proxyOn(to) === 'none') continue;
         const mine = new Set(domainsOf(a).filter((d) => have[String(to ?? 0)]?.includes(d)));
+        // The version that would start there: a newer one may still be on its way.
+        const there = versionOn(g, to, a);
         for (const s of (a.server_id ? remote.get(a.server_id) : main) ?? [])
-          if (mine.has(s.domain)) extra.push([to, structuredClone(s)]);
+          if (mine.has(s.domain))
+            extra.push([
+              to,
+              {
+                ...structuredClone(s),
+                ...(there && s.kind === 'app' ? { port: there.host_port ?? s.port } : {}),
+                ...(there && s.kind === 'static' ? { deploy: imageTag(there) ?? s.deploy } : {}),
+              },
+            ]);
       }
   for (const [to, site] of extra) {
     if (!to) main.push(site);
@@ -196,6 +214,10 @@ export async function pair(
   user: User,
   input: { a?: unknown; b?: unknown; hostA?: unknown; hostB?: unknown; port?: unknown },
 ) {
+  return alone('pairing', () => pairNow(user, input));
+}
+
+async function pairNow(user: User, input: Parameters<typeof pair>[1]) {
   const [a, b] = [nodes.resolveServer(input.a), nodes.resolveServer(input.b)];
   if (same(a, b)) throw new HttpError(400, 'FAILOVER_SAME_SERVER');
   for (const s of [a, b]) {
@@ -226,12 +248,16 @@ export async function pair(
     port,
     key_enc: encrypt(randomBytes(32).toString('base64')),
   };
+  const done: Server[] = []; // one that belongs to another pair keeps it
   try {
-    await Promise.all([a, b].map((s) => pairOn(p, s)));
+    for (const s of [a, b]) {
+      await pairOn(p, s);
+      done.push(s);
+    }
     await linkUp(p);
   } catch (e) {
     await Promise.all(
-      [a, b].map((s) => nodes.agentOn(s, 'DELETE', '/failover', undefined, 60_000).catch(() => undefined)),
+      done.map((s) => nodes.agentOn(s, 'DELETE', '/failover', undefined, 60_000).catch(() => undefined)),
     );
     throw e;
   }
@@ -285,15 +311,20 @@ export async function unpair(user: User, id: number) {
   const p = pairById(id);
   if (!p) throw new HttpError(404, 'FAILOVER_PAIR_NOT_FOUND');
   if (groupsOf(p).length) throw new HttpError(409, 'FAILOVER_PAIR_IN_USE', { count: groupsOf(p).length });
-  // One that cannot be reached now is told when it comes back (forgotten()).
+  // First here, or the clockwork would pair them again meanwhile. One that
+  // cannot be reached now is told when it comes back (forgotten()).
+  db.prepare('DELETE FROM failover_pairs WHERE id = ?').run(id);
+  const have = certsOn();
+  for (const s of [p.server_a, p.server_b]) delete have[String(s ?? 0)];
+  kvSet('failover_certs', JSON.stringify(have));
   for (const s of [p.server_a, p.server_b]) {
     await nodes.agentOn(s, 'POST', '/failover/retire', {}, 60_000).catch(() => undefined);
-    await nodes
-      .agentOn(s, 'DELETE', '/failover', undefined, 60_000)
-      .catch((e: Error) => log.warn('failover', `unpairing ${label(s)}: ${e.message}`));
+    await nodes.agentOn(s, 'DELETE', '/failover', undefined, 60_000).catch((e: Error) => {
+      toForget.add(s);
+      log.warn('failover', `unpairing ${label(s)}: ${e.message}`);
+    });
     seen.delete(String(s ?? 0));
   }
-  db.prepare('DELETE FROM failover_pairs WHERE id = ?').run(id);
   audit(user.id, 'failover.unpair', `${label(p.server_a)} + ${label(p.server_b)}`);
 }
 
@@ -354,10 +385,11 @@ export async function protect(user: User, a: App, input: { wayBack?: unknown }) 
   if (!p) throw new HttpError(409, 'FAILOVER_NOT_PAIRED', { server: label(a.server_id) });
   const why = obstacle(a);
   if (why) throw new HttpError(409, why);
-  return alone(a.slug, async () => {
+  const tag = `g${randomBytes(6).toString('hex')}`;
+  const both = <T>(fn: () => Promise<T>) => alone(a.slug, () => alone(tag, fn));
+  return both(async () => {
     if (!working(await ask(a.server_id))) throw new HttpError(503, 'FAILOVER_GUARD_NOT_READY');
     const live = liveOf(a)!;
-    const tag = `g${randomBytes(6).toString('hex')}`;
     const id = Number(
       db
         .prepare('INSERT INTO failover_groups (tag, pair_id, home, way_back) VALUES (?, ?, ?, ?)')
@@ -374,8 +406,8 @@ export async function protect(user: User, a: App, input: { wayBack?: unknown }) 
       await push(p, a.server_id);
     } catch (e) {
       db.prepare('DELETE FROM failover_groups WHERE id = ?').run(id);
-      await push(p, a.server_id).catch(() => undefined);
-      await nodes.agentOn(a.server_id, 'DELETE', `/failover/apps/${a.slug}`).catch(() => undefined);
+      for (const s of [a.server_id, other(p, a.server_id)]) await push(p, s).catch(() => undefined);
+      addCleanup(a.server_id, a.slug, true);
       throw e;
     }
     audit(user.id, 'failover.protect', a.slug, `${label(a.server_id)} → ${label(other(p, a.server_id))}`);
@@ -396,36 +428,55 @@ export async function unprotect(user: User, a: App) {
     if (released !== true) throw new HttpError(409, 'FAILOVER_NOT_HERE');
     db.prepare('DELETE FROM failover_groups WHERE id = ?').run(g.id);
     addCleanup(other(p, own), a.slug);
+    addCleanup(own, a.slug, true);
+    proxyDue = true;
     await push(p, own);
-    await nodes.agentOn(own, 'DELETE', `/failover/apps/${a.slug}`);
+    await cleanUp(own);
     audit(user.id, 'failover.unprotect', a.slug);
     for (const d of domains) await adoptRecords(d).catch(() => undefined);
     void tick.runNow();
-    await syncProxy();
+    await settleProxy();
   });
 }
 
-// Copies to remove on a server that may be away right now.
-type Cleanup = { server: number; slug: string };
+// What is left to do on a server that may be away right now: remove a copy,
+// or (own) make the app an ordinary one again where it runs.
+type Cleanup = { server: number; slug: string; own?: boolean };
 const cleanups = () => JSON.parse(kvGet('failover_cleanup') ?? '[]') as Cleanup[];
-const addCleanup = (s: Server, slug: string) =>
-  kvSet('failover_cleanup', JSON.stringify([...cleanups(), { server: s ?? 0, slug }]));
+const addCleanup = (s: Server, slug: string, own = false) =>
+  kvSet('failover_cleanup', JSON.stringify([...cleanups(), { server: s ?? 0, slug, ...(own ? { own } : {}) }]));
 
-async function cleanUp() {
+async function cleanUp(only?: Server) {
   for (const c of cleanups()) {
     const s = c.server || null;
+    if (only !== undefined && !(c.own && same(s, only))) continue;
     const a = getApp(c.slug);
-    // It lives there by now, or was protected again: not a copy to remove.
-    if (!(a && (same(a.server_id, s) || groupOfApp(a.slug)))) {
+    // Protected again, or (a copy) it lives there by now.
+    const keep = !!a && (!!groupOfApp(a.slug) || (!c.own && same(a.server_id, s)));
+    if (!keep) {
       if (!online(s)) continue;
       try {
-        await nodes.agentOn(s, 'DELETE', `/failover/copies/${c.slug}`, undefined, 5 * 60_000);
+        await nodes.agentOn(s, 'DELETE', `/failover/${c.own ? 'apps' : 'copies'}/${c.slug}`, undefined, 5 * 60_000);
       } catch (e) {
-        log.warn('failover', `the copy of ${c.slug} on ${label(s)} is still there: ${(e as Error).message}`);
+        log.warn('failover', `cleaning up ${c.slug} on ${label(s)}: ${(e as Error).message}`);
         continue;
       }
     }
-    kvSet('failover_cleanup', JSON.stringify(cleanups().filter((x) => x.server !== c.server || x.slug !== c.slug)));
+    const done = JSON.stringify(c);
+    kvSet('failover_cleanup', JSON.stringify(cleanups().filter((x) => JSON.stringify(x) !== done)));
+  }
+}
+
+// The proxies have to be told; tried again until it worked.
+let proxyDue = false;
+async function settleProxy() {
+  if (!proxyDue) return;
+  proxyDue = false;
+  try {
+    await syncProxy();
+  } catch (e) {
+    proxyDue = true;
+    throw e;
   }
 }
 
@@ -436,7 +487,7 @@ const liveOf = (a: App) =>
     ? (db.prepare('SELECT * FROM deployments WHERE id = ?').get(a.live_deployment_id) as Deployment | undefined)
     : undefined;
 
-async function copyApp(p: Pair, a: App) {
+async function copyApp(p: Pair, g: Group, a: App) {
   const from = a.server_id ?? null;
   const to = other(p, from);
   const d = liveOf(a);
@@ -465,6 +516,8 @@ async function copyApp(p: Pair, a: App) {
           ...(a.repo_url && d.commit_sha ? { commit: d.commit_sha } : {}),
         };
       }
+      // No longer protected, or moved, while this was put together.
+      if (groupOfApp(a.slug)?.id !== g.id || !same(getApp(a.slug)?.server_id, from)) return;
       await nodes.agentOn(
         to,
         'PUT',
@@ -503,15 +556,16 @@ async function keepCopies() {
     for (const g of groupsOf(p)) {
       const to = other(p, placeOf(g));
       const there = inGuard(seenOf(to)?.status, g);
-      if (!there || busy.has(g.tag)) continue;
+      if (!there || there.mayRun || busy.has(g.tag)) continue;
       const before = copyOf(g);
-      const todo = (await Promise.all(membersOf(g).map((a) => copyApp(p, a)))).filter((x) => x !== null);
+      const todo = (await Promise.all(membersOf(g).map((a) => copyApp(p, g, a)))).filter((x) => x !== null);
       const hash = sha(todo.map((t) => t.hash));
       if (!todo.length || (before.hash === hash && !before.error && !there.missing.length)) continue;
       if (before.hash === hash && Date.now() - (before.tried ?? 0) < RETRY_MS) continue;
       try {
         for (const t of todo) await t.make();
         saveCopy(g, { hash, tried: Date.now(), at: new Date().toISOString() });
+        proxyDue = true; // the version that would start there is another one now
       } catch (e) {
         const error = (e as Error).message;
         if (before.error !== error) log.error('failover', `copy on ${label(to)}: ${error}`);
@@ -520,6 +574,7 @@ async function keepCopies() {
       await ask(to);
     }
     await keepCerts(p).catch((e) => log.error('failover', `certificates: ${(e as Error).message}`));
+    await settleProxy();
   }
 }
 
@@ -536,7 +591,6 @@ async function keepCerts(p: Pair) {
   });
   if (last?.of === of && Date.now() - last.at < (missing ? RETRY_MS : CERTS_MS)) return;
   certsAt.set(p.id, { at: Date.now(), of });
-  let changed = false;
   for (const from of [p.server_a, p.server_b]) {
     const to = other(p, from);
     if (proxyOn(to) === 'none') continue;
@@ -555,13 +609,30 @@ async function keepCerts(p: Pair) {
     const list = r.have.sort();
     if (r.changed || JSON.stringify(now[String(to ?? 0)] ?? []) !== JSON.stringify(list)) {
       kvSet('failover_certs', JSON.stringify({ ...now, [String(to ?? 0)]: list }));
-      changed = true;
+      proxyDue = true;
     }
   }
-  if (changed) await syncProxy();
 }
 
 // ---------------- following ----------------
+
+/**
+ * A server that was lost right after a deploy: the other one went on with the
+ * version before. That is the live one now; the newer one can be deployed again.
+ */
+function runsVersion(a: App, id: number | null | undefined) {
+  if (!id || id === a.live_deployment_id) return;
+  const d = db.prepare('SELECT * FROM deployments WHERE id = ? AND app_id = ?').get(id, a.id) as Deployment | undefined;
+  if (!d) return;
+  db.prepare(`UPDATE deployments SET status = 'superseded' WHERE id = ? AND status = 'live'`).run(a.live_deployment_id);
+  db.prepare(`UPDATE deployments SET status = 'live' WHERE id = ?`).run(id);
+  db.prepare('UPDATE apps SET live_deployment_id = ?, active_port = ? WHERE id = ?').run(
+    id,
+    d.static === 1 ? null : d.host_port,
+    a.id,
+  );
+  audit(null, 'failover.older_version', a.slug, `#${a.live_deployment_id} → #${id}`);
+}
 
 export function follow(p: Pair, all: (Status | null)[]): boolean {
   let moved = false;
@@ -574,6 +645,7 @@ export function follow(p: Pair, all: (Status | null)[]): boolean {
     const at = [p.server_a, p.server_b].find((s) => nameOn(p, s) === best.owner);
     if (at === undefined) continue; // nobody's: it is being released
     const from = placeOf(g);
+    const runs = inGuard(all[same(at, p.server_a) ? 0 : 1], g)?.versions ?? {};
     db.exec('BEGIN IMMEDIATE');
     try {
       db.prepare('UPDATE failover_groups SET epoch = ? WHERE id = ?').run(best.epoch, g.id);
@@ -587,7 +659,14 @@ export function follow(p: Pair, all: (Status | null)[]): boolean {
             'UPDATE route_hosts SET server_id = ? WHERE domain IN (SELECT domain FROM app_routes WHERE app_id = ?)',
           ).run(at, a.id);
           audit(null, 'failover.moved', a.slug, `${label(from)} → ${label(at)}`);
+          runsVersion(a, runs[a.slug]);
         }
+        // It served them until now, so it has their certificates: its proxy
+        // keeps the addresses and passes visitors on, without a gap.
+        const have = certsOn();
+        const old = String(from ?? 0);
+        have[old] = [...new Set([...(have[old] ?? []), ...membersOf(g).flatMap(domainsOf)])];
+        kvSet('failover_certs', JSON.stringify(have));
         moved = true;
       }
       db.exec('COMMIT');
@@ -644,7 +723,8 @@ async function switchGroup(g: Group, by: number | null) {
   await alone(g.tag, async () => {
     await nodes.agentOn(from, 'POST', '/failover/switch', { group: g.tag }, 6 * 60_000);
     audit(by, 'failover.switch', membersOf(g)[0]?.slug ?? '', `${label(from)} → ${label(to)}`);
-    if (follow(p, await Promise.all([ask(p.server_a), ask(p.server_b)]))) await syncProxy();
+    if (follow(p, await Promise.all([ask(p.server_a), ask(p.server_b)]))) proxyDue = true;
+    await settleProxy();
   });
   return to;
 }
@@ -683,7 +763,8 @@ async function wayBack(p: Pair) {
     if (same(placeOf(g), g.home) || triedBack.get(g.tag) === day || busy.has(g.tag)) continue;
     const home = seenOf(g.home);
     if (!mayReturn(g, now, home?.goodSince ?? null)) continue;
-    if (inGuard(home?.status, g)?.missing.length !== 0 || copyOf(g).error) continue;
+    const v = groupView(p, g);
+    if (v.state !== 'ready' || v.problems.some((x) => x !== 'dns-by-hand')) continue;
     if (membersOf(g).some((a) => a.status === 'building')) continue;
     triedBack.set(g.tag, day);
     await switchGroup(g, null).catch((e) => log.error('failover', `way back: ${(e as Error).message}`));
@@ -695,12 +776,13 @@ async function wayBack(p: Pair) {
 async function watch() {
   if (inRehearsal()) return;
   await cleanUp();
+  for (const s of toForget)
+    if (online(s)) await forgotten(s).catch((e) => log.warn('failover', `${label(s)}: ${(e as Error).message}`));
   for (const p of pairs()) {
     const servers = [p.server_a, p.server_b];
     const all = await Promise.all(servers.map(ask));
-    let moved: boolean;
     try {
-      moved = follow(p, all);
+      if (follow(p, all)) proxyDue = true;
     } finally {
       servers.forEach((s, i) => tell(p, s, all[i]));
     }
@@ -713,16 +795,21 @@ async function watch() {
         log.warn('failover', `${label(s)}: ${(e as Error).message}`);
       }
     }
-    if (moved) await syncProxy();
+    await settleProxy().catch((e) => log.error('failover', `proxy: ${(e as Error).message}`));
     await wayBack(p);
   }
 }
 
+const toForget = new Set<Server>(); // tried again until it worked
 /** A server that was away while its pair ended still believes in it. */
 async function forgotten(s: Server) {
-  if (inRehearsal() || pairOf(s)) return;
-  const status = await ask(s);
-  if (status?.paired) await nodes.agentOn(s, 'DELETE', '/failover', undefined, 60_000);
+  if (inRehearsal() || busy.has('pairing')) return;
+  if (!pairOf(s)) {
+    const status = await ask(s);
+    if (!status) return;
+    if (status.paired) await nodes.agentOn(s, 'DELETE', '/failover', undefined, 60_000);
+  }
+  toForget.delete(s);
 }
 
 let tick = { stop: () => {}, runNow: async () => {} };

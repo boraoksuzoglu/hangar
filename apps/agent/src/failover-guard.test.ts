@@ -150,6 +150,7 @@ class Server {
   events: GuardEvent[] = [];
   switching = new Set<string>();
   thawed = false;
+  notReady = new Set<string>();
 
   constructor(w: World, me: string, peer: string, clock: number) {
     this.w = w;
@@ -231,7 +232,7 @@ class Server {
         if (!w.linkUp) throw new Error('no link');
         return yes;
       },
-      ready: () => true,
+      ready: (g) => !this.notReady.has(g),
       running: () => [...this.running.keys()],
       start: (g) => this.start(g),
       stop: (gs, how) => {
@@ -569,4 +570,81 @@ test('after an outage of everything the other server gets its time to renew firs
   await w.run(120_000);
   assert.deepEqual([[...a.running.keys()].sort(), [...b.running.keys()]], [['shop', 'site'], ['blog']]);
   assert.deepEqual([...a.events, ...b.events], []);
+});
+
+test('a group that was not ready then is taken over when it is', async () => {
+  const { w, a, b } = await calm();
+  for (const g of ['site', 'shop']) b.notReady.add(g);
+  a.die();
+  await w.run(200_000);
+  b.notReady.delete('site');
+  await w.run(200_000);
+  assert.deepEqual([b.running.has('site'), b.running.has('shop')], [true, false]);
+  b.notReady.delete('shop'); // its copy was complete when the server was lost
+  await w.run(200_000);
+  assert.ok(b.running.get('shop')?.letIn);
+  a.boot();
+  await w.run(180_000);
+  assert.equal(a.running.size, 0);
+  assert.deepEqual(w.problems, []);
+});
+
+test('a guard that is restarted while the bucket is down goes on with the promise', async () => {
+  const { w, a, b } = await calm();
+  w.bucketUp = { a: false, b: false };
+  await w.run(30_000);
+  a.startGuard();
+  await w.run(900_000);
+  assert.deepEqual([a.running.size, b.running.size], [2, 1]);
+  assert.deepEqual(w.problems, []);
+});
+
+test('a lease that was lost: what still runs is ended before anything new is read', async () => {
+  const objects = new Map<string, Stored<unknown>>();
+  let n = 0;
+  const put = (key: string, body: unknown) => {
+    const o = { etag: `v${n++}`, body };
+    objects.set(key, o);
+    return structuredClone(o);
+  };
+  const stopped: string[] = [];
+  let now = 1_000_000;
+  const guard = new Guard({
+    me: 'a',
+    peer: 'b',
+    groups: () => [{ id: 'shop', data: false, home: 'a' }],
+    now: () => now,
+    records: {
+      get: async <T>(key: string) => structuredClone(objects.get(key) ?? null) as Stored<T> | null,
+      put: async <T>(key: string, body: T, only: Condition) => {
+        const cur = objects.get(key);
+        return ('etag' in only ? cur?.etag !== only.etag : cur) ? null : (put(key, body) as Stored<T>);
+      },
+    },
+    askPeer: async () => false,
+    ready: () => true,
+    running: () => ['shop'],
+    start: () => {},
+    stop: (groups, how) => stopped.push(...groups.map((g) => `${how} ${g}`)),
+    load: () => ({}),
+    save: () => {},
+  });
+  await guard.renew();
+  await guard.readOwners();
+  guard.enforce();
+  assert.deepEqual([guard.mayRun('shop'), stopped], [true, []]);
+  // Frozen for a while. On waking up the lease is renewed before the clock is looked at.
+  now += 300_000;
+  const lease = objects.get('_failover/lease/a')!.body as Lease;
+  put('_failover/lease/a', { ...lease, epoch: lease.epoch + 2, state: 'fenced' });
+  put('_failover/owner/shop', { ...(objects.get('_failover/owner/shop')!.body as Owner), server: 'b', epoch: 9 });
+  assert.equal(await guard.renew(), true);
+  guard.enforce();
+  assert.deepEqual(stopped, ['kill shop']);
+  // Nobody's any more: an ordinary app, never stopped.
+  put('_failover/owner/shop', { group: 'shop', server: '-', epoch: 10, nonce: '', open: true });
+  await guard.readOwners();
+  now += 300_000;
+  guard.enforce();
+  assert.deepEqual(stopped, ['kill shop']);
 });

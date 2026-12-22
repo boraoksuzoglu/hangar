@@ -107,6 +107,7 @@ async function caddyCerts(domain: string): Promise<Cert[]> {
  * still called the same.
  */
 export async function importCerts(input: { certs?: Record<string, Cert>; keep?: unknown }) {
+  if (agentConfig().proxyMode === 'none') return { changed: false, rejected: {}, have: [] };
   const certs = input.certs ?? {};
   const domains = names(Object.keys(certs));
   const dir = received();
@@ -144,6 +145,14 @@ export async function importCerts(input: { certs?: Record<string, Cert>; keep?: 
         await fs.writeFile(file, line);
         changed = true;
       }
+    }
+    // A name without its file would break the site.
+    const names = new Set([...keep].map((b) => b.replace(/-[0-9a-f]{12}$/, '')));
+    for (const f of await fs.readdir(external)) {
+      const file = path.join(external, f);
+      if (names.has(f) || !(await fs.readFile(file, 'utf8').catch(() => '')).startsWith(`${dir}/`)) continue;
+      await fs.rm(file, { force: true });
+      changed = true;
     }
   }
   for (const f of await fs.readdir(dir))

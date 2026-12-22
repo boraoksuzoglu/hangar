@@ -9,6 +9,8 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
 ### Added
 
 - Apps with **persistent folders can move to another server**. The app stops, a fresh backup of its folders is restored on the new server, and it starts there; if anything fails, it starts again where it was. The move needs the backup key. A service such an app uses can move too.

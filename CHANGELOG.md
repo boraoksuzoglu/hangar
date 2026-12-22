@@ -22,6 +22,8 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 ### Fixed
 
 - Restoring a ready-made app works when the app itself no longer starts: its database is loaded first, and the app starts on the restored data.
+- Restoring Redis works when its append-only file is damaged and Redis no longer starts.
+- Backing up a stopped service (Uptime Kuma) no longer starts it.
 
 ## [0.3.2] - 2026-12-22
 

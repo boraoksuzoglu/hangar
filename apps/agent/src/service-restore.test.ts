@@ -269,6 +269,12 @@ test('redis: a wrong key or a file that is not an RDB never reaches the volume',
   await S.restoreService('cache1', { source: ok, identity: GOOD });
   assert.equal(fs.readFileSync(path.join(data, 'dump.rdb'), 'utf8'), 'REDIS0011 snapshot');
   assert.deepEqual(leftovers(), []);
+  // Redis never starts on the old files (a damaged append-only file would stop
+  // it): its first start comes after they were replaced.
+  const all = dockerCalls();
+  const replaced = all.findIndex((c) => c.includes('/hangar-data/dump.rdb'));
+  const firstUp = all.findIndex((c) => c.startsWith('compose up'));
+  assert.ok(replaced >= 0 && firstUp > replaced, all.join('\n'));
 });
 
 test('postgres: one transaction; a failed pg_restore is an error and the previous data comes back', async () => {

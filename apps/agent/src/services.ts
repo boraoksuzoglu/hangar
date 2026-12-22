@@ -645,6 +645,8 @@ export async function backupService(slug: string, opts: { freeze?: boolean } = {
       if (stop.length) await composeOk(slug, ['stop', ...stop], 300_000);
     }
     const running = (await composeOk(slug, ['ps', '--status', 'running', '--services'], 60_000)).split('\n');
+    // Also the ones that keep restarting: everything a "stop" would change.
+    const up = (await composeOk(slug, ['ps', '--services'], 60_000)).split('\n');
     for (const step of m.backup) {
       const key = `${prefix}/${step.file}.age`;
       if (step.type === 'pg_dump') {
@@ -718,8 +720,10 @@ export async function backupService(slug: string, opts: { freeze?: boolean } = {
         p.child.stdin!.end();
         objects[`${step.file}.age`] = await upload(s3, recipient, key, { stdout: p.child.stdout!, done: p.done });
       } else if (step.type === 'volume') {
-        // A consistent copy: the services that write to it are stopped.
-        if (step.stop?.length) await composeOk(slug, ['stop', ...step.stop], 300_000);
+        // A consistent copy: the services that write to it are stopped, and
+        // only those started again (a stopped service stays stopped).
+        const stop = (step.stop ?? []).filter((x) => up.includes(x));
+        if (stop.length) await composeOk(slug, ['stop', ...stop], 300_000);
         try {
           const p = spawnLogged('docker', [
             'run',
@@ -737,8 +741,8 @@ export async function backupService(slug: string, opts: { freeze?: boolean } = {
           p.child.stdin!.end();
           objects[`${step.file}.age`] = await upload(s3, recipient, key, { stdout: p.child.stdout!, done: p.done });
         } finally {
-          if (step.stop?.length && !opts.freeze)
-            await composeOk(slug, ['up', '-d', '--wait', '--wait-timeout', '600'], 15 * 60_000);
+          if (stop.length && !opts.freeze)
+            await composeOk(slug, ['up', '-d', '--wait', '--wait-timeout', '600', ...stop], 15 * 60_000);
         }
       }
     }
@@ -832,8 +836,12 @@ export async function restoreService(slug: string, input: { source: string; iden
         }
         // 3. The restore; on any failure the copy goes back. Only the databases
         // the steps load into start first: the app may be broken (why someone
-        // restores), and must not see half of its data.
-        const load = [...new Set(m.backup.flatMap((st) => ('service' in st ? [st.service] : [])))];
+        // restores), and must not see half of its data. Not Redis: its step
+        // replaces the files while it is stopped, and a damaged append-only
+        // file would keep it from starting.
+        const load = [
+          ...new Set(m.backup.flatMap((st) => ('service' in st && st.type !== 'redis' ? [st.service] : []))),
+        ];
         try {
           if (load.length) await composeOk(slug, ['up', '-d', '--wait', '--wait-timeout', '600', ...load], 15 * 60_000);
           for (const step of m.backup) await restoreStep(slug, dir, env, step, files.get(step)!, report);

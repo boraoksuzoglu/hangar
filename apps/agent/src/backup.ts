@@ -41,7 +41,8 @@ import {
   vaultUnreadable,
   writeVaultKey,
 } from './vault-key.ts';
-import { restoreFileTypes, WITH_ATTRIBUTES } from './storage-files.ts';
+import { storageArchive } from './storage-bucket.ts';
+import { ON_DISK, restoreFileTypes, WITH_ATTRIBUTES } from './storage-files.ts';
 import { validateServers, withPrivateDir, writeServerEnvTree } from './envfiles.ts';
 import { agentConfig } from './config.ts';
 import { countMailTemplates, mailProfiles, syncMailTemplates } from './mail-templates.ts';
@@ -511,14 +512,8 @@ export async function backupProject(slug: string) {
         });
       }
 
-      const storage = spawnLogged('tar', [
-        ...['-C', path.join(dir, 'volumes'), ...WITH_ATTRIBUTES, '-cf', '-', 'storage'],
-      ]);
-      storage.child.stdin!.end();
-      objects['storage.tar.age'] = await upload(s3, recipient, `${prefix}/storage.tar.age`, {
-        stdout: storage.child.stdout!,
-        done: storage.done,
-      });
+      const storage = await storageArchive(dir);
+      objects['storage.tar.age'] = await upload(s3, recipient, `${prefix}/storage.tar.age`, storage);
 
       const configFiles = [
         '.env',
@@ -544,6 +539,8 @@ export async function backupProject(slug: string) {
         // Restore and verification hold the backup to this (vaultKeyDeclared).
         vaultKey: vaultKey !== null,
         mailTemplates: await countMailTemplates(dir),
+        // In the database, but not in the project's bucket.
+        ...(storage.missing.n ? { storageMissing: storage.missing.n } : {}),
         encryption: { tool: 'age', recipient },
         supabase: { ...supabaseVersionInfo(), project: await projectVersion(slug).catch(() => null) },
       };
@@ -1038,6 +1035,9 @@ export async function restoreProject(slug: string, input: RestoreInput) {
               COMPOSE_PROJECT_NAME: `hangar-${slug}`,
               POOLER_TENANT_ID: slug,
               STUDIO_DEFAULT_PROJECT: slug,
+              // The files come out of the backup onto this disk. The bucket is
+              // the original's: nothing else may write there.
+              ...ON_DISK,
               // On again once the templates are here (syncMailTemplates).
               COMPOSE_PROFILES: mailProfiles(parseEnv(old), false),
             });

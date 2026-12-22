@@ -163,7 +163,19 @@ services:
     environment:
       JWT_JWKS: ${JWT_JWKS:-{"keys":[]}}
       ENABLE_IMAGE_TRANSFORMATION: ${HANGAR_IMGPROXY_ENABLED:-false}
-      TENANT_ID: ${STORAGE_TENANT_ID}
+      # Files on the server's disk, or in a bucket of the project (R2, S3).
+      STORAGE_BACKEND: ${HANGAR_STORAGE_BACKEND:-file}
+      STORAGE_S3_BUCKET: ${HANGAR_STORAGE_BUCKET:-${GLOBAL_S3_BUCKET}}
+      STORAGE_S3_ENDPOINT: ${HANGAR_STORAGE_ENDPOINT:-}
+      STORAGE_S3_REGION: ${HANGAR_STORAGE_REGION:-${REGION}}
+      STORAGE_S3_FORCE_PATH_STYLE: "true"
+      # R2 and others do not know the newer checksums of the AWS client.
+      STORAGE_S3_REQUEST_CHECKSUM_CALCULATION: WHEN_REQUIRED
+      STORAGE_S3_RESPONSE_CHECKSUM_VALIDATION: WHEN_REQUIRED
+      AWS_ACCESS_KEY_ID: ${HANGAR_STORAGE_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${HANGAR_STORAGE_SECRET_ACCESS_KEY:-}
+      # In a bucket: the folder of this project in it.
+      TENANT_ID: ${HANGAR_STORAGE_FOLDER:-${STORAGE_TENANT_ID}}
 
   imgproxy:
     container_name: !reset null

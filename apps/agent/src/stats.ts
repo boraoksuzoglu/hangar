@@ -7,6 +7,8 @@ import path from 'node:path';
 import { run } from './exec.ts';
 import { LOGS } from './proxy-nginx.ts';
 import { AgentError, projectDir } from './projects.ts';
+import { projectBucket } from './storage-bucket.ts';
+import { storageObjects } from './storage-files.ts';
 
 const MONTHS: Record<string, number> = {
   Jan: 0,
@@ -95,6 +97,12 @@ export async function projectSizes(slug: string) {
     { cwd: dir, timeoutMs: 60_000 },
   );
   if (db.code !== 0) throw new AgentError(409, 'database not running');
+  // In a bucket: what the database says about it.
+  if (await projectBucket(dir)) {
+    let storage = 0;
+    for await (const row of storageObjects(dir)) storage += row[5] ?? 0;
+    return { db: Number(db.stdout.trim()) || 0, storage };
+  }
   const du = await run('du', ['-sk', path.join(dir, 'volumes/storage')], { timeoutMs: 120_000 });
   return { db: Number(db.stdout.trim()) || 0, storage: (Number(du.stdout.split(/\s/)[0]) || 0) * 1024 };
 }

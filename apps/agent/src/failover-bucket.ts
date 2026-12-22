@@ -5,6 +5,7 @@
 
 import crypto from 'node:crypto';
 import type { S3 } from './backup.ts';
+import { signed } from './s3-sign.ts';
 
 export type Stored<T> = { etag: string; body: T };
 /** Only if the object is still this version, or only if there is none. */
@@ -21,45 +22,6 @@ export type Records = {
 };
 
 const TIMEOUT_MS = 8_000;
-const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
-const hmac = (key: crypto.BinaryLike, s: string) => crypto.createHmac('sha256', key).update(s).digest();
-const encode = (s: string) =>
-  encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
-
-function signed(s3: S3, method: string, key: string, body: string, extra: Record<string, string>, at: Date) {
-  const url = new URL(s3.endpoint);
-  const base = url.pathname.replace(/\/+$/, '');
-  const pathname = `${base}/${[s3.bucket, ...key.split('/')].map(encode).join('/')}`;
-  const time = at.toISOString().replace(/[-:]|\.\d{3}/g, '');
-  const day = time.slice(0, 8);
-  const region = s3.region || 'auto';
-  const headers: Record<string, string> = {
-    ...extra,
-    host: url.host,
-    'x-amz-content-sha256': sha256(body),
-    'x-amz-date': time,
-  };
-  const names = Object.keys(headers).sort();
-  const canonical = [
-    method,
-    pathname,
-    '',
-    ...names.map((n) => `${n}:${headers[n]}`),
-    '',
-    names.join(';'),
-    sha256(body),
-  ].join('\n');
-  const scope = `${day}/${region}/s3/aws4_request`;
-  const key4 = ['s3', 'aws4_request'].reduce<Buffer>(
-    (k, part) => hmac(k, part),
-    hmac(hmac(`AWS4${s3.secretAccessKey}`, day), region),
-  );
-  const signature = hmac(key4, `AWS4-HMAC-SHA256\n${time}\n${scope}\n${sha256(canonical)}`).toString('hex');
-  delete headers.host; // fetch sets it
-  headers.authorization = `AWS4-HMAC-SHA256 Credential=${s3.accessKeyId}/${scope}, SignedHeaders=${names.join(';')}, Signature=${signature}`;
-  return { url: `${url.origin}${pathname}`, headers };
-}
-
 export function bucketRecords(s3: S3): Records {
   const request = async (method: string, key: string, body = '', extra: Record<string, string> = {}) => {
     const r = signed(s3, method, key, body, extra, new Date());

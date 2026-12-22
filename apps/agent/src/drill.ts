@@ -32,6 +32,7 @@ import { pgImage } from './verify.ts';
 import { composeImages } from './upgrade.ts';
 import { completeSqlDump, fill, templateManifest, MARIADB_RESTORE, SERVICE_SLUG_RE } from './services.ts';
 import { parseEnv } from './project-env.ts';
+import { projectBucket } from './storage-bucket.ts';
 import * as P from './drill-plan.ts';
 import { inside, isSafeObjectName, manifestObjectNames } from './safe-names.ts';
 import { VAULT_KEY_OBJECT, parseVaultKey, vaultKeyDeclared } from './vault-key.ts';
@@ -411,7 +412,9 @@ async function projectItem(
       const w = await walk(dir);
       const objects = Number(restored['storage.objects'] ?? 0);
       const liveFiles =
-        live && existsSync(path.join(projectDir(slug), 'volumes', 'storage'))
+        live &&
+        !(await projectBucket(projectDir(slug))) &&
+        existsSync(path.join(projectDir(slug), 'volumes', 'storage'))
           ? (await walk(path.join(projectDir(slug), 'volumes', 'storage'))).files
           : null;
       const detail = `${w.files} files, ${P.fmtBytes(w.bytes)} restored; ${objects} Storage objects${liveFiles !== null ? `, ${liveFiles} files live` : ''}`;

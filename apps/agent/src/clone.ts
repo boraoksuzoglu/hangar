@@ -16,7 +16,8 @@ import { stampNewProject } from './upgrade.ts';
 import { WRITABLE_KEYS } from './settings.ts';
 import { copyMailTemplates } from './mail-templates.ts';
 import { agentConfig } from './config.ts';
-import { copyStorageFiles, restoreFileTypes } from './storage-files.ts';
+import { copyStorageFiles } from './storage-bucket.ts';
+import { restoreFileTypes } from './storage-files.ts';
 import { readVaultKey, vaultUnreadable, writeVaultKey } from './vault-key.ts';
 
 const TEMPLATES = agentConfig().templates;

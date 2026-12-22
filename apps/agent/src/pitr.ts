@@ -66,7 +66,8 @@ import { stampNewProject } from './upgrade.ts';
 import { agentConfig } from './config.ts';
 import { copyMailTemplates } from './mail-templates.ts';
 import { log } from './log.ts';
-import { copyStorageFiles, restoreFileTypes } from './storage-files.ts';
+import { copyStorageFiles } from './storage-bucket.ts';
+import { ON_DISK, restoreFileTypes } from './storage-files.ts';
 import { VAULT_KEY_OBJECT, captureVaultKey, readVaultKey, vaultUnreadable, writeVaultKey } from './vault-key.ts';
 
 const TEMPLATES = agentConfig().templates;
@@ -926,6 +927,7 @@ export async function pitrRestore(
         await stampNewProject(target);
         // Same keys as the source: the roles' passwords live in the database.
         const env = patchEnv(await fs.readFile(path.join(src, '.env'), 'utf8'), {
+          ...ON_DISK, // never the bucket of the original
           ...urlValues(input.publicUrl!),
           API_GW_HTTP_PORT: String(input.gwPort),
           KONG_HTTP_PORT: String(input.gwPort),
@@ -1087,7 +1089,8 @@ export async function pitrRestore(
         }
 
         // Files and functions as they are now in the source.
-        await copyStorageFiles(src, dst);
+        // By the copy's database: the source's may be what is broken.
+        await copyStorageFiles(src, dst, dst);
         for (const e of (
           await fs.readdir(path.join(src, 'volumes/functions'), { withFileTypes: true }).catch(() => [])
         ).filter((e) => e.isDirectory() && e.name !== 'main'))

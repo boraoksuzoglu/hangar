@@ -9,6 +9,8 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
 ### Added
 
 - **WordPress**, as a ready-made app with its own database (New app → Ready-made app). Hangar installs it and gives you the admin password; backups include the database and all files, without stopping the site.

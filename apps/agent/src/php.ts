@@ -77,15 +77,15 @@ export function phpAllows(constraint: string, minor: string): boolean {
           .trim()
           .replace(/([<>=!^~]+)\s+/g, '$1')
           .split(/[\s,]+/);
-    // The first and the last release of the minor version: one of them fits a
-    // constraint that asks for a patch level.
-    return (
-      [
-        [a, b, 0],
-        [a, b, 99],
-      ] as V[]
-    ).some((have) => terms.every((t) => one(t, have)));
+    // The image has the newest release of the minor version.
+    return terms.every((t) => one(t, [a, b, 99]));
   });
+}
+
+/** The minor version a constraint names with a patch level (8.3.12): its newest release is the closest there is. */
+function namedMinor(constraints: string[]): string | undefined {
+  const named = constraints.flatMap((c) => [...c.matchAll(/(\d+)\.(\d+)\.\d+/g)].map((m) => `${m[1]}.${m[2]}`));
+  return PHP_VERSIONS.find((v) => named.includes(v));
 }
 function upper(s: string) {
   const p = parseV(s);
@@ -102,15 +102,20 @@ type Lock = { packages?: { name?: string; require?: Record<string, string> }[] }
 export function phpVersion(composer: Composer | null, lock: Lock | null): string {
   // Set for exactly this purpose: the version production runs.
   const platform = composer?.config?.platform?.php;
-  const wanted = [
-    ...(typeof platform === 'string' ? [platform.split('.').slice(0, 2).join('.')] : []),
-    ...(composer?.require?.php ? [composer.require.php] : []),
-  ];
+  const set = typeof platform === 'string' ? [platform.split('.').slice(0, 2).join('.')] : [];
+  const wanted = composer?.require?.php ? [composer.require.php] : [];
   const locked = (lock?.packages ?? []).map((p) => p.require?.php).filter((x): x is string => typeof x === 'string');
-  if (!wanted.length && !locked.length) return PHP_DEFAULT;
+  if (!set.length && !wanted.length && !locked.length) return PHP_DEFAULT;
   const fits = (cs: string[]) => PHP_VERSIONS.find((v) => cs.every((c) => phpAllows(c, v)));
-  // A lock file no version satisfies: composer says which package it is.
-  return fits([...wanted, ...locked]) ?? fits(wanted) ?? PHP_DEFAULT;
+  // A platform version that is not offered (8.1) gives way to the others; a
+  // lock file no version satisfies too: composer says which package it is.
+  return (
+    fits([...set, ...wanted, ...locked]) ??
+    fits([...wanted, ...locked]) ??
+    fits(wanted) ??
+    namedMinor(wanted) ??
+    PHP_DEFAULT
+  );
 }
 
 // ---------------- extensions ----------------
@@ -169,7 +174,7 @@ export async function phpApp(ctx: string, outputDir: string): Promise<PhpApp> {
   if (has('composer.json') && !composer) throw new Error('composer.json is not valid JSON');
   const lock = has('composer.lock') ? ((await readJson(path.join(ctx, 'composer.lock'))) as Lock | null) : null;
   const root = outputDir
-    ? outputDir.replace(/^\.?\/*|\/+$/g, '').replace(/^\.$/, '')
+    ? outputDir.replace(/^(\.?\/)+|\/+$/g, '').replace(/^\.$/, '')
     : (['public', 'web'].find((d) => has(`${d}/index.php`)) ?? '');
   if (!has(path.join(root, 'index.php')))
     throw new Error(
@@ -192,7 +197,7 @@ export const phpIgnore = (a: Pick<PhpApp, 'symfony'>) =>
     'vendor',
     '.git',
     // Symfony keeps its defaults in a committed .env and does not start without it.
-    ...(a.symfony ? ['.env.local', '.env.*.local'] : ['.env*']),
+    ...(a.symfony ? ['.env.local', '.env.local.php', '.env.*.local'] : ['.env*']),
     'public/hot',
     'storage/logs/*.log',
     'bootstrap/cache/*.php',
@@ -225,7 +230,7 @@ export function phpCaddyfile(root: string) {
 	# Files that are never a page: hidden ones, and scripts among the uploads.
 	@hidden {
 		path */.*
-		not path /.well-known/*
+		not path_regexp ^/\\.well-known(/[^./][^/]*)*/?$
 	}
 	respond @hidden 404
 	@uploaded path_regexp (?i)^/(storage|uploads|files|media)/.*\\.(php\\d?|phtml|phar)(/|$)
@@ -360,14 +365,21 @@ export function frameworkEnv(framework: string | null | undefined, env: Record<s
     }
     const driver =
       u && { 'postgres:': 'pgsql', 'postgresql:': 'pgsql', 'mysql:': 'mysql', 'mariadb:': 'mysql' }[u.protocol];
+    const plain = (s: string) => {
+      try {
+        return decodeURIComponent(s);
+      } catch {
+        return s; // a "%" that was not escaped
+      }
+    };
     if (u && driver)
       Object.assign(add, {
         DB_CONNECTION: driver,
-        DB_HOST: u.hostname,
+        DB_HOST: u.hostname.replace(/^\[|\]$/g, ''),
         DB_PORT: u.port || (driver === 'pgsql' ? '5432' : '3306'),
-        DB_DATABASE: decodeURIComponent(u.pathname.slice(1)),
-        DB_USERNAME: decodeURIComponent(u.username),
-        DB_PASSWORD: decodeURIComponent(u.password),
+        DB_DATABASE: plain(u.pathname.slice(1)),
+        DB_USERNAME: plain(u.username),
+        DB_PASSWORD: plain(u.password),
       });
   }
   if (!laravelHasDatabase({ ...add, ...env }) && !env.DB_CONNECTION)

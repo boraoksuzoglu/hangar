@@ -32,7 +32,9 @@ test('composer constraints: which PHP versions they allow', () => {
   assert.equal(allowed('^7.4 || ^8.0'), '8.1 8.2 8.3 8.4 8.5');
   assert.equal(allowed('^7.4'), '');
   assert.equal(allowed('>=8.2.15 !=8.4.0'), '8.2 8.3 8.4 8.5');
-  assert.equal(allowed('<=8.3.10'), '8.1 8.2 8.3');
+  // Judged by the newest release, the one the image has: composer would refuse it.
+  assert.equal(allowed('<=8.3.10'), '8.1 8.2');
+  assert.equal(allowed('>=8.2 <=8.3'), '8.2');
   assert.equal(allowed('*'), '8.1 8.2 8.3 8.4 8.5');
 });
 
@@ -45,6 +47,16 @@ test('the PHP version fits composer.json and every locked package', () => {
   );
   assert.equal(phpVersion({ require: { php: '^8.2' }, config: { platform: { php: '8.2.10' } } }, null), '8.2');
   assert.equal(phpVersion({ require: { php: '>=8.6' } }, null), '8.6');
+  // One exact release: its minor version is the closest there is.
+  assert.equal(phpVersion({ require: { php: '8.3.12' } }, null), '8.3');
+  // A platform version that is not offered gives way to the others.
+  assert.equal(
+    phpVersion(
+      { require: { php: '>=8.1 <8.3' }, config: { platform: { php: '8.1.25' } } },
+      { packages: [{ require: { php: '^8.1 || ^8.2' } }] },
+    ),
+    '8.2',
+  );
   // Nothing fits (PHP 7 only): composer explains it in the build log.
   assert.equal(phpVersion({ require: { php: '^7.4' } }, null), '8.4');
 });
@@ -91,6 +103,11 @@ test('plain PHP: the root is the web root, its internals are not served', async 
   assert.doesNotMatch(r.df(), /composer install|FROM node/);
   assert.match(r.df(), /@internal path \/vendor\/\*/);
   assert.doesNotMatch(phpCaddyfile('public'), /@internal/);
+  // Hidden files are refused inside /.well-known/ too, the rest of it is served.
+  const known = new RegExp(/not path_regexp (\S+)/.exec(phpCaddyfile(''))![1]);
+  for (const p of ['/.well-known/', '/.well-known/security.txt', '/.well-known/acme/x.y']) assert.match(p, known);
+  for (const p of ['/.well-known/.env', '/.well-known/a/.env', '/.env', '/.well-known/../.env'])
+    assert.doesNotMatch(p, known);
 });
 
 test('PHP web root: found, or the output directory; without an index.php the error says so', async () => {
@@ -137,6 +154,8 @@ test("Laravel's database variables come from the linked service; its own win", (
   );
   assert.equal(e.SESSION_DRIVER, undefined);
   assert.equal(frameworkEnv('laravel', { DATABASE_URL: 'postgresql://a:b@h/d' }).DB_CONNECTION, 'pgsql');
+  const odd = frameworkEnv('laravel', { DATABASE_URL: 'postgres://app:100%secret@[::1]:5432/d' });
+  assert.deepEqual([odd.DB_PASSWORD, odd.DB_HOST], ['100%secret', '::1']);
   const own = frameworkEnv('laravel', { DATABASE_URL: url, DB_HOST: 'db.example.com' });
   assert.deepEqual([own.DB_HOST, own.DB_CONNECTION], ['db.example.com', undefined]);
   // No database: nothing may need one.

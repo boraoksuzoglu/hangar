@@ -295,8 +295,14 @@ async function syncProxyNow(): Promise<ProxySync> {
   ).catch((e) => log.error('projects', `dns sync failed: ${(e as Error).message}`));
   // The server that stands by serves the same addresses, ready for the switch.
   failover.addStandbySites(sites, remote);
+  // Of an address that two servers serve, only the one it points at reports.
+  const at = failover.protectedDomains();
+  const report = (server: number | null, r?: { revisions?: Record<string, string> }) => {
+    for (const [domain, rev] of Object.entries(r?.revisions ?? {}))
+      if (!at.has(domain) || (at.get(domain) ?? null) === server) out.revisions[domain] = rev;
+  };
   const main = await agent<{ revisions?: Record<string, string> }>('PUT', '/proxy/sites', { sites });
-  Object.assign(out.revisions, main?.revisions ?? {});
+  report(null, main);
   // Every joined server gets its list (an empty one too: removed sites go away).
   for (const s of nodes.listServers()) {
     if (!s.online) continue;
@@ -308,7 +314,7 @@ async function syncProxyNow(): Promise<ProxySync> {
         { sites: remote.get(s.id) ?? [] },
         10 * 60_000,
       )
-      .then((r) => Object.assign(out.revisions, r?.revisions ?? {}))
+      .then((r) => report(s.id, r))
       .catch((e) => {
         log.error('projects', `proxy sync on ${s.name}: ${(e as Error).message}`);
         out.failed.push({ server: s.id, name: s.name, message: (e as Error).message });

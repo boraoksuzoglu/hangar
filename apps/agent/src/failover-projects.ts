@@ -111,6 +111,7 @@ export async function protectProject(slug: string) {
     const { env } = await envOf(slug);
     check(slug);
     if (isProjectCopy(slug)) throw new AgentError(409, `${slug} is a copy here`, 'FAILOVER_NOT_HERE');
+    await fs.mkdir(projectFiles(slug), { recursive: true }); // the guard reads it
     const image = await imageOf(db.container);
     await pg.prepare(db, pg.pgPassword(c.key, db.id));
     // In this order: without a mode it would pass for a copy.
@@ -181,11 +182,22 @@ export async function projectCopyVersion(slug: string) {
   return { version: hash.digest('hex').slice(0, 24) };
 }
 
-type CopyInput = { files: string; keys: string; image: string | null; bytes: number };
+type CopyInput = { files: string; keys: string; keysId: string; image: string | null; bytes: number };
 
 /** Through a file: in a pipe nobody would notice that tar failed. */
 const packing = (tar: string) =>
   `f=$(mktemp) && ${tar} -czf "$f" . && base64 "$f" | tr -d "\\n"; r=$?; rm -f "$f"; exit $r`;
+
+/** What is in the folder, however it was packed: the copy's database is only restarted for other keys. */
+async function keysId(db: pg.PgDb) {
+  const r = await run(
+    'docker',
+    ['exec', '-u', 'root', db.container, 'sh', '-c', 'cd "$0" && find . -type f -exec sha256sum {} +', db.keys!],
+    { timeoutMs: 60_000 },
+  );
+  if (r.code !== 0) throw new AgentError(500, `the project's keys could not be read: ${tail(r.stderr)}`);
+  return createHash('sha256').update(r.stdout.split('\n').sort().join('\n')).digest('hex');
+}
 
 /** Everything the other server needs to make the same containers. */
 export async function exportProject(slug: string): Promise<CopyInput> {
@@ -206,9 +218,13 @@ export async function exportProject(slug: string): Promise<CopyInput> {
     );
     if (keys.code !== 0 || !keys.stdout)
       throw new AgentError(500, `the project's keys could not be read: ${tail(keys.stderr)}`);
+    const id = await keysId(db);
+    // For the day this server has the copy: it has these keys already.
+    const known = store.database(db.id);
+    if (known) store.saveDatabase(db.id, { pg: known.pg, spec: id });
     const du = await run('du', ['-sk', projectFiles(slug)], { timeoutMs: 5 * 60_000 });
     const bytes = (await pg.size(db)) + (Number(du.stdout.split(/\s/)[0]) || 0) * 1024;
-    return { files: packed.stdout, keys: keys.stdout, image: await imageOf(db.container), bytes };
+    return { files: packed.stdout, keys: keys.stdout, keysId: id, image: await imageOf(db.container), bytes };
   });
 }
 
@@ -223,6 +239,7 @@ export async function makeProjectCopy(slug: string, input: CopyInput) {
   const key = projectKey(slug);
   if (![input.files, input.keys].every((x) => typeof x === 'string' && B64.test(x)))
     throw new AgentError(400, 'invalid files');
+  if (!/^[0-9a-f]{64}$/.test(input.keysId)) throw new AgentError(400, 'invalid keys');
   if (input.image !== null && !DIGEST_RE.test(input.image)) throw new AgentError(400, 'invalid image');
   return withLock(slug, async () => {
     await notHere(db.id);
@@ -244,14 +261,13 @@ export async function makeProjectCopy(slug: string, input: CopyInput) {
       await composeOk(slug, ['pull', '--quiet', '--ignore-buildable'], 30 * 60_000);
       await notHere(db.id); // that took a while
       await composeOk(slug, ['create', '--remove-orphans'], 10 * 60_000);
-      const spec = createHash('sha256').update(input.keys).digest('hex');
-      if (cur?.spec !== spec) {
+      if (cur?.spec !== input.keysId) {
         // Read when it starts: the guard starts it again, with these.
         await notHere(db.id);
         await pg.putKeys(db, input.keys);
         await run('docker', ['stop', db.container], { timeoutMs: 90_000 });
       }
-      store.saveDatabase(db.id, { pg: db, spec });
+      store.saveDatabase(db.id, { pg: db, spec: input.keysId });
       store.saveDesired(key, await desiredNow(slug, env));
       return { ok: true };
     } finally {

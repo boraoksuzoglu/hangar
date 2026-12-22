@@ -11,7 +11,7 @@
 // - The standby counts as complete for the time (epoch) in which it finished a
 //   comparison. Only then may it take the group over.
 
-import { createReadStream, createWriteStream } from 'node:fs';
+import { createWriteStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -43,18 +43,29 @@ type Deps = {
 const safe = (file: string) =>
   !!file && !file.includes('\0') && !file.split('/').some((x) => x === '' || x === '.' || x === '..');
 
-async function* walk(root: string, at = ''): AsyncGenerator<Entry> {
-  const all = await fs.readdir(path.join(root, at), { withFileTypes: true }).catch((e: NodeJS.ErrnoException) => {
-    if (e.code === 'ENOENT') return []; // a folder that was just emptied
+/** null only when it is not there. Any other error must not pass for a deleted file. */
+const unless = <T>(work: Promise<T>) =>
+  work.catch((e: NodeJS.ErrnoException) => {
+    if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return null;
     throw e;
   });
+const same = (s: { size: number; mtime: number }, size: number, mtime: number) =>
+  // A time that was set comes back up to a millisecond off.
+  s.size === size && Math.abs(s.mtime - mtime) < 2;
+
+async function* walk(root: string, at = ''): AsyncGenerator<Entry> {
+  // One that was just emptied. The root itself has to be there: without it
+  // (a disk that is not mounted) everything would look deleted.
+  const all = at
+    ? ((await unless(fs.readdir(path.join(root, at), { withFileTypes: true }))) ?? [])
+    : await fs.readdir(root, { withFileTypes: true });
   for (const e of all) {
     const file = at ? `${at}/${e.name}` : e.name;
     if (file === TMP) continue;
     if (e.isDirectory()) yield* walk(root, file);
     else if (e.isFile()) {
-      const s = await fs.lstat(path.join(root, file)).catch(() => null);
-      if (s) yield [file, s.size, Math.floor(s.mtimeMs), Math.floor(s.ctimeMs)];
+      const s = await unless(fs.lstat(path.join(root, file)));
+      if (s?.isFile()) yield [file, s.size, Math.floor(s.mtimeMs), Math.floor(s.ctimeMs)];
     }
   }
 }
@@ -64,9 +75,11 @@ export class Files {
   private readonly busy = new Map<string, Promise<void>>();
   private readonly next = new Map<string, number>();
   readonly problems = new Map<string, string>();
+  private readonly settled: number;
 
   constructor(d: Deps) {
     this.d = d;
+    this.settled = d.settledMs ?? SETTLED_MS;
   }
 
   /** The apps of the group whose files are kept the same here. */
@@ -76,12 +89,15 @@ export class Files {
 
   /** Everything was here at some moment since the other server owns the group. */
   complete(g: FailoverGroup) {
-    return this.of(g).every((app) => this.d.store.files(app)?.epoch === this.d.epoch(g.id));
+    return !this.behind(g).length;
+  }
+  private behind(g: FailoverGroup) {
+    return this.of(g).filter((app) => this.d.store.files(app)?.epoch !== this.d.epoch(g.id));
   }
 
   missing(g: FailoverGroup) {
-    if (!this.d.theirs(g.id) || this.complete(g)) return [];
-    return this.of(g).map((app) => `${app}: not all of its files are here yet`);
+    if (!this.d.theirs(g.id)) return [];
+    return this.behind(g).map((app) => `${app}: not all of its files are here yet`);
   }
 
   /** Called when this server took the group over from one that is lost. */
@@ -101,31 +117,31 @@ export class Files {
       const rescue = this.d.mine(g.id) && this.d.store.files(app)?.rescue;
       if (!rescue && !this.d.theirs(g.id)) continue;
       const from = this.d.now();
-      const work = (rescue ? this.rescue(g, app) : this.mirror(g, app, false))
+      void this.alone(app, () => (rescue ? this.rescue(g, app) : this.mirror(g, app, false)))
         .then(
           () => void this.problems.delete(app),
           (e: Error) => void this.problems.set(app, e.message),
         )
         .finally(() => {
-          this.busy.delete(app);
           // Many files take a while to compare: not all the time then.
           this.next.set(app, this.d.now() + Math.max(EVERY_MS, 10 * (this.d.now() - from)));
         });
-      this.busy.set(app, work);
     }
   }
 
   /** The other server has stopped the group: the rest of its files. */
   async last(g: FailoverGroup) {
     for (const app of this.of(g)) {
-      await this.busy.get(app);
-      const work = this.mirror(g, app, true);
-      this.busy.set(
-        app,
-        work.catch(() => {}).finally(() => void this.busy.delete(app)),
-      );
-      await work;
+      while (this.busy.has(app)) await this.busy.get(app);
+      await this.alone(app, () => this.mirror(g, app, true));
     }
+  }
+
+  private alone(app: string, fn: () => Promise<void>) {
+    const work = fn();
+    const done = work.catch(() => {}).then(() => void this.busy.delete(app));
+    this.busy.set(app, done);
+    return done.then(() => work);
   }
 
   private async mirror(g: FailoverGroup, app: string, last: boolean) {
@@ -140,9 +156,8 @@ export class Files {
     const at = await this.each(`files:${app}`, still, async (e, now) => {
       const mine = here.get(e[0]);
       here.delete(e[0]);
-      // A time that was set comes back up to a millisecond off.
-      if (mine && mine[1] === e[1] && Math.abs(mine[2] - e[2]) < 2) return;
-      if (!last && now - e[3] < (this.d.settledMs ?? SETTLED_MS)) return void (young = true); // the next time
+      if (mine && same({ size: mine[1], mtime: mine[2] }, e[1], e[2])) return;
+      if (!last && now - e[3] < this.settled) return void (young = true); // the next time
       if (!(await this.fetch(app, e, still)) && last) throw new Error(`${e[0]} could not be read there`);
     });
     // Only after a whole list: what it does not name is gone there.
@@ -153,22 +168,26 @@ export class Files {
     await fs.rm(path.join(root, TMP), { recursive: true, force: true });
     still();
     // With some still being written there, "until" is a little earlier.
-    this.d.store.saveFiles(app, { epoch, at: young ? at - SETTLED_MS : at });
+    this.d.store.saveFiles(app, { epoch, at: young ? at - this.settled : at });
   }
 
   /** What was uploaded on the lost server after the last comparison. */
   private async rescue(g: FailoverGroup, app: string) {
     const s = this.d.store.files(app)!;
+    const epoch = this.d.epoch(g.id);
     const still = () => {
-      if (!this.d.mine(g.id)) throw new Error('the group has moved');
+      if (!this.d.mine(g.id) || this.d.epoch(g.id) !== epoch) throw new Error('the group has moved');
     };
     const root = this.d.root(app);
     let n = 0;
     await this.each(`rescue:${app}`, still, async (e) => {
       // Older ones were here: if one is not, it was deleted since.
-      if (e[3] < s.at - SETTLED_MS) return;
-      if (await fs.lstat(path.join(root, e[0])).catch(() => null)) return;
-      if (await this.fetch(app, e, still)) n++;
+      if (e[3] < s.at - this.settled) return;
+      // Here only in part, if its upload was still going on.
+      const mine = await unless(fs.lstat(path.join(root, e[0])));
+      if (mine && same({ size: mine.size, mtime: mine.mtimeMs }, e[1], e[2])) return;
+      if (!(await this.fetch(app, e, still))) throw new Error(`${e[0]} could not be read there`);
+      n++;
     });
     still();
     this.d.store.saveFiles(app, { epoch: s.epoch, at: s.at });
@@ -215,13 +234,13 @@ export class Files {
   /** false: it is no longer there. In place only when it is whole. */
   private async fetch(app: string, [file, size, mtime]: Entry, still: () => void) {
     const root = this.d.root(app);
+    const tmp = path.join(root, TMP, `${process.pid}-${++count}`);
+    await fs.mkdir(path.dirname(tmp), { recursive: true });
     const from = await this.d.stream(`file:${app}:${file}`).catch((e: Error) => {
       if (e.message === GONE) return null;
       throw e;
     });
     if (!from) return false;
-    const tmp = path.join(root, TMP, `${process.pid}-${++count}`);
-    await fs.mkdir(path.dirname(tmp), { recursive: true });
     try {
       const head = new Head();
       await pipeline(from, head, createWriteStream(tmp, { mode: 0o644 }));
@@ -281,11 +300,20 @@ let count = 0;
 
 /** A line of JSON, then the file as it is. */
 async function sendFile(file: string, out: Writable) {
-  const s = await fs.lstat(file).catch(() => null);
-  if (!s?.isFile()) throw new Error(GONE);
-  const attributes = await readAttributes(file);
-  out.write(`${JSON.stringify({ attributes, end: s.size })}\n`);
-  await pipeline(s.size ? createReadStream(file, { end: s.size - 1 }) : [], out);
+  if (!(await unless(fs.lstat(file)))?.isFile()) throw new Error(GONE);
+  // Open, it can be read to the end even if it is deleted meanwhile.
+  const open = await unless(fs.open(file, 'r'));
+  if (!open) throw new Error(GONE);
+  try {
+    const { size } = await open.stat();
+    const attributes = await readAttributes(file).catch(async (e) => {
+      throw (await unless(fs.lstat(file))) ? e : new Error(GONE);
+    });
+    out.write(`${JSON.stringify({ attributes, end: size })}\n`);
+    await pipeline(size ? open.createReadStream({ end: size - 1 }) : [], out);
+  } finally {
+    await open.close();
+  }
 }
 
 /** The type, cache and encoding Storage keeps with a file, as `setfattr --restore` takes them. */
@@ -312,7 +340,8 @@ class Head extends Transform {
     if (!this.parts) return done(null, chunk);
     const at = chunk.indexOf(10);
     this.parts.push(at < 0 ? chunk : chunk.subarray(0, at));
-    if (at < 0) return done(this.parts.reduce((n, p) => n + p.length, 0) > HEAD_MAX ? new Error('invalid file') : null);
+    if (this.parts.reduce((n, p) => n + p.length, 0) > HEAD_MAX) return done(new Error('invalid file'));
+    if (at < 0) return done();
     this.text = Buffer.concat(this.parts).toString();
     this.parts = null;
     done(null, chunk.subarray(at + 1));

@@ -110,6 +110,7 @@ beforeEach(() => {
   cut = Infinity;
   for (const s of [a, b]) {
     fs.rmSync(s.root, { recursive: true, force: true });
+    fs.mkdirSync(s.root, { recursive: true });
     s.store.removeDesired(APP);
     s.store.saveDesired(APP, { container: 'gw', port: 1, workers: [], stopped: false, deploy: 0, files: true });
     s.events.length = 0;
@@ -209,4 +210,34 @@ test('only its own files, and only to the server that may have them', async () =
   await assert.rejects(ask(`rescue:${APP}`), /not taken over/);
   Object.assign(owner, { server: 'b', epoch: 2 });
   await assert.rejects(ask(`files:${APP}`), /does not run here/);
+});
+
+test('a file that was copied while its upload went on: the whole one is taken', async () => {
+  put(a, 'stub/docs/slow/v1', 'half');
+  await compare(b);
+  await new Promise((ok) => setTimeout(ok, 20));
+  put(a, 'stub/docs/slow/v1', 'half and the rest');
+  Object.assign(owner, { server: 'b', epoch: 2 });
+  b.files.tookOver(group);
+  assert.equal(await compare(b), null);
+  assert.equal(fs.readFileSync(at('b/storage/stub/docs/slow/v1'), 'utf8'), 'half and the rest');
+});
+
+test('what cannot be read does not pass for deleted', async () => {
+  put(a, 'stub/docs/one/v1', '1');
+  await compare(b);
+  fs.renameSync(a.root, `${a.root}-away`); // a disk that is not mounted
+  assert.ok(await compare(b));
+  assert.deepEqual(list(b), ['stub/docs/one/v1']);
+  fs.renameSync(`${a.root}-away`, a.root);
+  fs.chmodSync(at('a/storage/stub/docs/one'), 0o600); // listed, but not to be looked at
+  if (process.getuid!() !== 0) assert.ok(await compare(b));
+  fs.chmodSync(at('a/storage/stub/docs/one'), 0o755);
+  assert.deepEqual(list(b), ['stub/docs/one/v1']);
+});
+
+test('asked twice for the last files: one after the other', async () => {
+  for (let i = 0; i < 20; i++) put(a, `stub/docs/${i}/v1`, String(i));
+  await Promise.all([b.files.last(group), b.files.last(group)]);
+  assert.equal(list(b).length, 20);
 });

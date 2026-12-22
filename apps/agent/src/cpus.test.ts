@@ -52,7 +52,13 @@ test('jobs and workers: the app CPU limit', () => {
   const i = { image: 'hangar-app/web:7', memory: '256m', command: 'npm run x' };
   const a = jobArgs('hangar-job-web-x', 'web', 'cron', i, '/env');
   assert.ok(!a.includes('--cpus'));
-  const b = jobArgs('hangar-wrk-web-q', 'web', 'worker', { ...i, cpus: '1', restart: true, spec: 'abc' }, '/env');
+  const b = jobArgs(
+    'hangar-wrk-web-q',
+    'web',
+    'worker',
+    { ...i, cpus: '1', restart: 'unless-stopped', spec: 'abc' },
+    '/env',
+  );
   assert.deepEqual(b.slice(b.indexOf('--memory'), b.indexOf('--memory') + 4), ['--memory', '256m', '--cpus', '1']);
   assert.deepEqual(b.slice(-4), ['sh', 'hangar-app/web:7', '-c', 'npm run x']);
   assert.throws(() => jobArgs('n', 'web', 'cron', { ...i, cpus: 'lots' }, '/env'), /cpus/);

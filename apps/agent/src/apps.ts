@@ -27,6 +27,7 @@ import { deleteSites, ensureSite, extractSite, pruneSites } from './static-sites
 import { pruneSecretFiles, secretMounts } from './secret-files.ts';
 import { appFolders, deleteFolders, folderMounts, parseFolders, useFolders, writeFolders } from './folders.ts';
 import { cpusArgs, parseCpus } from './cpus.ts';
+import { isProtected, restartPolicy, setDesired, store, whileChanging } from './failover-local.ts';
 import { agentConfig } from './config.ts';
 import { SLUG_RE } from './patterns.ts';
 import {
@@ -411,6 +412,9 @@ export type DeployInput = {
   releaseCommand?: string;
   // The app's public address (https://…), for frameworks that need it (APP_URL).
   url?: string;
+  // Failover: built and created here, but not started (failover.ts); the
+  // other server runs it.
+  copy?: boolean;
   // Folders a deploy keeps (folders.ts); not for static sites.
   folders?: string[];
   // Lines for the top of the build log (why it deploys now).
@@ -504,6 +508,7 @@ type RunOpts = {
   cpus?: number | string;
   envFile: string;
   networks?: string[];
+  restart?: string;
 };
 
 /** `docker create` arguments of an app container (pure: tested). */
@@ -517,7 +522,7 @@ export function containerArgs(slug: string, id: number, image: string, opts: Run
     '--label',
     `hangar.deploy=${id}`,
     '--restart',
-    'unless-stopped',
+    opts.restart ?? 'unless-stopped',
     '--memory',
     opts.memory,
     ...cpusArgs(parseCpus(opts.cpus)),
@@ -543,7 +548,8 @@ export function containerArgs(slug: string, id: number, image: string, opts: Run
   ];
 }
 
-async function startContainer(slug: string, id: number, image: string, opts: RunOpts) {
+/** The app's container, ready to start. */
+export async function createContainer(slug: string, id: number, image: string, opts: RunOpts) {
   const net = `hangar-app-${slug}`;
   if ((await run('docker', ['network', 'inspect', net], { timeoutMs: 20_000 })).code !== 0)
     await run('docker', ['network', 'create', '--label', `hangar.app=${slug}`, net], { timeoutMs: 20_000 });
@@ -553,7 +559,8 @@ async function startContainer(slug: string, id: number, image: string, opts: Run
   const mounts = [...(await folderMounts(slug)), ...(await secretMounts(slug))];
   await run('docker', ['rm', '-f', name], { timeoutMs: 60_000 });
   await freePort(slug, opts.hostPort);
-  const r = await run('docker', containerArgs(slug, id, image, opts, mounts), { timeoutMs: 120_000 });
+  const args = containerArgs(slug, id, image, { restart: restartPolicy(slug), ...opts }, mounts);
+  const r = await run('docker', args, { timeoutMs: 120_000 });
   if (r.code !== 0) throw new Error(`could not start the container: ${tail(r.stderr)}`);
   // Linked services: joined before the start so the app can reach them at once.
   for (const extra of opts.networks ?? []) {
@@ -563,6 +570,11 @@ async function startContainer(slug: string, id: number, image: string, opts: Run
       throw new Error(`could not join ${extra} (is the service there?): ${tail(c.stderr)}`);
     }
   }
+  return name;
+}
+
+async function startContainer(slug: string, id: number, image: string, opts: RunOpts) {
+  const name = await createContainer(slug, id, image, opts);
   const st = await run('docker', ['start', name], { timeoutMs: 120_000 });
   if (st.code !== 0) throw new Error(`could not start the container: ${tail(st.stderr)}`);
   return name;
@@ -687,7 +699,13 @@ export async function checkoutCommit(src: string, commit: string, env: NodeJS.Pr
   if (c.code !== 0) throw new Error(`git checkout ${commit.slice(0, 12)} failed: ${tail(c.stderr, 3)}`);
 }
 
-export async function deployApp(slug: string, input: DeployInput) {
+export function deployApp(slug: string, input: DeployInput) {
+  return input.copy === true
+    ? buildAndStart(slug, input)
+    : whileChanging(slug, () => buildAndStart(slug, input), false);
+}
+
+async function buildAndStart(slug: string, input: DeployInput) {
   validateDeploy(input);
   notRestoring(slug);
   if (building.has(slug)) throw new AgentError(409, 'a deploy of this app is already running');
@@ -841,7 +859,8 @@ export async function deployApp(slug: string, input: DeployInput) {
     // version still serves
     foldersBefore = await appFolders(slug);
     await useFolders(slug, parseFolders(input.folders), image, (s) => log.line(s));
-    const release = (input.releaseCommand ?? defaultRelease(plan.framework, env)).trim();
+    // A copy changes no data: the release command already ran where the app runs.
+    const release = input.copy ? '' : (input.releaseCommand ?? defaultRelease(plan.framework, env)).trim();
     if (release) {
       const { runRelease } = await import('./jobs.ts');
       await runRelease(
@@ -869,6 +888,28 @@ export async function deployApp(slug: string, input: DeployInput) {
       const m = /"(\d+)\/tcp"/.exec(exp.stdout);
       containerPort = m ? Number(m[1]) : 3000;
     }
+    const result = {
+      image,
+      static: false,
+      commit: commit[0] ?? '',
+      commitMessage: commit[1] ?? '',
+      kind,
+      containerPort,
+      baseImages,
+    };
+    if (input.copy) {
+      const container = await createContainer(slug, input.deployId, image, {
+        hostPort: input.hostPort,
+        containerPort,
+        memory: input.memory ?? '512m',
+        cpus: input.cpus,
+        envFile: files.runFile,
+        networks: input.networks,
+        restart: 'no',
+      });
+      log.line('[hangar] ready to take over (not started: the other server runs it)');
+      return { ...result, container };
+    }
     if (input.single) stopped = await stopRunning(slug, log);
     log.line(`[hangar] starting on 127.0.0.1:${input.hostPort} -> container port ${containerPort}`);
     started = await startContainer(slug, input.deployId, image, {
@@ -881,16 +922,7 @@ export async function deployApp(slug: string, input: DeployInput) {
     });
     await healthCheck(started, input.hostPort, input.healthPath ?? '/', log);
     log.line('[hangar] ready; switching traffic');
-    return {
-      image,
-      container: started,
-      static: false,
-      commit: commit[0] ?? '',
-      commitMessage: commit[1] ?? '',
-      kind,
-      containerPort,
-      baseImages,
-    };
+    return { ...result, container: started };
   } catch (e) {
     log.line(`[hangar] FAILED: ${(e as Error).message}`);
     if (started) await run('docker', ['rm', '-f', started], { timeoutMs: 60_000 });
@@ -908,22 +940,51 @@ export async function deployApp(slug: string, input: DeployInput) {
   }
 }
 
+export type RunImageInput = {
+  deployId: number;
+  image: string;
+  hostPort: number;
+  containerPort: number;
+  memory?: string;
+  cpus?: number | string;
+  healthPath?: string;
+  extraEnv?: Record<string, string>;
+  networks?: string[];
+  single?: boolean;
+};
+
 // Start an earlier image again (rollback), with the current env.
-export async function runImage(
-  slug: string,
-  input: {
-    deployId: number;
-    image: string;
-    hostPort: number;
-    containerPort: number;
-    memory?: string;
-    cpus?: number | string;
-    healthPath?: string;
-    extraEnv?: Record<string, string>;
-    networks?: string[];
-    single?: boolean;
-  },
-) {
+export function runImage(slug: string, input: RunImageInput) {
+  return whileChanging(slug, () => startImage(slug, input), false);
+}
+
+/** Its container from an image that is here, not started (failover.ts). */
+export async function createFromImage(slug: string, input: RunImageInput) {
+  if (!new RegExp(`^hangar-app/${slug}:\\d+$`).test(input.image)) throw new AgentError(400, 'invalid image');
+  if (input.extraEnv) validateEnv(input.extraEnv);
+  validateNetworks(input.networks);
+  const workDir = path.join(appDir(slug), 'work', `copy-${input.deployId}`);
+  await fs.mkdir(workDir, { recursive: true, mode: 0o700 });
+  try {
+    const files = await writeEnvFiles(
+      workDir,
+      frameworkEnv(await imageFramework(input.image), { ...(input.extraEnv ?? {}), ...(await readAppEnv(slug)) }),
+    );
+    return await createContainer(slug, input.deployId, input.image, {
+      hostPort: input.hostPort,
+      containerPort: input.containerPort,
+      memory: input.memory ?? '512m',
+      cpus: input.cpus,
+      envFile: files.runFile,
+      networks: input.networks,
+      restart: 'no',
+    });
+  } finally {
+    await fs.rm(workDir, { recursive: true, force: true });
+  }
+}
+
+async function startImage(slug: string, input: RunImageInput) {
   notRestoring(slug);
   if (!new RegExp(`^hangar-app/${slug}:\\d+$`).test(input.image)) throw new AgentError(400, 'invalid image');
   parseCpus(input.cpus);
@@ -966,7 +1027,7 @@ export async function runImage(
   }
 }
 
-async function appContainers(slug: string) {
+export async function appContainers(slug: string) {
   const r = await run(
     'docker',
     [
@@ -997,10 +1058,32 @@ export async function prepareStatic(slug: string, image: string) {
   return ensureSite(slug, image);
 }
 
+/** The port of 127.0.0.1 a container is (or would be) reached at. */
+export async function hostPortOf(container: string): Promise<number | null> {
+  const r = await run('docker', ['inspect', '-f', '{{json .HostConfig.PortBindings}}', container], {
+    timeoutMs: 20_000,
+  });
+  const port = Number(/"HostPort":"(\d+)"/.exec(r.stdout)?.[1]);
+  return port || null;
+}
+
 // After the proxy points at `keep` (a container, or '' for a static site):
 // remove other containers, prune images and static site directories.
-export async function activate(slug: string, keep: string, keepImages: string[] = [], keepSites?: number[]) {
+export async function activate(
+  slug: string,
+  keep: string,
+  keepImages: string[] = [],
+  keepSites?: number[],
+  deploy?: number,
+) {
   appDir(slug);
+  // Before the others go: from here on this is what the failover guard keeps running.
+  await setDesired(slug, {
+    container: keep || null,
+    port: keep ? await hostPortOf(keep) : null,
+    stopped: false,
+    ...(Number.isInteger(deploy) ? { deploy } : {}),
+  });
   for (const c of await appContainers(slug))
     if (c.name !== keep) await run('docker', ['rm', '-f', c.name], { timeoutMs: 60_000 });
   const imgs = await run('docker', ['image', 'ls', `hangar-app/${slug}`, '--format', '{{.Tag}}'], {
@@ -1030,9 +1113,13 @@ export async function appAction(slug: string, act: string, container: string) {
   if (!/^hangar-app-[a-z0-9-]+-\d+$/.test(container)) throw new AgentError(400, 'invalid container');
   const cmd = { stop: 'stop', start: 'start', restart: 'restart' }[act];
   if (!cmd) throw new AgentError(400, 'unknown action');
-  const r = await run('docker', [cmd, container], { timeoutMs: 120_000 });
-  if (r.code !== 0) throw new AgentError(500, tail(r.stderr));
-  return { ok: true };
+  return whileChanging(slug, async () => {
+    const r = await run('docker', [cmd, container], { timeoutMs: 120_000 });
+    if (r.code !== 0) throw new AgentError(500, tail(r.stderr));
+    if (isProtected(slug) && store.desired(slug)?.container === container)
+      await setDesired(slug, { stopped: cmd === 'stop' });
+    return { ok: true };
+  });
 }
 
 export async function deleteApp(slug: string, receipt?: unknown, origin?: unknown) {

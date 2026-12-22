@@ -16,6 +16,7 @@ import { frameworkEnv } from './php.ts';
 import { secretFilesHash, secretMounts } from './secret-files.ts';
 import { folderMounts, foldersHash } from './folders.ts';
 import { cpusArgs, parseCpus } from './cpus.ts';
+import { restartPolicy, setDesired, whileChanging } from './failover-local.ts';
 
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,29}$/;
 const MEM_RE = /^\d{2,5}m$|^\d{1,2}g$/;
@@ -31,7 +32,7 @@ function check(slug: string, i: Common) {
   parseCpus(i.cpus);
 }
 
-type JobSpec = Common & { memory: string; command: string; spec?: string; restart?: boolean };
+type JobSpec = Common & { memory: string; command: string; spec?: string; restart?: string };
 
 /** `docker create` arguments of a job or worker container (pure: tested). */
 export function jobArgs(name: string, slug: string, kind: string, i: JobSpec, env: string, mounts: string[] = []) {
@@ -44,7 +45,7 @@ export function jobArgs(name: string, slug: string, kind: string, i: JobSpec, en
     '--label',
     `hangar.kind=${kind}`,
     ...(i.spec ? ['--label', `hangar.spec=${i.spec}`] : []),
-    ...(i.restart ? ['--restart', 'unless-stopped'] : []),
+    ...(i.restart ? ['--restart', i.restart] : []),
     '--memory',
     i.memory,
     ...cpusArgs(parseCpus(i.cpus)),
@@ -113,6 +114,12 @@ export async function runJob(
   const name = `hangar-job-${slug}-${(i.name ?? 'run').slice(0, 20)}-${crypto.randomBytes(3).toString('hex')}`;
   const env = await envFile(slug, i.image!, i.extraEnv);
   const started = Date.now();
+  // A protected app's job runs only where the app may run; the guard ends it
+  // with the app.
+  await whileChanging(slug, async () => {}).catch(async (e) => {
+    await fs.rm(env, { force: true });
+    throw e;
+  });
   try {
     await create(name, slug, 'cron', { ...i, memory, command: i.command }, env);
     const out = await new Promise<{ code: number; output: string; timedOut: boolean }>((resolve) => {
@@ -212,7 +219,15 @@ async function workerContainers(slug: string) {
 
 // Make the running workers match the list (same image, env and command, or
 // they are replaced). An empty list stops them all.
-export async function syncWorkers(slug: string, i: Common & { workers?: Worker[] }) {
+export function syncWorkers(slug: string, i: Common & { workers?: Worker[] }) {
+  // Stopping them all is always allowed (a server that may not run the app
+  // has none running).
+  if (!i.workers?.length) return replaceWorkers(slug, i, true);
+  return whileChanging(slug, () => replaceWorkers(slug, i, true));
+}
+
+/** `start` false: created only, for the other server's failover copy. */
+export async function replaceWorkers(slug: string, i: Common & { workers?: Worker[] }, start: boolean) {
   const workers = i.workers ?? [];
   if (workers.length) {
     check(slug, i);
@@ -265,15 +280,17 @@ export async function syncWorkers(slug: string, i: Common & { workers?: Worker[]
         name,
         slug,
         'worker',
-        { ...i, memory: w.memory, command: w.command, spec: w.spec, restart: true },
+        { ...i, memory: w.memory, command: w.command, spec: w.spec, restart: start ? restartPolicy(slug) : 'no' },
         env,
       );
+      if (!start) continue;
       const st = await run('docker', ['start', name], { timeoutMs: 120_000 });
       if (st.code !== 0) throw new AgentError(500, `${w.name}: ${tail(st.stderr)}`);
     } finally {
       await fs.rm(env, { force: true });
     }
   }
+  await setDesired(slug, { workers: [...want.keys()] });
   return workerStatus(slug);
 }
 

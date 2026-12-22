@@ -99,6 +99,9 @@ export type Site = {
   // app / static: host names no other site serves on this server go to it
   // (at most one per server; see catchAllFiles).
   catchAll?: boolean;
+  // Caddy: a certificate copied from the server this one stands by for
+  // (failover-certs.ts), filled in by the agent.
+  tls?: string;
 };
 
 export const validDomain = (d: string) => DOMAIN_RE.test(d);
@@ -447,9 +450,12 @@ export async function syncSites(sites: Site[]) {
   await fs.writeFile(path.join(ROOT, 'domains.list'), [...wanted].join('\n') + '\n');
   // systemd's path unit watches this file. Its line names this list: the
   // helper reports it with the removals it applied (confirmWithdrawn).
-  await fs.writeFile(path.join(ROOT, 'trigger'), triggerToken() + '\n');
+  await triggerHelper();
   return { requested: [...wanted], revisions };
 }
+
+/** Starts the host helper (systemd's path unit watches the file). */
+export const triggerHelper = () => fs.writeFile(path.join(ROOT, 'trigger'), triggerToken() + '\n');
 
 // A time, always later than the previous one (two lists in the same
 // millisecond are not taken for one).

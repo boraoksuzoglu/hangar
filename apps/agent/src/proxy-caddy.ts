@@ -31,6 +31,7 @@ import {
   siteRevision,
 } from './proxy-routes.ts';
 import { agentConfig } from './config.ts';
+import { copiedCert } from './failover-certs.ts';
 
 const DIR = path.join(HANGAR_HOME, 'proxy/caddy');
 const CONTAINER = agentConfig().caddyContainer;
@@ -146,6 +147,19 @@ export function renderCaddyfile(sites: Site[]): string {
 
   for (const s of sites) {
     if (!validDomain(s.domain)) throw new Error(`invalid domain: ${s.domain}`);
+    const from = out.length;
+    siteBlock(s);
+    // Instead of a certificate of its own: the address points elsewhere, a request would fail.
+    if (s.tls)
+      out[from] = out[from].replace(
+        `${s.domain} {\n`,
+        (head) => `${head}\ttls /etc/caddy/certs-in/${s.tls}.crt /etc/caddy/certs-in/${s.tls}.key\n`,
+      );
+  }
+  if (ca) out.push(catchAllBlock(ca, renderCaddyfile));
+  return out.join('\n');
+
+  function siteBlock(s: Site) {
     if (s.kind === 'panel') {
       out.push(`${s.domain} {
 \treverse_proxy ${core} {
@@ -153,7 +167,7 @@ export function renderCaddyfile(sites: Site[]): string {
 \t}
 }
 `);
-      continue;
+      return;
     }
     if (s.kind === 'redirect' && s.to) {
       // To any URL. Inside a route so the path redirects (an earlier route) go first:
@@ -161,7 +175,7 @@ export function renderCaddyfile(sites: Site[]): string {
       checkHostRedirect(s.domain, s.to);
       const to = s.to.keepPath ? `${redirectBase(s.to.url)}{uri}` : s.to.url;
       out.push(withRoutes(`${s.domain} {\n\troute {\n\t\tredir "${to}" ${s.to.status}\n\t}\n}\n`, s));
-      continue;
+      return;
     }
     if (s.kind === 'redirect') {
       if (!s.target || !validDomain(s.target)) throw new Error(`redirect site ${s.domain} needs a target domain`);
@@ -171,22 +185,22 @@ export function renderCaddyfile(sites: Site[]): string {
           ? withRoutes(`${s.domain} {\n\troute {\n\t\t${redir}\n\t}\n}\n`, s)
           : `${s.domain} {\n\t${redir}\n}\n`,
       );
-      continue;
+      return;
     }
     if (s.kind === 'routes') {
       // A path-only host: the route block (before respond in Caddy's order) or a 404.
       out.push(withRoutes(`${s.domain} {\n\t# A path-only host: nothing here but its paths.\n\trespond 404\n}\n`, s));
-      continue;
+      return;
     }
     if (s.kind === 'static') {
       if (!s.static) throw new Error(`static site ${s.domain} is not resolved`);
       out.push(withRoutes(staticBlock(s.domain, s.static), s));
-      continue;
+      return;
     }
     if (s.kind === 'app') {
       if (!s.port || !Number.isInteger(s.port)) throw new Error(`app site ${s.domain} needs a port`);
       out.push(withRoutes(`${s.domain} {\n${reverseProxy(s.port, s.timeout)}}\n`, s));
-      continue;
+      return;
     }
     if (!s.gwPort || !Number.isInteger(s.gwPort)) throw new Error(`project site ${s.domain} needs gwPort`);
     const gw = `127.0.0.1:${s.gwPort}`;
@@ -250,8 +264,6 @@ ${
 }
 `);
   }
-  if (ca) out.push(catchAllBlock(ca, renderCaddyfile));
-  return out.join('\n');
 }
 
 // The app that gets host names no other site serves (at most one per server).
@@ -284,6 +296,7 @@ export async function syncCaddy(sites: Site[]) {
       const paths = [...(s.routes ?? []), ...(s.redirects ?? [])];
       if (paths.length) s.static.redirects = s.static.redirects.filter((r) => !underRoute(r.from, paths));
     }
+  for (const s of sites) s.tls = (await copiedCert(s.domain)) ?? undefined;
   await fs.mkdir(DIR, { recursive: true });
   const next = path.join(DIR, 'Caddyfile.next');
   const at = new Date().toISOString();

@@ -93,12 +93,16 @@ export type Deps = {
   /** The copy of this group on THIS server could be started (image, room, address...). */
   ready: (group: string) => boolean;
   running: () => string[];
+  /** Called every second for a group that may run here: starts what of it is not running. */
   start: (group: string) => void;
   stop: (groups: string[], how: 'stop' | 'kill') => void;
   load: () => Saved;
   save: (s: Saved) => void; // on disk when it returns
   event?: (e: GuardEvent) => void;
 };
+
+/** Owner of a group that is no longer protected: nobody takes it over, nobody stops it. */
+export const NOBODY = '-';
 
 const leaseKey = (server: string) => `_failover/lease/${server}`;
 const ownerKey = (group: string) => `_failover/owner/${group}`;
@@ -128,6 +132,7 @@ export class Guard {
   private owned = new Map<string, Stored<Owner>>();
   private owners = new Map<string, Stored<Owner>>();
   private notHere = new Set<string>(); // `owner` was read and names the other server
+  private retired = false;
   private peerSeen: { etag: string; since: number } | null = null;
   private promisedAt = -Infinity;
   private fencingSince: number | null = null;
@@ -169,7 +174,7 @@ export class Guard {
       if (mine.length) this.d.stop(mine, age >= KILL_MS ? 'kill' : 'stop');
       return;
     }
-    for (const g of this.owned.keys()) if (!running.includes(g)) this.d.start(g);
+    for (const g of this.owned.keys()) this.d.start(g);
   }
 
   // ---------------- this server's lease ----------------
@@ -184,7 +189,26 @@ export class Guard {
 
   /** Every 20 s. Throws when the bucket did not answer clearly. */
   renew() {
-    return this.onLease(() => this.writeLease((l) => l));
+    return this.onLease(() => (this.retired ? Promise.resolve(false) : this.writeLease((l) => l)));
+  }
+
+  /**
+   * The pair ends: from here on the other server never takes over from this
+   * one, whatever it still believes. Only `true` says so.
+   */
+  retire() {
+    return this.onLease(async () => {
+      if (!(await this.writeLease((l) => l))) return false;
+      const own = this.lease!;
+      this.retired = true;
+      const done = await this.d.records.put<Lease>(
+        leaseKey(this.d.me),
+        { ...own.body, epoch: own.body.epoch + 1, state: 'fenced', sync: {}, nonce: randomUUID() },
+        { etag: own.etag },
+      );
+      this.lease = null;
+      return done !== null;
+    });
   }
 
   /**
@@ -304,6 +328,11 @@ export class Guard {
           );
         if (!o) continue;
         this.owners.set(g.id, o);
+        if (o.body.server === NOBODY) {
+          this.owned.delete(g.id);
+          this.notHere.delete(g.id);
+          continue;
+        }
         if (o.body.server !== me) {
           this.owned.delete(g.id);
           this.notHere.add(g.id);
@@ -369,6 +398,29 @@ export class Guard {
       this.notHere.add(group);
       return true;
     });
+  }
+
+  /** The group stays where it is and is no longer protected. */
+  release(group: string) {
+    return this.onOwners(async () => {
+      const own = this.owned.get(group);
+      if (!own) return this.owner(group)?.server === NOBODY;
+      this.owned.delete(group);
+      const done = await this.stamp(own, { server: NOBODY, open: true });
+      if (done) this.owners.set(group, done);
+      return done !== null;
+    });
+  }
+
+  /** How long ago each permission was asked for (null: none), for the panel. */
+  health() {
+    const since = (t: number) => (t === -Infinity ? null : this.d.now() - t);
+    return { lease: since(this.leaseAt), promise: since(this.promiseAt), peerSilent: this.silence() };
+  }
+
+  private silence() {
+    if (!this.peerSeen) return null;
+    return this.d.now() - Math.max(this.peerSeen.since, this.promisedAt);
   }
 
   // ---------------- taking over ----------------

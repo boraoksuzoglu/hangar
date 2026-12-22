@@ -104,7 +104,9 @@ render() { # src dest [domain]: with a domain, its reused certificate (if any) r
 # days and match its key. Only plain paths (no variables) are considered.
 cert_ok() { # crt key domain
   [ -r "$1" ] && [ -r "$2" ] || return 1
-  openssl x509 -in "$1" -noout -checkend 1209600 >/dev/null 2>&1 || return 1
+  # A copy from the server this one stands by for (failover) is used longer: this server cannot get its own yet.
+  case "$1" in "$ROOT/certs-in/"*) left=604800 ;; *) left=1209600 ;; esac
+  openssl x509 -in "$1" -noout -checkend "$left" >/dev/null 2>&1 || return 1
   openssl x509 -in "$1" -noout -checkhost "$3" 2>/dev/null | grep -q 'does match' || return 1
   a="$(openssl x509 -in "$1" -noout -pubkey 2>/dev/null | openssl md5 2>/dev/null)"
   b="$(openssl pkey -in "$2" -pubout 2>/dev/null | openssl md5 2>/dev/null)"
@@ -445,6 +447,26 @@ for src in "$RENDERED"/extra/*.conf; do
   fi
 done
 rm -f "$DUMP"
+
+# 4) failover: the certificates of protected addresses for the server that
+# stands by. The agent asks for them by name and checks each pair itself (it
+# may read while one is being replaced).
+OUT="$ROOT/certs-out"
+if [ -f "$OUT/wanted" ]; then
+  while read -r d; do
+    if ! valid_domain "$d"; then continue; fi
+    crt="/etc/letsencrypt/live/$d/fullchain.pem"; key="/etc/letsencrypt/live/$d/privkey.pem"
+    if [ -f "$EXTERNAL/$d" ]; then read -r crt key < "$EXTERNAL/$d" || true; fi
+    if [ ! -r "$crt" ] || [ ! -r "$key" ]; then continue; fi
+    if cmp -s "$crt" "$OUT/$d.crt" && cmp -s "$key" "$OUT/$d.key"; then continue; fi
+    (umask 077 && cp "$key" "$OUT/.new.key" && cp "$crt" "$OUT/.new.crt" \
+      && mv "$OUT/.new.key" "$OUT/$d.key" && mv "$OUT/.new.crt" "$OUT/$d.crt")
+  done < "$OUT/wanted"
+  # shellcheck disable=SC2010 # file names are domain names Hangar wrote
+  ls -1 "$OUT" | grep -E '\.(crt|key)$' | while read -r f; do
+    grep -qxF "${f%.*}" "$OUT/wanted" || rm -f "$OUT/$f"
+  done
+fi
 
 # Triggered again while this ran: once more, from the newer lists.
 if [ "$(head -n 1 "$ROOT/trigger" 2>/dev/null)" != "$TOKEN" ]; then exec sh "$0"; fi

@@ -129,6 +129,20 @@ import {
   writeAppEnv,
 } from './apps.ts';
 import { log, publicDetail, routeResult } from './log.ts';
+import {
+  failoverCheck,
+  failoverGroups,
+  failoverPair,
+  failoverStatus,
+  failoverUnpair,
+  makeCopy,
+  protectApp,
+  removeCopy,
+  startFailover,
+  unprotectApp,
+} from './failover.ts';
+import { exportCerts, importCerts } from './failover-certs.ts';
+import { guardCall } from './failover-local.ts';
 
 // Validated configuration; an empty HANGAR_AGENT_TOKEN (or any invalid
 // value) stops the agent here with the list of problems.
@@ -352,8 +366,28 @@ route('POST', '/services/:slug/restore', async (p, b) => restoreService(p.slug, 
 route('POST', '/apps/:slug/deploy', async (p, b) => deployApp(p.slug, b ?? {}));
 route('POST', '/apps/:slug/run-image', async (p, b) => runImage(p.slug, b ?? {}));
 route('POST', '/apps/:slug/activate', async (p, b) =>
-  activate(p.slug, b?.container ?? '', b?.keepImages ?? [], b?.keepSites),
+  activate(p.slug, b?.container ?? '', b?.keepImages ?? [], b?.keepSites, b?.deploy),
 );
+// Failover (optional): failover.ts.
+route('GET', '/failover', async () => failoverStatus());
+route('POST', '/failover/check', async () => failoverCheck());
+route('PUT', '/failover', async (_p, b) => failoverPair(b ?? {}));
+route('DELETE', '/failover', async () => failoverUnpair());
+route('PUT', '/failover/groups', async (_p, b) => failoverGroups(b ?? {}));
+route('POST', '/failover/switch', async (_p, b) =>
+  guardCall('POST', '/switch', { group: String(b?.group ?? '') }, 5 * 60_000),
+);
+route('POST', '/failover/release', async (_p, b) =>
+  guardCall('POST', '/release', { group: String(b?.group ?? '') }, 60_000),
+);
+route('POST', '/failover/retire', async () => guardCall('POST', '/retire', {}, 60_000));
+route('POST', '/failover/hold', async (_p, b) => guardCall('POST', '/hold', { ms: Number(b?.ms) || 0 }, 60_000));
+route('PUT', '/failover/apps/:slug', async (p, b) => protectApp(p.slug, b ?? {}));
+route('DELETE', '/failover/apps/:slug', async (p) => unprotectApp(p.slug));
+route('PUT', '/failover/copies/:slug', async (p, b) => makeCopy(p.slug, b ?? {}));
+route('DELETE', '/failover/copies/:slug', async (p) => removeCopy(p.slug));
+route('POST', '/failover/certs/export', async (_p, b) => exportCerts(b ?? {}));
+route('PUT', '/failover/certs', async (_p, b) => importCerts(b ?? {}));
 route('POST', '/apps/:slug/static/prepare', async (p, b) => prepareStatic(p.slug, String(b?.image ?? '')));
 route('POST', '/apps/:slug/containers/:container/:act', async (p) => appAction(p.slug, p.act, p.container));
 route('DELETE', '/apps/:slug', async (p, b) => deleteApp(p.slug, b?.receipt, b?.origin));
@@ -495,6 +529,9 @@ setInterval(() => void migrationSweep(), 3600_000).unref();
 // Projects made before Realtime became optional keep it; postgres-meta stops when idle.
 migrateFeatures().catch((e) => log.error('projects', `features migration: ${e.message}`));
 setInterval(() => reapMeta().catch((e) => log.error('projects', `meta reaper: ${e.message}`)), 60_000).unref();
+
+// Failover, if this server is paired: its guard keeps running.
+startFailover();
 
 // A joined server: take requests from the panel too.
 connectPanel(dispatch, PROXY_MODE);

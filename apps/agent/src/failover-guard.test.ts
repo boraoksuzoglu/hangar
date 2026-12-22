@@ -274,7 +274,7 @@ class Server {
     });
   }
   start(g: string) {
-    if (this.stopping.has(g) || this.switching.has(g)) return;
+    if (this.running.has(g) || this.stopping.has(g) || this.switching.has(g)) return;
     const { w } = this;
     const other = w.servers[this.peer];
     if (other.live(g)) w.problem(`${g} started on ${this.me} while live on ${this.peer}`);

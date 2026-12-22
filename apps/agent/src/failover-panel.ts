@@ -27,6 +27,7 @@ import { AgentError, HANGAR_HOME } from './projects.ts';
 import { REGISTRY_SCHEMA } from './schema.ts';
 
 const DATA = path.join(HANGAR_HOME, 'data');
+const CORE_USER = 1000;
 const settingsFile = () => path.join(store.dir, 'core.env');
 const tokenFile = () => path.join(store.dir, 'core.token');
 const TOKEN_RE = /^hgn_[A-Za-z0-9_-]{43}$/;
@@ -120,6 +121,11 @@ export async function makePanelCopy(input: { port?: unknown; env?: unknown }) {
     const there = (await run('docker', ['inspect', '-f', '{{.Id}}', PANEL_BOX], { timeoutMs: 20_000 })).code === 0;
     if (!there || store.desired(PANEL)?.spec !== spec) {
       await fs.mkdir(DATA, { recursive: true, mode: 0o700 });
+      // This agent has written here already (the code of apps): as root, where the core cannot.
+      for (const at of [DATA, path.join(DATA, 'uploads')]) {
+        await fs.mkdir(at, { recursive: true });
+        await fs.chown(at, CORE_USER, CORE_USER);
+      }
       await fs.writeFile(settingsFile(), text, { mode: 0o600 });
       await fs.chmod(settingsFile(), 0o600);
       await run('docker', ['rm', '-f', PANEL_BOX], { timeoutMs: 60_000 });
@@ -138,7 +144,7 @@ export function coreArgs(image: string) {
     ...['--name', PANEL_BOX],
     ...['--restart', 'no'],
     ...['--network', 'host'],
-    ...['--user', '1000:1000'],
+    ...['--user', `${CORE_USER}:${CORE_USER}`],
     ...['--env-file', settingsFile()],
     ...['-e', 'HANGAR_DATA=/data'],
     ...['-e', 'HANGAR_AGENT_SOCKET=/run/hangar/agent.sock'],

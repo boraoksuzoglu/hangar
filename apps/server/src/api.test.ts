@@ -11605,7 +11605,7 @@ test('failover: only admins, only between paired servers, and a protected app is
   const refused = async (method: string, p: string, body?: unknown) => (await send(method, p, body)).json.code;
   assert.equal(await refused('DELETE', '/apps/fo-app', { confirm: 'fo-app' }), 'FAILOVER_PROTECTED');
   assert.equal(await refused('POST', '/apps/fo-app/move', { server: 'fo-node' }), 'FAILOVER_PROTECTED');
-  assert.equal(await refused('PATCH', '/apps/fo-app', { folders: ['/data'] }), 'FAILOVER_PROTECTED');
+  assert.equal(await refused('PATCH', '/apps/fo-app', { catchAll: true }), 'FAILOVER_PROTECTED');
   assert.equal(await refused('DELETE', '/servers/990'), 'SERVER_IN_FAILOVER_PAIR');
   assert.equal(await refused('DELETE', '/failover/pairs/99'), 'FAILOVER_PAIR_IN_USE');
   reg.exec(`

@@ -5,6 +5,7 @@ import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import fs from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import type http from 'node:http';
@@ -547,19 +548,23 @@ api.put('/apps/:slug/source/archive', async (c) => {
   const body = c.req.raw.body;
   if (!body) throw new HttpError(400, 'ARCHIVE_REQUIRED');
   let size = 0;
-  const out = fs.createWriteStream(file, { mode: 0o644 });
+  // pipeline: a file that cannot be written (no space, no permission) fails this request only.
   try {
-    for await (const chunk of body as unknown as AsyncIterable<Uint8Array>) {
-      size += chunk.length;
-      if (size > 200 * 1024 * 1024) throw new HttpError(413, 'ARCHIVE_TOO_LARGE');
-      if (!out.write(chunk)) await new Promise<void>((r) => out.once('drain', () => r()));
-    }
+    await pipeline(
+      body as unknown as AsyncIterable<Uint8Array>,
+      async function* (chunks: AsyncIterable<Uint8Array>) {
+        for await (const chunk of chunks) {
+          size += chunk.length;
+          if (size > 200 * 1024 * 1024) throw new HttpError(413, 'ARCHIVE_TOO_LARGE');
+          yield chunk;
+        }
+      },
+      fs.createWriteStream(file, { mode: 0o644 }),
+    );
   } catch (e) {
-    out.destroy();
     fs.rmSync(file, { force: true });
     throw e;
   }
-  await new Promise<void>((r) => out.end(() => r()));
   // A large upload takes a while: still allowed, and still the same app?
   const still = m && !sessionUser(getCookie(c, SESSION_COOKIE)) ? tokenUser(m[1])?.user : user;
   const now = still && getApp(a.slug);

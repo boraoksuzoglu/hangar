@@ -86,7 +86,8 @@ async function askHelper(domains: string[]) {
   }
 }
 
-async function caddyCerts(domain: string): Promise<Cert[]> {
+/** Those Caddy got itself. */
+async function ownCerts(domain: string): Promise<Cert[]> {
   const caddy = (args: string[]) =>
     run('docker', ['exec', agentConfig().caddyContainer, ...args], { timeoutMs: 30_000 });
   const found = await caddy(['find', '/data/caddy/certificates', '-name', `${domain}.crt`]);
@@ -95,9 +96,15 @@ async function caddyCerts(domain: string): Promise<Cert[]> {
     const [crt, key] = [await caddy(['cat', file]), await caddy(['cat', file.replace(/\.crt$/, '.key')])];
     if (crt.code === 0 && key.code === 0) own.push({ crt: crt.stdout, key: key.stdout });
   }
-  const copy = await copiedCert(domain);
-  return copy ? [...own, ...(await pairAt(received(), [copy]))] : own;
+  return own;
 }
+
+async function caddyCerts(domain: string): Promise<Cert[]> {
+  const copy = await copiedCert(domain);
+  return [...(await ownCerts(domain)), ...(copy ? await pairAt(received(), [copy]) : [])];
+}
+
+const print = (c: Cert) => new X509Certificate(c.crt).fingerprint256;
 
 /**
  * Keeps certificates from the other server. Those already here stay for the
@@ -115,6 +122,7 @@ export async function importCerts(input: { certs?: Record<string, Cert>; keep?: 
   await fs.chmod(dir, 0o700);
   const rejected: Record<string, string> = {};
   const keep = new Set<string>();
+  const own: string[] = [];
   let changed = false;
   for (const d of names(input.keep)) {
     const have = domains.includes(d) ? null : await copiedCert(d);
@@ -126,6 +134,13 @@ export async function importCerts(input: { certs?: Record<string, Cert>; keep?: 
     if (problem) {
       rejected[d] = problem;
       if (before) keep.add(before);
+      continue;
+    }
+    // Its own, back from the other server. Caddy must not get it as a file as
+    // well: it drops a certificate it has twice when it loads new settings.
+    if (agentConfig().proxyMode === 'caddy' && (await ownCerts(d)).some((c) => print(c) === print(certs[d]))) {
+      own.push(d);
+      if (before) changed = true;
       continue;
     }
     const base = `${d}-${createHash('sha256').update(certs[d].crt).digest('hex').slice(0, 12)}`;
@@ -158,7 +173,7 @@ export async function importCerts(input: { certs?: Record<string, Cert>; keep?: 
   for (const f of await fs.readdir(dir))
     if (!keep.has(f.replace(/\.(crt|key)$/, ''))) await fs.rm(path.join(dir, f), { force: true });
   if (changed && agentConfig().proxyMode === 'nginx') await triggerHelper();
-  return { changed, rejected, have: [...keep].map((b) => b.replace(/-[0-9a-f]{12}$/, '')) };
+  return { changed, rejected, have: [...own, ...[...keep].map((b) => b.replace(/-[0-9a-f]{12}$/, ''))] };
 }
 
 /** The name (without .crt / .key) of a usable copy for this address. */

@@ -19,6 +19,7 @@ after(() => fs.rmSync(HOME, { recursive: true, force: true }));
 const { store, whileChanging, setDesired, restartPolicy, guardSocket } = await import('./failover-local.ts');
 const { guardArgs, watchGuard } = await import('./failover.ts');
 const { certProblem, importCerts, copiedCert } = await import('./failover-certs.ts');
+const { agentConfig } = await import('./config.ts');
 const { renderCaddyfile } = await import('./proxy-caddy.ts');
 
 const app = { container: 'hangar-app-web-1', port: 4001, workers: [], stopped: false, deploy: 1 };
@@ -150,6 +151,31 @@ test('certificates for the server that stands by', async () => {
   await importCerts({ certs: {} });
   assert.equal(await copiedCert('app.example.com'), null);
   await assert.rejects(importCerts({ certs: { '../x': one } }), /invalid domain/);
+});
+
+test('caddy: its own certificate, back from the other server, is not used as a copy', async () => {
+  const [own, renewed] = [cert('own.example.com', 60), cert('own.example.com', 80)];
+  // `docker exec caddy find|cat` on a folder instead of the container.
+  const [bin, data] = [path.join(HOME, 'bin'), path.join(HOME, 'caddy-data')];
+  for (const d of [bin, data]) fs.mkdirSync(d);
+  fs.writeFileSync(path.join(data, 'own.example.com.crt'), own.crt);
+  fs.writeFileSync(path.join(data, 'own.example.com.key'), own.key);
+  const shim = `#!/bin/sh\nshift 2\n[ "$1" = find ] && { shift 2; exec find '${data}' "$@"; }\nexec "$@"\n`;
+  fs.writeFileSync(path.join(bin, 'docker'), shim, { mode: 0o755 });
+  const { PATH } = process.env;
+  process.env.PATH = `${bin}:${PATH}`;
+  agentConfig().proxyMode = 'caddy';
+  try {
+    const r = await importCerts({ certs: { 'own.example.com': own } });
+    assert.deepEqual([r.have, await copiedCert('own.example.com')], [['own.example.com'], null]);
+    await importCerts({ certs: { 'own.example.com': renewed } });
+    assert.ok(await copiedCert('own.example.com'), 'one that was renewed over there is');
+    assert.equal((await importCerts({ certs: { 'own.example.com': own } })).changed, true);
+    assert.equal(await copiedCert('own.example.com'), null);
+  } finally {
+    process.env.PATH = PATH;
+    agentConfig().proxyMode = 'nginx';
+  }
 });
 
 test('caddy serves a copied certificate instead of requesting one', () => {

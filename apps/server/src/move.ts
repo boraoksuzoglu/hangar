@@ -234,17 +234,15 @@ async function startAgain(r: MoveRecord, path: string, server: number | null = r
 
 // ---------------- apps ----------------
 
-/**
- * Refuses a move of the app to `to`. `withService`: a service it uses that
- * moves along. Returns whether data of persistent folders has to travel.
- */
-async function checkAppMove(user: User, a: A.App, to: number | null, identity: unknown, withService?: string) {
+/** What the registry says against a move of the app to `to`. `withService`: a service it uses that moves along. */
+function appMoveRules(a: A.App, to: number | null, withService?: string) {
   // Not started against a project or service disaster recovery did not bring
   // back (or one being restored): the move's deploy would start it there.
   const held = A.recoveryBlockers(a);
+  // Nor without the data of its own folders: it would start with empty ones there.
+  if (a.folders_hold && a.folders !== '[]') held.push('its persistent folders');
   if (held.length) throw new HttpError(409, 'APP_RECOVERY_INCOMPLETE', { what: held.join(', ') });
-  // Only to servers the owner may use (their quota).
-  await quota.enforce(user, a.owner_id, { kind: 'app', slug: a.slug, server: to });
+  foldersFree(a);
   // An original an earlier move keeps there, or an unfinished copy Hangar cannot prove is its own.
   keptThere('app', a.slug, to);
   const left = leftoverOf(db, 'app', a.slug, to);
@@ -264,9 +262,14 @@ async function checkAppMove(user: User, a: A.App, to: number | null, identity: u
   }
   // A catch-all app needs a target server without one.
   catchAllFree(a, to);
+}
+
+/** Refuses a move of the app to `to`. Returns whether data of persistent folders has to travel. */
+async function checkAppMove(user: User, a: A.App, to: number | null, identity: unknown, withService?: string) {
+  appMoveRules(a, to, withService);
+  // Only to servers the owner may use (their quota).
+  await quota.enforce(user, a.owner_id, { kind: 'app', slug: a.slug, server: to });
   if (!(await foldersWithData(a)).length) return false;
-  // Data disaster recovery did not bring back yet: empty folders would travel.
-  if (a.folders_hold) throw new HttpError(409, 'APP_RECOVERY_INCOMPLETE', { what: 'its persistent folders' });
   identityOf({ identity });
   await backupsOn();
   await nodes.agentOn(to, 'GET', `/apps/${a.slug}/folders`, undefined, 60_000).catch((e) => {
@@ -280,18 +283,20 @@ async function checkAppMove(user: User, a: A.App, to: number | null, identity: u
 export async function moveApp(user: User, a: A.App, input: { server?: unknown; identity?: unknown }) {
   const to = target(input.server, a.server_id ?? null);
   const from = a.server_id ?? null;
-  if (!(await checkAppMove(user, a, to, input.identity))) {
-    const m = await startAppMove(user, a, to);
-    return { deploymentId: m.deploymentId, from: label(from), to: label(to) };
-  }
+  if (moving.has(`app:${a.slug}`)) throw new HttpError(409, 'MOVE_IN_PROGRESS');
+  const keeps = await checkAppMove(user, a, to, input.identity);
   // The checks above awaited: read it again. No await from here to the
   // journal record (startAppMove), so what is refused is told now.
   const now = A.getApp(a.slug);
   if (!now || !same(now.server_id, from)) throw new HttpError(409, 'MOVE_CHANGED_MEANWHILE');
   if (moving.has(`app:${a.slug}`)) throw new HttpError(409, 'MOVE_IN_PROGRESS');
+  appMoveRules(now, to);
+  if (!keeps) {
+    const m = await startAppMove(user, now, to);
+    return { deploymentId: m.deploymentId, from: label(from), to: label(to) };
+  }
   if (A.heldForMove(now)) throw new HttpError(409, 'APP_MOVING');
   busyForMove(now);
-  foldersFree(now);
   void startAppMove(user, now, to, { identity: identityOf(input) }).then(
     (m) => m.finished.catch((e) => log.error('move', `move ${a.slug}: ${(e as Error).message}`)),
     (e) => log.error('move', `move ${a.slug}: ${(e as Error).message}`),
@@ -305,18 +310,20 @@ export async function moveApp(user: User, a: A.App, input: { server?: unknown; i
  * there. Its deploy on the target then finds the folders in place.
  */
 async function bringFolders(user: User, a: A.App, r: MoveRecord, identity: string | undefined) {
-  const data = await foldersWithData(a);
-  if (!data.length) return;
+  if (!(await foldersWithData(a)).length) return;
   // Data that came into being after the checks.
   if (!identity) throw new HttpError(400, 'MOVE_BACKUP_KEY_REQUIRED');
   const running = a.status === 'live' && !A.liveSite(a).static;
   // Recorded first: a restart in between must not leave it reading as running.
-  step(r, 'freeze', { sourceStopped: true, stoppedApps: running ? [a.slug] : [] });
+  // (A static site goes on serving: nothing of it writes to the folders.)
+  step(r, 'freeze', { sourceStopped: running || a.status === 'stopped', stoppedApps: running ? [a.slug] : [] });
   if (running) await A.appAction(user, a, 'stop', { move: true });
   if (a.live_deployment_id) await J.stopWorkers(a);
   const jobs = J.runningJobsOf(a);
   if (jobs.length) throw new Error(`a cron job is still running (${jobs.join(', ')})`);
   step(r, 'backup');
+  // Read once nothing writes any more: all of it has to travel.
+  const data = await foldersWithData(a);
   const b = await backupFolders(a, 'manual', user.id, { move: true });
   if (b?.status !== 'ok' || !b.prefix) throw new Error(`the backup of its persistent folders failed: ${b?.message}`);
   step(r, 'restore');
@@ -629,7 +636,10 @@ export async function moveService(user: User, s: S.Service, input: { server?: un
   // Nothing of its apps may be writing outside the freeze: no deploy under
   // way, no cron job running. From here on (no await in between) their
   // deploys, jobs, starts and stops are held until the move is over.
-  for (const a of apps) busyForMove(a);
+  for (const a of apps) {
+    busyForMove(a);
+    foldersFree(a);
+  }
   const once_ = once(`service:${s.slug}`);
   const holds = apps.map((a) => A.holdForMove(a.id));
   const done = () => {

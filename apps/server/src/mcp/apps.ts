@@ -342,7 +342,7 @@ export function appTools(): Tool[] {
       name: 'app_move',
       title: 'Move app to another server',
       description:
-        'Moves an app to another server (see hangar_status servers): its env and source are copied, it is built and started there, then its address follows and the original stops; it is kept on the old server until an admin removes it (hangar_moved_originals). If the build fails it stays where it was. Apps with data in persistent folders move only in the panel (app → Settings → Move to another server): the data travels through an encrypted backup, which needs the backup key. Apps that use a service move together with that service (panel: service → Move to another server; services and Supabase projects move from their encrypted backups, which needs the backup key, so only in the panel). Admin only.',
+        'Moves an app to another server (see hangar_status servers): its env and source are copied, it is built and started there, then its address follows and the original stops; it is kept on the old server until an admin removes it (hangar_moved_originals). If the build fails it stays where it was. Apps with data in persistent folders move only in the panel (app → Manage → Move to another server): the data travels through an encrypted backup, which needs the backup key. Apps that use a service move together with that service (panel: service → Move to another server; services and Supabase projects move from their encrypted backups, which needs the backup key, so only in the panel). Admin only.',
       input: {
         type: 'object',
         properties: {

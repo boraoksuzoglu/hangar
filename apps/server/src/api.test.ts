@@ -10971,12 +10971,13 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
     });
     assert.equal(c.status, 201, c.text);
     await waitApp(slug, admin, (j) => j.app.status === 'live');
-    appFolderData.set(slug, [
+    const data = [
       { path: '/data', bytes: 10, used: true },
       // Taken off the list earlier; one of them inside a folder in use.
       { path: '/old', bytes: 5, used: false },
       { path: '/data/cache', bytes: 5, used: false },
-    ]);
+    ];
+    appFolderData.set(slug, data);
     const go = (body: object = { identity: KEY }) =>
       call(`/api/apps/${slug}/move`, { method: 'POST', cookie: admin, body: { server: 'mvnode', ...body } });
     const last = () => moves().find((x: { kind: string; slug: string }) => x.kind === 'app' && x.slug === slug);
@@ -10998,6 +10999,13 @@ test('moves: write freeze, dependency checks, destination receipts, failures and
     r = await go();
     assert.deepEqual([r.status, r.json.code, r.json.params], [409, 'MOVE_TARGET_OUTDATED', { server: 'mvnode' }]);
     nodeNoFolders = false;
+    // Disaster recovery has not brought its folders back: it would start with empty ones there.
+    appFolderData.delete(slug);
+    reg.prepare('UPDATE apps SET folders_hold = 1 WHERE slug = ?').run(slug);
+    r = await go();
+    assert.deepEqual([r.status, r.json.code], [409, 'APP_RECOVERY_INCOMPLETE'], r.text);
+    reg.prepare('UPDATE apps SET folders_hold = 0 WHERE slug = ?').run(slug);
+    appFolderData.set(slug, data);
     assert.equal(last(), undefined);
     assert.equal(actions().length, quiet);
 

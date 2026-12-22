@@ -84,7 +84,11 @@ function world(random: () => number = () => 0, slow = false) {
   const late = async () => {
     if (!slow || random() > 0.15) return;
     const until = w.now + 1_000 * Math.ceil(random() * 4);
-    while (w.now < until) await new Promise((ok) => setImmediate(ok));
+    // Not for ever: the clock stands still once the test is over.
+    for (let i = 0, at = w.now; w.now < until && i < 500; i++) {
+      await new Promise((ok) => setImmediate(ok));
+      if (w.now !== at) [i, at] = [0, w.now];
+    }
   };
   const pgOf = (me: Name): Pg => ({
     pgPassword: () => 'x',

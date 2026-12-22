@@ -6,8 +6,9 @@ name: E2E
 # wipes the machine and brings everything back with ./hangar restore-all.
 #
 # Two more jobs use two servers: one moves an app between them
-# (tests/ci/e2e-move.mjs), one lets them fail (tests/ci/e2e-failover.mjs).
-# Another one lets a database with a live copy fail (tests/ci/failover-pg.mjs).
+# (tests/ci/e2e-move.mjs), one lets them fail (tests/ci/e2e-failover.mjs, and
+# e2e-failover-data.mjs for an app with a database).
+# Another job lets a database with a live copy fail (tests/ci/failover-pg.mjs).
 #
 # The script is destructive, so it only ever runs on a GitHub-hosted runner:
 # a fresh VM that is thrown away after the job. It needs no secrets (the
@@ -77,10 +78,16 @@ jobs:
         run: node tests/ci/e2e-move.mjs
 
   failover:
-    name: Two servers (failover)
+    name: Two servers (${{ matrix.name }})
     if: github.event_name != 'schedule' || github.repository == 'boraoksuzoglu/hangar'
     runs-on: ubuntu-24.04
     timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: failover, script: e2e-failover.mjs }
+          - { name: failover with a database, script: e2e-failover-data.mjs }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -90,7 +97,9 @@ jobs:
         with:
           node-version: 24
       - name: Kill, cut off and switch two servers
-        run: node tests/ci/e2e-failover.mjs
+        run: node "tests/ci/$SCRIPT"
+        env:
+          SCRIPT: ${{ matrix.script }}
 
   failover-pg:
     name: Live copy of a database (${{ matrix.image }})

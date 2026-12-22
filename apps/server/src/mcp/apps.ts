@@ -366,7 +366,7 @@ export function appTools(): Tool[] {
       name: 'app_failover',
       title: 'Failover of an app',
       description:
-        'Failover (optional): the app has a ready copy on a second server, which starts it by itself within about two and a half minutes when the first one is lost; never on both at once. The two servers are paired in the panel (Settings → Servers). Actions: status (where it runs, whether the copy is ready, what is in the way), protect {way_back?} (also changes way_back), unprotect, switch (moves it to the other server now, also the way back; visitors wait a few seconds, nothing is lost). Admin only.',
+        'Failover (optional): the app has a ready copy on a second server, which starts it by itself within about two and a half minutes when the first one is lost; never on both at once. PostgreSQL services it uses are copied live and move along, with every other app that uses them (turning it on or off restarts the database once). The two servers are paired in the panel (Settings → Servers). Actions: status (where it runs, whether the copy is ready, what would move along, what is in the way), protect {way_back?} (also changes way_back), unprotect, switch (moves it to the other server now, also the way back; visitors wait a few seconds, nothing is lost). Admin only.',
       input: {
         type: 'object',
         properties: {

@@ -17,10 +17,14 @@ import {
 } from './ui.tsx';
 
 type State = 'ready' | 'preparing' | 'switching';
-type Problem = 'owner-unreachable' | 'standby-unreachable' | 'copy-failed' | 'certificates-missing' | 'dns-by-hand';
+type Problem =
+  'owner-unreachable' | 'standby-unreachable' | 'copy-failed' | 'data-behind' | 'certificates-missing' | 'dns-by-hand';
 type WayBack = 'button' | 'night';
 type Group = {
   apps: { slug: string; name: string }[];
+  services: { slug: string; name: string }[];
+  data: 'complete' | 'copying' | 'behind' | 'unknown' | null;
+  dataError: string | null;
   server: string;
   standby: string;
   home: string;
@@ -42,14 +46,21 @@ type PairServer = {
   problems: Record<string, string>;
 };
 type Pair = { id: number; port: number; servers: PairServer[]; groups: Group[] };
-type AppView = { paired: boolean; standby: string | null; obstacle: string | null; group: Group | null };
+type AppView = {
+  paired: boolean;
+  standby: string | null;
+  obstacle: { code: string; params?: Record<string, unknown> } | null;
+  together: string[];
+  group: Group | null;
+};
 
 // The API's name for the main server while it has none of its own.
 const useServerName = () => {
   const { t } = useTranslation('common');
   return (name: string) => (name === 'Main server' ? t('serverPicker.main') : name);
 };
-const text = (code: string) => errorText(new ApiError(409, code, code));
+const text = (o: { code: string; params?: Record<string, unknown> }) =>
+  errorText(new ApiError(409, o.code, o.code, o.params));
 
 function StateBadge({ g }: { g: Group }) {
   const { t } = useTranslation('failover');
@@ -129,7 +140,7 @@ export function FailoverSection({ servers }: { servers: { name: string; label: s
                 {p.groups.map((g) => (
                   <li key={g.apps[0]?.slug} className="flex flex-wrap items-center justify-between gap-2">
                     <span className="min-w-0 truncate">
-                      {formatList(g.apps.map((a) => a.name))}{' '}
+                      {formatList([...g.apps, ...g.services].map((x) => x.name))}{' '}
                       <span className="text-muted">{t('pair.runsOn', { server: nameOf(g.server) })}</span>
                     </span>
                     <StateBadge g={g} />
@@ -288,7 +299,18 @@ export function FailoverCard({ slug, onChange }: { slug: string; onChange: () =>
     >
       {!g ? (
         <>
-          {data.obstacle ? <Notice>{text(data.obstacle)}</Notice> : <p className="text-sm">{t('app.what')}</p>}
+          {data.obstacle ? (
+            <Notice>{text(data.obstacle)}</Notice>
+          ) : (
+            <>
+              <p className="text-sm">{t('app.what')}</p>
+              {data.together.length > 0 && (
+                <Notice>
+                  {t('app.together', { names: formatList(data.together), standby: nameOf(data.standby ?? '') })}
+                </Notice>
+              )}
+            </>
+          )}
           <ErrorBox error={err} />
           <Button
             variant="primary"
@@ -302,6 +324,17 @@ export function FailoverCard({ slug, onChange }: { slug: string; onChange: () =>
       ) : (
         <>
           {!g.atHome && <Notice tone="warn">{t('app.away', { home: g.home, server: g.server })}</Notice>}
+          {g.apps.length + g.services.length > 1 && (
+            <p className="text-sm">
+              {t('app.along', {
+                names: formatList([...g.services, ...g.apps.filter((a) => a.slug !== slug)].map((x) => x.name)),
+              })}
+              {(g.data === 'complete' || g.data === 'copying') && (
+                <> {t(`data.${g.data}`, { server: g.server, standby: g.standby })}</>
+              )}
+            </p>
+          )}
+          {g.dataError && <p className="text-xs break-words text-muted">{g.dataError}</p>}
           {g.problems.map((p) => (
             <Notice key={p} tone={p === 'dns-by-hand' ? 'info' : 'warn'}>
               {t(`problem.${p}`, { server: g.server, standby: g.standby })}

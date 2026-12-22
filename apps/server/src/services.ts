@@ -155,6 +155,12 @@ export async function waitForService(slug: string) {
   await jobs.get(slug);
 }
 
+/** Its live copy on another server has to stay the same, and only the guards start and stop it (failover.ts). */
+export function notInFailover(s: Pick<Service, 'slug' | 'name'>) {
+  if (db.prepare(`SELECT 1 FROM failover_members WHERE kind = 'service' AND slug = ?`).get(s.slug))
+    throw new HttpError(409, 'FAILOVER_SERVICE_PROTECTED', { service: s.name });
+}
+
 export function linkedApps(slug: string) {
   return db
     .prepare(
@@ -265,6 +271,7 @@ export async function createService(
 
 export async function serviceAction(user: User, s: Service, act: string) {
   if (!['start', 'stop', 'restart'].includes(act)) throw new HttpError(400, 'UNKNOWN_ACTION');
+  notInFailover(s);
   if (busy(s.slug)) throw new HttpError(409, 'SERVICE_BUSY');
   // Starting a stopped service takes memory again (the owner's quota).
   if (act === 'start' && s.status === 'stopped')
@@ -323,6 +330,7 @@ export async function updateService(user: User, s: Service, input: { name?: unkn
 // Change the size (and Redis mode): the agent recreates the containers with
 // the new limits and settings; data stays. A stopped service stays stopped.
 export async function setSize(user: User, s: Service, input: { size?: unknown; mode?: unknown; cpus?: unknown }) {
+  notInFailover(s);
   const t = (await templates()).find((x) => x.id === s.template);
   if (!t?.sizes) throw new HttpError(400, 'SERVICE_SIZE_NOT_CHANGEABLE');
   const { size, mode } = pickSize(t, input, true);
@@ -371,6 +379,7 @@ export async function setSize(user: User, s: Service, input: { size?: unknown; m
 }
 
 export async function setPublic(user: User, s: Service, open: boolean) {
+  notInFailover(s);
   const t = (await templates()).find((x) => x.id === s.template);
   if (!t?.tcp) throw new HttpError(400, 'SERVICE_EXPOSE_DATABASES_ONLY');
   if (busy(s.slug)) throw new HttpError(409, 'SERVICE_BUSY');
@@ -387,6 +396,7 @@ export async function setPublic(user: User, s: Service, open: boolean) {
 
 export async function deleteService(user: User, s: Service, confirm: unknown, options: { skipBackup?: boolean } = {}) {
   if (confirm !== s.slug) throw new HttpError(400, 'SERVICE_CONFIRM_SLUG_MISMATCH');
+  notInFailover(s);
   if (busy(s.slug)) throw new HttpError(409, 'SERVICE_BUSY');
   const apps = linkedApps(s.slug);
   if (apps.length) throw new HttpError(409, 'SERVICE_LINKED_TO_APPS', { apps: apps.map((a) => a.name).join(', ') });
@@ -599,6 +609,7 @@ export async function restoreService(user: User, s: Service, input: { source?: u
   if (user.role !== 'admin' && !(owner && canAccessService(user, owner))) throw new HttpError(404, 'BACKUP_NOT_FOUND');
   if (typeof input.identity !== 'string' || !input.identity.includes('AGE-SECRET-KEY-1'))
     throw new HttpError(400, 'BACKUP_KEY_REQUIRED');
+  notInFailover(s);
   if (busy(s.slug)) throw new HttpError(409, 'SERVICE_BUSY');
   audit(user.id, 'service.restore', s.slug, source);
   setStatus(s.id, 'restoring', `Restoring: ${source}`);

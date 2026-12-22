@@ -6,14 +6,15 @@ description: 'Optional: two servers that stand in for each other. If one is lost
 Failover is **optional** and off until you turn it on. You pair two of your servers and choose which apps are protected. Each protected app keeps a ready copy on the other server. If its server is lost, the other one starts the copy within about two and a half minutes, without anyone pressing a button.
 
 <Callout type="warn">
-  Failover is in **beta** and protects apps that keep no data on their server. An app that uses a service (PostgreSQL,
-  Redis…) or persistent folders cannot be protected yet: the panel says so. An app that uses a Supabase project can be,
-  but the project itself does not move. Failover does not replace [backups](/docs/backups).
+  Failover is in **beta**. It protects apps and the [PostgreSQL services](/docs/services) they use. An app that uses
+  another service (Redis, MariaDB…) or persistent folders cannot be protected yet: the panel says so. An app that uses a
+  Supabase project can be, but the project itself does not move. Failover does not replace [backups](/docs/backups): a
+  table deleted by mistake is deleted in the copy at once.
 </Callout>
 
 ## What you need
 
-- **Two servers in the panel** ([joining a server](/docs/servers#joining-a-server)). Put them at **different providers**: an outage of a whole provider or data centre then takes only one of them. The processor type may differ; the copy is then built on the second server.
+- **Two servers in the panel** ([joining a server](/docs/servers#joining-a-server)). Put them at **different providers**: an outage of a whole provider or data centre then takes only one of them. The processor type may differ for apps without a database; the copy is then built on the second server. A database needs the same type on both.
 - **Backup storage that can refuse a second write** (conditional writes): Cloudflare R2 and AWS S3 can. Both servers write there who is in charge. Hangar tests this when you pair them.
 - **One open TCP port** on both servers (7443 unless you choose another). Allow only the other server's address in both firewalls. The connection is encrypted and each side proves that it holds the pair's key.
 - **DNS that Hangar can change**: [Cloudflare connected](/docs/domains#dns-automation). Without it the app still moves, but visitors only follow through the first server while that one is up; after an outage you change the records by hand.
@@ -26,6 +27,20 @@ A pair makes about 260,000 small writes to the storage per month. Cloudflare R2 
 2. **App → Manage → Failover → Turn on.** The copy is made in the background. The app is protected once it says **Copy ready**.
 
 From then on every deploy also goes to the copy, with the app's settings, secret files and certificates.
+
+## Apps with a database
+
+An app moves together with the PostgreSQL services it uses, and with every other app that uses the same ones. The panel lists what would move along before you turn failover on. Turning it on (and off) restarts the database once, which takes a few seconds; then it is copied to the other server while it keeps running, and followed live from there.
+
+While the copy is complete, the database confirms a change only once **both servers have it on disk**. A takeover therefore loses nothing that an app was told is saved. Three things follow from that:
+
+- **Each change waits for the other server and back.** Between two data centres in the same country that is usually a few milliseconds per transaction. Put the servers on different continents and every write takes that much longer.
+- **If the copy cannot be reached**, changes wait for about 10 to 15 seconds. Then the database goes on without the copy, and you are told. The copy catches up by itself later.
+- **If the server is lost during such a time**, the other one does **not** take over: it would bring back an older state. The app stays down until its server returns. The panel shows this as a problem on the app's page as long as it lasts.
+
+When a lost server returns, its old database is wound back to where the two parted and becomes the copy. If that is not possible, it is copied anew.
+
+A program that sets `synchronous_commit` to `off` or `local` for itself does not wait for the copy, and can lose its last changes in a takeover.
 
 ## When a server is lost
 
@@ -63,7 +78,9 @@ Open WebSocket connections are closed by a switch; clients reconnect.
 - An app cannot be moved or deleted while it is protected; turn failover off first.
 - Failover reacts to a lost **server**. An app that is broken itself, by a bad deploy for example, would be just as broken on the other one.
 - When a machine freezes for minutes and wakes up, an app that moved away meanwhile runs there for a moment until the guard ends it.
-- Path routes, **Send unknown domain names to this app** and apps with services or folders are not supported yet.
+- A protected database cannot be stopped, resized, restored, opened to the internet or moved. Turn failover off for that, then on again.
+- The other server needs free disk space for the whole database, and both keep up to 4 GB of changes for a copy that is away. One that was away for longer is made anew.
+- Path routes, **Send unknown domain names to this app**, persistent folders and services other than PostgreSQL are not supported yet.
 - The guard reaches Docker on its server, like the agent does. The storage key and the DNS token are kept on both servers.
 
 ## With AI tools

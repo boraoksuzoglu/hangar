@@ -11564,6 +11564,7 @@ test('failover: only admins, only between paired servers, and a protected app is
     paired: false,
     standby: null,
     obstacle: null,
+    together: [],
     group: null,
   });
   const send = (method: string, p: string, body: unknown = {}, cookie = admin) =>

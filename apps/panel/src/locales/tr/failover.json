@@ -49,7 +49,9 @@
     "switchBody": "Orada başlarken ziyaretçiler birkaç saniye bekler. Sağlıklı duruma gelmezse olduğu yerde kalır.",
     "switchConfirm": "Geç",
     "movePlanned": "{{server}} sunucusuna geçirildi",
-    "moveTakeover": "{{server}} devraldı"
+    "moveTakeover": "{{server}} devraldı",
+    "together": "{{names}} birlikte geçer. Veritabanı şimdi bir kez yeniden başlar (birkaç saniye), sonra canlı olarak {{standby}} sunucusuna kopyalanır.",
+    "along": "{{names}} ile birlikte geçer."
   },
   "wayBack": {
     "button": "Ben söyleyince dönsün",
@@ -62,6 +64,11 @@
     "standby-unreachable": "{{standby}} sunucusuna ulaşılamıyor: şu anda devralamaz.",
     "copy-failed": "{{standby}} üzerindeki kopya hazırlanamadı. Hangar yeniden dener.",
     "certificates-missing": "{{standby}} üzerinde bir adresin sertifikası henüz yok. Oluşunca Hangar kopyalar.",
-    "dns-by-hand": "Bu adreslerin DNS kayıtlarını Hangar yönetmiyor; kesintiden sonra ziyaretçiler kendiliğinden geçmez. Ayarlar bölümünden Cloudflare bağla ya da kayıtları elle değiştir."
+    "dns-by-hand": "Bu adreslerin DNS kayıtlarını Hangar yönetmiyor; kesintiden sonra ziyaretçiler kendiliğinden geçmez. Ayarlar bölümünden Cloudflare bağla ya da kayıtları elle değiştir.",
+    "data-behind": "{{standby}} şu anda veritabanındaki her şeye sahip değil. O yetişmeden {{server}} çökerse veri kaybolmasın diye {{standby}} devralmaz."
+  },
+  "data": {
+    "complete": "Veritabanında ne varsa {{standby}} üzerinde de var: devralmada veri kaybolmaz.",
+    "copying": "Veritabanı {{standby}} sunucusuna kopyalanıyor. Bitince görevi devralabilir."
   }
 }

@@ -615,6 +615,7 @@ const appsUsing = (service: string) =>
   (db.prepare('SELECT * FROM apps').all() as A.App[]).filter((a) => A.linkedServices(a).includes(service));
 
 export async function moveService(user: User, s: S.Service, input: { server?: unknown; identity?: unknown }) {
+  S.notInFailover(s);
   const to = target(input.server, s.server_id ?? null);
   const from = s.server_id ?? null;
   await quota.enforce(user, s.owner_id, { kind: 'service', slug: s.slug, server: to });

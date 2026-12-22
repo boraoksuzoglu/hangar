@@ -119,7 +119,6 @@
   "FAILOVER_APP_FOLDERS": "This app keeps files in persistent folders on its server. Failover cannot protect such apps yet: the files would be missing on the other server.",
   "FAILOVER_APP_NOT_LIVE": "Deploy the app first: only a running version can be protected.",
   "FAILOVER_APP_ROUTES": "This app shares an address with other apps through path routes. Failover cannot protect such apps yet.",
-  "FAILOVER_APP_SERVICES": "This app uses services on its server (a database, a cache). Failover cannot protect such apps yet: they would be missing on the other server.",
   "FAILOVER_BUCKETS_DIFFER": "The two servers do not use the same backup storage. Save the backup settings again (Settings → Backups), then try again.",
   "FAILOVER_BUCKET_UNREACHABLE": "A server could not reach the backup storage. Check it in Settings → Backups.",
   "FAILOVER_BUCKET_UNSUITABLE": "This storage cannot refuse a second write to the same file (conditional writes), so it cannot decide which server may run an app. Cloudflare R2 and AWS S3 can.",
@@ -532,5 +531,12 @@
   "VERIFY_ALREADY_RUNNING": "A verification is already running.",
   "VERIFY_DRILL_RUNNING": "A restore drill is running; verify when it has finished.",
   "VERIFY_KEY_NOT_SAVED": "Save the backup key once to verify backups weekly.",
-  "VERIFY_NOTHING_TO_VERIFY": "There are no backups to verify."
+  "VERIFY_NOTHING_TO_VERIFY": "There are no backups to verify.",
+  "FAILOVER_ARCH_DIFFERS": "The two servers have different processor types (x86 and ARM). A database can only be copied live between servers of the same type.",
+  "FAILOVER_NO_ROOM": "The other server has too little free disk space for a copy of the database: {{needed}} GB are needed, {{free}} GB are free.",
+  "FAILOVER_OTHER_APP": "{{app}} uses the same database and would have to move along, but failover cannot protect it. The reason is shown in {{app}} under Manage.",
+  "FAILOVER_SERVICE_KIND": "This app uses {{service}}. Failover can only copy PostgreSQL services live so far: the data of {{service}} would be missing on the other server.",
+  "FAILOVER_SERVICE_NOT_RUNNING": "{{service}} is not running, or is being changed right now. Try again when it runs.",
+  "FAILOVER_SERVICE_PROTECTED": "Failover protects {{service}} together with the apps that use it. Turn failover off in one of these apps first.",
+  "FAILOVER_SERVICE_PUBLIC": "{{service}} is open to the internet. Its address would change with the server, so close it first."
 }

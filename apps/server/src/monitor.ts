@@ -171,7 +171,8 @@ async function watch() {
   const tpls = await templates().catch(() => []);
   for (const sv of services) {
     if (away(sv.server_id)) continue;
-    const mine = containers.filter((c) => c.svc === sv.slug);
+    // On its own server: with failover the other one has a copy of the same name.
+    const mine = containers.filter((c) => c.svc === sv.slug && c.server === (sv.server_id ?? null));
     const bad = mine
       .filter((c) => c.state !== 'running' || c.health === 'unhealthy')
       .map((c) => `${c.service}: ${c.state !== 'running' ? c.state : notifyT('monitor:unhealthy')}`);

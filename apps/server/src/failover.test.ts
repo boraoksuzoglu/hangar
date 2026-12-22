@@ -18,6 +18,7 @@ after(() => fs.rmSync(dir, { recursive: true, force: true }));
 const { db, kvGet, kvSet } = await import('./db.ts');
 const F = await import('./failover.ts');
 const { getApp } = await import('./apps.ts');
+const { getService, notInFailover } = await import('./services.ts');
 
 db.exec(`
   INSERT INTO users (id, email, password_hash, role) VALUES (1, 'admin@example.com', 'x', 'admin');
@@ -119,4 +120,33 @@ test('the way back by itself: at night, to a server that is well, and not again 
   assert.equal(F.mayReturn(g('night', [lost(1), lost(2), lost(3)]), now, well, 3), false);
   assert.equal(F.mayReturn(g('night', [lost(1), lost(2), lost(9)]), now, well, 3), true);
   assert.equal(F.mayReturn(g('night', [lost(1), lost(2, true), lost(3)]), now, well, 3), true);
+});
+
+test('an app with a database: everything that uses it moves together', () => {
+  db.exec(`
+    INSERT INTO services (id, slug, name, template, owner_id, port, status) VALUES (1, 'orders', 'Orders', 'postgres', 1, 54600, 'running');
+    INSERT INTO services (id, slug, name, template, owner_id, port, status) VALUES (2, 'cache', 'Cache', 'redis', 1, 54601, 'running');
+    INSERT INTO deployments (id, app_id, trigger, status, image, host_port) VALUES (21, 2, 'manual', 'live', 'hangar-app/blog:21', 54502);
+    UPDATE apps SET services = '["orders"]', live_deployment_id = 21, status = 'live' WHERE id = 2;
+    INSERT INTO apps (id, slug, name, owner_id, repo_url, domain, port_a, port_b, services) VALUES (3, 'admin', 'Admin', 1, '', 'admin.example.com', 54504, 54505, '["orders"]');
+  `);
+  const view = () => F.appView(getApp('blog')!);
+  assert.deepEqual(view().together, ['Orders', 'Admin']);
+  assert.deepEqual(view().obstacle, { code: 'FAILOVER_OTHER_APP', params: { app: 'Admin' } }, 'it was never deployed');
+  db.exec(`UPDATE apps SET services = '[]' WHERE id = 3`);
+  assert.equal(view().obstacle, null);
+  db.exec(`UPDATE services SET public = 1 WHERE id = 1`);
+  assert.equal(view().obstacle!.code, 'FAILOVER_SERVICE_PUBLIC');
+  db.exec(`UPDATE services SET public = 0 WHERE id = 1; UPDATE apps SET services = '["orders","cache"]' WHERE id = 2`);
+  assert.deepEqual(view().obstacle, { code: 'FAILOVER_SERVICE_KIND', params: { service: 'Cache' } });
+  db.exec(`
+    UPDATE apps SET services = '["orders"]' WHERE id = 2;
+    INSERT INTO failover_groups (id, tag, pair_id, home) VALUES (2, 'gdata', 1, NULL);
+    INSERT INTO failover_members (group_id, kind, slug) VALUES (2, 'app', 'blog'), (2, 'service', 'orders');
+  `);
+  assert.throws(() => notInFailover(getService('orders')!), { code: 'FAILOVER_SERVICE_PROTECTED' });
+  notInFailover(getService('cache')!);
+  const moved = { paired: true, guard: { groups: [{ id: 'gdata', owner: 'ptest-b', epoch: 2, missing: [] }] } };
+  assert.equal(F.follow(pair, [null, moved as never]), true);
+  assert.deepEqual([getApp('blog')!.server_id, getService('orders')!.server_id], [7, 7]);
 });

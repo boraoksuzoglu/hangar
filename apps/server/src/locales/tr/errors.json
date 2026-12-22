@@ -119,7 +119,6 @@
   "FAILOVER_APP_FOLDERS": "Bu uygulama, sunucusundaki kalıcı klasörlerde dosya tutuyor. Yedek sunucu bu tür uygulamaları henüz koruyamıyor: dosyalar diğer sunucuda olmazdı.",
   "FAILOVER_APP_NOT_LIVE": "Önce uygulamayı yayınla: sadece çalışan bir sürüm korunabilir.",
   "FAILOVER_APP_ROUTES": "Bu uygulama, yol yönlendirmeleriyle başka uygulamalarla aynı adresi paylaşıyor. Yedek sunucu bu tür uygulamaları henüz koruyamıyor.",
-  "FAILOVER_APP_SERVICES": "Bu uygulama, sunucusundaki servisleri kullanıyor (veritabanı, önbellek). Yedek sunucu bu tür uygulamaları henüz koruyamıyor: servisler diğer sunucuda olmazdı.",
   "FAILOVER_BUCKETS_DIFFER": "İki sunucu aynı yedek deposunu kullanmıyor. Yedek ayarlarını yeniden kaydet (Ayarlar → Yedekler), sonra tekrar dene.",
   "FAILOVER_BUCKET_UNREACHABLE": "Sunuculardan biri yedek deposuna ulaşamadı. Ayarlar → Yedekler bölümünden kontrol et.",
   "FAILOVER_BUCKET_UNSUITABLE": "Bu depo, aynı dosyaya ikinci yazmayı reddedemiyor (koşullu yazma); bu yüzden bir uygulamayı hangi sunucunun çalıştıracağına karar veremez. Cloudflare R2 ve AWS S3 bunu yapabiliyor.",
@@ -532,5 +531,12 @@
   "VERIFY_ALREADY_RUNNING": "Doğrulama zaten sürüyor.",
   "VERIFY_DRILL_RUNNING": "Geri dönüş tatbikatı sürüyor; bitince doğrula.",
   "VERIFY_KEY_NOT_SAVED": "Haftalık doğrulama için yedek anahtarını bir kez kaydet.",
-  "VERIFY_NOTHING_TO_VERIFY": "Doğrulanacak yedek yok."
+  "VERIFY_NOTHING_TO_VERIFY": "Doğrulanacak yedek yok.",
+  "FAILOVER_ARCH_DIFFERS": "İki sunucunun işlemci türü farklı (x86 ve ARM). Bir veritabanı yalnızca aynı türdeki sunucular arasında canlı kopyalanabilir.",
+  "FAILOVER_NO_ROOM": "Diğer sunucuda veritabanının kopyası için yeterli boş disk alanı yok: {{needed}} GB gerekiyor, {{free}} GB boş.",
+  "FAILOVER_OTHER_APP": "{{app}} aynı veritabanını kullanıyor ve birlikte geçmesi gerekir, ama yedek sunucu onu koruyamıyor. Nedeni {{app}} uygulamasının Yönet sayfasında yazıyor.",
+  "FAILOVER_SERVICE_KIND": "Bu uygulama {{service}} servisini kullanıyor. Yedek sunucuya şimdilik yalnızca PostgreSQL servisleri canlı kopyalanabiliyor; {{service}} verileri diğer sunucuda olmazdı.",
+  "FAILOVER_SERVICE_NOT_RUNNING": "{{service}} çalışmıyor ya da şu anda değiştiriliyor. Çalışınca yeniden dene.",
+  "FAILOVER_SERVICE_PROTECTED": "{{service}}, kendisini kullanan uygulamalarla birlikte yedek sunucuyla korunuyor. Önce bu uygulamalardan birinde korumayı kapat.",
+  "FAILOVER_SERVICE_PUBLIC": "{{service}} internete açık. Adresi sunucuyla birlikte değişirdi; önce dışarıya kapat."
 }

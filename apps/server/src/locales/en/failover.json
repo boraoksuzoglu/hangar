@@ -20,6 +20,14 @@
     "gave-back": {
       "title": "{{apps}} went back to {{other}}",
       "text": "It did not become healthy on {{server}}, so the planned switch was undone."
+    },
+    "alone": {
+      "title": "The copy of {{apps}} is not complete",
+      "text": "The database on {{server}} goes on without its copy on {{other}}. If {{server}} is lost now, {{other}} does not take over, so that no data is lost. This ends by itself once the copy has caught up."
+    },
+    "protected": {
+      "title": "The copy of {{apps}} is complete",
+      "text": "{{other}} has everything the database on {{server}} has and can take over."
     }
   }
 }

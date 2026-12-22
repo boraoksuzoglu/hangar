@@ -20,6 +20,14 @@
     "gave-back": {
       "title": "{{apps}} yeniden {{other}} üzerinde",
       "text": "{{server}} üzerinde sağlıklı duruma gelmedi, planlı geçiş geri alındı."
+    },
+    "alone": {
+      "title": "{{apps}} kopyası tam değil",
+      "text": "{{server}} üzerindeki veritabanı, {{other}} üzerindeki kopyası olmadan çalışıyor. {{server}} şu anda çökerse veri kaybolmasın diye {{other}} devralmaz. Kopya yetişince bu durum kendiliğinden biter."
+    },
+    "protected": {
+      "title": "{{apps}} kopyası tam",
+      "text": "{{server}} üzerindeki veritabanında ne varsa {{other}} üzerinde de var; görevi devralabilir."
     }
   }
 }

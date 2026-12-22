@@ -49,7 +49,9 @@
     "switchBody": "Visitors wait a few seconds while it starts there. If it does not become healthy, it stays where it is.",
     "switchConfirm": "Switch",
     "movePlanned": "switched to {{server}}",
-    "moveTakeover": "{{server}} took over"
+    "moveTakeover": "{{server}} took over",
+    "together": "{{names}} would move along. The database restarts once now, which takes a few seconds, and is then copied to {{standby}} live.",
+    "along": "Moves together with {{names}}."
   },
   "wayBack": {
     "button": "Return when I say so",
@@ -62,6 +64,11 @@
     "standby-unreachable": "{{standby}} can’t be reached: right now it could not take over.",
     "copy-failed": "The copy on {{standby}} could not be made. Hangar tries again.",
     "certificates-missing": "{{standby}} does not have the certificate of an address yet. Hangar copies it once it exists.",
-    "dns-by-hand": "Hangar does not manage the DNS of these addresses, so visitors do not follow by themselves after an outage. Connect Cloudflare in Settings, or change the records by hand."
+    "dns-by-hand": "Hangar does not manage the DNS of these addresses, so visitors do not follow by themselves after an outage. Connect Cloudflare in Settings, or change the records by hand.",
+    "data-behind": "{{standby}} does not have everything the database has right now. If {{server}} is lost before it has caught up, {{standby}} does not take over, so that no data is lost."
+  },
+  "data": {
+    "complete": "{{standby}} has everything the database has: a takeover loses nothing.",
+    "copying": "The database is being copied to {{standby}}. It can take over once that is done."
   }
 }

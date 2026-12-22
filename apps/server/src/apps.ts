@@ -15,7 +15,7 @@ import { config } from './config.ts';
 import { audit, db, type User } from './db.ts';
 import { esc, notify } from './notify.ts';
 import { notifyT } from './locale.ts';
-import { serviceEnvFor, validateLinks } from './services.ts';
+import { getService, notInFailover, serviceEnvFor, validateLinks } from './services.ts';
 import { HttpError } from './errors.ts';
 import { mayAccess } from './scope.ts';
 import { inRehearsal, noAppsInRehearsal } from './rehearsal.ts';
@@ -568,6 +568,8 @@ function linksFenced(a: Pick<App, 'id' | 'slug' | 'services'>, next: string | un
   const after = linkedServices({ services: next });
   if (before.length === after.length && after.every((x) => before.includes(x))) return;
   if (heldForMove(a) || appInRunningMove(db, a.slug, after)) throw new HttpError(409, 'APP_MOVING');
+  // Everything that uses a protected database moves with it.
+  for (const slug of after) if (!before.includes(slug)) notInFailover(getService(slug)!);
 }
 
 // Links that need the same server: a service (Docker network) and a
@@ -594,7 +596,7 @@ export async function updateApp(user: User, a: App, input: AppInput) {
   linksFenced(a, v.services);
   if (
     v.catch_all === 1 ||
-    (v.services && v.services !== a.services && v.services !== '[]') ||
+    (v.services && v.services !== a.services) ||
     (v.folders && v.folders !== a.folders && v.folders !== '[]')
   )
     (await import('./failover.ts')).notProtected(a.slug);

@@ -192,6 +192,17 @@ export class Files {
     for (const { key } of this.of(g)) this.d.store.saveFiles(key, { epoch: this.d.epoch(g.id), at });
   }
 
+  /**
+   * The other server owned it all along: what was complete still is. It may
+   * be lost before there is another comparison.
+   */
+  renewed(g: FailoverGroup, was: number, now: number) {
+    for (const { key } of this.of(g)) {
+      const s = this.d.store.files(key);
+      if (s?.epoch === was) this.d.store.saveFiles(key, { ...s, epoch: now });
+    }
+  }
+
   /** Called when this server took the group over from one that is lost. */
   tookOver(g: FailoverGroup) {
     for (const { key, root, live, rescue } of this.of(g)) {

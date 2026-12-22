@@ -105,6 +105,8 @@ export type Deps = {
   load: () => Saved;
   save: (s: Saved) => void; // on disk when it returns
   event?: (e: GuardEvent) => void;
+  /** The other server has given its record a new epoch; it owned the group all along. */
+  renewed?: (group: string, was: number, now: number) => void;
 };
 
 /** Owner of a group that is no longer protected: nobody takes it over, nobody stops it. */
@@ -358,7 +360,12 @@ export class Guard {
             { absent: true },
           );
         if (!o) continue;
+        const was = this.owner(g.id);
         this.owners.set(g.id, o);
+        // This server cannot have owned it in between: only its own writes
+        // do that, and they change `owners`.
+        if (was?.server === this.d.peer && o.body.server === this.d.peer && was.epoch !== o.body.epoch)
+          this.d.renewed?.(g.id, was.epoch, o.body.epoch);
         if (o.body.server === NOBODY) {
           this.owned.delete(g.id);
           this.notHere.delete(g.id);

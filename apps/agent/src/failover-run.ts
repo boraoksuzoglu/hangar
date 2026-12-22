@@ -135,6 +135,7 @@ export class Runner {
       stop: (groups, how) => groups.forEach((g) => this.stop(this.group(g), how)),
       load: d.store.state,
       save: d.store.saveState,
+      renewed: (g, was, now) => this.files.renewed(this.group(g), was, now),
       event: (e) => {
         if (e.type === 'took-over')
           for (const id of e.groups) {

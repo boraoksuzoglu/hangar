@@ -310,3 +310,24 @@ test('nothing is handed over while a container is still on its way up', async ()
   await switched;
   assert.equal(a.docker.boxes.get('shop-1')!.server, null);
 });
+
+test('lost right after a switch: the copy of its files still counts', async () => {
+  const { a, b } = await pair('files');
+  for (const s of [a, b]) {
+    const data = path.join(dir, 'files', s.config.me, 'data');
+    fs.mkdirSync(data, { recursive: true });
+    s.store.saveDesired('shop', { ...s.store.desired('shop')!, folders: [{ id: 'data', path: data }] });
+  }
+  const complete = () => b.run.status().groups[0].files?.complete;
+  await until('the copy', complete);
+  await a.run.switchTo('g1');
+  await until('open on b', () => b.run.status().groups[0].open);
+  await b.run.switchTo('g1');
+  await until('open on a', () => a.run.status().groups[0].open);
+  a.run.close();
+  const before = b.run.status().groups[0].epoch;
+  await b.run.reload(); // as before a takeover: who owns it?
+  const now = b.run.status().groups[0];
+  assert.ok(now.owner === 'a' && now.epoch > before, 'a new epoch that b had not seen');
+  assert.deepEqual(now.missing, []);
+});

@@ -531,7 +531,7 @@
   "VERIFY_DRILL_RUNNING": "Geri dönüş tatbikatı sürüyor; bitince doğrula.",
   "VERIFY_KEY_NOT_SAVED": "Haftalık doğrulama için yedek anahtarını bir kez kaydet.",
   "VERIFY_NOTHING_TO_VERIFY": "Doğrulanacak yedek yok.",
-  "FAILOVER_ARCH_DIFFERS": "İki sunucunun işlemci türü farklı (x86 ve ARM). PostgreSQL veritabanı yalnızca aynı tür sunucular arasında canlı kopyalanabilir.",
+  "FAILOVER_ARCH_DIFFERS": "İki sunucunun işlemci türü farklı (x86 ve ARM). PostgreSQL ve MariaDB veritabanları yalnızca aynı tür sunucular arasında canlı kopyalanabilir.",
   "FAILOVER_NO_ROOM": "Diğer sunucuda verinin kopyası için yeterli boş disk alanı yok: {{needed}} GB gerekiyor, {{free}} GB boş.",
   "FAILOVER_OTHER_APP": "{{app}} aynı veritabanını kullanıyor ve birlikte geçmesi gerekir, ama yedek sunucu onu koruyamıyor. Nedeni {{app}} uygulamasının Yönet sayfasında yazıyor.",
   "FAILOVER_SERVICE_KIND": "Yedek sunucu {{service}} servisini canlı kopyalayamıyor. PostgreSQL, MariaDB, Redis, WordPress, Umami ve Uptime Kuma kopyalanabilir; diğerlerinin verisi öbür sunucuda olmazdı.",

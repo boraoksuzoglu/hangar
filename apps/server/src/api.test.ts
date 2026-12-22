@@ -7538,7 +7538,7 @@ test('savings suggestions: only after the grace period, only for used projects, 
   const add = sdb.prepare(
     'INSERT OR REPLACE INTO request_stats (key, ts, n, e4, e5, bytes, api) VALUES (?, ?, ?, 0, 0, 0, ?)',
   );
-  add.run('project-saver', now - 19 * 86400, 1, JSON.stringify({ rest: 1 })); // Hangar has been counting for 19+ days
+  add.run('project-saver', now - 19 * 86400 + 600, 1, JSON.stringify({ rest: 1 })); // Hangar has been counting for 19 days, not on the edge of what is counted
   add.run('project-saver', now - 3600, 150, JSON.stringify({ rest: 150 }));
   sdb.close();
   const sv = (await call('/api/projects/saver/savings', { cookie: admin })).json.savings;

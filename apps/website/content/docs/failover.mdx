@@ -12,7 +12,7 @@ Failover is **optional** and off until you turn it on. You pair two of your serv
 
 ## What you need
 
-- **Two servers in the panel** ([joining a server](/docs/servers#joining-a-server)). Put them at **different providers**: an outage of a whole provider or data centre then takes only one of them. The processor type may differ for apps, the copy is then built on the second server. PostgreSQL and Supabase projects need the same type on both.
+- **Two servers in the panel** ([joining a server](/docs/servers#joining-a-server)). Put them at **different providers**: an outage of a whole provider or data centre then takes only one of them. The processor type may differ for apps, the copy is then built on the second server. PostgreSQL, MariaDB (with WordPress) and Supabase projects need the same type on both.
 - **Backup storage that can refuse a second write** (conditional writes): Cloudflare R2 and AWS S3 can. Both servers write there who is in charge. Hangar tests this when you pair them.
 - **One open TCP port** on both servers (7443 unless you choose another). Allow only the other server's address in both firewalls. The connection is encrypted and each side proves that it holds the pair's key.
 - **DNS that Hangar can change**: [Cloudflare connected](/docs/domains#dns-automation). Without it the app still moves, but visitors only follow through the first server while that one is up; after an outage you change the records by hand.

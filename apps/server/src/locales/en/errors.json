@@ -531,7 +531,7 @@
   "VERIFY_DRILL_RUNNING": "A restore drill is running; verify when it has finished.",
   "VERIFY_KEY_NOT_SAVED": "Save the backup key once to verify backups weekly.",
   "VERIFY_NOTHING_TO_VERIFY": "There are no backups to verify.",
-  "FAILOVER_ARCH_DIFFERS": "The two servers have different processor types (x86 and ARM). A PostgreSQL database can only be copied live between servers of the same type.",
+  "FAILOVER_ARCH_DIFFERS": "The two servers have different processor types (x86 and ARM). A PostgreSQL or MariaDB database can only be copied live between servers of the same type.",
   "FAILOVER_NO_ROOM": "The other server has too little free disk space for a copy of the data: {{needed}} GB are needed, {{free}} GB are free.",
   "FAILOVER_OTHER_APP": "{{app}} uses the same database and would have to move along, but failover cannot protect it. The reason is shown in {{app}} under Manage.",
   "FAILOVER_SERVICE_KIND": "Failover cannot copy {{service}} live. It can copy PostgreSQL, MariaDB, Redis, WordPress, Umami and Uptime Kuma: the data of others would be missing on the other server.",

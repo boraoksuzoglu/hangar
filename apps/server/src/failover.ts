@@ -154,8 +154,8 @@ const panelDomains = () =>
 const SERVICES: Record<string, { db?: true; alike?: true; web?: true; folders?: true }> = {
   postgres: { db: true, alike: true },
   redis: { db: true },
-  mariadb: { db: true },
-  wordpress: { db: true, web: true, folders: true },
+  mariadb: { db: true, alike: true },
+  wordpress: { db: true, alike: true, web: true, folders: true },
   umami: { db: true, alike: true, web: true },
   'uptime-kuma': { web: true, folders: true },
 };
@@ -538,7 +538,7 @@ function obstacle(t: Protectable, p: Pair): Obstacle | null {
     if (x.status !== 'running' || x.recovery_hold === 1 || jobRunning(x.slug))
       return { code: 'FAILOVER_SERVICE_NOT_RUNNING', params: { service: x.name } };
   const [x, y] = [seenOf(p.server_a)?.status?.arch, seenOf(p.server_b)?.status?.arch];
-  // The files of PostgreSQL are only the same on the same kind of processor.
+  // The files of a database are only certain to be the same on the same kind of processor.
   const alike = all.projects.length > 0 || all.services.some((s) => partsOf(s).alike);
   return alike && x && y && x !== y ? { code: 'FAILOVER_ARCH_DIFFERS' } : null;
 }

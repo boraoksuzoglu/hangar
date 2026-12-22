@@ -128,7 +128,7 @@ Generated from the error catalog in the server code. `code` never changes with t
 | `FAILOVER_APP_CATCH_ALL` | This app answers every unknown host name of its server, so it cannot move to another one by itself. Turn that off first. |
 | `FAILOVER_APP_NOT_LIVE` | Deploy the app first: only a running version can be protected. |
 | `FAILOVER_APP_ROUTES` | This app shares an address with other apps through path routes. Failover cannot protect such apps yet. |
-| `FAILOVER_ARCH_DIFFERS` | The two servers have different processor types (x86 and ARM). A PostgreSQL database can only be copied live between servers of the same type. |
+| `FAILOVER_ARCH_DIFFERS` | The two servers have different processor types (x86 and ARM). A PostgreSQL or MariaDB database can only be copied live between servers of the same type. |
 | `FAILOVER_BUCKETS_DIFFER` | The two servers do not use the same backup storage. Save the backup settings again (Settings → Backups), then try again. |
 | `FAILOVER_BUCKET_UNREACHABLE` | A server could not reach the backup storage. Check it in Settings → Backups. |
 | `FAILOVER_BUCKET_UNSUITABLE` | This storage cannot refuse a second write to the same file (conditional writes), so it cannot decide which server may run an app. Cloudflare R2 and AWS S3 can. |

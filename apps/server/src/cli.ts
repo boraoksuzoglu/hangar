@@ -17,7 +17,7 @@
 //   app create <user-email|admin> <slug> <repo-url> [--branch b] [--root dir] [--supabase project] [--services a,b]   (waits for the first deploy)
 //   app deploy|delete <user-email|admin> <slug>
 //   app rollback <user-email|admin> <slug> <deployment-id>
-//   service create <user-email|admin> <template> <slug> [domain]   (postgres, mongodb, redis, umami, uptime-kuma, plausible; waits)
+//   service create <user-email|admin> <template> <slug> [domain]   (postgres, mariadb, mongodb, redis, wordpress, umami, uptime-kuma, plausible; waits)
 //   service delete <user-email|admin> <slug> [--no-backup]
 //   service backup <user-email|admin> <slug>
 //   service restore <user-email|admin> <slug> <source>   (age private key on stdin; replaces the service's data)

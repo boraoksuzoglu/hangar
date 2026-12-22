@@ -364,9 +364,11 @@ http
       const names = t
         ? t.id === 'plausible'
           ? ['plausible', 'plausible_db', 'plausible_events_db']
-          : t.id === 'umami'
-            ? ['umami', 'db']
-            : [t.main]
+          : t.id === 'wordpress'
+            ? ['wordpress', 'db']
+            : t.id === 'umami'
+              ? ['umami', 'db']
+              : [t.main]
         : [];
       return send({
         slug: m[1],

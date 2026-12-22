@@ -1,0 +1,16 @@
+{
+  "name": "MariaDB",
+  "category": "database",
+  "description": "MySQL-compatible database, for PHP apps and anything that needs MySQL.",
+  "main": "mariadb",
+  "tcp": { "port": 3306 },
+  "memory": "256m",
+  "defaults": { "MARIADB_USER": "app", "MARIADB_DATABASE": "app" },
+  "secrets": { "MARIADB_PASSWORD": "hex24", "MARIADB_ROOT_PASSWORD": "hex24" },
+  "connection": {
+    "url": "mysql://${MARIADB_USER}:${MARIADB_PASSWORD}@${HOST}:${PORT}/${MARIADB_DATABASE}",
+    "env": ["DATABASE_URL", "MYSQL_URL"],
+    "fields": ["MARIADB_USER", "MARIADB_PASSWORD", "MARIADB_DATABASE"]
+  },
+  "backup": [{ "type": "mariadb_dump", "service": "mariadb", "file": "db.sql.gz" }]
+}

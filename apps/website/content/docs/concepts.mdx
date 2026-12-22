@@ -50,12 +50,12 @@ The server you install Hangar on is the **main server**: it runs the panel and t
 
 Everything Hangar runs belongs to one of four kinds, and their short names (slugs) share one namespace:
 
-| Kind             | What it is                                                                                            | Docs                                       |
-| ---------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| Supabase project | An isolated Supabase stack (its own Postgres, Auth, API, Storage…), Compose project `hangar-<slug>`   | [Supabase projects](/docs/supabase)        |
-| App              | Your code, built into an image (or files, for a static site)                                          | [Apps](/docs/apps)                         |
-| Service          | A database or cache from a template (Postgres, MongoDB, Redis)                                        | [Services](/docs/services)                 |
-| Ready-made app   | A web app from a template (Umami, Plausible, Uptime Kuma); technically a service with its own address | [Services](/docs/services#ready-made-apps) |
+| Kind             | What it is                                                                                                       | Docs                                       |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| Supabase project | An isolated Supabase stack (its own Postgres, Auth, API, Storage…), Compose project `hangar-<slug>`              | [Supabase projects](/docs/supabase)        |
+| App              | Your code, built into an image (or files, for a static site)                                                     | [Apps](/docs/apps)                         |
+| Service          | A database or cache from a template (Postgres, MongoDB, Redis)                                                   | [Services](/docs/services)                 |
+| Ready-made app   | A web app from a template (WordPress, Umami, Plausible, Uptime Kuma); technically a service with its own address | [Services](/docs/services#ready-made-apps) |
 
 Each resource runs on one server, has an owner, and may have addresses. Apps **link** to a Supabase project and to services: links add connection variables to the app and decide which private networks it joins.
 

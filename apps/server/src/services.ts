@@ -247,6 +247,8 @@ export async function createService(
             mode,
             ...(cpus ? { cpus: String(cpus) } : {}),
             url: domain ? `https://${domain}` : `http://127.0.0.1:${port}`,
+            // The admin account a template sets up (WordPress).
+            email: user.email,
           },
           30 * 60_000,
         );

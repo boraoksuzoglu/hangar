@@ -60,6 +60,7 @@ async function manifestOf(prefix: string) {
 
 const MAGIC: [RegExp, string, (h: Buffer) => boolean][] = [
   [/dump/, 'pg_dump', (h) => h.subarray(0, 5).toString() === 'PGDMP'],
+  [/\.sql\.gz/, 'gzipped SQL', (h) => h[0] === 0x1f && h[1] === 0x8b],
   [/rdb/, 'Redis RDB', (h) => h.subarray(0, 5).toString() === 'REDIS'],
   [/archive|mongo/, 'mongodump', (h) => h.length >= 4 && h.readUInt32LE(0) === 0x8199e26d],
 ];

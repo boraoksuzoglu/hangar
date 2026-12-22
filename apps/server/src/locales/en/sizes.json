@@ -36,6 +36,16 @@
       "small": "Up to 25 monitors",
       "medium": "Up to 100 monitors",
       "large": "Hundreds of monitors"
+    },
+    "mariadb": {
+      "small": "Personal projects",
+      "medium": "Teams",
+      "large": "Production"
+    },
+    "wordpress": {
+      "small": "A blog or company site",
+      "medium": "Many plugins, a small shop",
+      "large": "Heavy traffic, a large shop"
     }
   },
   "modes": {
@@ -59,6 +69,8 @@
     "redis": ["The data limit is about 60% of the memory; the rest is kept for saving to disk."],
     "umami": ["App and database memory are set by size."],
     "plausible": ["ClickHouse caches and concurrent jobs are set by size.", "ClickHouse system log tables are off."],
-    "uptime-kuma": ["App memory is set by size.", "SQLite is used as the database."]
+    "uptime-kuma": ["App memory is set by size.", "SQLite is used as the database."],
+    "mariadb": ["Cache and connection limit are set by size."],
+    "wordpress": ["The number of PHP processes and the database memory are set by size."]
   }
 }

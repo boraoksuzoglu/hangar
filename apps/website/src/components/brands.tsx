@@ -7,6 +7,7 @@ import {
   siDocker,
   siGithub,
   siGooglegemini,
+  siMariadb,
   siMongodb,
   siNextdotjs,
   siNginx,
@@ -21,14 +22,17 @@ import {
   siUmami,
   siUptimekuma,
   siVite,
+  siWordpress,
   type SimpleIcon,
 } from 'simple-icons';
 
 export const BRANDS = {
   supabase: siSupabase,
   postgres: siPostgresql,
+  mariadb: siMariadb,
   mongodb: siMongodb,
   redis: siRedis,
+  wordpress: siWordpress,
   umami: siUmami,
   'uptime-kuma': siUptimekuma,
   plausible: siPlausibleanalytics,

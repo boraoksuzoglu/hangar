@@ -5,7 +5,7 @@ service's `.env`) and `service.json` (what Hangar needs to know).
 
 `category` in `service.json` decides where the panel shows it:
 
-- `"app"`: a ready-made web app (Umami, Plausible, Uptime Kuma). Listed under
+- `"app"`: a ready-made web app (WordPress, Umami, Plausible, Uptime Kuma). Listed under
   Apps next to the user's own apps, created from "New app" → Ready-made app,
   page `/apps/ready/<slug>`.
 - anything else (`"database"` today; a queue, cache or storage template would
@@ -30,7 +30,7 @@ Every service gets, from Hangar, in its `.env` (600):
 - `HANGAR_MEM` – memory limit of the main container.
 - `HANGAR_SIZE` – the size preset (small, medium, large) and the values it
   sets: the other containers' limits (`HANGAR_MEM_DB`, `HANGAR_MEM_CH`) and
-  the settings inside them (`PG_*`, `MONGO_*`, `REDIS_*`, `NODE_HEAP_MB`;
+  the settings inside them (`PG_*`, `MARIADB_*`, `APACHE_WORKERS`, `MONGO_*`, `REDIS_*`, `NODE_HEAP_MB`;
   ClickHouse gets `clickhouse/hangar-size*.xml`). They are defined in
   `apps/agent/src/service-sizes.ts`; a size change rewrites them and refreshes
   the compose files from the template. Services made before sizes have no
@@ -42,3 +42,7 @@ Every service gets, from Hangar, in its `.env` (600):
 
 All containers carry the label `hangar.service=<slug>`. Data lives in named
 volumes (`hangar_svc_<slug>_<name>`), backed up by the steps in `backup`.
+
+A `volume` step stops the services in `stop` while it copies. With `live` the
+files are read through the running service instead: only for files that may
+change one by one (a website's uploads), never for a database.

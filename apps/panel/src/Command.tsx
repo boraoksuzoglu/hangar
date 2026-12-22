@@ -45,7 +45,7 @@ function pageItems(t: TFunction<['nav', 'common']>): Item[] {
       t('palette.pages.services.label'),
       t('palette.pages.services.hint'),
       t('palette.pages.services.keywords'),
-      'postgres mongodb redis',
+      'postgres mariadb mysql mongodb redis',
     ),
     page(
       'p:/settings/ai',
@@ -157,7 +157,7 @@ function pageItems(t: TFunction<['nav', 'common']>): Item[] {
       label: t('palette.new.app.label'),
       hint: t('palette.new.app.hint'),
       to: '/apps?new=1',
-      keywords: `${t('palette.new.app.keywords')} git umami plausible uptime kuma`,
+      keywords: `${t('palette.new.app.keywords')} git wordpress umami plausible uptime kuma`,
     },
     {
       id: 'a:new-service',

@@ -70,7 +70,7 @@ export function serviceTools(): Tool[] {
       name: 'service_list_types',
       title: 'Service types',
       description:
-        'The one-click templates Hangar can create with service_create (on any of its servers). Two kinds, by category: services the apps use behind the scenes (category "database" today: Postgres, MongoDB, Redis; more kinds such as queues or caches may come; linkable: apps link them with app_update services), and ready-made web apps (category "app": Umami, Plausible analytics, Uptime Kuma; they get their own address and the panel lists them under Apps, next to the user\'s own apps). app_create is only for the user\'s own code.',
+        'The one-click templates Hangar can create with service_create (on any of its servers). Two kinds, by category: services the apps use behind the scenes (category "database" today: Postgres, MariaDB (MySQL), MongoDB, Redis; more kinds such as queues or caches may come; linkable: apps link them with app_update services), and ready-made web apps (category "app": WordPress, Umami, Plausible analytics, Uptime Kuma; they get their own address and the panel lists them under Apps, next to the user\'s own apps). app_create is only for the user\'s own code.',
       input: { type: 'object', properties: {} },
       read: true,
       run: async () =>
@@ -127,11 +127,14 @@ export function serviceTools(): Tool[] {
       name: 'service_create',
       title: 'Create service',
       description:
-        'Creates a service or a ready-made web app from a template (type from service_list_types). Services (databases…) are reachable only from their own server (link them to apps with app_update services: the app gets DATABASE_URL / REDIS_URL / MONGODB_URI). Ready-made web apps (umami, plausible, uptime-kuma) get an address and show up under Apps in the panel. Waits up to 60 s.',
+        'Creates a service or a ready-made web app from a template (type from service_list_types). Services (databases…) are reachable only from their own server (link them to apps with app_update services: the app gets DATABASE_URL / REDIS_URL / MONGODB_URI). Ready-made web apps (wordpress, umami, plausible, uptime-kuma) get an address and show up under Apps in the panel. Waits up to 60 s.',
       input: {
         type: 'object',
         properties: {
-          type: { type: 'string', description: 'postgres, mongodb, redis, umami, plausible, uptime-kuma' },
+          type: {
+            type: 'string',
+            description: 'postgres, mariadb, mongodb, redis, wordpress, umami, plausible, uptime-kuma',
+          },
           slug: { type: 'string', description: '3-32 lowercase letters, digits, dashes.' },
           name: { type: 'string' },
           domain: { type: 'string', description: 'Ready-made web apps only. Default <slug>.<default domain>.' },
@@ -139,7 +142,7 @@ export function serviceTools(): Tool[] {
             type: 'string',
             enum: ['small', 'medium', 'large', 'unlimited'],
             description:
-              'RAM, not storage (disk and data size are never limited). Each size sets the container memory limit and the settings inside (buffers, caches, connections). small/medium/large: postgres 256/512/1024 MB; mongodb 512/1024/2048; redis 128/256/1024; umami 576/768/1536; plausible 1280/2048/3584; uptime-kuma 256/384/768. unlimited: no limit (large settings inside). Default small; change later with service_update.',
+              'RAM, not storage (disk and data size are never limited). Each size sets the container memory limit and the settings inside (buffers, caches, connections). small/medium/large: postgres and mariadb 256/512/1024 MB; mongodb 512/1024/2048; redis 128/256/1024; wordpress 768/1408/2816; umami 576/768/1536; plausible 1280/2048/3584; uptime-kuma 256/384/768. unlimited: no limit (large settings inside). Default small; change later with service_update.',
           },
           mode: {
             type: 'string',

@@ -1,4 +1,7 @@
 {
+  "mariadb": {
+    "description": "MySQL uyumlu veritabanı. PHP uygulamaları ve MySQL isteyen her şey için."
+  },
   "mongodb": {
     "description": "Doküman veritabanı."
   },
@@ -19,5 +22,9 @@
   "uptime-kuma": {
     "description": "Site ve servis izleme, durum sayfaları.",
     "firstRun": "Adresi aç ve yönetici hesabını oluştur. İlk açan yönetici olur."
+  },
+  "wordpress": {
+    "description": "Tema ve eklentilerle web siteleri ve bloglar.",
+    "firstRun": "/wp-admin adresinden giriş yap: kullanıcı adı admin, şifre aşağıda. Profilinden şifreni ve e-posta adresini değiştir. E-posta göndermek için (şifre sıfırlama, formlar) bir SMTP eklentisi kur."
   }
 }

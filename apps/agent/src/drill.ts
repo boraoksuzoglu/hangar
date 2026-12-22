@@ -30,7 +30,7 @@ import { COUNT_SQL, parseCounts } from './counts.ts';
 import { checkPgRestore } from './pg-restore-check.ts';
 import { pgImage } from './verify.ts';
 import { composeImages } from './upgrade.ts';
-import { fill, templateManifest, SERVICE_SLUG_RE } from './services.ts';
+import { fill, templateManifest, MARIADB_RESTORE, SERVICE_SLUG_RE } from './services.ts';
 import { parseEnv } from './project-env.ts';
 import * as P from './drill-plan.ts';
 import { inside, isSafeObjectName, manifestObjectNames } from './safe-names.ts';
@@ -463,6 +463,12 @@ async function projectItem(
 
 const MONGO_COUNT = `const o={};db.adminCommand({listDatabases:1}).databases.forEach(function(d){if(['admin','config','local'].indexOf(d.name)>=0)return;const s=db.getSiblingDB(d.name);s.getCollectionNames().forEach(function(c){if(c.indexOf('system.')!==0)o[d.name+'.'+c]=s.getCollection(c).estimatedDocumentCount()})});print(JSON.stringify(o))`;
 
+// Exact rows per table, one "name<TAB>count" line each (information_schema only estimates them).
+const MARIADB_COUNT = `set -e
+export MYSQL_PWD="$MARIADB_ROOT_PASSWORD"
+q=$(mariadb --user=root -N -r -e "SELECT CONCAT('SELECT ', QUOTE(table_name), ', COUNT(*) FROM ', CHAR(96), REPLACE(table_name, CHAR(96), CONCAT(CHAR(96), CHAR(96))), CHAR(96), ';') FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'" "$MARIADB_DATABASE")
+[ -z "$q" ] || mariadb --user=root -N -e "$q" "$MARIADB_DATABASE"`;
+
 async function serviceItem(
   a: Active,
   n: number,
@@ -583,6 +589,36 @@ async function serviceItem(
         : null;
       checks.push(
         ...P.compareCounts(json(c.stdout), null, liveOut ? json(liveOut) : null).map((x) => ({
+          ...x,
+          name: `${step.file}: ${x.name}`,
+        })),
+      );
+    } else if (step.type === 'mariadb_dump') {
+      const image = images[step.service];
+      if (!image) throw new Error(`no image for ${step.service}`);
+      const name = P.drillName(a.id, n * 10 + k, 'maria');
+      const pw = crypto.randomBytes(16).toString('hex');
+      await container(a, name, ['-e', `MARIADB_ROOT_PASSWORD=${pw}`, '-e', 'MARIADB_DATABASE=drill', image]);
+      // Over TCP: the temporary server of the image's init only has a socket.
+      await waitUntil(
+        a,
+        'MariaDB',
+        async () =>
+          (await drun(a, 'docker', ['exec', name, 'healthcheck.sh', '--connect'], { timeoutMs: 15_000 })).code === 0,
+        300,
+      );
+      // The same script as a real restore.
+      const r = await drun(a, 'docker', ['exec', '-i', name, 'bash', '-c', MARIADB_RESTORE], { input: file });
+      stop(a);
+      if (r.code !== 0) {
+        checks.push({ name: step.file, level: 'error', detail: `not restored: ${tail(r.stderr, 3)}` });
+        continue;
+      }
+      const c = await drunOk(a, 'docker', ['exec', name, 'bash', '-c', MARIADB_COUNT], { timeoutMs: 60 * 60_000 });
+      checks.push({ name: step.file, level: 'ok', detail: 'restored into a throwaway MariaDB' });
+      const liveOut = liveEnv ? await liveExec(step.service, ['bash', '-c', MARIADB_COUNT]) : null;
+      checks.push(
+        ...P.compareCounts(P.tabCounts(c), null, liveOut === null ? null : P.tabCounts(liveOut)).map((x) => ({
           ...x,
           name: `${step.file}: ${x.name}`,
         })),

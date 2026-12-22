@@ -1,4 +1,7 @@
 {
+  "mariadb": {
+    "description": "MySQL-compatible database, for PHP apps and anything that needs MySQL."
+  },
   "mongodb": {
     "description": "Document database."
   },
@@ -19,5 +22,9 @@
   "uptime-kuma": {
     "description": "Site and service monitoring, status pages.",
     "firstRun": "Open the address and create the admin account. Whoever opens it first becomes the admin."
+  },
+  "wordpress": {
+    "description": "Websites and blogs, with themes and plugins.",
+    "firstRun": "Sign in at /wp-admin with the username admin and the password below. Change the password and the e-mail address in your profile. To send e-mail (password resets, forms), add an SMTP plugin."
   }
 }

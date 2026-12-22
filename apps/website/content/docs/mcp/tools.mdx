@@ -976,7 +976,7 @@ Lets an app also serve path prefixes of another app's domain on the same server,
 
 **Service types** · `read`
 
-The one-click templates Hangar can create with service_create (on any of its servers). Two kinds, by category: services the apps use behind the scenes (category "database" today: Postgres, MongoDB, Redis; more kinds such as queues or caches may come; linkable: apps link them with app_update services), and ready-made web apps (category "app": Umami, Plausible analytics, Uptime Kuma; they get their own address and the panel lists them under Apps, next to the user's own apps). app_create is only for the user's own code.
+The one-click templates Hangar can create with service_create (on any of its servers). Two kinds, by category: services the apps use behind the scenes (category "database" today: Postgres, MariaDB (MySQL), MongoDB, Redis; more kinds such as queues or caches may come; linkable: apps link them with app_update services), and ready-made web apps (category "app": WordPress, Umami, Plausible analytics, Uptime Kuma; they get their own address and the panel lists them under Apps, next to the user's own apps). app_create is only for the user's own code.
 
 _No inputs._
 
@@ -1002,15 +1002,15 @@ A service's state and its connection details (URLs, user, password) for use outs
 
 **Create service**
 
-Creates a service or a ready-made web app from a template (type from service_list_types). Services (databases…) are reachable only from their own server (link them to apps with app_update services: the app gets DATABASE_URL / REDIS_URL / MONGODB_URI). Ready-made web apps (umami, plausible, uptime-kuma) get an address and show up under Apps in the panel. Waits up to 60 s.
+Creates a service or a ready-made web app from a template (type from service_list_types). Services (databases…) are reachable only from their own server (link them to apps with app_update services: the app gets DATABASE_URL / REDIS_URL / MONGODB_URI). Ready-made web apps (wordpress, umami, plausible, uptime-kuma) get an address and show up under Apps in the panel. Waits up to 60 s.
 
 | Name | Type | Required | Description |
 | --- | --- | --- | --- |
-| `type` | `string` | yes | postgres, mongodb, redis, umami, plausible, uptime-kuma |
+| `type` | `string` | yes | postgres, mariadb, mongodb, redis, wordpress, umami, plausible, uptime-kuma |
 | `slug` | `string` | yes | 3-32 lowercase letters, digits, dashes. |
 | `name` | `string` |  |  |
 | `domain` | `string` |  | Ready-made web apps only. Default &lt;slug&gt;.&lt;default domain&gt;. |
-| `size` | `"small" \| "medium" \| "large" \| "unlimited"` |  | RAM, not storage (disk and data size are never limited). Each size sets the container memory limit and the settings inside (buffers, caches, connections). small/medium/large: postgres 256/512/1024 MB; mongodb 512/1024/2048; redis 128/256/1024; umami 576/768/1536; plausible 1280/2048/3584; uptime-kuma 256/384/768. unlimited: no limit (large settings inside). Default small; change later with service_update. |
+| `size` | `"small" \| "medium" \| "large" \| "unlimited"` |  | RAM, not storage (disk and data size are never limited). Each size sets the container memory limit and the settings inside (buffers, caches, connections). small/medium/large: postgres and mariadb 256/512/1024 MB; mongodb 512/1024/2048; redis 128/256/1024; wordpress 768/1408/2816; umami 576/768/1536; plausible 1280/2048/3584; uptime-kuma 256/384/768. unlimited: no limit (large settings inside). Default small; change later with service_update. |
 | `mode` | `"data" \| "cache"` |  | Redis only. data (default): never drops keys, refuses writes when full, AOF on: for queues (BullMQ), sessions, counters. cache: drops least-recently-used keys when full, no AOF: only for data that can be rebuilt. |
 | `server` | `string` |  | Optional: which server it runs on (see hangar_status servers). Default: the main server. Apps that use it must be on the same server. |
 | `cpus` | `number` |  | Optional CPU limit in cores for each of its containers (e.g. 0.5, 1). Default: none, or the per-resource maximum of the user's quota (hangar_status quota). |

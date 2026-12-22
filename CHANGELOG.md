@@ -9,6 +9,15 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+### Added
+
+- **WordPress**, as a ready-made app with its own database (New app → Ready-made app). Hangar installs it and gives you the admin password; backups include the database and all files, without stopping the site.
+- **MariaDB** (MySQL-compatible) as a service your apps can link to, with sizes, backups and restore.
+
+### Changed
+
+- Deleting a service also removes its Docker image when nothing else uses it.
+
 ## [0.3.2] - 2026-12-22
 
 ### Changed

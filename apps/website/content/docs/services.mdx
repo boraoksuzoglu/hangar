@@ -1,6 +1,6 @@
 ---
 title: Services and ready-made apps
-description: One-click Postgres, MongoDB and Redis, and Umami, Plausible and Uptime Kuma, with size presets and backups.
+description: One-click Postgres, MariaDB, MongoDB and Redis, and WordPress, Umami, Plausible and Uptime Kuma, with size presets and backups.
 ---
 
 Services come from templates in the repository's `templates/services/` folder, each built from official images. There are two kinds, by the template's `category`:
@@ -10,24 +10,32 @@ Services come from templates in the repository's `templates/services/` folder, e
 
 Both are the same thing underneath: the same API (`/api/services`), the same [MCP tools](/docs/mcp/tools) (`service_create` with `type` = the template), the same sizes, backups and moves. A new template appears in the right place without code changes.
 
+## Disk space
+
+A template is a few small text files. Its images are downloaded from their official source (Docker Hub or the project's own registry) the first time you create a service from it, so a service you do not use takes no space. Services of the same type share one image and keep their own data. When you delete the last service that uses an image, the image is removed too.
+
 ## Templates
 
-| Template     | Image                                | Idle memory | Limits: Small / Medium / Large | Backup                                                    |
-| ------------ | ------------------------------------ | ----------- | ------------------------------ | --------------------------------------------------------- |
-| PostgreSQL   | `postgres:17-alpine`                 | ~30 MB      | 256 MB / 512 MB / 1 GB         | `pg_dump`                                                 |
-| MongoDB      | `mongo:8.0`                          | ~110 MB     | 512 MB / 1 GB / 2 GB           | `mongodump`                                               |
-| Redis        | `redis:8-alpine`                     | ~5 MB       | 128 MB / 256 MB / 1 GB         | RDB snapshot                                              |
-| Umami        | Umami + its own Postgres             | ~220 MB     | 576 MB / 768 MB / 1.5 GB       | `pg_dump`                                                 |
-| Uptime Kuma  | `louislam/uptime-kuma:2`             | ~100 MB     | 256 MB / 384 MB / 768 MB       | data volume (stopped for a few seconds)                   |
-| Plausible CE | Plausible + Postgres 16 + ClickHouse | ~650 MB     | 1.25 GB / 2 GB / 3.5 GB        | `pg_dump` + ClickHouse volume (stopped for a few seconds) |
+| Template     | Image                                         | Idle memory | Limits: Small / Medium / Large | Backup                                                    |
+| ------------ | --------------------------------------------- | ----------- | ------------------------------ | --------------------------------------------------------- |
+| PostgreSQL   | `postgres:17-alpine`                          | ~30 MB      | 256 MB / 512 MB / 1 GB         | `pg_dump`                                                 |
+| MariaDB      | `mariadb:11.8`                                | ~80 MB      | 256 MB / 512 MB / 1 GB         | `mariadb-dump`                                            |
+| MongoDB      | `mongo:8.0`                                   | ~110 MB     | 512 MB / 1 GB / 2 GB           | `mongodump`                                               |
+| Redis        | `redis:8-alpine`                              | ~5 MB       | 128 MB / 256 MB / 1 GB         | RDB snapshot                                              |
+| WordPress    | `wordpress:7-php8.4-apache` + its own MariaDB | ~155 MB     | 768 MB / 1.4 GB / 2.8 GB       | `mariadb-dump` + site files (the site keeps running)      |
+| Umami        | Umami + its own Postgres                      | ~220 MB     | 576 MB / 768 MB / 1.5 GB       | `pg_dump`                                                 |
+| Uptime Kuma  | `louislam/uptime-kuma:2`                      | ~100 MB     | 256 MB / 384 MB / 768 MB       | data volume (stopped for a few seconds)                   |
+| Plausible CE | Plausible + Postgres 16 + ClickHouse          | ~650 MB     | 1.25 GB / 2 GB / 3.5 GB        | `pg_dump` + ClickHouse volume (stopped for a few seconds) |
 
-Umami starts with the login `admin` and a generated password, shown on the service's page.
+WordPress and Umami start with the login `admin` and a generated password, shown on the service's page.
 
 ## Sizes
 
 So that only what is needed runs, each service has a size: **Small** (the default for new services), **Medium**, **Large**, or **Unlimited** (no memory limit, Large's settings). A size is more than a Docker memory limit: the settings inside are chosen to fit it, otherwise the service would hit the limit and be killed.
 
 - **PostgreSQL**: `shared_buffers` about 25% of the limit (64 / 128 / 256 MB), `max_connections` 40 / 100 / 120, `work_mem` 2 / 4 / 8 MB, plus maintenance memory, autovacuum workers and parallel queries; JIT only on Large. Medium is Postgres's own default.
+- **MariaDB**: InnoDB buffer pool 64 / 128 / 512 MB, connection limit 50 / 100 / 200.
+- **WordPress**: at most 6 / 12 / 30 PHP processes, so a busy site waits instead of running out of memory; its MariaDB's buffer pool is 64 / 128 / 256 MB.
 - **MongoDB**: WiredTiger cache 0.25 / 0.5 / 1 GB, connection limit 100 / 200 / 500; diagnostic data capture and telemetry off.
 - **Redis**: `maxmemory` about 60% of the limit (the rest is for the fork while saving). Two uses: **Persistent data / queue** (the default: refuses writes when full, never evicts keys, AOF on; for BullMQ, sessions, counters) or **Cache** (evicts the least recently used keys, AOF off, occasional snapshots).
 - **Umami / Uptime Kuma**: Node's heap limit; Umami's Postgres is tuned small too. Uptime Kuma starts with SQLite (its embedded MariaDB option needs much more memory).
@@ -37,7 +45,7 @@ Change the size later on the service's page (**Size**) or with `service_update`:
 
 ## Connecting apps
 
-Databases listen only inside the server. Link one to an app (the app's **Settings → Links**) and the app joins the service's private network and gets its connection URL (`DATABASE_URL`, `MONGODB_URI`, `REDIS_URL` or `<SLUG>_URL`). Only linked apps can reach it. See [Apps → Links](/docs/apps#links).
+Databases listen only inside the server. Link one to an app (the app's **Settings → Links**) and the app joins the service's private network and gets its connection URL (`DATABASE_URL`, `MYSQL_URL`, `MONGODB_URI`, `REDIS_URL` or `<SLUG>_URL`). Only linked apps can reach it. See [Apps → Links](/docs/apps#links).
 
 ## Making a database public
 
@@ -49,4 +57,15 @@ Services are backed up with the projects, to the same bucket, encrypted with the
 
 ## Ready-made apps
 
-Umami, Plausible and Uptime Kuma are created, sized, backed up and moved exactly like services; the only difference is that they are web apps with their own address. The panel lists them under **Apps**, next to the apps you built from your own code.
+WordPress, Umami, Plausible and Uptime Kuma are created, sized, backed up and moved exactly like services; the only difference is that they are web apps with their own address. The panel lists them under **Apps**, next to the apps you built from your own code.
+
+## WordPress
+
+Hangar installs WordPress for you: open the service's page for the password, then sign in at `/wp-admin` as `admin`. The web installer is blocked, so nobody can claim the site before you do. Your Hangar e-mail address becomes the admin's; change it in WordPress if you want another one.
+
+- **Updates.** WordPress updates itself and its plugins from its own dashboard, as on any host. The image only provides PHP and Apache.
+- **Address.** The site address comes from Hangar: change it on the service's page, not in WordPress. Links and images inside existing posts keep the old address; replace them with a search-and-replace plugin.
+- **Uploads.** Files up to 64 MB.
+- **E-mail.** The container cannot send mail by itself. Install an SMTP plugin with your mail provider's details, or password resets and forms send nothing.
+- **Backups.** The database first, then all site files (WordPress, themes, plugins, uploads) while the site keeps running. `wp-content/cache` is left out.
+- **Moving an existing site here.** Create a WordPress service and import the old site with a migration plugin.

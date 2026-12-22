@@ -1,0 +1,23 @@
+{
+  "name": "WordPress",
+  "category": "app",
+  "description": "Websites and blogs, with themes and plugins.",
+  "main": "wordpress",
+  "web": { "port": 80, "health": "/wp-login.php" },
+  "memory": "512m",
+  "defaults": {},
+  "secrets": { "WORDPRESS_DB_PASSWORD": "hex24", "MARIADB_ROOT_PASSWORD": "hex24", "HANGAR_ADMIN_PASSWORD": "hex12" },
+  "setup": "wordpress",
+  "login": { "user": "admin", "passwordVar": "HANGAR_ADMIN_PASSWORD" },
+  "firstRun": "Sign in at /wp-admin with the username admin and the password below. Change the password and the e-mail address in your profile. To send e-mail (password resets, forms), add an SMTP plugin.",
+  "backup": [
+    { "type": "mariadb_dump", "service": "db", "stop": ["wordpress"], "file": "db.sql.gz" },
+    {
+      "type": "volume",
+      "volume": "html",
+      "stop": ["wordpress"],
+      "live": { "service": "wordpress", "path": "/var/www/html", "exclude": ["./wp-content/cache"] },
+      "file": "files.tar"
+    }
+  ]
+}

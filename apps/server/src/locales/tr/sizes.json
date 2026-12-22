@@ -36,6 +36,16 @@
       "small": "25 izlemeye kadar",
       "medium": "100 izlemeye kadar",
       "large": "Yüzlerce izleme"
+    },
+    "mariadb": {
+      "small": "Kişisel projeler",
+      "medium": "Ekipler",
+      "large": "Üretim"
+    },
+    "wordpress": {
+      "small": "Blog ya da şirket sitesi",
+      "medium": "Çok eklenti, küçük mağaza",
+      "large": "Yoğun trafik, büyük mağaza"
     }
   },
   "modes": {
@@ -62,6 +72,8 @@
       "ClickHouse önbellekleri ve eş zamanlı işler boyuta göre ayarlanır.",
       "ClickHouse sistem log tabloları kapalı."
     ],
-    "uptime-kuma": ["Uygulama belleği boyuta göre ayarlanır.", "Veritabanı olarak SQLite kullanılır."]
+    "uptime-kuma": ["Uygulama belleği boyuta göre ayarlanır.", "Veritabanı olarak SQLite kullanılır."],
+    "mariadb": ["Önbellek ve bağlantı sınırı boyuta göre ayarlanır."],
+    "wordpress": ["PHP işlem sayısı ve veritabanı belleği boyuta göre ayarlanır."]
   }
 }

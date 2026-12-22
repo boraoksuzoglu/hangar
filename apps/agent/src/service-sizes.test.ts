@@ -117,6 +117,23 @@ test('sizes: MongoDB cache leaves room for mongod, the health check and backups'
   assert.match(fs.readFileSync(path.join(TPL, 'mongodb', 'mongosh.conf'), 'utf8'), /forceDisableTelemetry: true/);
 });
 
+test('sizes: MariaDB and WordPress fit their limits', () => {
+  for (const [tpl, container] of [
+    ['mariadb', 'mariadb'],
+    ['wordpress', 'db'],
+  ])
+    for (const p of sizingOf(tpl)!.sizes.filter((x) => x.id !== 'unlimited')) {
+      const e = renderSize(tpl, p.id).env;
+      const need = parseInt(e.MARIADB_BUFFER_POOL) + Number(e.MARIADB_MAX_CONNECTIONS) + 100;
+      assert.ok(need <= p.containers[container], `${tpl} ${p.id}: ${need} MB in ${p.containers[container]} MB`);
+    }
+  for (const p of sizingOf('wordpress')!.sizes.filter((x) => x.id !== 'unlimited')) {
+    const e = renderSize('wordpress', p.id).env;
+    assert.ok(Number(e.APACHE_WORKERS) * 60 <= p.containers.wordpress, `${p.id}: PHP processes`);
+    assert.ok(Number(e.MARIADB_MAX_CONNECTIONS) >= Number(e.APACHE_WORKERS) + 10, `${p.id}: connections`);
+  }
+});
+
 test('sizes: Redis keeps room for saving; the mode decides eviction and AOF', () => {
   for (const p of sizingOf('redis')!.sizes.filter((x) => x.id !== 'unlimited')) {
     const e = renderSize('redis', p.id).env;
@@ -215,7 +232,7 @@ test('sizes: services made before sizes map to the preset that fits their memory
 });
 
 test('sizes: unlimited has no memory limit and the large settings inside', () => {
-  for (const tpl of ['postgres', 'mongodb', 'redis', 'umami', 'plausible', 'uptime-kuma']) {
+  for (const tpl of ['postgres', 'mariadb', 'wordpress', 'mongodb', 'redis', 'umami', 'plausible', 'uptime-kuma']) {
     const r = renderSize(tpl, 'unlimited', { fresh: true });
     assert.equal(r.env.HANGAR_MEM, '0', tpl);
     assert.equal(sizingOf(tpl)!.sizes.find((p) => p.id === 'unlimited')!.mb, 0);

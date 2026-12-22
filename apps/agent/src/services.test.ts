@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { composeImages } from './upgrade.ts';
-import { fill, freezeStops, listTemplates } from './services.ts';
+import { completeSqlDump, fill, freezeStops, listTemplates, liveTar } from './services.ts';
 import { renderSize } from './service-sizes.ts';
 import { composeVolumes } from './compose-volumes.ts';
 
@@ -14,7 +15,7 @@ test('every service template is complete and follows the Hangar conventions', as
   const templates = await listTemplates();
   assert.deepEqual(
     templates.map((t) => t.id),
-    ['postgres', 'mongodb', 'redis', 'umami', 'plausible', 'uptime-kuma'],
+    ['postgres', 'mariadb', 'mongodb', 'redis', 'wordpress', 'umami', 'plausible', 'uptime-kuma'],
   );
   for (const t of templates) {
     const compose = fs.readFileSync(path.join(TPL, t.id, 'compose.yml'), 'utf8');
@@ -64,6 +65,37 @@ test('every service template is complete and follows the Hangar conventions', as
     for (const m of compose.matchAll(/(?<!\$)\$\{([A-Z0-9_]+)(:-[^}]*)?\}/g))
       if (!m[2]) assert.ok(known.has(m[1]), `${t.id}: \${${m[1]}} is never set`);
   }
+});
+
+test('WordPress: the web installer is blocked, the files are copied without stopping the site', async () => {
+  const dir = path.join(TPL, 'wordpress');
+  const compose = fs.readFileSync(path.join(dir, 'compose.yml'), 'utf8');
+  assert.match(compose, /\.\/apache\.conf:\/etc\/apache2\/conf-enabled\//);
+  assert.match(
+    fs.readFileSync(path.join(dir, 'apache.conf'), 'utf8'),
+    /<Directory \/var\/www\/html\/wp-admin>\s+<FilesMatch "\^\(install\|setup-config\)\\\.php\$">\s+Require all denied/,
+  );
+  const step = (await listTemplates()).find((t) => t.id === 'wordpress')!.backup.find((s) => s.type === 'volume')!;
+  assert.ok(step.type === 'volume' && step.live);
+  assert.equal(
+    liveTar(step.live),
+    "tar -C '/var/www/html' --exclude='./wp-content/cache' --ignore-failed-read -cf - . ; s=$?; [ $s -le 1 ]",
+  );
+});
+
+test('a mariadb-dump file counts as complete only with its last line', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hangar-sql-'));
+  const file = (name: string, data: Buffer) => {
+    fs.writeFileSync(path.join(tmp, name), data);
+    return path.join(tmp, name);
+  };
+  const sql = `CREATE TABLE t (a int);\n${'INSERT INTO t VALUES (1);\n'.repeat(5000)}`;
+  const whole = gzipSync(`${sql}-- Dump completed on 2026-01-01  0:00:00\n`);
+  assert.equal(await completeSqlDump(file('ok.gz', whole)), true);
+  assert.equal(await completeSqlDump(file('no-end.gz', gzipSync(sql))), false);
+  assert.equal(await completeSqlDump(file('cut.gz', whole.subarray(0, whole.length - 20))), false);
+  assert.equal(await completeSqlDump(file('text.gz', Buffer.from('not gzip'))), false);
+  fs.rmSync(tmp, { recursive: true });
 });
 
 test('connection URLs fill from the env', () => {
@@ -118,8 +150,10 @@ test('freezeStops: a frozen backup stops the writers, keeps what the steps read'
   assert.deepEqual(freezeStops(services('postgres'), t.postgres.backup), []);
   assert.deepEqual(freezeStops(services('redis'), t.redis.backup), []);
   assert.deepEqual(freezeStops(services('mongodb'), t.mongodb.backup), []);
+  assert.deepEqual(freezeStops(services('mariadb'), t.mariadb.backup), []);
   // Web apps: the app stops, its database stays up for pg_dump.
   assert.deepEqual(freezeStops(services('umami'), t.umami.backup), ['umami']);
+  assert.deepEqual(freezeStops(services('wordpress'), t.wordpress.backup), ['wordpress']);
   assert.deepEqual(freezeStops(services('plausible'), t.plausible.backup).sort(), ['plausible', 'plausible_events_db']);
   assert.deepEqual(freezeStops(services('uptime-kuma'), t['uptime-kuma'].backup), ['kuma']);
   assert.deepEqual(freezeStops(['', 'db'], t.umami.backup), []);

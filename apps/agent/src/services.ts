@@ -1,11 +1,11 @@
-// One-click services: databases (Postgres, MongoDB, Redis) and small web
-// apps (Umami, Uptime Kuma, Plausible), each a Docker Compose project made
-// from templates/services/<template> in $HANGAR_HOME/services/<slug>.
+// One-click services: databases (Postgres, MariaDB, MongoDB, Redis) and web
+// apps (WordPress, Umami, Uptime Kuma, Plausible), each a Docker Compose
+// project made from templates/services/<template> in $HANGAR_HOME/services/<slug>.
 //
 // Ports bind to 127.0.0.1 (databases can be opened to the internet from the
 // panel). Apps linked to a service join its network `hangar-svc-<slug>` and
 // reach it as `hangar-svc-<slug>`. Backups are per template steps (pg_dump,
-// mongodump, a Redis RDB snapshot, or a tar of a volume), encrypted with age
+// mariadb-dump, mongodump, a Redis RDB snapshot, or a tar of a volume), encrypted with age
 // like the project backups, under _services/<slug>/<date>/<time>Z/.
 //
 // Size presets (service-sizes.ts) set the memory limits and the settings
@@ -14,9 +14,10 @@
 // picked (PUT /services/:slug/size).
 
 import fs from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
+import { createGunzip } from 'node:zlib';
 import { run, runOk, tail, withLock } from './exec.ts';
 import { formatValue, parseEnv, patchEnv } from './project-env.ts';
 import { receiptOf, requireOrigin, requireReceipt, writeReceipt } from './receipts.ts';
@@ -51,8 +52,19 @@ const HELPER_IMAGE = 'alpine:3';
 export type Step =
   | { type: 'pg_dump'; service: string; user: string; db: string; file: string }
   | { type: 'mongodump'; service: string; user: string; password: string; file: string }
+  // Password and database come from the container's own MARIADB_* variables.
+  // stop: what must not see the database while a restore has it empty.
+  | { type: 'mariadb_dump'; service: string; stop?: string[]; file: string }
   | { type: 'redis'; service: string; file: string }
-  | { type: 'volume'; volume: string; stop?: string[]; file: string };
+  // live: read through the running service instead of stopping it (files that
+  // may change one by one, not a database). A move's last backup still stops it.
+  | {
+      type: 'volume';
+      volume: string;
+      stop?: string[];
+      live?: { service: string; path: string; exclude?: string[] };
+      file: string;
+    };
 
 export type Manifest = {
   id: string;
@@ -70,7 +82,7 @@ export type Manifest = {
   secrets: Record<string, 'hex12' | 'hex24' | 'hex32' | 'b64_32' | 'b64_48'>;
   connection?: { url: string; env: string[]; fields: string[] };
   login?: { user: string; passwordVar: string };
-  setup?: 'umami';
+  setup?: 'umami' | 'wordpress';
   firstRun?: string;
   backup: Step[];
 };
@@ -105,7 +117,7 @@ export async function listTemplates(): Promise<TemplateInfo[]> {
       out.push({ ...(await templateManifest(e.name)), ...sizingOf(e.name), volumes });
     } catch {}
   }
-  const order = ['postgres', 'mongodb', 'redis', 'umami', 'plausible', 'uptime-kuma'];
+  const order = ['postgres', 'mariadb', 'mongodb', 'redis', 'wordpress', 'umami', 'plausible', 'uptime-kuma'];
   const rank = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length);
   // Databases, then the other services, then ready-made web apps.
   const group = (c: string) => (c === 'database' ? 0 : c === 'app' ? 2 : 1);
@@ -207,6 +219,8 @@ export type CreateServiceInput = {
   mode?: string;
   restoreEnv?: boolean;
   cpus?: string | number;
+  // The owner's address, for the admin account a template sets up (WordPress).
+  email?: string;
   // A move's id: written into the new folder (receipts.ts).
   receipt?: string;
 };
@@ -227,6 +241,8 @@ export async function createService(slug: string, input: CreateServiceInput) {
     throw new AgentError(400, `invalid size for ${m.id}`);
   const mode = checkMode(m.id, input.mode);
   const cpus = parseCpus(input.cpus);
+  if (input.email !== undefined && !/^[^\s@'"]+@[^\s@'"]+$/.test(input.email))
+    throw new AgentError(400, 'invalid email');
   const receipt = receiptOf(input.receipt);
   return withLock(`svc:${slug}`, async () => {
     if (existsSync(dir)) throw new AgentError(409, `service ${slug} already exists`);
@@ -245,6 +261,7 @@ export async function createService(slug: string, input: CreateServiceInput) {
       ...m.defaults,
     };
     for (const [k, kind] of Object.entries(m.secrets)) values[k] = secret(kind);
+    if (m.setup === 'wordpress' && input.email) values.HANGAR_ADMIN_EMAIL = input.email;
     const staged = path.join(HANGAR_HOME, 'restore', 'hangar', 'services', slug, '.env');
     const restored = !!input.restoreEnv && existsSync(staged);
     if (restored) {
@@ -281,6 +298,8 @@ export async function createService(slug: string, input: CreateServiceInput) {
       await waitHttp(input.port, m.web.health ?? '/', 180_000).catch((e) => warnings.push((e as Error).message));
     if (m.setup === 'umami' && !input.restoreEnv)
       await umamiSetup(slug).catch((e) => warnings.push(`Umami admin password not set: ${(e as Error).message}`));
+    // Not a warning: without it there is no way in. Starting the service tries again.
+    if (m.setup === 'wordpress') await wordpressSetup(slug);
     // A move's staged copy of the old passwords is used up (it is in the .env
     // now). Disaster recovery keeps its staged copies until restore-all ends
     // (a failed restore may need them again).
@@ -325,6 +344,51 @@ async function umamiSetup(slug: string) {
     body: JSON.stringify({ currentPassword: 'umami', newPassword: pw }),
   });
   if (!change.ok) throw new Error(`password change: HTTP ${change.status}`);
+}
+
+// WordPress' web installer makes whoever opens it first the admin, and bots
+// look for those: the template blocks it (apache.conf), and Hangar runs
+// WordPress' own install function in the container, with the generated
+// password. Once per service (the marker file); an installed site is left as it is.
+const WP_DONE = '.hangar-installed';
+const WP_INSTALL = `<?php
+define('WP_INSTALLING', true);
+require '/var/www/html/wp-load.php';
+require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+if (!is_blog_installed()) {
+  wp_install('WordPress', 'admin', getenv('HANGAR_SETUP_EMAIL'), true, '', getenv('HANGAR_SETUP_PASSWORD'));
+  update_option('permalink_structure', '/%postname%/');
+}
+wp_cache_flush();
+echo is_blog_installed() ? 'hangar:installed' : 'hangar:missing';
+`;
+
+async function wordpressSetup(slug: string) {
+  const done = path.join(serviceDir(slug), WP_DONE);
+  if (existsSync(done)) return;
+  const env = await readEnv(slug);
+  const pw = env.get('HANGAR_ADMIN_PASSWORD');
+  if (!pw) throw new AgentError(500, 'WordPress setup: no generated password');
+  // Passed by name: the values stay out of the process list.
+  const vars = {
+    ...process.env,
+    HANGAR_SETUP_PASSWORD: pw,
+    HANGAR_SETUP_EMAIL: env.get('HANGAR_ADMIN_EMAIL') || 'admin@example.com',
+  };
+  const p = spawnLogged(
+    'docker',
+    // prettier-ignore
+    ['compose', 'exec', '-T', '-u', 'www-data', '-e', 'HANGAR_SETUP_PASSWORD', '-e', 'HANGAR_SETUP_EMAIL', 'wordpress', 'php'],
+    { cwd: serviceDir(slug), env: vars },
+  );
+  let out = '';
+  p.child.stdout!.on('data', (d) => (out += d));
+  p.child.stdin!.end(WP_INSTALL);
+  await p.done.catch((e) => {
+    throw new AgentError(500, `WordPress setup failed: ${(e as Error).message}`);
+  });
+  if (!out.trim().endsWith('hangar:installed')) throw new AgentError(500, `WordPress setup failed: ${tail(out)}`);
+  await fs.writeFile(done, '', { mode: 0o600 });
 }
 
 // size: the preset (null = made before sizes, its own settings); memory: the
@@ -416,12 +480,13 @@ export async function setServiceSize(slug: string, input: { size?: unknown; mode
 }
 
 export async function serviceAction(slug: string, act: string) {
-  await readEnv(slug);
+  const m = await readManifest(slug);
   return withLock(`svc:${slug}`, async () => {
     if (act === 'start') await composeOk(slug, ['up', '-d', '--wait', '--wait-timeout', '600'], 15 * 60_000);
     else if (act === 'stop') await composeOk(slug, ['stop']);
     else if (act === 'restart') await composeOk(slug, ['restart']);
     else throw new AgentError(400, `unknown action ${act}`);
+    if (act !== 'stop' && m.setup === 'wordpress') await wordpressSetup(slug);
     return serviceStatus(slug);
   });
 }
@@ -434,7 +499,13 @@ export async function deleteService(slug: string, confirm: string, receipt?: unk
   return withLock(`svc:${slug}`, async () => {
     await requireReceipt(serviceDir(slug), own);
     await requireOrigin(serviceDir(slug), kept);
+    const images = await compose(slug, ['config', '--images'], 60_000);
     await composeOk(slug, ['down', '-v', '--remove-orphans']);
+    // Its images too, 100 MB to over 1 GB: Docker keeps one that another
+    // container still uses, and a new service downloads them again.
+    if (images.code === 0)
+      for (const i of new Set(images.stdout.split('\n').map((x) => x.trim())))
+        if (i) await run('docker', ['image', 'rm', i], { timeoutMs: 120_000 });
     // Copies a failed restore could not put back (restoreService) go with it.
     for (const v of await restoreCopies(slug)) await run('docker', ['volume', 'rm', '-f', v], { timeoutMs: 120_000 });
     await fs.rm(serviceDir(slug), { recursive: true, force: true });
@@ -517,6 +588,24 @@ export async function setServiceUrl(slug: string, url: string) {
 
 // ---------------- backups ----------------
 
+// Run in the MariaDB container, as root (views and procedures of any user).
+// One consistent snapshot of the tables without locking them. The password
+// goes by variable, not on the command line; pipefail: a failed dump is not
+// hidden by gzip.
+const MARIADB_DUMP = `set -o pipefail
+export MYSQL_PWD="$MARIADB_ROOT_PASSWORD"
+mariadb-dump --user=root --single-transaction --quick --routines --triggers --events --hex-blob "$MARIADB_DATABASE" | gzip`;
+// An empty database first: tables made after the backup do not stay behind.
+export const MARIADB_RESTORE = `set -eo pipefail
+export MYSQL_PWD="$MARIADB_ROOT_PASSWORD"
+mariadb --user=root -e "DROP DATABASE IF EXISTS \\\`$MARIADB_DATABASE\\\`; CREATE DATABASE \\\`$MARIADB_DATABASE\\\`"
+gunzip | mariadb --user=root "$MARIADB_DATABASE"`;
+
+// GNU tar in the service's own container. Its exit code 1 means a file changed
+// or went away while it was read, which a running site does all the time.
+export const liveTar = (l: { path: string; exclude?: string[] }) =>
+  `tar -C '${l.path}' ${(l.exclude ?? []).map((x) => `--exclude='${x}' `).join('')}--ignore-failed-read -cf - . ; s=$?; [ $s -le 1 ]`;
+
 const volumeName = (slug: string, volume: string) => `hangar_svc_${slug}_${volume}`;
 
 /**
@@ -590,6 +679,12 @@ export async function backupService(slug: string, opts: { freeze?: boolean } = {
         );
         p.child.stdin!.end();
         objects[`${step.file}.age`] = await upload(s3, recipient, key, { stdout: p.child.stdout!, done: p.done });
+      } else if (step.type === 'mariadb_dump') {
+        const p = spawnLogged('docker', ['compose', 'exec', '-T', step.service, 'bash', '-c', MARIADB_DUMP], {
+          cwd: dir,
+        });
+        p.child.stdin!.end();
+        objects[`${step.file}.age`] = await upload(s3, recipient, key, { stdout: p.child.stdout!, done: p.done });
       } else if (step.type === 'redis') {
         const p = spawnLogged(
           'docker',
@@ -604,6 +699,12 @@ export async function backupService(slug: string, opts: { freeze?: boolean } = {
           ],
           { cwd: dir },
         );
+        p.child.stdin!.end();
+        objects[`${step.file}.age`] = await upload(s3, recipient, key, { stdout: p.child.stdout!, done: p.done });
+      } else if (step.type === 'volume' && step.live && !opts.freeze) {
+        const p = spawnLogged('docker', ['compose', 'exec', '-T', step.live.service, 'sh', '-c', liveTar(step.live)], {
+          cwd: dir,
+        });
         p.child.stdin!.end();
         objects[`${step.file}.age`] = await upload(s3, recipient, key, { stdout: p.child.stdout!, done: p.done });
       } else if (step.type === 'volume') {
@@ -753,6 +854,8 @@ async function checkStaged(step: Step, file: string) {
   if (step.type === 'volume') {
     const r = await run('tar', ['-tf', file], { timeoutMs: 3600_000 });
     if (r.code !== 0) throw new AgentError(400, `${step.file}: the archive is damaged: ${tail(r.stderr, 2)}`);
+  } else if (step.type === 'mariadb_dump') {
+    if (!(await completeSqlDump(file))) throw new AgentError(400, `${step.file}: not a complete mariadb-dump file`);
   } else if (step.type === 'redis') {
     const fh = await fs.open(file, 'r');
     try {
@@ -763,6 +866,17 @@ async function checkStaged(step: Step, file: string) {
       await fh.close();
     }
   }
+}
+
+/** A gzipped mariadb-dump that ran to its end (its last line says so). */
+export async function completeSqlDump(file: string): Promise<boolean> {
+  let end = '';
+  try {
+    for await (const c of createReadStream(file).pipe(createGunzip())) end = (end + (c as Buffer)).slice(-200);
+  } catch {
+    return false;
+  }
+  return /^-- Dump completed/m.test(end);
 }
 
 // Deadlines of a service restore's steps: reading a dump's table of
@@ -845,6 +959,15 @@ async function restoreStep(
         ],
         { cwd: dir },
       ),
+      { timeoutMs: RESTORE_TIMEOUT_MS },
+    );
+    report.push(`${step.file}: restored`);
+  } else if (step.type === 'mariadb_dump') {
+    // Not one transaction (MySQL has none for tables): the copy of the volumes goes back if this fails.
+    if (step.stop?.length) await composeOk(slug, ['stop', ...step.stop], 300_000);
+    await feed(
+      file,
+      spawnLogged('docker', ['compose', 'exec', '-T', step.service, 'bash', '-c', MARIADB_RESTORE], { cwd: dir }),
       { timeoutMs: RESTORE_TIMEOUT_MS },
     );
     report.push(`${step.file}: restored`);

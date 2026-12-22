@@ -9,6 +9,7 @@ import {
   siGithub,
   siGooglegemini,
   siHtml5,
+  siMariadb,
   siMongodb,
   siNextdotjs,
   siNodedotjs,
@@ -22,14 +23,17 @@ import {
   siUmami,
   siUptimekuma,
   siVite,
+  siWordpress,
   type SimpleIcon,
 } from 'simple-icons';
 
 const BRANDS: Record<string, SimpleIcon> = {
   supabase: siSupabase,
   postgres: siPostgresql,
+  mariadb: siMariadb,
   mongodb: siMongodb,
   redis: siRedis,
+  wordpress: siWordpress,
   umami: siUmami,
   'uptime-kuma': siUptimekuma,
   plausible: siPlausibleanalytics,

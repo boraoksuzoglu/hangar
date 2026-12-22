@@ -2,7 +2,7 @@
 //
 // A preset sets each container's memory limit AND the settings inside it
 // that decide how much memory the program takes (Postgres buffers and
-// connections, the MongoDB cache, Redis maxmemory, the Node heap, ClickHouse
+// connections, the MariaDB and MongoDB caches, Apache's PHP processes, Redis maxmemory, the Node heap, ClickHouse
 // caches and pools), so the service stays inside its limit instead of being
 // OOM-killed. Everything here is pure: renderSize() returns the .env values
 // (and, for ClickHouse, config files) a template's compose.yml reads.
@@ -148,6 +148,34 @@ const PG_SIDECAR: Record<Tuned, Pg> = {
     jit: false,
     maxWalSize: 1024,
   },
+};
+
+// ---------------- MariaDB ----------------
+
+// The InnoDB buffer pool is the main memory user (MariaDB's default: 128 MB,
+// Medium). Outside it mariadbd needs ~100 MB, plus ~1 MB per connection in
+// use, plus mariadb-dump during backups in the same container.
+type Maria = { bufferPool: number; maxConnections: number };
+const mariaEnv = (m: Maria) => ({
+  MARIADB_BUFFER_POOL: `${m.bufferPool}M`,
+  MARIADB_MAX_CONNECTIONS: String(m.maxConnections),
+});
+const MARIADB: Record<Tuned, Maria> = {
+  small: { bufferPool: 64, maxConnections: 50 },
+  medium: { bufferPool: 128, maxConnections: 100 },
+  large: { bufferPool: 512, maxConnections: 200 },
+};
+
+// ---------------- WordPress ----------------
+
+// A PHP process takes 40-60 MB, a heavy page (page builders, image resizing)
+// up to 256 MB (php.ini memory_limit). Its database gets one connection per
+// process, and a few more for backups and the health check.
+const WP_WORKERS: Record<Tuned, number> = { small: 6, medium: 12, large: 30 };
+const WP_DB: Record<Tuned, Maria> = {
+  small: { bufferPool: 64, maxConnections: 30 },
+  medium: { bufferPool: 128, maxConnections: 50 },
+  large: { bufferPool: 256, maxConnections: 80 },
 };
 
 // ---------------- MongoDB ----------------
@@ -307,6 +335,15 @@ const SIZING: Record<string, ServiceSizing> = {
       'JIT is on only in the Large size.',
     ],
   },
+  mariadb: {
+    defaultSize: 'small',
+    sizes: [
+      preset('small', 'Personal projects', { mariadb: 256 }),
+      preset('medium', 'Teams', { mariadb: 512 }),
+      preset('large', 'Production', { mariadb: 1024 }),
+    ],
+    tuning: ['Cache and connection limit are set by size.'],
+  },
   mongodb: {
     defaultSize: 'small',
     sizes: [
@@ -337,6 +374,15 @@ const SIZING: Record<string, ServiceSizing> = {
     ],
     defaultMode: 'data',
     tuning: ['The data limit is about 60% of the memory; the rest is kept for saving to disk.'],
+  },
+  wordpress: {
+    defaultSize: 'small',
+    sizes: [
+      preset('small', 'A blog or company site', { wordpress: 512, db: 256 }),
+      preset('medium', 'Many plugins, a small shop', { wordpress: 1024, db: 384 }),
+      preset('large', 'Heavy traffic, a large shop', { wordpress: 2048, db: 768 }),
+    ],
+    tuning: ['The number of PHP processes and the database memory are set by size.'],
   },
   umami: {
     defaultSize: 'small',
@@ -409,6 +455,16 @@ export function renderSize(template: string, size: SizeId, opts: { mode?: string
   switch (template) {
     case 'postgres':
       Object.assign(env, { HANGAR_MEM: mem('postgres'), PG_SHM: PG_SHM[t] }, pgEnv(PG_STANDALONE[t]));
+      break;
+    case 'mariadb':
+      Object.assign(env, { HANGAR_MEM: mem('mariadb') }, mariaEnv(MARIADB[t]));
+      break;
+    case 'wordpress':
+      Object.assign(
+        env,
+        { HANGAR_MEM: mem('wordpress'), HANGAR_MEM_DB: mem('db'), APACHE_WORKERS: String(WP_WORKERS[t]) },
+        mariaEnv(WP_DB[t]),
+      );
       break;
     case 'mongodb':
       Object.assign(env, {

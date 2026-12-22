@@ -31,7 +31,7 @@
     "desc": "Ship your own code from Git or an upload, or install a ready-made app.",
     "new": "+ New app",
     "empty": "No apps yet",
-    "emptyHint": "Ship your own code from Git or an upload, or install a ready-made app such as Umami, Plausible or Uptime Kuma in one click.",
+    "emptyHint": "Ship your own code from Git or an upload, or install a ready-made app such as WordPress, Umami or Uptime Kuma in one click.",
     "emptyGroup": "No apps in this group"
   },
   "card": {

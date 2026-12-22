@@ -1,0 +1,77 @@
+name: hangar_svc_${HANGAR_SLUG}
+services:
+  wordpress:
+    image: wordpress:7-php8.4-apache
+    container_name: hangar-svc-${HANGAR_SLUG}
+    restart: unless-stopped
+    environment:
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD: ${WORDPRESS_DB_PASSWORD}
+      WORDPRESS_DB_NAME: wordpress
+      # The address comes from Hangar (Domain in the panel), not from the database.
+      HANGAR_URL: ${HANGAR_URL}
+      WORDPRESS_CONFIG_EXTRA: |
+        define('WP_HOME', getenv('HANGAR_URL'));
+        define('WP_SITEURL', getenv('HANGAR_URL'));
+      # Memory settings from the size preset (HANGAR_SIZE, see .env).
+      APACHE_WORKERS: ${APACHE_WORKERS}
+    volumes:
+      - html:/var/www/html
+      - ./php.ini:/usr/local/etc/php/conf.d/hangar.ini:ro
+      - ./apache.conf:/etc/apache2/conf-enabled/zz-hangar.conf:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${HANGAR_PORT}:80"
+    mem_limit: ${HANGAR_MEM}
+    cpus: ${HANGAR_CPUS:-0}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1/wp-login.php"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
+    labels:
+      hangar.service: ${HANGAR_SLUG}
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+  db:
+    image: mariadb:11.8
+    restart: unless-stopped
+    command:
+      - --innodb-buffer-pool-size=${MARIADB_BUFFER_POOL}
+      - --max-connections=${MARIADB_MAX_CONNECTIONS}
+      # For tables that are not InnoDB: rarely used, 128 MB each by default.
+      - --aria-pagecache-buffer-size=16M
+      - --key-buffer-size=8M
+    environment:
+      MARIADB_USER: wordpress
+      MARIADB_PASSWORD: ${WORDPRESS_DB_PASSWORD}
+      MARIADB_DATABASE: wordpress
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD}
+      MARIADB_ROOT_HOST: localhost
+      MARIADB_AUTO_UPGRADE: "1"
+    volumes:
+      - db:/var/lib/mysql
+    mem_limit: ${HANGAR_MEM_DB}
+    cpus: ${HANGAR_CPUS:-0}
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    labels:
+      hangar.service: ${HANGAR_SLUG}
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+volumes:
+  html:
+  db:
+networks:
+  default:
+    name: hangar-svc-${HANGAR_SLUG}

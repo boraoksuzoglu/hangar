@@ -174,8 +174,8 @@ export const t = {
       {
         key: 'ready',
         title: 'Ready-made apps',
-        body: 'Umami, Plausible and Uptime Kuma from their official images, each with its own address, size presets and the same encrypted backups as everything else.',
-        tags: ['Umami', 'Plausible', 'Uptime Kuma'],
+        body: 'WordPress, Umami, Plausible and Uptime Kuma from their official images, each with its own address, size presets and the same encrypted backups as everything else.',
+        tags: ['WordPress', 'Umami', 'Plausible', 'Uptime Kuma'],
       },
     ],
   },

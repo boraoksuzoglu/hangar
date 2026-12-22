@@ -1,0 +1,43 @@
+name: hangar_svc_${HANGAR_SLUG}
+services:
+  mariadb:
+    image: mariadb:11.8
+    container_name: hangar-svc-${HANGAR_SLUG}
+    restart: unless-stopped
+    # Memory settings from the size preset (HANGAR_SIZE, see .env).
+    command:
+      - --innodb-buffer-pool-size=${MARIADB_BUFFER_POOL}
+      - --max-connections=${MARIADB_MAX_CONNECTIONS}
+      # For tables that are not InnoDB: rarely used, 128 MB each by default.
+      - --aria-pagecache-buffer-size=16M
+      - --key-buffer-size=8M
+    environment:
+      MARIADB_USER: ${MARIADB_USER}
+      MARIADB_PASSWORD: ${MARIADB_PASSWORD}
+      MARIADB_DATABASE: ${MARIADB_DATABASE}
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD}
+      # root only from inside the container, also when the port is opened.
+      MARIADB_ROOT_HOST: localhost
+      MARIADB_AUTO_UPGRADE: "1"
+    volumes:
+      - data:/var/lib/mysql
+    ports:
+      - "${HANGAR_BIND}:${HANGAR_PORT}:3306"
+    mem_limit: ${HANGAR_MEM}
+    cpus: ${HANGAR_CPUS:-0}
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    labels:
+      hangar.service: ${HANGAR_SLUG}
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+volumes:
+  data:
+networks:
+  default:
+    name: hangar-svc-${HANGAR_SLUG}

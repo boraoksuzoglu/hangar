@@ -81,8 +81,8 @@ export function Hero() {
 const CRAFT_BRANDS: Record<string, BrandId[]> = {
   supabase: ['supabase', 'postgres'],
   apps: ['nextjs', 'node', 'vite', 'docker', 'github'],
-  services: ['postgres', 'mongodb', 'redis'],
-  ready: ['umami', 'plausible', 'uptime-kuma'],
+  services: ['postgres', 'mariadb', 'mongodb', 'redis'],
+  ready: ['wordpress', 'umami', 'plausible', 'uptime-kuma'],
 };
 
 export function Craft() {

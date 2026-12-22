@@ -73,6 +73,16 @@ export const fmtBytes = (b: number) =>
 // (must match: writes during the backup move a count a little) and against
 // the live database now (the largest tables; drift is expected, a big drop
 // either way is flagged).
+/** "name<TAB>count" lines (MariaDB) as counts per table. */
+export const tabCounts = (text: string): Record<string, number> =>
+  Object.fromEntries(
+    text
+      .split('\n')
+      .map((l) => l.split('\t'))
+      .filter((x) => x.length === 2)
+      .map(([t, n]) => [t, Number(n)]),
+  );
+
 export function compareCounts(
   restored: Record<string, number>,
   atBackup: Record<string, number> | null,

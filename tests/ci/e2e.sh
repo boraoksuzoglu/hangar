@@ -323,6 +323,26 @@ check "postgres data back" bash -c "[ \"\$(docker exec hangar-svc-cidb psql -U a
 check "redis data back" bash -c "[ \"\$(docker exec hangar-svc-cicache redis-cli get k)\" = 'ci ok' ]"
 for s in cidb cicache; do cli service delete admin $s --no-backup; done
 
+step "WordPress: installed by Hangar, backup while it runs, damage, restore"
+check "create wordpress" bash -c "docker exec hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts service create admin wordpress ciwp ciwp.$D | tee /dev/stderr | grep -q ': running'"
+wpdb() { docker exec hangar_svc_ciwp-db-1 bash -c 'MYSQL_PWD=$MARIADB_ROOT_PASSWORD mariadb -uroot -N wordpress -e "$1"' x "$1"; }
+wpcode() { curl -s --cacert "$CA" -o /dev/null -w '%{http_code}' "https://ciwp.$D$1" || true; }
+for _ in $(seq 1 30); do [ "$(wpcode /)" = 200 ] && break; sleep 2; done
+check "wordpress: the site answers" test "$(wpcode /)" = 200
+check "wordpress: the web installer is blocked" test "$(wpcode /wp-admin/install.php)" = 403
+check "wordpress: the admin exists" test "$(wpdb 'select user_login from wp_users')" = admin
+docker exec -u www-data hangar-svc-ciwp sh -c 'mkdir -p wp-content/uploads && echo "ci photo" > wp-content/uploads/ci.txt'
+wpdb "update wp_options set option_value = 'CI site' where option_name = 'blogname'"
+out="$(cli service backup admin ciwp || true)"; echo "$out"; SRC_WP="$(echo "$out" | awk '{print $3}')"
+check "backup wordpress" bash -c "[[ '$out' == 'backup: ok '* ]]"
+wpdb "drop table wp_posts; update wp_options set option_value = 'broken' where option_name = 'blogname'"
+docker exec -u www-data hangar-svc-ciwp rm wp-content/uploads/ci.txt
+check "restore wordpress" bash -c "docker exec -i hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts service restore admin ciwp '$SRC_WP' < '$KEY' | grep -q ': running'"
+check "wordpress: database back" test "$(wpdb "select option_value from wp_options where option_name = 'blogname'; select count(*) > 0 from wp_posts" | tr '\n' ' ')" = 'CI site 1 '
+check "wordpress: files back" test "$(docker exec hangar-svc-ciwp cat wp-content/uploads/ci.txt)" = 'ci photo'
+cli service delete admin ciwp --no-backup
+check "wordpress: its images went with it" bash -c "! docker image inspect wordpress:7-php8.4-apache mariadb:11.8 >/dev/null 2>&1"
+
 rm -f "$HANGAR_HOME/data/.ci-all" "$HANGAR_HOME/data/.ci-ro"
 
 step "backup verification (newest backups opened in a throwaway Postgres)"

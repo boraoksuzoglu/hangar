@@ -31,7 +31,7 @@
     "desc": "Kendi kodunu Git'ten ya da yükleyerek yayınla, ya da hazır bir uygulama kur.",
     "new": "+ Yeni uygulama",
     "empty": "Henüz uygulama yok",
-    "emptyHint": "Kendi kodunu Git'ten ya da yükleyerek yayınla, ya da Umami, Plausible, Uptime Kuma gibi hazır bir uygulamayı tek tıkla kur.",
+    "emptyHint": "Kendi kodunu Git'ten ya da yükleyerek yayınla, ya da WordPress, Umami, Uptime Kuma gibi hazır bir uygulamayı tek tıkla kur.",
     "emptyGroup": "Bu grupta uygulama yok"
   },
   "card": {

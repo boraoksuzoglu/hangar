@@ -176,8 +176,44 @@ async function recovery(s, slug, identity, since) {
   check('with what was there then, and nothing later', there('SELECT n FROM notes WHERE n < 0') === '-1');
   const people = there('SELECT count(*) FROM auth.users');
   check('and its people', people === '1', people);
+  ordinary(there);
   await must('DELETE', `/projects/${slug}`, { confirm: slug });
   sql(s, 'DELETE FROM notes WHERE n < 0');
+}
+
+/** A project made of a protected one has no copy, and waits for none. */
+function ordinary(there) {
+  const left = there(`SELECT (SELECT count(*) FROM pg_roles WHERE rolname = 'hangar_failover'),
+    current_setting('synchronous_standby_names'), current_setting('hba_file') LIKE '%hangar%'`);
+  check('an ordinary project, without failover', left === '0||f', left);
+  check('that takes writes', there('INSERT INTO notes VALUES (-3) RETURNING n').startsWith('-3'));
+}
+
+/** A backup of the protected project, restored with its keys as a new one. */
+async function backup(s, slug, identity) {
+  await must('POST', '/projects/shop/backups', {});
+  const { prefix } = await until('a backup', 300, async () =>
+    (await must('GET', '/projects/shop/backups')).backups.find((b) => b.status === 'ok' && b.prefix),
+  );
+  await freshCode();
+  await must('POST', '/restore', {
+    source: prefix,
+    identity,
+    name: slug,
+    slug,
+    domain: `${slug}.${NAME}.test`,
+    keepKeys: true,
+  });
+  const r = await until('the restored project', 900, async () => {
+    const { project } = await must('GET', `/projects/${slug}`);
+    return project.status !== 'restoring' && project;
+  });
+  check('a new project from a backup', r.status === 'running', JSON.stringify(r));
+  const psql = ['psql', '-U', 'supabase_admin', '-d', 'postgres', '-Atc'];
+  const there = (q) => on(s, 'docker', 'exec', `hangar-${slug}-db-1`, ...psql, q);
+  check('with its people', there('SELECT count(*) FROM auth.users') === '1');
+  ordinary(there);
+  await must('DELETE', `/projects/${slug}`, { confirm: slug });
 }
 
 async function main() {
@@ -262,6 +298,11 @@ async function main() {
     tryOn(SECOND, 'grep', '-c', '^FUNCTIONS_VERIFY_JWT=true', '/opt/hangar/projects/shop/.env').startsWith('1'),
   );
   await ready(names);
+
+  if (!DISK) {
+    step('a backup of it, as a new project');
+    await backup(MAIN, 'again', identity);
+  }
 
   step('a planned switch and back, with writes');
   write(MAIN, 0);

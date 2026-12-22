@@ -22,7 +22,7 @@ export const ROLE = 'hangar_failover';
 export const STANDBY = 'hangar_standby'; // its application name and its slot
 // What the server keeps for a copy that is away. Past it the copy is made anew.
 const KEEP_WAL = '4GB';
-const HBA = 'hangar_hba.conf';
+export const HBA = 'hangar_hba.conf';
 
 /** Both servers know it from the key of their pair. */
 export const pgPassword = (pairKey: string, id: string) =>
@@ -156,13 +156,39 @@ export async function unprepare(db: PgDb) {
     `ALTER SYSTEM RESET wal_receiver_status_interval;`,
     `SELECT pg_reload_conf();`,
     alone,
-    `DO $$ BEGIN
-      REVOKE EXECUTE ON FUNCTION pg_catalog.pg_ls_dir(text, boolean, boolean), pg_catalog.pg_stat_file(text, boolean),
-        pg_catalog.pg_read_binary_file(text), pg_catalog.pg_read_binary_file(text, bigint, bigint, boolean) FROM ${ROLE};
-      DROP ROLE ${ROLE};
-    EXCEPTION WHEN undefined_object THEN NULL; END $$;`,
+    DROP_ROLE,
   ]);
 }
+
+export const DROP_ROLE = `DO $$ BEGIN
+  REVOKE EXECUTE ON FUNCTION pg_catalog.pg_ls_dir(text, boolean, boolean), pg_catalog.pg_stat_file(text, boolean),
+    pg_catalog.pg_read_binary_file(text), pg_catalog.pg_read_binary_file(text, bigint, bigint, boolean) FROM ${ROLE};
+  DROP ROLE ${ROLE};
+EXCEPTION WHEN undefined_object THEN NULL; END $$;`;
+
+const SETTINGS = [
+  'hba_file',
+  'hot_standby',
+  'wal_log_hints',
+  'max_slot_wal_keep_size',
+  'wal_sender_timeout',
+  'wal_receiver_timeout',
+  'wal_receiver_status_interval',
+  'synchronous_standby_names',
+  'primary_conninfo',
+  'primary_slot_name',
+];
+
+/**
+ * postgresql.auto.conf without what failover set. For a new database made of
+ * the files of a protected one: it has no copy, and would wait for one at
+ * every commit.
+ */
+export const withoutFailover = (conf: string) =>
+  conf
+    .split('\n')
+    .filter((line) => !SETTINGS.includes(line.split('=')[0].trim()))
+    .join('\n');
 
 /** WAL the copy has not fetched yet is kept for it. */
 export const makeSlot = (db: PgDb) =>

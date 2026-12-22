@@ -88,9 +88,12 @@ export function urlValues(publicUrl: string, siteUrl?: string): Record<string, s
   };
 }
 
+/** What an ordinary project is made of; failover adds a file of its own (failover-projects.ts). */
+export const COMPOSE_FILES = 'docker-compose.yml:hangar.override.yml';
+
 export function newProjectValues(opts: EnvOptions): Record<string, string> {
   return {
-    COMPOSE_FILE: 'docker-compose.yml:hangar.override.yml',
+    COMPOSE_FILE: COMPOSE_FILES,
     ...generateSecrets(),
     ...urlValues(opts.publicUrl, opts.siteUrl ?? ''),
     POOLER_TENANT_ID: opts.slug,

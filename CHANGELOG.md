@@ -19,6 +19,7 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 ### Fixed
 
 - An upload that could not be saved (a full disk, for example) ended the panel's server; now only that upload fails.
+- A project with failover could not be restored as a new one from its backup with its keys kept, or from point-in-time recovery.
 
 ## [0.8.1] - 2026-12-22
 

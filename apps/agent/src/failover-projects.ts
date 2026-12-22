@@ -19,7 +19,7 @@ import { dockerApi } from './failover-docker.ts';
 import { isProjectCopy, projectBoxes, projectFiles, projectKey, store } from './failover-local.ts';
 import * as pg from './failover-pg.ts';
 import { DIGEST_RE, imageOf, notHereIn, roomFor } from './failover-services.ts';
-import { parseEnv, patchEnv } from './project-env.ts';
+import { COMPOSE_FILES, parseEnv, patchEnv } from './project-env.ts';
 import { log } from './log.ts';
 import { AgentError, HANGAR_HOME, projectDir } from './projects.ts';
 import { archiveOf, joinArchive, shipAside, type Archive } from './pitr.ts';
@@ -28,7 +28,6 @@ import { bucketOf } from './storage-bucket.ts';
 export const projectDb = (slug: string) => `sb-${slug}`;
 const notHere = (id: string) => notHereIn(id, (g) => g.dbs.includes(id));
 const LAYER = 'hangar.failover.yml';
-const FILES = 'docker-compose.yml:hangar.override.yml';
 /** Never copied: the data itself, and what belongs to one server only. */
 const LEFT_OUT = [
   'volumes/db/data',
@@ -93,7 +92,7 @@ async function writeLayer(slug: string, image: string | null) {
   const id = projectDb(slug);
   store.socketDir(id);
   // Without the layer: it may name a service that is no longer there.
-  await writeEnv(slug, { COMPOSE_FILE: FILES });
+  await writeEnv(slug, { COMPOSE_FILE: COMPOSE_FILES });
   const services = (await composeOk(slug, ['--profile', '*', 'config', '--services'], 60_000))
     .split('\n')
     .map((s) => s.trim())
@@ -102,7 +101,7 @@ async function writeLayer(slug: string, image: string | null) {
   const file = path.join(projectDir(slug), LAYER);
   await fs.writeFile(`${file}.tmp`, layerFile(services, id, image), { mode: 0o600 });
   await fs.rename(`${file}.tmp`, file);
-  await writeEnv(slug, { COMPOSE_FILE: `${FILES}:${LAYER}` });
+  await writeEnv(slug, { COMPOSE_FILE: `${COMPOSE_FILES}:${LAYER}` });
 }
 
 const UP = ['up', '-d', '--wait', '--wait-timeout', '600'];
@@ -155,7 +154,7 @@ export async function unprotectProject(slug: string) {
     if (!(await dockerApi().list([], [db.container])).some((b) => b.running)) await composeOk(slug, [...UP, 'db']);
     if ((await pg.state(db)).recovery) throw elsewhere();
     await pg.unprepare(db);
-    await writeEnv(slug, { COMPOSE_FILE: FILES });
+    await writeEnv(slug, { COMPOSE_FILE: COMPOSE_FILES });
     await fs.rm(path.join(projectDir(slug), LAYER), { force: true });
     await composeOk(slug, UP, 15 * 60_000);
     store.removeDesired(projectKey(slug));
@@ -335,7 +334,7 @@ export async function removeProjectCopy(slug: string) {
     store.removeDesired(projectKey(slug));
     await run('docker', ['rm', '-f', pg.helperName(db.id)], { timeoutMs: 60_000 });
     if (existsSync(path.join(dir, 'docker-compose.yml'))) {
-      await writeEnv(slug, { COMPOSE_FILE: FILES }); // the layer may be missing or old
+      await writeEnv(slug, { COMPOSE_FILE: COMPOSE_FILES }); // the layer may be missing or old
       await composeOk(slug, ['--profile', '*', 'down', '-v', '--remove-orphans']);
     }
     await fs.rm(dir, { recursive: true, force: true });

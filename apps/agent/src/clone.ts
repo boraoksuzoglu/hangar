@@ -16,6 +16,7 @@ import { stampNewProject } from './upgrade.ts';
 import { WRITABLE_KEYS } from './settings.ts';
 import { copyMailTemplates } from './mail-templates.ts';
 import { agentConfig } from './config.ts';
+import { DROP_ROLE } from './failover-pg.ts';
 import { copyStorageFiles } from './storage-bucket.ts';
 import { restoreFileTypes } from './storage-files.ts';
 import { readVaultKey, vaultUnreadable, writeVaultKey } from './vault-key.ts';
@@ -167,6 +168,13 @@ export async function cloneProject(
         },
       );
       if (check.code !== 0) throw new Error(`database copy failed: ${tail(restore.err.s || check.stderr, 6)}`);
+      // Of the original's failover (all roles are copied).
+      const role = await run(
+        'docker',
+        ['compose', 'exec', '-T', 'db', 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-qc', DROP_ROLE],
+        { cwd: dst, timeoutMs: 60_000 },
+      );
+      if (role.code !== 0) report.push(`warning: the role of failover is still there: ${tail(role.stderr, 2)}`);
       const warnings = (restore.err.s.match(/^pg_restore: error:/gm) ?? []).length;
       report.push(
         `database copied (${check.stdout.trim()} auth users${warnings ? `, ${warnings} pg_restore warnings` : ''})`,

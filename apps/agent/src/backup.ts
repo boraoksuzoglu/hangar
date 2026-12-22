@@ -27,7 +27,7 @@ import { Transform, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createInterface } from 'node:readline';
 import { run, runOk, tail, withLock } from './exec.ts';
-import { generateEnv, parseEnv, patchEnv, urlValues, SLUG_RE } from './project-env.ts';
+import { COMPOSE_FILES, generateEnv, parseEnv, patchEnv, urlValues, SLUG_RE } from './project-env.ts';
 import { receiptOf, writeReceipt } from './receipts.ts';
 import { AgentError, HANGAR_HOME, projectDir, status, upgradeComponentEnv } from './projects.ts';
 import { projectVersion, stampNewProject } from './upgrade.ts';
@@ -42,6 +42,7 @@ import {
   writeVaultKey,
 } from './vault-key.ts';
 import { storageArchive } from './storage-bucket.ts';
+import { DROP_ROLE } from './failover-pg.ts';
 import { ON_DISK, restoreFileTypes, WITH_ATTRIBUTES } from './storage-files.ts';
 import { validateServers, withPrivateDir, writeServerEnvTree } from './envfiles.ts';
 import { agentConfig } from './config.ts';
@@ -1046,6 +1047,7 @@ export async function restoreProject(slug: string, input: RestoreInput) {
             );
             const old = await fs.readFile(path.join(tmp, '.env'), 'utf8');
             envText = patchEnv(old, {
+              COMPOSE_FILE: COMPOSE_FILES, // the original may have been protected by failover
               ...urlValues(input.publicUrl),
               API_GW_HTTP_PORT: String(input.gwPort),
               KONG_HTTP_PORT: String(input.gwPort),
@@ -1199,6 +1201,13 @@ export async function restoreProject(slug: string, input: RestoreInput) {
             `database restore failed: ${lastErr}\n--- db log ---\n${tail(logs.stdout + logs.stderr, 25)}`,
           );
         }
+        // Of the original's failover (the dump has all roles).
+        const role = await run(
+          'docker',
+          ['compose', 'exec', '-T', 'db', 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-qc', DROP_ROLE],
+          { cwd: dir, timeoutMs: 60_000 },
+        );
+        if (role.code !== 0) report.push(`warning: the role of failover is still there: ${tail(role.stderr, 2)}`);
         report.push(
           `database restored (${restored.auth} auth users${restored.warnings.length ? `, ${restored.warnings.length} pg_restore warnings` : ''})`,
         );

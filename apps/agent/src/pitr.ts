@@ -28,7 +28,7 @@ import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { run, runOk, tail, withLock } from './exec.ts';
-import { parseEnv, patchEnv, urlValues } from './project-env.ts';
+import { COMPOSE_FILES, parseEnv, patchEnv, urlValues } from './project-env.ts';
 import { AgentError, HANGAR_HOME, projectDir, status } from './projects.ts';
 import {
   download,
@@ -67,6 +67,7 @@ import { agentConfig } from './config.ts';
 import { copyMailTemplates } from './mail-templates.ts';
 import { log } from './log.ts';
 import { isProjectCopy } from './failover-local.ts';
+import { DROP_ROLE, HBA, withoutFailover } from './failover-pg.ts';
 import { dropAside, walAside } from './failover-wal.ts';
 import { copyStorageFiles } from './storage-bucket.ts';
 import { ON_DISK, restoreFileTypes } from './storage-files.ts';
@@ -996,6 +997,7 @@ export async function pitrRestore(
         await stampNewProject(target);
         // Same keys as the source: the roles' passwords live in the database.
         const env = patchEnv(await fs.readFile(path.join(src, '.env'), 'utf8'), {
+          COMPOSE_FILE: COMPOSE_FILES, // the original may be protected by failover, the copy is not
           ...ON_DISK, // never the bucket of the original
           ...urlValues(input.publicUrl!),
           API_GW_HTTP_PORT: String(input.gwPort),
@@ -1055,7 +1057,9 @@ export async function pitrRestore(
           `archive_mode = 'off'`,
           '',
         ].join('\n');
-        await fs.appendFile(path.join(data, 'postgresql.auto.conf'), conf);
+        const auto = path.join(data, 'postgresql.auto.conf');
+        await fs.writeFile(auto, withoutFailover(await fs.readFile(auto, 'utf8')) + conf);
+        await fs.rm(path.join(data, HBA), { force: true });
         await fs.writeFile(path.join(data, 'recovery.signal'), '');
         await run('chown', ['-R', `${st.uid}:${st.gid}`, data]);
 
@@ -1128,6 +1132,7 @@ export async function pitrRestore(
           'archive_timeout',
         ])
           await psql(target, `alter system reset ${k}`);
+        await psql(target, DROP_ROLE);
         await fs.rm(walDir, { recursive: true, force: true });
 
         // Vault's key: the replay does not use it, but the copy's database

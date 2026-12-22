@@ -9,6 +9,10 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+### Security
+
+- The panel's web server (`@hono/node-server` 2.1.13) refuses requests whose Host header does not match its own name, or whose path hides `..` in an encoded form, and one bad response header can no longer stop it.
+
 ## [0.3.1] - 2026-12-16
 
 ### Security

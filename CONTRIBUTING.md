@@ -25,7 +25,7 @@ Before you start:
 | `supabase-versions.yaml`                         | The tested Supabase version set.                                                                          |
 | `tools/`                                         | `age-keygen.mjs` (backup key pair) and `dev-fake-agent.mjs` (panel development without Docker).           |
 | `scripts/`                                       | Release, upstream sync and smoke-test scripts.                                                            |
-| `tests/`                                         | End-to-end tests (`tests/ci/e2e.sh`, `tests/e2e/*.mjs`).                                                  |
+| `tests/`                                         | End-to-end tests (`tests/ci/e2e.sh`, `tests/ci/e2e-move.mjs`, `tests/e2e/*.mjs`).                         |
 
 The server and the agent are TypeScript that Node 24 runs directly (type stripping), with no build step. Only the panel is built.
 
@@ -132,7 +132,7 @@ GitHub Actions runs these checks ([`.github/workflows/ci.yml`](.github/workflows
 
 Other workflows:
 
-- **E2E** ([`e2e.yml`](.github/workflows/e2e.yml)) runs the clean-install test above on a fresh GitHub-hosted runner, weekly, on demand (Actions → E2E → Run workflow, on any branch) and for every release tag. It takes about 30 minutes.
+- **E2E** ([`e2e.yml`](.github/workflows/e2e.yml)) runs the clean-install test above and `tests/ci/e2e-move.mjs` (two servers in Docker-in-Docker; an app and a service move between them) on fresh GitHub-hosted runners, weekly, on demand (Actions → E2E → Run workflow, on any branch) and for every release tag. It takes about 30 minutes.
 - **Supabase update** ([`supabase-update.yml`](.github/workflows/supabase-update.yml)) checks weekly for a new Supabase self-hosted release and opens a pull request that updates `templates/supabase/upstream` and `supabase-versions.yaml`, then starts CI and E2E on it. If an image of that release lacks amd64 or arm64, it fails instead and opens no pull request.
 - **Release** ([`release.yml`](.github/workflows/release.yml)) runs on a pushed `vX.Y.Z` tag: it checks `VERSION` and `CHANGELOG.md` against the tag, runs CI and the E2E test on the tagged commit, and creates the GitHub release from the changelog section only if both pass.
 - **Dependabot** opens weekly update pull requests for npm packages, GitHub Actions and the Dockerfile's base images.

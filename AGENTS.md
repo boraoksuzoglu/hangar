@@ -49,7 +49,7 @@ Rules for AI coding agents (Claude Code, Codex, Cursor and others) working on Ha
   - name and path validation in the agent.
 - If a task seems to need one of these changed, stop and ask.
 - Never commit secrets, real domains, IP addresses or personal data. Use `example.com` and documentation IP ranges in code, tests and docs.
-- Don't run destructive or paid tests against a real server. End-to-end scripts (`tests/ci/e2e.sh`, `scripts/smoke.sh`, `tests/e2e/*.mjs`) are for throwaway machines only.
+- Don't run destructive or paid tests against a real server. End-to-end scripts (`tests/ci/e2e.sh`, `scripts/smoke.sh`, `tests/e2e/*.mjs`) are for throwaway machines only. `tests/ci/e2e-move.mjs` is the exception: it runs two servers inside containers of its own and removes them.
 
 ## Keep the repository clean
 

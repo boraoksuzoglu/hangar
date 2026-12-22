@@ -77,6 +77,7 @@ const removeAll = () => {
 let port = 0;
 const jar = new Map();
 function api(method, url, body, raw) {
+  const data = raw ?? (body === undefined ? '' : JSON.stringify(body));
   return new Promise((resolve, reject) => {
     const req = http.request(
       {
@@ -88,6 +89,7 @@ function api(method, url, body, raw) {
           host: PANEL,
           'x-hangar': '1',
           cookie: [...jar].map(([k, v]) => `${k}=${v}`).join('; '),
+          'content-length': Buffer.byteLength(data),
           ...(raw ? {} : { 'content-type': 'application/json' }),
         },
       },
@@ -110,7 +112,7 @@ function api(method, url, body, raw) {
       },
     );
     req.on('error', reject);
-    req.end(raw ?? (body === undefined ? undefined : JSON.stringify(body)));
+    req.end(data);
   });
 }
 async function must(method, url, body, raw) {

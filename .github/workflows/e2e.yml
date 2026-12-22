@@ -5,6 +5,8 @@ name: E2E
 # backs them up to a local S3-compatible store, restores them, and finally
 # wipes the machine and brings everything back with ./hangar restore-all.
 #
+# A second job moves an app between two servers (tests/ci/e2e-move.mjs).
+#
 # The script is destructive, so it only ever runs on a GitHub-hosted runner:
 # a fresh VM that is thrown away after the job. It needs no secrets (the
 # backup target is a RustFS container on the runner).
@@ -55,3 +57,19 @@ jobs:
           df -h /
       - name: Install Hangar from scratch and test everything
         run: sudo env "PATH=$PATH" tests/ci/e2e.sh --throwaway-machine
+
+  move:
+    name: Two servers (move an app)
+    if: github.event_name != 'schedule' || github.repository == 'boraoksuzoglu/hangar'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the test installs from a clone of this checkout
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Move an app and a service between two servers
+        run: node tests/ci/e2e-move.mjs

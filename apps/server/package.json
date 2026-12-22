@@ -15,7 +15,7 @@
     "@supabase/mcp-server-supabase": "0.22.0",
     "hono": "~5.0.1",
     "i18next": "^27.2.15",
-    "nodemailer": "^10.6.6",
+    "nodemailer": "^10.6.8",
     "ws": "^8.23.4",
     "zod": "^4.6.7"
   },

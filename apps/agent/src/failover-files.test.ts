@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { after, beforeEach, test } from 'node:test';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hgff-'));
@@ -29,6 +30,9 @@ const { failoverStore } = await import('./failover-store.ts');
 
 const APP = 'sb.shop';
 const group = { id: 'g1', home: 'a', data: true, dbs: [], domains: [], apps: [{ slug: APP, ports: [], health: '/' }] };
+// An app with a persistent folder, and one whose new files are uploads.
+const SHOP = 'shop@data';
+const shop = { ...group, id: 'g2', apps: [{ slug: 'shop', ports: [], health: '/' }] };
 const owner = { server: 'a', epoch: 1 };
 const key = randomBytes(32);
 let clock = 0;
@@ -38,6 +42,7 @@ async function side(me: 'a' | 'b') {
   const peer = me === 'a' ? 'b' : 'a';
   const store = failoverStore(at(me), () => 'boot');
   const root = at(me, 'storage');
+  const data = at(me, 'data');
   const events: string[] = [];
   let to = 0;
   const files = new Files({
@@ -65,13 +70,21 @@ async function side(me: 'a' | 'b') {
             return write(c, ...rest);
           }) as typeof out.write;
         }
-        assert.ok(await files.send(name, [group], out));
+        assert.ok(await files.send(name, [group, shop], out));
       },
     },
   );
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
   after(() => (server.close(), server.closeAllConnections()));
-  return { files, store, root, events, port: (server.address() as AddressInfo).port, connect: (p: number) => (to = p) };
+  return {
+    files,
+    store,
+    root,
+    data,
+    events,
+    port: (server.address() as AddressInfo).port,
+    connect: (p: number) => (to = p),
+  };
 }
 const a = await side('a');
 const b = await side('b');
@@ -95,14 +108,14 @@ const list = (s: Side) =>
 const typeOf = (s: Side, file: string) =>
   fs.readFileSync(at('attr', String(fs.statSync(path.join(s.root, file)).ino)), 'utf8').trim();
 /** One comparison, as the clock would start it. */
-async function compare(s: Side) {
+async function compare(s: Side, g = group, key = APP) {
   clock += 1_000_000;
-  s.files.tick(group);
+  s.files.tick(g);
   for (let i = 0; (s.files as unknown as { busy: Map<string, unknown> }).busy.size; i++) {
     assert.ok(i < 500, 'timed out');
     await new Promise((ok) => setTimeout(ok, 10));
   }
-  return s.files.problems.get(APP) ?? null;
+  return s.files.problems.get(key) ?? null;
 }
 
 beforeEach(() => {
@@ -113,6 +126,12 @@ beforeEach(() => {
     fs.mkdirSync(s.root, { recursive: true });
     s.store.removeDesired(APP);
     s.store.saveDesired(APP, { container: 'gw', port: 1, workers: [], stopped: false, deploy: 0, files: true });
+    s.store.removeDesired('shop');
+    fs.rmSync(s.data, { recursive: true, force: true });
+    fs.mkdirSync(s.data);
+    fs.rmSync(path.join(s.store.dir, 'kept'), { recursive: true, force: true });
+    const folders = [{ id: 'data', path: s.data, rescue: 'uploads/' }];
+    s.store.saveDesired('shop', { container: 'c', port: 1, workers: [], stopped: false, deploy: 1, folders });
     s.events.length = 0;
   }
 });
@@ -255,4 +274,165 @@ test('right after a hand-over: this server had everything and can take it back',
   a.files.tookOver(group);
   assert.equal(await compare(a), null);
   assert.deepEqual(list(a), ['stub/docs/one/v1', 'stub/docs/two/v1']);
+});
+
+// ---------------- a folder whose files change in place ----------------
+
+const mirror = (s: Side) => compare(s, shop, SHOP);
+const write = (s: Side, file: string, text: string, mode = 0o644) => {
+  const f = path.join(s.data, file);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, text);
+  fs.chmodSync(f, mode);
+};
+const read = (s: Side, file: string) => fs.readFileSync(path.join(s.data, file), 'utf8');
+const tree = (s: Side) =>
+  (fs.readdirSync(s.data, { recursive: true }) as string[]).sort().map((f) => {
+    const x = fs.lstatSync(path.join(s.data, f));
+    const kind = x.isDirectory() ? 'd' : x.isSymbolicLink() ? 'l' : 'f';
+    return `${f} ${kind} ${(x.mode & 0o777).toString(8)}`;
+  });
+const keptIn = (s: Side) => {
+  const dir = path.join(s.store.dir, 'kept');
+  return fs.existsSync(dir)
+    ? (fs.readdirSync(dir, { recursive: true }) as string[]).filter((f) => fs.statSync(path.join(dir, f)).isFile())
+    : [];
+};
+const pause = () => new Promise((ok) => setTimeout(ok, 20));
+
+test('folders: contents, rights, links and empty folders are the same, also after changes', async () => {
+  write(a, 'one.txt', 'one');
+  write(a, 'run.sh', 'x', 0o755);
+  write(a, 'deep/er/two', '2', 0o600);
+  fs.mkdirSync(path.join(a.data, 'empty'), { mode: 0o700 });
+  fs.symlinkSync('one.txt', path.join(a.data, 'link'));
+  assert.equal(b.files.complete(shop), false);
+  assert.equal(await mirror(b), null);
+  assert.ok(b.files.complete(shop));
+  assert.deepEqual(tree(b), tree(a));
+  await pause();
+  write(a, 'one.txt', 'ONE'); // the same length
+  fs.chmodSync(path.join(a.data, 'run.sh'), 0o644);
+  fs.unlinkSync(path.join(a.data, 'link'));
+  fs.symlinkSync('run.sh', path.join(a.data, 'link'));
+  fs.rmSync(path.join(a.data, 'deep'), { recursive: true });
+  write(a, 'deep', 'a file by now');
+  fs.rmdirSync(path.join(a.data, 'empty'));
+  assert.equal(await mirror(b), null);
+  assert.deepEqual(tree(b), tree(a));
+  assert.deepEqual([read(b, 'one.txt'), read(b, 'link'), read(b, 'deep')], ['ONE', 'x', 'a file by now']);
+  assert.deepEqual(keptIn(b), [], 'nothing is kept while all is well');
+});
+
+test('folders: a SQLite database in use arrives whole, with what is still in its log', async () => {
+  const file = path.join(a.data, 'app.db');
+  const db = new DatabaseSync(file);
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; CREATE TABLE t (x TEXT, y TEXT)');
+  const add = (n: number) => {
+    // Both rows, or none.
+    db.exec(`BEGIN; INSERT INTO t VALUES ('a', '${n}'); INSERT INTO t VALUES ('b', '${n}'); COMMIT`);
+  };
+  for (let i = 0; i < 200; i++) add(i);
+  const rows = (s: Side) => {
+    const d = new DatabaseSync(path.join(s.data, 'app.db'), { readOnly: true });
+    const n = d.prepare('SELECT count(*) n, count(DISTINCT y) m FROM t').get() as { n: number; m: number };
+    assert.equal((d.prepare('PRAGMA integrity_check').get() as Record<string, string>).integrity_check, 'ok');
+    d.close();
+    assert.equal(n.n, n.m * 2);
+    return n.m;
+  };
+  assert.equal(await mirror(b), null);
+  assert.deepEqual(
+    tree(b).map((x) => x.split(' ')[0]),
+    ['app.db'],
+  );
+  assert.equal(rows(b), 200);
+  // Written to all the time.
+  let n = 200;
+  const busy = setInterval(() => add(n++), 1);
+  for (let i = 0; i < 5; i++) {
+    assert.equal(await mirror(b), null);
+    assert.ok(rows(b) >= 200);
+  }
+  clearInterval(busy);
+  // Stopped without closing: the last changes are in the log only.
+  add(n++);
+  await b.files.last(shop);
+  assert.equal(rows(b), n);
+  db.close();
+  await b.files.last(shop);
+  assert.equal(rows(b), n);
+  assert.equal(read(a, 'app.db').length, read(b, 'app.db').length);
+});
+
+test('folders: what is different on the lost server is kept there, and only new uploads are taken over', async () => {
+  write(a, 'config', 'v1');
+  write(a, 'uploads/old.jpg', 'old');
+  write(a, 'gone', 'x');
+  a.files.tick(shop); // it is used here
+  await mirror(b);
+  await pause();
+  // The last moments of the server that is lost.
+  write(a, 'config', 'v2, never copied');
+  write(a, 'uploads/new.jpg', 'new');
+  write(a, 'cache/tmp', 'tmp');
+  Object.assign(owner, { server: 'b', epoch: 2 });
+  b.files.tookOver(shop);
+  fs.rmSync(path.join(b.data, 'gone'));
+  assert.match((await mirror(a))!, /come first/);
+  assert.equal(await mirror(b), null);
+  assert.ok(b.events.includes('files-rescued 1'));
+  assert.equal(read(b, 'uploads/new.jpg'), 'new');
+  assert.ok(!fs.existsSync(path.join(b.data, 'cache')) && !fs.existsSync(path.join(b.data, 'gone')));
+  assert.equal(await mirror(a), null);
+  assert.deepEqual(tree(a), tree(b));
+  assert.equal(read(a, 'config'), 'v1');
+  assert.deepEqual(keptIn(a).sort(), ['shop@data-2/cache/tmp', 'shop@data-2/config', 'shop@data-2/gone']);
+  assert.match(a.events.at(-1)!, /^files-kept 3, /);
+  assert.equal(await mirror(a), null);
+  assert.equal(a.events.filter((e) => e.startsWith('files-kept')).length, 1);
+});
+
+test('folders: after a planned switch nothing is kept, and nothing is missing', async () => {
+  write(a, 'one', '1');
+  a.files.tick(shop);
+  await mirror(b);
+  await pause();
+  write(a, 'one', '1, just before');
+  await b.files.last(shop);
+  Object.assign(owner, { server: 'b', epoch: 2 });
+  a.files.handed(shop, Date.now());
+  assert.equal(read(b, 'one'), '1, just before');
+  await pause();
+  write(b, 'one', '2');
+  assert.equal(await mirror(a), null);
+  assert.equal(read(a, 'one'), '2');
+  assert.deepEqual(keptIn(a), []);
+});
+
+test('folders: nothing outside the folder is read or written', async () => {
+  const outside = at('outside');
+  fs.mkdirSync(outside, { recursive: true });
+  fs.writeFileSync(path.join(outside, 'secret'), 'secret');
+  // The app swaps a folder for a link after it was listed.
+  write(a, 'dir/secret', 'mine');
+  fs.symlinkSync(outside, path.join(a.data, 'way-out'));
+  const ask = (name: string) =>
+    linkClient({ me: 'b', peer: 'a', key }, { host: '127.0.0.1', port: a.port })
+      .stream(name)
+      .then(
+        () => 'sent',
+        (e: Error) => e.message,
+      );
+  assert.equal(await ask(`file:${SHOP}:dir/secret`), 'sent');
+  assert.match(await ask(`file:${SHOP}:way-out/secret`), /not in the folder/);
+  assert.match(await ask(`file:${SHOP}:way-out`), /no such file/);
+  assert.match(await ask(`file:${SHOP}:../storage/x`), /unknown request/);
+  // On the other side a link is only ever a link.
+  assert.equal(await mirror(b), null);
+  fs.unlinkSync(path.join(a.data, 'way-out'));
+  write(a, 'way-out/secret', 'not over the one outside');
+  assert.equal(await mirror(b), null);
+  assert.equal(fs.readFileSync(path.join(outside, 'secret'), 'utf8'), 'secret');
+  assert.equal(read(b, 'way-out/secret'), 'not over the one outside');
 });

@@ -13,7 +13,8 @@ import type { Duplex } from 'node:stream';
 import type { Records } from './failover-bucket.ts';
 import { dnsClient } from './failover-dns.ts';
 import { processStart, type Box, type Docker } from './failover-docker.ts';
-import { Databases, type Pg } from './failover-data.ts';
+import { Databases, type DataDeps } from './failover-data.ts';
+import { engineOf } from './failover-engine.ts';
 import { Files } from './failover-files.ts';
 import { Guard, NOBODY } from './failover-guard.ts';
 import { join, linkClient, linkServer, type Link } from './failover-link.ts';
@@ -28,7 +29,7 @@ export type RunnerDeps = {
   /** Sends an image to the other server. */
   sendImage?: (image: string, out: NodeJS.WritableStream) => Promise<void>;
   dns?: (domain: string, to: FailoverConfig['ips']) => Promise<boolean>;
-  pg?: Pg;
+  engine?: DataDeps['engine'];
   /** Where an app keeps its files on this server. */
   filesOf?: (app: string) => string;
   tickMs?: number;
@@ -99,13 +100,14 @@ export class Runner {
       guard: () => this.guard,
       config: () => this.config,
       now: d.now,
-      pg: d.pg,
+      engine: d.engine,
       start: (name) => d.docker.start(name),
       running: (name) => this.boxes.some((b) => b.name === name && b.running),
       exists: (name) => this.boxes.some((b) => b.name === name),
       tunnel: (id) => this.link.tunnel(`db:${id}`),
       // Short: a server that was just lost must not hold up the takeover.
       ask: (name, body, ms = 5_000) => this.link.ask(name, body, ms),
+      stream: (name) => this.link.stream(name),
       event: (type, group, detail) => this.event(type, [group], detail || undefined),
     });
     this.files = new Files({
@@ -150,6 +152,8 @@ export class Runner {
       ask: (name, body) => this.answer(name, (body ?? {}) as Record<string, unknown>),
       stream: async (name, out) => {
         if (await this.files.send(name, this.config.groups, out)) return;
+        const dump = /^dump:([a-z0-9-]+)$/.exec(name)?.[1];
+        if (dump) return this.data.dump(dump, this.config.groups, out);
         const image = /^image:(hangar-app\/[a-z0-9-]+:\d+)$/.exec(name)?.[1];
         if (!image || !d.sendImage) throw new Error('unknown request');
         await d.sendImage(image, out);
@@ -685,7 +689,7 @@ export class Runner {
     // Also while it stops: that is when the copy gets the last of it.
     if (!g || db?.mode !== 'primary' || !this.guard.mayRun(g.id)) return null;
     const host = await this.d.docker.ip(db.pg.container);
-    return host ? net.connect({ host, port: 5432, allowHalfOpen: true }) : null;
+    return host ? net.connect({ host, port: engineOf(db.pg).port, allowHalfOpen: true }) : null;
   }
 
   // ---------------- addresses ----------------

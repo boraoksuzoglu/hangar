@@ -18,41 +18,28 @@
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import type { Duplex } from 'node:stream';
+import type { Duplex, Readable, Writable } from 'node:stream';
 import type { Guard } from './failover-guard.ts';
 import { join } from './failover-link.ts';
-import * as realPg from './failover-pg.ts';
+import { bridge, engineOf, unbridge, type Db, type DbState, type Engine } from './failover-engine.ts';
+import { pgPassword } from './failover-pg.ts';
 import type { DbMode, FailoverConfig, FailoverGroup, FailoverStore } from './failover-store.ts';
 import { log } from './log.ts';
-
-export type Pg = Pick<
-  typeof realPg,
-  | 'state'
-  | 'setWaits'
-  | 'settle'
-  | 'makeSlot'
-  | 'renewSlot'
-  | 'promote'
-  | 'copy'
-  | 'rewind'
-  | 'follow'
-  | 'endOf'
-  | 'hasAll'
-  | 'pgPassword'
->;
 
 export type DataDeps = {
   store: FailoverStore;
   guard: () => Guard;
   config: () => FailoverConfig;
   now: () => number;
-  pg?: Pg;
+  engine?: (db: Db) => Engine;
+  bridge?: typeof bridge;
   start: (container: string) => Promise<unknown>;
   running: (container: string) => boolean;
   exists: (container: string) => boolean;
   /** To the database of the other server. */
   tunnel: (db: string) => Promise<Duplex | null>;
   ask: <T>(name: string, body: object, timeoutMs?: number) => Promise<T>;
+  stream?: (name: string) => Promise<Readable>;
   event: (type: string, group: string, detail: string) => void;
 };
 
@@ -74,6 +61,7 @@ type Watch = {
   mine: boolean;
   mark: string | null; // the log when commits began to wait for the copy
   pid: number; // the connection it was seen complete on
+  before: string | null; // where the log was at the last look
   good: boolean;
   badSince: number | null;
   up: boolean; // where the group runs: it takes writes
@@ -84,7 +72,7 @@ type Watch = {
 
 export class Databases {
   private readonly d: DataDeps;
-  private readonly pg: Pg;
+  private readonly engine: (db: Db) => Engine;
   private readonly watched = new Map<string, Watch>();
   private readonly doors = new Map<string, net.Server>();
   private readonly recording = new Set<string>();
@@ -92,7 +80,7 @@ export class Databases {
 
   constructor(d: DataDeps) {
     this.d = d;
-    this.pg = d.pg ?? realPg;
+    this.engine = d.engine ?? engineOf;
   }
 
   private of(id: string): Watch {
@@ -104,6 +92,7 @@ export class Databases {
         mine: false,
         mark: null,
         pid: 0,
+        before: null,
         good: false,
         badSince: null,
         up: false,
@@ -117,7 +106,7 @@ export class Databases {
   }
 
   private password(id: string) {
-    return this.pg.pgPassword(this.d.config().key, id);
+    return pgPassword(this.d.config().key, id);
   }
 
   container(id: string) {
@@ -188,6 +177,7 @@ export class Databases {
         w.up = false;
         w.good = false;
         w.mark = null;
+        w.before = null;
         w.badSince = null;
       }
       if (w.busy || this.d.now() < w.next || !(mine || theirs)) continue;
@@ -220,13 +210,15 @@ export class Databases {
     };
     if (!this.d.running(db.pg.container)) {
       bad();
+      w.up = false;
       if (db.mode === 'empty') throw new Error('there is no data here');
       await this.d.start(db.pg.container);
       return;
     }
-    let s: realPg.PgState;
+    let s: DbState;
     try {
-      s = await this.pg.state(db.pg, w.mark ?? undefined);
+      s = await this.engine(db.pg).state(db.pg, w.mark ?? undefined);
+      await this.askCopy(g, id, s, w);
     } catch (e) {
       bad();
       throw e;
@@ -236,25 +228,33 @@ export class Databases {
       // On disk first: from here on it may have what the other one does not.
       this.set(id, 'primary');
       bad();
-      await this.pg.promote(db.pg);
+      await this.engine(db.pg).promote(db.pg);
       log.info('failover', `${id}: the copy is the database now`);
       w.up = true;
       return;
     }
-    if (!w.up) {
-      await this.pg.makeSlot(db.pg);
+    if (!w.up || s.closed) {
+      await this.engine(db.pg).open(db.pg);
       w.up = true;
     }
     // Twice on the same connection: one that went another way looks fine for
     // a moment while it keeps reconnecting.
     const same = !!s.copy && s.copy.pid === w.pid;
     w.pid = s.copy?.pid ?? 0;
+    if (!this.engine(db.pg).lossless) {
+      // Nobody ever waits for it. Complete: connected, and only a moment behind.
+      if (!s.copy?.near || !same) return bad();
+      w.good = true;
+      w.badSince = null;
+      w.next = this.d.now() + GOOD_MS;
+      return;
+    }
     if (!s.waits) {
       bad();
       w.badSince = -Infinity; // nobody waits: that has to be on record at once
       if (!s.copy?.near || !same) return;
       // From the next look on every commit waits, and `mark` is taken then.
-      await this.pg.setWaits(db.pg, true);
+      await this.engine(db.pg).setWaits(db.pg, true);
       w.badSince = this.d.now();
       return;
     }
@@ -273,14 +273,27 @@ export class Databases {
       this.d.guard().synced(g.id) === false &&
       !this.recording.has(g.id)
     ) {
-      await this.pg.setWaits(db.pg, false);
+      await this.engine(db.pg).setWaits(db.pg, false);
       w.mark = null;
       return;
     }
     if (w.mark === null && s.copy) {
-      await this.pg.settle(db.pg);
-      w.mark = (await this.pg.state(db.pg)).at;
+      await this.engine(db.pg).settle(db.pg);
+      w.mark = (await this.engine(db.pg).state(db.pg)).at;
     }
+  }
+
+  /** What the database cannot tell about its copy, the copy says itself. */
+  private async askCopy(g: FailoverGroup, id: string, s: DbState, w: Watch) {
+    const has = (end: string) =>
+      this.d.ask<{ all: boolean }>('has-all', { group: g.id, db: id, end }).then(
+        (r) => r.all,
+        () => false,
+      );
+    // Near: it has what was there at the last look.
+    if (s.copy?.near === null) s.copy.near = !s.waits && w.before !== null && (await has(w.before));
+    if (s.copy?.has === null) s.copy.has = s.waits && (await has(w.mark ?? s.at));
+    w.before = s.at;
   }
 
   /** Puts on record whether the copies are complete. */
@@ -319,9 +332,14 @@ export class Databases {
     const running = this.d.running(db.pg.container);
     if (db.mode === 'standby') {
       w.next = this.d.now() + 5_000;
-      const s = running ? await this.pg.state(db.pg).catch((e: Error) => e) : null;
+      const s = running
+        ? await this.engine(db.pg)
+            .state(db.pg)
+            .catch((e: Error) => e)
+        : null;
       w.receiving = !!s && !(s instanceof Error) && s.receiving;
       if (w.receiving) return void (w.deafSince = null);
+      if (s && !(s instanceof Error) && s.joining) return void (w.deafSince = null);
       const failed = running
         ? s
         : await this.d.start(db.pg.container).then(
@@ -335,9 +353,15 @@ export class Databases {
           throw e;
         });
       if (!other.up) return void (w.deafSince = null);
+      const e = this.engine(db.pg);
+      const broken = !!s && !(s instanceof Error) && s.broken === true;
+      if (s && !(s instanceof Error) && !broken && e.attach && this.theirs(g)) {
+        await (this.d.bridge ?? bridge)(db.pg, this.d.store.socketDir(id));
+        await e.attach(db.pg, this.password(id));
+      }
       w.deafSince ??= this.d.now();
       const limit = s && !(s instanceof Error) ? DEAF_MS : DEAD_MS;
-      if (!other.lost && this.d.now() - w.deafSince < limit) {
+      if (!other.lost && !broken && this.d.now() - w.deafSince < limit) {
         if (failed instanceof Error) throw failed;
         return;
       }
@@ -355,26 +379,39 @@ export class Databases {
     const other = await this.d.ask<{ up: boolean }>('database', { group: g.id, db: id });
     if (!other.up) return;
     const password = this.password(id);
-    const here = () => this.d.guard().owner(g.id)?.server === this.d.config().peer;
+    const here = () => this.theirs(g);
     if (!here()) return;
     if (db.mode === 'handed') {
-      await this.pg.follow(db.pg, password);
+      await this.engine(db.pg).follow(db.pg, password);
     } else {
       let fresh = db.mode === 'empty';
       if (!fresh)
-        await this.pg.rewind(db.pg, password).catch((e: Error) => {
-          log.warn('failover', `${id}: it could not be wound back (${e.message}); copying it anew`);
-          fresh = true;
-        });
+        await this.engine(db.pg)
+          .rewind(db.pg, password)
+          .catch((e: Error) => {
+            log.warn('failover', `${id}: it could not be wound back (${e.message}); copying it anew`);
+            fresh = true;
+          });
       if (fresh) {
         this.set(id, 'empty');
         await this.d.ask('new-slot', { group: g.id, db: id }, 40_000);
-        await this.pg.copy(db.pg, password);
+        await this.engine(db.pg).copy(db.pg, password, () => this.d.stream!(`dump:${id}`));
       }
     }
     this.set(id, 'standby');
     log.info('failover', `${id}: a copy of the other server's database`);
     if (here()) await this.d.start(db.pg.container);
+  }
+
+  private theirs = (g: FailoverGroup) => this.d.guard().owner(g.id)?.server === this.d.config().peer;
+
+  /** All of a database that runs here, for a fresh copy on the other server. */
+  async dump(id: string, groups: FailoverGroup[], out: Writable) {
+    const g = groups.find((x) => x.dbs.includes(id));
+    const db = this.d.store.database(id);
+    const e = db ? this.engine(db.pg) : null;
+    if (!g || !db || !e?.dump || !this.d.guard().mayRun(g.id) || !this.of(id).up) throw new Error(`${id} is not up`);
+    await e.dump(db.pg, out);
   }
 
   // ---------------- a planned switch ----------------
@@ -383,7 +420,7 @@ export class Databases {
   async allThere(g: FailoverGroup): Promise<boolean> {
     for (const id of g.dbs) {
       const db = this.d.store.database(id)!;
-      const end = await this.pg.endOf(db.pg);
+      const end = await this.engine(db.pg).endOf(db.pg);
       if (!end.clean) return false;
       const has = async () =>
         (await this.d.ask<{ all: boolean }>('has-all', { group: g.id, db: id, end: end.at }).catch(() => null))?.all;
@@ -403,14 +440,15 @@ export class Databases {
     const id = String(body.db);
     const db = g.dbs.includes(id) ? this.d.store.database(id) : null;
     if (!db) throw new Error(`no database ${id}`);
-    if (name === 'has-all') return { all: db.mode === 'standby' && (await this.pg.hasAll(db.pg, String(body.end))) };
+    if (name === 'has-all')
+      return { all: db.mode === 'standby' && (await this.engine(db.pg).hasAll(db.pg, String(body.end))) };
     if (name === 'database') {
       const up = this.d.guard().mayRun(g.id) && this.of(id).up;
-      return { up, lost: up && (await this.pg.state(db.pg)).lost };
+      return { up, lost: up && (await this.engine(db.pg).state(db.pg)).lost };
     }
     if (name === 'new-slot') {
       if (!this.d.guard().mayRun(g.id) || !this.of(id).up) throw new Error(`${id} is not up`);
-      await this.pg.renewSlot(db.pg);
+      await this.engine(db.pg).renew(db.pg);
       return { ok: true };
     }
     throw new Error('unknown request');
@@ -421,7 +459,9 @@ export class Databases {
   /** The copy connects to a socket in a folder of its container; from there it goes over the link. */
   private door(id: string) {
     if (this.doors.has(id)) return;
-    const file = path.join(this.d.store.socketDir(id), '.s.PGSQL.5432');
+    const db = this.d.store.database(id);
+    if (!db) return;
+    const file = path.join(this.d.store.socketDir(id), this.engine(db.pg).door);
     fs.rmSync(file, { force: true });
     const server = net.createServer({ allowHalfOpen: true }, async (s) => {
       s.on('error', () => s.destroy());

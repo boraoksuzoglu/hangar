@@ -1,13 +1,18 @@
-// The Storage files of a protected Supabase project that keeps them on the
-// server's disk. A file there never changes once it is uploaded (a new
-// version is a new file), so the standby simply fetches what it does not have
-// and removes what is gone.
+// Files on a server's disk that belong to something protected, for the copy on
+// the other server:
+//   - the Storage of a Supabase project. A file there never changes once it is
+//     uploaded (a new version is a new file);
+//   - persistent folders, whose files change in place (failover-folders.ts).
+// The standby fetches what is different and removes what is gone.
 //
 // - Every 15 s the standby compares. In a planned switch it compares once
 //   more after everything has stopped, so nothing is missing.
 // - After a crash, files uploaded in the last seconds may exist on the lost
 //   server only. When it returns, the new owner fetches them first ("rescue").
 //   Until that is done the other side removes nothing: it gets no list.
+//   In a persistent folder that is only done for uploads. Whatever else is
+//   different on the lost server is not mixed in: it is put aside there for
+//   14 days ("kept"), and the admin is told.
 // - The standby counts as complete for the time (epoch) in which it finished a
 //   comparison. Only then may it take the group over.
 
@@ -18,6 +23,19 @@ import { createInterface } from 'node:readline';
 import { Transform, type Readable, type Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { run } from './exec.ts';
+import {
+  dropBeside,
+  folderInside,
+  moveTo,
+  openInside,
+  putSimple,
+  setRights,
+  snapshot,
+  unless,
+  walkLive,
+  type Extra,
+  type LiveEntry,
+} from './failover-folders.ts';
 import type { FailoverGroup, FailoverStore } from './failover-store.ts';
 
 const EVERY_MS = 15_000;
@@ -26,7 +44,11 @@ const AT_ONCE = 6;
 const TMP = '.hangar-copy';
 const HEAD_MAX = 256 * 1024;
 
-type Entry = [file: string, size: number, mtime: number, ctime: number];
+const KEEP_DAYS = 14;
+
+type Entry = [file: string, size: number, mtime: number, ctime: number, x?: Extra];
+/** A folder that is kept the same. `live`: a persistent one. `rescue`: where new files are uploads. */
+type Set = { key: string; root: string; live: boolean; rescue?: string };
 type Deps = {
   store: FailoverStore;
   root: (app: string) => string;
@@ -43,12 +65,6 @@ type Deps = {
 const safe = (file: string) =>
   !!file && !file.includes('\0') && !file.split('/').some((x) => x === '' || x === '.' || x === '..');
 
-/** null only when it is not there. Any other error must not pass for a deleted file. */
-const unless = <T>(work: Promise<T>) =>
-  work.catch((e: NodeJS.ErrnoException) => {
-    if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return null;
-    throw e;
-  });
 const same = (s: { size: number; mtime: number }, size: number, mtime: number) =>
   // A time that was set comes back up to a millisecond off.
   s.size === size && Math.abs(s.mtime - mtime) < 2;
@@ -82,9 +98,15 @@ export class Files {
     this.settled = d.settledMs ?? SETTLED_MS;
   }
 
-  /** The apps of the group whose files are kept the same here. */
-  private of(g: FailoverGroup) {
-    return g.apps.map((a) => a.slug).filter((slug) => this.d.store.desired(slug)?.files);
+  /** The folders of the group that are kept the same here. */
+  private of(g: FailoverGroup): Set[] {
+    return g.apps.flatMap(({ slug }) => {
+      const d = this.d.store.desired(slug);
+      return [
+        ...(d?.files ? [{ key: slug, root: this.d.root(slug), live: false, rescue: '' }] : []),
+        ...(d?.folders ?? []).map((f) => ({ key: `${slug}@${f.id}`, root: f.path, live: true, rescue: f.rescue })),
+      ];
+    });
   }
 
   /** Everything was here at some moment since the other server owns the group. */
@@ -92,12 +114,12 @@ export class Files {
     return !this.behind(g).length;
   }
   private behind(g: FailoverGroup) {
-    return this.of(g).filter((app) => this.d.store.files(app)?.epoch !== this.d.epoch(g.id));
+    return this.of(g).filter(({ key }) => this.d.store.files(key)?.epoch !== this.d.epoch(g.id));
   }
 
   missing(g: FailoverGroup) {
     if (!this.d.theirs(g.id)) return [];
-    return this.behind(g).map((app) => `${app}: not all of its files are here yet`);
+    return this.behind(g).map(({ key }) => `${key.split('@')[0]}: not all of its files are here yet`);
   }
 
   /**
@@ -107,43 +129,50 @@ export class Files {
    */
   handed(g: FailoverGroup, at?: number) {
     if (at === undefined || !this.d.theirs(g.id)) return;
-    for (const app of this.of(g)) this.d.store.saveFiles(app, { epoch: this.d.epoch(g.id), at });
+    for (const { key } of this.of(g)) this.d.store.saveFiles(key, { epoch: this.d.epoch(g.id), at });
   }
 
   /** Called when this server took the group over from one that is lost. */
   tookOver(g: FailoverGroup) {
-    for (const app of this.of(g)) {
-      const s = this.d.store.files(app);
+    for (const { key, root, rescue } of this.of(g)) {
+      // Half a file, if one was just on its way.
+      void fs.rm(path.join(root, TMP), { recursive: true, force: true }).catch(() => {});
+      const s = this.d.store.files(key);
       if (!s) continue;
-      this.d.store.saveFiles(app, { ...s, rescue: true });
+      if (rescue !== undefined) this.d.store.saveFiles(key, { ...s, rescue: true });
       this.d.event('files-until', g.id, new Date(s.at).toISOString());
     }
   }
 
   /** Every second; compares when it is time to. */
   tick(g: FailoverGroup) {
-    for (const app of this.of(g)) {
-      if (this.busy.has(app) || this.d.now() < (this.next.get(app) ?? -Infinity)) continue;
-      const rescue = this.d.mine(g.id) && this.d.store.files(app)?.rescue;
+    for (const set of this.of(g)) {
+      const { key } = set;
+      const mine = this.d.mine(g.id);
+      const s = this.d.store.files(key);
+      // If this server is lost now, what it has and the other one does not is kept.
+      if (mine && set.live && !s?.owned) this.d.store.saveFiles(key, { epoch: 0, at: 0, ...s, owned: true });
+      if (this.busy.has(key) || this.d.now() < (this.next.get(key) ?? -Infinity)) continue;
+      const rescue = mine && s?.rescue;
       if (!rescue && !this.d.theirs(g.id)) continue;
       const from = this.d.now();
-      void this.alone(app, () => (rescue ? this.rescue(g, app) : this.mirror(g, app, false)))
+      void this.alone(key, () => (rescue ? this.rescue(g, set) : this.mirror(g, set, false)))
         .then(
-          () => void this.problems.delete(app),
-          (e: Error) => void this.problems.set(app, e.message),
+          () => void this.problems.delete(key),
+          (e: Error) => void this.problems.set(key, e.message),
         )
         .finally(() => {
           // Many files take a while to compare: not all the time then.
-          this.next.set(app, this.d.now() + Math.max(EVERY_MS, 10 * (this.d.now() - from)));
+          this.next.set(key, this.d.now() + Math.max(EVERY_MS, 10 * (this.d.now() - from)));
         });
     }
   }
 
   /** The other server has stopped the group: the rest of its files. */
   async last(g: FailoverGroup) {
-    for (const app of this.of(g)) {
-      while (this.busy.has(app)) await this.busy.get(app);
-      await this.alone(app, () => this.mirror(g, app, true));
+    for (const set of this.of(g)) {
+      while (this.busy.has(set.key)) await this.busy.get(set.key);
+      await this.alone(set.key, () => this.mirror(g, set, true));
     }
   }
 
@@ -154,53 +183,87 @@ export class Files {
     return done.then(() => work);
   }
 
-  private async mirror(g: FailoverGroup, app: string, last: boolean) {
+  private async mirror(g: FailoverGroup, set: Set, last: boolean) {
+    const { key, root, live } = set;
     const epoch = this.d.epoch(g.id);
     const still = () => {
       if (!this.d.theirs(g.id) || this.d.epoch(g.id) !== epoch) throw new Error('the group has moved');
     };
-    const root = this.d.root(app);
+    // The first comparison after this server was lost: what is different here is kept.
+    const owned = this.d.store.files(key)?.owned === true;
+    let kept = 0;
+    const aside = async (file: string) => {
+      // It went with the folder it was in.
+      if (!(await unless(fs.lstat(path.join(root, file))))) return;
+      if (!owned) return void (await fs.rm(path.join(root, file), { recursive: true, force: true }));
+      kept++;
+      await moveTo(root, file, this.keptAt(key, epoch));
+    };
     const here = new Map<string, Entry>();
-    for await (const e of walk(root)) here.set(e[0], e);
+    for await (const e of live ? walkLive(root, true, TMP) : walk(root)) here.set(e[0], e);
     let young = false;
-    const at = await this.each(`files:${app}`, still, async (e, now) => {
+    const at = await this.each(`files${live && last ? '!' : ''}:${key}`, still, async (e, now) => {
       const mine = here.get(e[0]);
       here.delete(e[0]);
-      if (mine && same({ size: mine[1], mtime: mine[2] }, e[1], e[2])) return;
-      if (!last && now - e[3] < this.settled) return void (young = true); // the next time
-      if (!(await this.fetch(app, e, still)) && last) throw new Error(`${e[0]} could not be read there`);
+      const x = e[4];
+      if (live !== !!x) throw new Error('invalid list');
+      if (x && x.t !== 'f' && x.t !== 'q') return putSimple(root, e as LiveEntry, aside);
+      const there = mine && mine[4]?.t !== 'd' && mine[4]?.t !== 'l';
+      // A snapshot has a size of its own.
+      if (there && same({ size: x?.t === 'q' ? e[1] : mine[1], mtime: mine[2] }, e[1], e[2]))
+        return x && setRights(path.join(root, e[0]), x);
+      if (!live && !last && now - e[3] < this.settled) return void (young = true); // the next time
+      if (await this.fetch(set, e, still, last, mine ? aside : null)) return;
+      if (last) throw new Error(`${e[0]} could not be read there`);
+      young = true;
     });
-    // Only after a whole list: what it does not name is gone there.
-    for (const file of here.keys()) {
+    // Only after a whole list: what it does not name is gone there. What is in a folder goes before it.
+    for (const file of [...here.keys()].reverse()) {
       still();
-      await fs.rm(path.join(root, file), { force: true });
+      const [, , , , x] = here.get(file)!;
+      if (x?.t === 'd') await fs.rmdir(path.join(root, file)).catch(() => {});
+      else await aside(file);
     }
     await fs.rm(path.join(root, TMP), { recursive: true, force: true });
     still();
     // With some still being written there, "until" is a little earlier.
-    this.d.store.saveFiles(app, { epoch, at: young ? at - this.settled : at });
+    this.d.store.saveFiles(key, { epoch, at: young ? at - this.settled : at });
+    if (kept) this.d.event('files-kept', g.id, `${kept}, ${this.keptAt(key, epoch)}`);
+    await this.dropKept();
+  }
+
+  private keptAt = (key: string, epoch: number) => path.join(this.d.store.dir, 'kept', `${key}-${epoch}`);
+  private async dropKept() {
+    const dir = path.join(this.d.store.dir, 'kept');
+    for (const name of (await unless(fs.readdir(dir))) ?? []) {
+      const s = await unless(fs.stat(path.join(dir, name)));
+      if (s && Date.now() - s.mtimeMs > KEEP_DAYS * 86400_000)
+        await fs.rm(path.join(dir, name), { recursive: true, force: true });
+    }
   }
 
   /** What was uploaded on the lost server after the last comparison. */
-  private async rescue(g: FailoverGroup, app: string) {
-    const s = this.d.store.files(app)!;
+  private async rescue(g: FailoverGroup, set: Set) {
+    const { key, root, live } = set;
+    const s = this.d.store.files(key)!;
     const epoch = this.d.epoch(g.id);
     const still = () => {
       if (!this.d.mine(g.id) || this.d.epoch(g.id) !== epoch) throw new Error('the group has moved');
     };
-    const root = this.d.root(app);
     let n = 0;
-    await this.each(`rescue:${app}`, still, async (e) => {
+    await this.each(`rescue:${key}`, still, async (e) => {
       // Older ones were here: if one is not, it was deleted since.
       if (e[3] < s.at - this.settled) return;
+      if (live && (e[4]?.t !== 'f' || !e[0].startsWith(set.rescue!))) return;
       // Here only in part, if its upload was still going on.
       const mine = await unless(fs.lstat(path.join(root, e[0])));
-      if (mine && same({ size: mine.size, mtime: mine.mtimeMs }, e[1], e[2])) return;
-      if (!(await this.fetch(app, e, still))) throw new Error(`${e[0]} could not be read there`);
+      if (mine && (live || same({ size: mine.size, mtime: mine.mtimeMs }, e[1], e[2]))) return;
+      if (!(await this.fetch(set, e, still, true, null))) throw new Error(`${e[0]} could not be read there`);
       n++;
     });
+    await fs.rm(path.join(root, TMP), { recursive: true, force: true });
     still();
-    this.d.store.saveFiles(app, { epoch: s.epoch, at: s.at });
+    this.d.store.saveFiles(key, { epoch: s.epoch, at: s.at });
     if (n) this.d.event('files-rescued', g.id, String(n));
   }
 
@@ -225,6 +288,11 @@ export class Files {
         }
         if (!safe(x[0])) throw new Error('invalid file name');
         still();
+        // What is in a folder comes after it.
+        if (x[4]?.t === 'd' || x[4]?.t === 'l') {
+          await work(x, now);
+          continue;
+        }
         const p: Promise<void> = Promise.resolve(work(x, now))
           .then(() => {})
           .catch((e) => void (failed ??= { e }))
@@ -241,12 +309,20 @@ export class Files {
     return now;
   }
 
-  /** false: it is no longer there. In place only when it is whole. */
-  private async fetch(app: string, [file, size, mtime]: Entry, still: () => void) {
-    const root = this.d.root(app);
+  /**
+   * false: it is no longer there, or changes too fast to be read. In place
+   * only when it is whole. `aside` takes away the one that is there.
+   */
+  private async fetch(
+    { key, root, live }: Set,
+    [file, size, mtime, , x]: Entry,
+    still: () => void,
+    last: boolean,
+    aside: ((file: string) => Promise<void>) | null,
+  ) {
     const tmp = path.join(root, TMP, `${process.pid}-${++count}`);
     await fs.mkdir(path.dirname(tmp), { recursive: true });
-    const from = await this.d.stream(`file:${app}:${file}`).catch((e: Error) => {
+    const from = await this.d.stream(`file${live && last ? '!' : ''}:${key}:${file}`).catch((e: Error) => {
       if (e.message === GONE) return null;
       throw e;
     });
@@ -255,15 +331,19 @@ export class Files {
       const head = new Head();
       await pipeline(from, head, createWriteStream(tmp, { mode: 0o644 }));
       if (!head.text) throw new Error(`${file} broke off`);
-      const { attributes, end } = JSON.parse(head.text) as { attributes: string; end: number };
+      const h = JSON.parse(head.text) as { attributes: string; end: number; mtime?: number };
       const got = (await fs.stat(tmp)).size;
-      if (got !== end) throw new Error(`${file} broke off`);
-      if (got !== size) return false; // still being written: the next time
-      if (attributes) await setAttributes(tmp, attributes);
-      await fs.utimes(tmp, new Date(), new Date(mtime));
+      if (got !== h.end) throw new Error(`${file} broke off`);
+      if (!live && got !== size) return false; // still being written: the next time
+      if (h.attributes) await setAttributes(tmp, h.attributes);
+      if (x) await setRights(tmp, x);
+      // Its time when it was read: if it was written to since, it comes again.
+      await fs.utimes(tmp, new Date(), new Date(h.mtime ?? mtime));
       still();
-      const to = path.join(root, file);
-      await fs.mkdir(path.dirname(to), { recursive: true });
+      const to = path.join(await folderInside(root, file, x), path.basename(file));
+      if (x?.t === 'q')
+        await dropBeside(root, file, aside ?? (async (f) => fs.rm(path.join(root, f), { force: true })));
+      if (aside && live) await aside(file);
       await fs.rename(tmp, to);
       return true;
     } finally {
@@ -273,35 +353,71 @@ export class Files {
 
   // ---------------- for the other server ----------------
 
-  /** Answers `files:`, `rescue:` and `file:`; false: it is something else. */
+  /**
+   * Answers `files:`, `rescue:` and `file:`; false: it is something else.
+   * With "!" nothing writes to the folder any more.
+   */
   async send(name: string, groups: FailoverGroup[], out: Writable): Promise<boolean> {
-    const [, what, app, file] = /^(files|rescue|file):(sb\.[a-z0-9-]+)(?::([^]+))?$/.exec(name) ?? [];
+    const [, what, stopped, key, file] =
+      /^(files|rescue|file)(!?):([a-z0-9.-]+(?:@[a-z0-9]+)?)(?::([^]+))?$/.exec(name) ?? [];
     if (!what) return false;
-    const g = groups.find((x) => this.of(x).includes(app));
-    if (!g) throw new Error('unknown request');
-    const root = this.d.root(app);
+    const g = groups.find((x) => this.of(x).some((s) => s.key === key));
+    const set = g && this.of(g).find((s) => s.key === key);
+    if (!g || !set) throw new Error('unknown request');
+    const { root, live } = set;
     if (what === 'file') {
       if (!file || !safe(file)) throw new Error('unknown request');
-      await sendFile(path.join(root, file), out);
+      await (live ? this.sendLive(root, file, !!stopped, out) : sendFile(path.join(root, file), out));
       return true;
     }
     if (what === 'files' && !this.d.mine(g.id)) throw new Error('it does not run here');
     // The other side would remove what only it has.
-    if (what === 'files' && this.d.store.files(app)?.rescue) throw new Error('files of the other server come first');
+    if (what === 'files' && this.d.store.files(key)?.rescue) throw new Error('files of the other server come first');
     if (what === 'rescue' && !this.d.theirs(g.id)) throw new Error('it was not taken over');
+    const entries = live ? walkLive(root, !!stopped || what === 'rescue', TMP) : walk(root);
     await pipeline(async function* () {
       yield `${JSON.stringify({ now: Date.now() })}\n`;
-      for await (const e of walk(root)) yield `${JSON.stringify(e)}\n`;
+      for await (const e of entries) yield `${JSON.stringify(e)}\n`;
       yield `${JSON.stringify({ end: true })}\n`;
     }, out);
     return true;
   }
 
+  private async sendLive(root: string, file: string, stopped: boolean, out: Writable) {
+    const s = await unless(fs.lstat(path.join(root, file)));
+    if (!s?.isFile()) throw new Error(GONE);
+    let open = await openInside(root, file);
+    if (!open) throw new Error(GONE);
+    let made: string | null = null;
+    try {
+      const first = Buffer.alloc(16);
+      await open.read(first, 0, 16, 0);
+      let { mtimeMs: mtime } = await open.stat();
+      if (!stopped && first.toString('latin1').startsWith('SQLite format 3')) {
+        const wal = await unless(fs.lstat(path.join(root, `${file}-wal`)));
+        if (wal?.size) mtime = Math.max(mtime, wal.mtimeMs);
+        const dir = path.join(this.d.store.dir, 'tmp');
+        await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+        made = path.join(dir, `${process.pid}-${++count}`);
+        await open.close();
+        open = null;
+        if (!(await snapshot(root, file, made))) throw new Error(GONE);
+        open = await fs.open(made, 'r');
+      }
+      const { size } = await open.stat();
+      out.write(`${JSON.stringify({ attributes: '', end: size, mtime: Math.floor(mtime) })}\n`);
+      await pipeline(size ? open.createReadStream({ end: size - 1 }) : [], out);
+    } finally {
+      await open?.close();
+      if (made) await fs.rm(made, { force: true });
+    }
+  }
+
   status(g: FailoverGroup) {
-    const apps = this.of(g);
-    if (!apps.length) return null;
+    const sets = this.of(g);
+    if (!sets.length) return null;
     const complete = this.d.mine(g.id) ? null : this.complete(g);
-    return { complete, error: apps.map((a) => this.problems.get(a)).find(Boolean) ?? null };
+    return { complete, error: sets.map((x) => this.problems.get(x.key)).find(Boolean) ?? null };
   }
 }
 

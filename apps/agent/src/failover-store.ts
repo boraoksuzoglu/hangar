@@ -9,6 +9,7 @@
 //                        by the guard, and by the agent before it is in a group
 //   files/<app>.json     how far its files on disk are the same here
 //                        (failover-files.ts): written by the guard
+//   kept/<app>-<n>/      files only this server had when it was lost, for 14 days
 //   pg/<id>/             the socket its live copy reaches the other one through
 //   state.json           the guard's own memory (failover-guard.ts Saved)
 //   events.json          what happened, for the panel
@@ -58,9 +59,15 @@ export type Desired = {
   deploy: number; // the version
   spec?: string; // of a copy: what its container was made with
   files?: boolean; // it keeps files on this server's disk (a Supabase project's Storage)
+  folders?: Folder[];
 };
-/** `at`: everything the other server had at that moment (its clock) is here. */
-export type FilesState = { epoch: number; at: number; rescue?: boolean };
+/** A folder on this server whose files change in place. `rescue`: new files below it are uploads. */
+export type Folder = { id: string; path: string; rescue?: string };
+/**
+ * `at`: everything the other server had at that moment (its clock) is here.
+ * `owned`: it was used here, and may have what the other one never got.
+ */
+export type FilesState = { epoch: number; at: number; rescue?: boolean; owned?: boolean };
 
 export type DbMode = 'primary' | 'handed' | 'standby' | 'empty';
 export type Database = { pg: PgDb; spec?: string; mode: DbMode };
@@ -110,7 +117,8 @@ export function failoverStore(home: string, boot = bootId) {
     saveDesired: (slug: string, d: Desired) => write(desiredFile(slug), d),
     removeDesired(slug: string) {
       remove(desiredFile(slug));
-      remove(`files/${slug}.json`);
+      for (const f of fs.existsSync(file('files')) ? fs.readdirSync(file('files')) : [])
+        if (f === `${slug}.json` || f.startsWith(`${slug}@`)) remove(`files/${f}`);
     },
     files: (slug: string) => read<FilesState>(`files/${slug}.json`),
     saveFiles: (slug: string, s: FilesState) => write(`files/${slug}.json`, s),

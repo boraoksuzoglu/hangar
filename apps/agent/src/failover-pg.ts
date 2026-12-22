@@ -10,22 +10,15 @@
 // it there too, and a copy brings it along.
 
 import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto';
-import { run, tail } from './exec.ts';
+import { tail } from './exec.ts';
+import type { Db, DbState } from './failover-engine.ts';
+import { DbError, docker, helperName, LINK, offline as offlineAs } from './failover-offline.ts';
 
-export type PgDb = {
-  id: string; // unique on both servers, e.g. svc-cache
-  container: string;
-  user: string; // a superuser
-  database: string;
-  dataDir: string;
-  config?: string; // postgresql.conf, when it is not in the data directory
-  keys?: string; // a folder outside the data directory the data cannot be read without
-};
+export type PgDb = Db;
+export type PgState = DbState;
 
 export const ROLE = 'hangar_failover';
 export const STANDBY = 'hangar_standby'; // its application name and its slot
-/** Where the link's socket is mounted in the container. */
-export const LINK = '/hangar-failover';
 // What the server keeps for a copy that is away. Past it the copy is made anew.
 const KEEP_WAL = '4GB';
 const HBA = 'hangar_hba.conf';
@@ -45,9 +38,7 @@ export function verifier(password: string, salt = randomBytes(16)) {
 
 const quote = (s: string) => `'${s.replaceAll("'", "''")}'`;
 
-export class PgError extends Error {}
-
-const docker = (args: string[], o: Parameters<typeof run>[2] = {}) => run('docker', args, { timeoutMs: 20_000, ...o });
+export { DbError as PgError, helperName, LINK };
 
 /** One statement each, as superuser over the container's own socket. */
 export async function sql(db: PgDb, statements: string | string[], timeoutMs = 15_000): Promise<string> {
@@ -67,33 +58,14 @@ export async function sql(db: PgDb, statements: string | string[], timeoutMs = 1
     ]),
     { input: `${text}\n`, timeoutMs },
   );
-  if (r.code !== 0) throw new PgError(tail(r.stderr || 'the database does not answer', 3));
+  if (r.code !== 0) throw new DbError(tail(r.stderr || 'the database does not answer', 3));
   return r.stdout.trim();
 }
-
-export type PgState = {
-  recovery: boolean;
-  /** Commits wait for the copy. */
-  waits: boolean;
-  /** Where the log is now. */
-  at: string;
-  /**
-   * The copy that is connected. near: so close that commits can start to wait
-   * for it. sync: they do. has: everything up to `mark` is on its disk.
-   */
-  copy: { pid: number; near: boolean; sync: boolean; has: boolean } | null;
-  /** The copy was away for longer than its log is kept: it has to be made anew. */
-  lost: boolean;
-  /** On a copy: connected to the other database. */
-  receiving: boolean;
-  /** Everything needed is set and in force (a restart may be missing). */
-  prepared: boolean;
-};
 
 const LSN = /^[0-9A-F]+\/[0-9A-F]+$/;
 
 export async function state(db: PgDb, mark?: string): Promise<PgState> {
-  if (mark !== undefined && !LSN.test(mark)) throw new PgError('invalid position');
+  if (mark !== undefined && !LSN.test(mark)) throw new DbError('invalid position');
   const now = `(CASE WHEN pg_is_in_recovery() THEN pg_last_wal_replay_lsn() ELSE pg_current_wal_flush_lsn() END)`;
   const out = await sql(
     db,
@@ -124,7 +96,7 @@ export async function prepare(db: PgDb, password: string) {
   if (from !== own) {
     // First match counts: our lines first, then what applied before.
     const r = await docker(['exec', '-u', 'postgres', db.container, 'sh', '-c', HBA_SCRIPT, 'sh', from, own]);
-    if (r.code !== 0) throw new PgError(`the access rules could not be written: ${tail(r.stderr, 3)}`);
+    if (r.code !== 0) throw new DbError(`the access rules could not be written: ${tail(r.stderr, 3)}`);
   }
   await sql(db, [
     `DO $$ BEGIN CREATE ROLE ${ROLE}; EXCEPTION WHEN duplicate_object THEN NULL; END $$;`,
@@ -225,48 +197,13 @@ export const size = async (db: PgDb) =>
 
 // ---------------- work on the data of a container that does not run ----------------
 
-export const helperName = (id: string) => `hangar-failover-${id}`;
-
-/**
- * A shell script with the volumes and image of a stopped container. Values
- * go in through the environment, never into the script or the command line.
- */
-async function offline(
-  db: PgDb,
-  script: string,
-  o: { root?: boolean; env?: Record<string, string>; input?: string; ms: number; beside?: boolean },
-) {
-  const at = await docker(['inspect', '-f', '{{.State.Running}} {{.Image}}', db.container]);
-  const [running, image] = at.stdout.trim().split(' ');
-  if (at.code !== 0 || !image) throw new PgError(`${db.container} is missing`);
-  if (running !== 'false' && !o.beside) throw new PgError(`${db.container} is running`);
-  const env = { DATA: db.dataDir, KEYS: db.keys ?? '', CONFIG: db.config ?? '', LINK, ROLE, STANDBY, ...o.env };
-  // `beside`: the guard may be filling the data directory at the same time.
-  const name = `${helperName(db.id)}${o.beside ? '-keys' : ''}`;
-  await docker(['rm', '-f', name]); // left over from a guard that was stopped
-  const r = await docker(
-    [
-      'run',
-      '--rm',
-      ...(o.input === undefined ? [] : ['-i']),
-      '--name',
-      name,
-      '--network',
-      'none',
-      '--volumes-from',
-      db.container,
-    ]
-      .concat(['--user', o.root ? 'root' : 'postgres', '--entrypoint', 'sh'])
-      .concat(Object.keys(env).flatMap((k) => ['-e', k]))
-      .concat([image, '-c', `set -e\n${script}`]),
-    { timeoutMs: o.ms, env: { ...process.env, ...env }, ...(o.input === undefined ? {} : { input: o.input }) },
-  );
-  if (r.code !== 0) {
-    await docker(['rm', '-f', name]);
-    throw new PgError(tail(r.stderr || r.stdout || `it ended with ${r.code}`, 5));
-  }
-  return r.stdout;
-}
+type Offline = Omit<Parameters<typeof offlineAs>[2], 'user'> & { root?: boolean };
+const offline = (db: PgDb, script: string, { root, env, ...o }: Offline) =>
+  offlineAs(db, script, {
+    ...o,
+    user: root ? 'root' : 'postgres',
+    env: { KEYS: db.keys ?? '', CONFIG: db.config ?? '', ROLE, STANDBY, ...env },
+  });
 
 /** The folder the data cannot be read without, as the other server has it (a packed tar in base64). */
 export const putKeys = (db: PgDb, packed: string) =>
@@ -333,7 +270,7 @@ export async function endOf(db: PgDb): Promise<{ clean: boolean; at: string }> {
 
 /** A copy: whether it has the very last record, whole, of a database that was shut down cleanly. */
 export async function hasAll(db: PgDb, end: string): Promise<boolean> {
-  if (!LSN.test(end)) throw new PgError('invalid position');
+  if (!LSN.test(end)) throw new DbError('invalid position');
   return (await sql(db, `SELECT coalesce(pg_last_wal_replay_lsn() > ${quote(end)}::pg_lsn, false);`)) === 't';
 }
 
@@ -342,7 +279,7 @@ export async function promote(db: PgDb) {
   await setWaits(db, false);
   if ((await sql(db, 'SELECT pg_is_in_recovery();')) === 't') {
     if ((await sql(db, 'SELECT pg_promote(true, 60);', 70_000)) !== 't')
-      throw new PgError('it was not promoted in time');
+      throw new DbError('it was not promoted in time');
   }
   await sql(db, [
     'ALTER SYSTEM RESET primary_conninfo;',

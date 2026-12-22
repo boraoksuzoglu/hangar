@@ -283,6 +283,9 @@ export function guardArgs(image: string) {
     `HANGAR_HOME=${HANGAR_HOME}`,
     '-e',
     `HANGAR_AGENT_SOCKET=${c.agentSocket}`,
+    // For a helper of its own (failover-engine.ts bridge()).
+    '-e',
+    `HANGAR_GUARD_IMAGE=${image}`,
     image,
     'node',
     '--disable-warning=ExperimentalWarning',

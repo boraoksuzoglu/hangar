@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { Databases, type Pg } from './failover-data.ts';
+import { Databases } from './failover-data.ts';
+import type { Engine } from './failover-engine.ts';
 import type { Guard } from './failover-guard.ts';
 import { failoverStore, type FailoverConfig, type FailoverGroup } from './failover-store.ts';
 
@@ -23,7 +24,8 @@ const group: FailoverGroup = { id: 'g1', home: 'a', data: true, apps: [], dbs: [
 const other = (n: Name): Name => (n === 'a' ? 'b' : 'a');
 let worlds = 0;
 
-function world(random: () => number = () => 0, slow = false) {
+type Kind = 'postgres' | 'mariadb' | 'redis';
+function world(random: () => number = () => 0, slow = false, kind: Kind = 'postgres') {
   const base = path.join(dir, String(++worlds));
   const w = {
     now: 1_000_000,
@@ -41,6 +43,8 @@ function world(random: () => number = () => 0, slow = false) {
     fail: '' as string,
     answering: null as (() => Promise<void>) | null, // while the next look is under way
     broken: '' as string, // until it is copied anew
+    blind: kind === 'mariadb', // the database cannot tell where its copy is (MariaDB)
+    late: kind === 'redis', // confirms before the copy has it (Redis)
   };
   const make = (me: Name) => {
     const store = failoverStore(path.join(base, me), () => 'boot');
@@ -58,12 +62,16 @@ function world(random: () => number = () => 0, slow = false) {
       waiting: false,
       pid: 0,
       clean: false,
+      closed: false,
+      joined: true,
     };
   };
   const s = { a: make('a'), b: make('b') };
+  const fits = (me: Name) => s[me].log.every((x, i) => s[other(me)].log[i] === x);
   const flows = (from: Name) => {
     const to = s[other(from)];
     return (
+      to.joined &&
       w.link &&
       s[from].up &&
       s[from].box &&
@@ -72,7 +80,7 @@ function world(random: () => number = () => 0, slow = false) {
       to.box &&
       to.recovery &&
       // It went another way: it only reconnects.
-      to.log.every((x, i) => s[from].log[i] === x)
+      fits(other(from))
     );
   };
   const step = (text: string) => void w.steps.push(text);
@@ -90,8 +98,10 @@ function world(random: () => number = () => 0, slow = false) {
       if (w.now !== at) [i, at] = [0, w.now];
     }
   };
-  const pgOf = (me: Name): Pg => ({
-    pgPassword: () => 'x',
+  const engineOf = (me: Name): Engine => ({
+    port: 5432,
+    lossless: !w.late,
+    door: '.s.PGSQL.5432',
     async state(_db, mark) {
       const x = s[me];
       if (!x.up || !x.box) throw new Error('not running');
@@ -102,10 +112,14 @@ function world(random: () => number = () => 0, slow = false) {
         waits: x.waits,
         at: String(x.log.length),
         copy: on
-          ? { pid: x.pid, near: true, sync: x.waiting, has: to.log.length >= Number(mark ?? x.log.length) }
+          ? w.blind
+            ? { pid: x.pid, near: null, sync: x.waiting, has: null }
+            : { pid: x.pid, near: true, sync: x.waiting, has: to.log.length >= Number(mark ?? x.log.length) }
           : null,
         lost: false,
-        receiving: x.recovery && flows(other(me)),
+        receiving: x.recovery && x.joined && flows(other(me)),
+        broken: w.blind && x.recovery && x.joined && w.link && !fits(me),
+        closed: x.closed,
         prepared: true,
       };
       const hook = w.answering;
@@ -125,8 +139,8 @@ function world(random: () => number = () => 0, slow = false) {
       s[me].waiting = s[me].waits;
       return '';
     },
-    makeSlot: async () => '',
-    renewSlot: () => act(me, 'slot'),
+    open: async () => void (s[me].closed = false),
+    renew: () => act(me, 'slot'),
     async promote() {
       await act(me, 'promote');
       Object.assign(s[me], { recovery: false, waits: false, waiting: false });
@@ -137,14 +151,25 @@ function world(random: () => number = () => 0, slow = false) {
       Object.assign(s[me], { log: [...s[other(me)].log], recovery: true });
       if (w.broken === me) w.broken = '';
     },
+    ...(w.blind || w.late
+      ? {
+          attach: async () => {
+            await act(me, 'attach');
+            Object.assign(s[me], { recovery: true, joined: true });
+            // Redis takes over everything the other one has.
+            if (w.late) s[me].log = [...s[other(me)].log];
+          },
+        }
+      : {}),
     async rewind() {
       await act(me, 'rewind');
+      if (w.blind || w.late) return;
       if (!w.link) throw new Error('no link');
       Object.assign(s[me], { log: [...s[other(me)].log], recovery: true });
     },
     async follow() {
       await act(me, 'follow');
-      s[me].recovery = true;
+      s[me].recovery = !w.blind && !w.late;
       return '';
     },
     endOf: async () => ({ clean: s[me].clean, at: String(s[me].log.length) }),
@@ -171,10 +196,14 @@ function world(random: () => number = () => 0, slow = false) {
       guard: () => guardOf(me),
       config: () => ({ me, peer: other(me), key: '' }) as FailoverConfig,
       now: () => w.now,
-      pg: pgOf(me),
+      engine: () => engineOf(me),
+      bridge: async () => {},
       start: async () => {
         if (w.broken === me) throw new Error('it ended at once');
-        Object.assign(s[me], { box: true, pid: ++w.pids });
+        Object.assign(s[me], { box: true, pid: ++w.pids, closed: w.blind, joined: !w.blind && !w.late });
+        if (w.blind) Object.assign(s[me], { waits: true, waiting: true });
+        // Redis has forgotten that it was a copy.
+        if (w.late) s[me].recovery = false;
       },
       running: () => s[me].box,
       exists: () => true,
@@ -217,7 +246,7 @@ function world(random: () => number = () => 0, slow = false) {
     w,
     commit() {
       const x = s[w.owner];
-      if (!x.up || !x.box || x.recovery) return;
+      if (!x.up || !x.box || x.recovery || x.closed) return;
       x.log.push(++w.commits);
       w.pending.push(w.commits);
       settleCommits();
@@ -235,7 +264,8 @@ function world(random: () => number = () => 0, slow = false) {
         flow();
         for (let j = 0; j < 12; j++) await new Promise((ok) => setImmediate(ok));
         const x = s[w.owner];
-        if (w.sync && x.up && x.box && !x.recovery) assert.ok(x.waits, 'on record as complete, and nobody waits');
+        if (w.sync && x.up && x.box && !x.recovery && !x.closed && !w.late)
+          assert.ok(x.waits, 'on record as complete, and nobody waits');
       }
     },
     mode: (me: Name) => s[me].store.database(ID)!.mode,
@@ -419,46 +449,83 @@ test('a planned switch: handed over only when everything is there, and nothing i
   assert.ok(x.dbs.b.synced(group));
 });
 
-test('whatever goes wrong: what was confirmed is on the server that takes over', async () => {
-  let taken = 0;
-  const from = Number(process.env.SEED ?? 1);
-  for (let seed = from; seed < from + Number(process.env.SEEDS ?? 40); seed++) {
-    let n = seed * 2654435761;
-    const random = () => (n = (n * 1664525 + 1013904223) >>> 0) / 2 ** 32;
-    const x = world(random, true);
-    let last: Name = 'a';
-    for (let i = 0; i < 250; i++) {
-      const r = random();
-      const [own, copy] = [x.s[x.w.owner], x.s[other(x.w.owner)]];
-      if (r < 0.4) x.commit();
-      else if (r < 0.43) x.w.link = !x.w.link;
-      else if (r < 0.45) x.w.bucket = !x.w.bucket;
-      else if (r < 0.46) copy.up = !copy.up;
-      else if (r < 0.47) copy.box = false;
-      else if (r < 0.48) own.box = false;
-      else if (r < 0.5 && x.w.sync && copy.up) {
-        // Lost, and the record says the copy is complete.
-        const to = other(x.w.owner);
-        assert.ok(['standby', 'handed'].includes(x.mode(to)), `seed ${seed}: ${to} is ${x.mode(to)}`);
-        const gone = x.w.confirmed.filter((c) => !copy.log.includes(c));
-        assert.deepEqual(gone, [], `seed ${seed}, step ${i}: lost`);
-        own.up = own.box = false;
-        x.w.pending = [];
-        Object.assign(x.w, { owner: to, open: false, sync: false });
-        await x.tick(2);
-        x.w.open = true;
-        last = to;
-        taken++;
-      } else if (r < 0.53) x.s.a.up = x.s.b.up = true;
-      else if (r < 0.55) x.w.link = x.w.bucket = true;
-      if (random() < 0.5) await x.tick();
-      x.flow();
-    }
-    Object.assign(x.w, { link: true, bucket: true });
-    x.s.a.up = x.s.b.up = true;
-    await x.tick(400);
-    assert.ok(x.dbs[last].synced(group), `seed ${seed}: protected again at the end`);
-    assert.deepEqual(x.s.a.log, x.s.b.log, `seed ${seed}`);
-  }
-  assert.ok(taken > 20, `only ${taken} takeovers`);
+test('one that cannot say where its copy is asks the copy', async () => {
+  const x = world(undefined, false, 'mariadb');
+  await x.tick(40);
+  assert.ok(x.w.sync);
+  x.commit();
+  await x.tick(2);
+  assert.deepEqual(x.w.confirmed, [1]);
+  // Started again by something else: closed, until the guard has seen it.
+  Object.assign(x.s.a, { closed: true, waits: true, waiting: true });
+  x.commit();
+  assert.equal(x.s.a.log.length, 1);
+  await x.tick(4);
+  assert.ok(!x.s.a.closed && x.w.sync);
 });
+
+test('Redis: nobody waits, and complete means connected', async () => {
+  const x = world(undefined, false, 'redis');
+  x.commit();
+  await x.tick(40);
+  assert.ok(x.w.sync && x.dbs.b.following(group));
+  assert.deepEqual(x.s.b.log, [1]);
+  x.steps();
+  x.w.link = false;
+  x.commit();
+  await x.tick(5);
+  assert.deepEqual([x.w.sync, x.w.confirmed], [true, [1, 2]], 'a moment is allowed');
+  await x.tick(15);
+  assert.deepEqual(x.steps(), ['sync false', 'event alone']);
+  x.w.link = true;
+  // The copy was started again: it has to be told that it is one.
+  x.s.b.box = false;
+  await x.tick(30);
+  assert.ok(x.w.sync);
+  assert.deepEqual(x.s.b.log, [1, 2]);
+});
+
+for (const kind of ['postgres', 'mariadb'] as const)
+  test(`whatever goes wrong (${kind}): what was confirmed is on the server that takes over`, async () => {
+    let taken = 0;
+    const from = Number(process.env.SEED ?? 1);
+    for (let seed = from; seed < from + Number(process.env.SEEDS ?? 40); seed++) {
+      let n = seed * 2654435761;
+      const random = () => (n = (n * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+      const x = world(random, true, kind);
+      let last: Name = 'a';
+      for (let i = 0; i < 250; i++) {
+        const r = random();
+        const [own, copy] = [x.s[x.w.owner], x.s[other(x.w.owner)]];
+        if (r < 0.4) x.commit();
+        else if (r < 0.43) x.w.link = !x.w.link;
+        else if (r < 0.45) x.w.bucket = !x.w.bucket;
+        else if (r < 0.46) copy.up = !copy.up;
+        else if (r < 0.47) copy.box = false;
+        else if (r < 0.48) own.box = false;
+        else if (r < 0.5 && x.w.sync && copy.up) {
+          // Lost, and the record says the copy is complete.
+          const to = other(x.w.owner);
+          assert.ok(['standby', 'handed'].includes(x.mode(to)), `seed ${seed}: ${to} is ${x.mode(to)}`);
+          const gone = x.w.confirmed.filter((c) => !copy.log.includes(c));
+          assert.deepEqual(gone, [], `seed ${seed}, step ${i}: lost`);
+          own.up = own.box = false;
+          x.w.pending = [];
+          Object.assign(x.w, { owner: to, open: false, sync: false });
+          await x.tick(2);
+          x.w.open = true;
+          last = to;
+          taken++;
+        } else if (r < 0.53) x.s.a.up = x.s.b.up = true;
+        else if (r < 0.55) x.w.link = x.w.bucket = true;
+        if (random() < 0.5) await x.tick();
+        x.flow();
+      }
+      Object.assign(x.w, { link: true, bucket: true });
+      x.s.a.up = x.s.b.up = true;
+      await x.tick(400);
+      assert.ok(x.dbs[last].synced(group), `seed ${seed}: protected again at the end`);
+      assert.deepEqual(x.s.a.log, x.s.b.log, `seed ${seed}`);
+    }
+    assert.ok(taken > 20, `only ${taken} takeovers`);
+  });

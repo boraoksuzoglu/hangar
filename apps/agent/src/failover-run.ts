@@ -124,7 +124,15 @@ export class Runner {
 
   async run() {
     const { host, port } = this.config.listen;
-    await new Promise<void>((ok, no) => this.server!.once('error', no).listen(port, host, ok));
+    const listen = (at: string) =>
+      new Promise<void>((ok, no) => {
+        this.server!.once('error', no).listen(port, at, () => (this.server!.off('error', no), ok()));
+      });
+    // A machine without IPv6 has no "::".
+    await listen(host).catch((e: NodeJS.ErrnoException) => {
+      if (host !== '::' || !['EAFNOSUPPORT', 'EADDRNOTAVAIL'].includes(e.code ?? '')) throw e;
+      return listen('0.0.0.0');
+    });
     // Each on its own: one that hangs or fails does not hold up another.
     const every = (what: string, ms: number, fn: () => Promise<unknown>) => {
       let busy = false;

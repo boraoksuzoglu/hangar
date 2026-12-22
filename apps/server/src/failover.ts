@@ -18,7 +18,7 @@ import { esc, notify } from './notify.ts';
 import { notifyT } from './locale.ts';
 import * as nodes from './nodes.ts';
 import { getApp, linkedServices, buildRequest, supabaseEnv, type App, type Deployment } from './apps.ts';
-import { getService, linkedApps, serviceBusy, serviceEnvFor, type Service } from './services.ts';
+import { getService, linkedApps, serviceBusy, serviceEnvFor, templates, type Service } from './services.ts';
 import { secretFiles, secretFilesHash } from './secret-files.ts';
 import { componentsOf, extraDomains, getProject, jobRunning, syncProxy, type ProxySite } from './projects.ts';
 import { adoptRecords, cloudflareAccess, serverIps } from './dns.ts';
@@ -123,8 +123,22 @@ const projectsOf = (g: Group) =>
     .map((m) => getProject(m.slug))
     .filter((x): x is Project => !!x);
 type Kind = 'app' | 'service' | 'project';
-/** What failover is turned on for: an app, or a Supabase project. */
-export type Protectable = { kind: 'app'; x: App } | { kind: 'project'; x: Project };
+/** What failover is turned on for: an app, a service, or a Supabase project. */
+export type Protectable = { kind: 'app'; x: App } | { kind: 'service'; x: Service } | { kind: 'project'; x: Project };
+/**
+ * The services that can be copied live (the agent's failover-services.ts).
+ * db: it has a database. alike: whose files only suit the same kind of
+ * processor. web: visitors come to it. folders: it keeps files.
+ */
+const SERVICES: Record<string, { db?: true; alike?: true; web?: true; folders?: true }> = {
+  postgres: { db: true, alike: true },
+  redis: { db: true },
+  mariadb: { db: true },
+  wordpress: { db: true, web: true, folders: true },
+  umami: { db: true, alike: true, web: true },
+  'uptime-kuma': { web: true, folders: true },
+};
+const partsOf = (s: Service) => (Object.hasOwn(SERVICES, s.template) ? SERVICES[s.template] : {});
 const groupOfMember = (kind: Kind, slug: string) =>
   db
     .prepare(
@@ -135,12 +149,20 @@ export const groupOfApp = (slug: string) => groupOfMember('app', slug);
 const groupFor = (t: Protectable) => groupOfMember(t.kind, t.x.slug);
 /** As it is now: a switch may have moved it since it was read. */
 const again = (t: Protectable): Protectable =>
-  t.kind === 'app' ? { kind: 'app', x: getApp(t.x.slug)! } : { kind: 'project', x: getProject(t.x.slug)! };
-const namesOf = (g: Group) => [...projectsOf(g), ...membersOf(g)].map((x) => x.name);
+  t.kind === 'app'
+    ? { kind: 'app', x: getApp(t.x.slug)! }
+    : t.kind === 'service'
+      ? { kind: 'service', x: getService(t.x.slug)! }
+      : { kind: 'project', x: getProject(t.x.slug)! };
+/** What people know the group by: a database only when there is nothing else. */
+const namesOf = (g: Group) => {
+  const main = [...projectsOf(g), ...servicesOf(g).filter((s) => partsOf(s).web), ...membersOf(g)];
+  return (main.length ? main : servicesOf(g)).map((x) => x.name);
+};
 
 const other = (p: Pair, s: Server): Server => (same(s, p.server_a) ? p.server_b : p.server_a);
 const nameOn = (p: Pair, s: Server) => `${p.tag}-${same(s, p.server_a) ? 'a' : 'b'}`;
-const placeOf = (g: Group): Server => (membersOf(g)[0] ?? projectsOf(g)[0])?.server_id ?? null;
+const placeOf = (g: Group): Server => (membersOf(g)[0] ?? projectsOf(g)[0] ?? servicesOf(g)[0])?.server_id ?? null;
 
 /** Refuses a change that would take the app out of the group behind the guards' back. */
 export function notProtected(slug: string) {
@@ -163,7 +185,18 @@ function projectDomains(x: Project): string[] {
   }[];
   return [x.domain, ...extraDomains(x), ...more.map((d) => d.domain)];
 }
-const addressesOf = (g: Group) => [...membersOf(g).flatMap(domainsOf), ...projectsOf(g).flatMap(projectDomains)];
+function serviceDomains(s: Service): string[] {
+  if (!s.domain) return [];
+  const more = db.prepare('SELECT domain FROM resource_redirects WHERE service_id = ? ORDER BY domain').all(s.id) as {
+    domain: string;
+  }[];
+  return [s.domain, ...more.map((d) => d.domain)];
+}
+const addressesOf = (g: Group) => [
+  ...membersOf(g).flatMap(domainsOf),
+  ...servicesOf(g).flatMap(serviceDomains),
+  ...projectsOf(g).flatMap(projectDomains),
+];
 
 /** A change its copy cannot follow, or that would pull it out from under the guards. */
 export function projectNotProtected(x: Pick<Project, 'slug' | 'name'>) {
@@ -197,10 +230,13 @@ export function addStandbySites(main: ProxySite[], remote: Map<number, ProxySite
   const extra: [Server, ProxySite][] = [];
   for (const p of pairs())
     for (const g of groupsOf(p)) {
-      for (const x of projectsOf(g)) {
+      for (const [x, domains] of [
+        ...projectsOf(g).map((x) => [x, projectDomains(x)] as const),
+        ...servicesOf(g).map((x) => [x, serviceDomains(x)] as const),
+      ]) {
         const to = other(p, x.server_id ?? null);
         if (proxyOn(to) === 'none') continue;
-        const mine = new Set(projectDomains(x).filter((d) => have[String(to ?? 0)]?.includes(d)));
+        const mine = new Set(domains.filter((d) => have[String(to ?? 0)]?.includes(d)));
         for (const s of (x.server_id ? remote.get(x.server_id) : main) ?? [])
           if (mine.has(s.domain)) extra.push([to, structuredClone(s)]);
       }
@@ -381,15 +417,22 @@ export async function unpair(user: User, id: number) {
 // ---------------- telling the guards what is protected ----------------
 
 async function push(p: Pair, s: Server) {
+  const health = new Map((await templates()).map((t) => [t.id, t.web?.health ?? '/']));
   const groups = groupsOf(p).map((g) => {
-    const [apps, projects] = [membersOf(g), projectsOf(g)];
+    const [apps, services, projects] = [membersOf(g), servicesOf(g), projectsOf(g)];
     return {
       id: g.tag,
       home: nameOn(p, g.home),
-      dbs: [...projects.map((x) => `sb-${x.slug}`), ...servicesOf(g).map((x) => `svc-${x.slug}`)],
+      dbs: [
+        ...projects.map((x) => `sb-${x.slug}`),
+        ...services.filter((x) => partsOf(x).db).map((x) => `svc-${x.slug}`),
+      ],
       apps: [
         // First: the apps need them.
         ...projects.map((x) => ({ slug: `sb.${x.slug}`, ports: [x.gw_port], health: projectHealth(x) })),
+        ...services
+          .filter((x) => partsOf(x).web)
+          .map((x) => ({ slug: `svc.${x.slug}`, ports: [x.port], health: health.get(x.template) ?? '/' })),
         ...apps.map((a) => ({ slug: a.slug, ports: [a.port_a, a.port_b], health: a.health_path || '/' })),
       ],
       domains: addressesOf(g),
@@ -427,7 +470,11 @@ function together(t: Protectable): Together {
     addApps(db.prepare('SELECT slug FROM apps WHERE supabase_project = ? ORDER BY slug').all(x.slug) as App[]);
   };
   if (t.kind === 'app') apps.set(t.x.slug, t.x);
-  else addProject(t.x);
+  else if (t.kind === 'project') addProject(t.x);
+  else {
+    services.set(t.x.slug, t.x);
+    addApps(linkedApps(t.x.slug));
+  }
   // (an entry that is added while this runs is visited too)
   for (const x of apps.values()) {
     if (x.supabase_project) addProject(getProject(x.supabase_project));
@@ -455,7 +502,7 @@ function obstacle(t: Protectable, p: Pair): Obstacle | null {
   }
   for (const s of all.services) {
     const params = { service: s.name };
-    if (s.template !== 'postgres') return { code: 'FAILOVER_SERVICE_KIND', params };
+    if (!Object.hasOwn(SERVICES, s.template)) return { code: 'FAILOVER_SERVICE_KIND', params };
     if (s.status !== 'running' || serviceBusy(s.slug)) return { code: 'FAILOVER_SERVICE_NOT_RUNNING', params };
     if (s.public === 1) return { code: 'FAILOVER_SERVICE_PUBLIC', params };
   }
@@ -463,14 +510,14 @@ function obstacle(t: Protectable, p: Pair): Obstacle | null {
     if (x.status !== 'running' || x.recovery_hold === 1 || jobRunning(x.slug))
       return { code: 'FAILOVER_SERVICE_NOT_RUNNING', params: { service: x.name } };
   const [x, y] = [seenOf(p.server_a)?.status?.arch, seenOf(p.server_b)?.status?.arch];
-  // The files of a database are only the same on the same kind of processor.
-  return (all.services.length || all.projects.length) && x && y && x !== y ? { code: 'FAILOVER_ARCH_DIFFERS' } : null;
+  // The files of PostgreSQL are only the same on the same kind of processor.
+  const alike = all.projects.length > 0 || all.services.some((s) => partsOf(s).alike);
+  return alike && x && y && x !== y ? { code: 'FAILOVER_ARCH_DIFFERS' } : null;
 }
 
 function appObstacle(a: App): ErrorCode | null {
   if (!a.live_deployment_id) return 'FAILOVER_APP_NOT_LIVE';
   if (a.status === 'building') return 'APP_DEPLOY_RUNNING';
-  if (a.folders !== '[]') return 'FAILOVER_APP_FOLDERS';
   if (a.catch_all === 1) return 'FAILOVER_APP_CATCH_ALL';
   const routes = db.prepare('SELECT 1 FROM app_routes WHERE app_id = ?1 OR owner_app_id = ?1 LIMIT 1').get(a.id);
   return routes ? 'FAILOVER_APP_ROUTES' : null;
@@ -511,10 +558,10 @@ export async function protect(user: User, t: Protectable, input: { wayBack?: unk
   const all = together(t);
   const { apps, services, projects } = all;
   // Before the guard there listens on it for visitors who come too early.
-  for (const x of projects) {
+  for (const port of [...projects.map((x) => x.gw_port), ...services.map((x) => x.port)]) {
     const to = other(p, place);
-    const { free } = await nodes.agentOn<{ free: boolean }>(to, 'GET', `/ports/${x.gw_port}`);
-    if (!free) throw new HttpError(409, 'FAILOVER_PROJECT_PORT', { port: x.gw_port, server: label(to) });
+    const { free } = await nodes.agentOn<{ free: boolean }>(to, 'GET', `/ports/${port}`);
+    if (!free) throw new HttpError(409, 'FAILOVER_PORT_USED', { port, server: label(to) });
   }
   const at = place;
   const keys = [
@@ -664,6 +711,16 @@ async function copyApp(p: Pair, g: Group, a: App) {
     hash,
     make: async () => {
       const { values } = await nodes.agentOn<{ values: Record<string, string> }>(from, 'GET', `/apps/${a.slug}/env`);
+      // Those of the version that runs: a change of the list comes with the next deploy.
+      const folders = (
+        await nodes.agentOn<{ folders: { path: string; bytes: number; used: boolean }[] }>(
+          from,
+          'GET',
+          `/apps/${a.slug}/folders`,
+          undefined,
+          6 * 60_000,
+        )
+      ).folders.filter((f) => f.used);
       const linked = await serviceEnvFor(linkedServices(a));
       const extraEnv = { ...(await supabaseEnv(a)), ...linked.env };
       const [here, there] = [seenOf(from)?.status?.arch, seenOf(to)?.status?.arch];
@@ -700,6 +757,8 @@ async function copyApp(p: Pair, g: Group, a: App) {
           networks: linked.networks,
           secretFiles: secretFiles(a),
           workers,
+          folders: folders.map((f) => f.path),
+          bytes: folders.reduce((n, f) => n + f.bytes, 0),
           ...(build ? { build } : {}),
         },
         60 * 60_000,
@@ -708,7 +767,7 @@ async function copyApp(p: Pair, g: Group, a: App) {
   };
 }
 
-/** The container of a database: its guard there fills it. Nothing about it changes while it is protected. */
+/** The containers of a service: its guard there fills them. Nothing about it changes while it is protected. */
 function copyService(p: Pair, g: Group, s: Service) {
   const from = s.server_id ?? null;
   const to = other(p, from);
@@ -779,6 +838,7 @@ const certsAt = new Map<number, { at: number; of: string }>();
 async function keepCerts(p: Pair) {
   const all = groupsOf(p).flatMap((g) => [
     ...membersOf(g).map((a) => ({ server_id: a.server_id ?? null, domains: domainsOf(a) })),
+    ...servicesOf(g).map((x) => ({ server_id: x.server_id ?? null, domains: serviceDomains(x) })),
     ...projectsOf(g).map((x) => ({ server_id: x.server_id ?? null, domains: projectDomains(x) })),
   ]);
   const keep = all.flatMap((a) => a.domains);
@@ -892,6 +952,8 @@ const TOLD: Record<string, 'critical' | 'warn' | 'info'> = {
   'not-taken': 'warn',
   'files-until': 'warn',
   'files-rescued': 'info',
+  'folders-until': 'warn',
+  'files-kept': 'warn',
   fenced: 'warn',
   'gave-back': 'warn',
   alone: 'warn',
@@ -1051,7 +1113,7 @@ function groupView(p: Pair, g: Group) {
   const ready = agree && !there.missing.length && sha(there.versions) === sha(here?.versions ?? there.versions);
   const [services, projects] = [servicesOf(g), projectsOf(g)];
   // In the order of what an admin has to know: being filled, then not (or no longer) complete.
-  const data = !(services.length + projects.length)
+  const data = !(services.some((x) => partsOf(x).db) || projects.length)
     ? null
     : !here?.databases?.length || !there?.databases?.length
       ? 'unknown'
@@ -1079,6 +1141,8 @@ function groupView(p: Pair, g: Group) {
     projects: projects.map((x) => ({ slug: x.slug, name: x.name })),
     data,
     dataError: data === 'complete' ? null : dataError,
+    // Confirms a write before its copy has it.
+    behind: services.filter((x) => x.template === 'redis').map((x) => x.name),
     files: !here?.files ? null : there?.files?.complete ? ('complete' as const) : ('copying' as const),
     server: label(at),
     standby: label(to),
@@ -1121,18 +1185,23 @@ export function overview() {
   };
 }
 
-/** With what an admin has to know before turning it on: which projects keep files on the server's disk. */
+/**
+ * With what an admin has to know before turning it on: whose Storage files are
+ * on the server's disk, and what else keeps files there.
+ */
 export async function failoverCard(t: Protectable) {
   const view = failoverView(t);
-  if (view.group || !view.paired || view.obstacle) return { ...view, filesOnDisk: [] };
+  if (view.group || !view.paired || view.obstacle) return { ...view, filesOnDisk: [], folders: [] };
+  const { apps, services, projects } = together(t);
   const all = await Promise.all(
-    together(t).projects.map(async (x) => {
+    projects.map(async (x) => {
       const url = `/projects/${x.slug}/storage`;
       const s = await nodes.agentOn<{ backend: string }>(x.server_id ?? null, 'GET', url).catch(() => null);
       return s?.backend === 'disk' ? [x.name] : [];
     }),
   );
-  return { ...view, filesOnDisk: all.flat() };
+  const folders = [...services.filter((s) => partsOf(s).folders), ...apps.filter((a) => a.folders !== '[]')];
+  return { ...view, filesOnDisk: all.flat(), folders: folders.map((x) => x.name) };
 }
 
 export function failoverView(t: Protectable) {

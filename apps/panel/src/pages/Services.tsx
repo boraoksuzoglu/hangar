@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
+import { FailoverCard } from '../Failover.tsx';
 import { MoveCard } from '../MoveCard.tsx';
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { api, errorText, fmtBytes, fmtMem } from '../api.ts';
@@ -402,7 +403,7 @@ export function NewServiceForm({
  * its own one.
  */
 export function ServiceDetailPage() {
-  const { t } = useTranslation(['services', 'common']);
+  const { t } = useTranslation(['services', 'common', 'failover']);
   const texts = useServiceTexts();
   const { slug = '' } = useParams();
   const { pathname } = useLocation();
@@ -428,6 +429,7 @@ export function ServiceDetailPage() {
       items: [
         { label: t('size.title'), anchor: 'svc-size' },
         { label: t('common:fields.domain'), anchor: 'svc-domain' },
+        { label: t('failover:app.title'), anchor: 'svc-failover' },
         { label: t('nav.move'), anchor: 'svc-move' },
         { label: t('common:actions.delete'), anchor: 'svc-delete' },
       ],
@@ -985,6 +987,7 @@ function ManageSection({ d, reload }: { d: Detail; reload: () => void }) {
           <ErrorBox error={err} />
         </Section>
       )}
+      <FailoverCard id="svc-failover" kind="service" slug={s.slug} onChange={reload} />
       <MoveCard id="svc-move" kind="service" slug={s.slug} current={s.serverName ?? null} readyApp={ready} />
       <Section
         id="svc-delete"

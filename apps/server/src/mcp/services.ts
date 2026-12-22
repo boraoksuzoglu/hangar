@@ -18,7 +18,7 @@ import * as uptime from '../uptime.ts';
 import { groupRef, listGroups } from '../groups.ts';
 import { quotaView, fmtMb } from '../quotas.ts';
 import * as maint from '../maintenance.ts';
-import { type Tool, confirmArg, need, serviceArg, str, waitFor } from './tool.ts';
+import { type Tool, confirmArg, failoverArgs, failoverTool, need, serviceArg, str, waitFor } from './tool.ts';
 
 async function serviceInfo(s: S.Service) {
   const t = (await S.templates()).find((x) => x.id === s.template);
@@ -198,6 +198,21 @@ export function serviceTools(): Tool[] {
         await S.waitForService(s.slug);
         return serviceInfo(S.getService(s.slug)!);
       },
+    },
+    {
+      name: 'service_failover',
+      title: 'Failover of a service',
+      description:
+        'Failover (optional) for WordPress, Umami, Uptime Kuma, PostgreSQL, MariaDB and Redis: the service has a ready copy on a second server, which starts it by itself within about two and a half minutes when the first one is lost; never on both at once. Its database is copied live, its files every few seconds, and every app that uses it moves along. While it is on, the size, address and version stay as they are, and Hangar does not start or stop it by hand. The two servers are paired in the panel (Settings → Servers). Actions: status (where it runs, whether the copy is ready, what would move along, what is in the way), protect {way_back?} (also changes way_back; restarts the service once), unprotect, switch (moves it to the other server now, also the way back; visitors wait a few seconds, nothing is lost). Admin only.',
+      input: {
+        type: 'object',
+        properties: { service: serviceArg, ...failoverArgs },
+        required: ['service', 'action'],
+      },
+      admin: true,
+      readOnlyOk: true,
+      run: async (a, ctx) =>
+        failoverTool({ kind: 'service', x: S.serviceForUser(ctx.user, need(a, 'service')) }, a, ctx),
     },
     {
       name: 'service_update',

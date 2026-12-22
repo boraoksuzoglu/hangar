@@ -50,7 +50,7 @@
     "switchConfirm": "Geç",
     "movePlanned": "{{server}} sunucusuna geçirildi",
     "moveTakeover": "{{server}} devraldı",
-    "together": "{{names}} birlikte geçer. Veritabanı şimdi bir kez yeniden başlar (birkaç saniye), sonra canlı olarak {{standby}} sunucusuna kopyalanır.",
+    "together": "{{names}} birlikte geçer. Veritabanları şimdi bir kez yeniden başlar (birkaç saniye), sonra canlı olarak {{standby}} sunucusuna kopyalanır.",
     "along": "{{names}} ile birlikte geçer."
   },
   "wayBack": {
@@ -66,11 +66,12 @@
     "certificates-missing": "{{standby}} üzerinde bir adresin sertifikası henüz yok. Oluşunca Hangar kopyalar.",
     "dns-by-hand": "Bu adreslerin DNS kayıtlarını Hangar yönetmiyor; kesintiden sonra ziyaretçiler kendiliğinden geçmez. Ayarlar bölümünden Cloudflare bağla ya da kayıtları elle değiştir.",
     "data-behind": "{{standby}} şu anda veritabanındaki her şeye sahip değil. O yetişmeden {{server}} çökerse veri kaybolmasın diye {{standby}} devralmaz.",
-    "files-behind": "Storage dosyaları şu anda {{standby}} sunucusuna kopyalanamıyor. {{server}} bu sırada çökerse en yeni dosyalar o geri gelene kadar eksik kalır."
+    "files-behind": "Dosyalar şu anda {{standby}} sunucusuna kopyalanamıyor. {{server}} bu sırada çökerse en yeni dosyalar eksik kalır."
   },
   "data": {
     "complete": "Veritabanında ne varsa {{standby}} üzerinde de var: devralmada veri kaybolmaz.",
-    "copying": "Veritabanı {{standby}} sunucusuna kopyalanıyor. Bitince görevi devralabilir."
+    "copying": "Veritabanı {{standby}} sunucusuna kopyalanıyor. Bitince görevi devralabilir.",
+    "behind": "{{names}} bir yazmayı kopyaya ulaşmadan hemen önce onaylar: çökmeden sonra en son yazılanlar eksik kalabilir. Planlı geçişte hiçbir şey kaybolmaz."
   },
   "project": {
     "desc": "Bu projenin {{standby}} üzerinde hazır bir kopyası.",
@@ -82,6 +83,15 @@
   },
   "files": {
     "disk": "{{names}} projesinin Storage dosyaları bu sunucunun diskinde. {{standby}} sunucusuna birkaç saniyede bir kopyalanır; çökmeden hemen önce yüklenen bir dosya bu sunucu geri gelene kadar eksik kalabilir. Dosyalar Cloudflare R2 gibi bir bucket’ta olursa hiçbir dosya eksik kalmaz: Storage dosyaları bölümüne bak.",
-    "copying": "Storage dosyaları {{standby}} sunucusuna kopyalanıyor. Bitince görevi devralabilir."
+    "copying": "Dosyalar {{standby}} sunucusuna kopyalanıyor. Bitince görevi devralabilir.",
+    "folders": "{{names}} dosyaları bu sunucunun diskinde. {{standby}} sunucusuna birkaç saniyede bir kopyalanır; çökmeden hemen önce yapılan bir değişiklik eksik kalabilir."
+  },
+  "service": {
+    "desc": "Bu servisin {{standby}} üzerinde hazır bir kopyası.",
+    "what": "Bu sunucu kaybolursa diğeri servisi yaklaşık iki buçuk dakika içinde kendiliğinden başlatır. Servis asla ikisinde birden çalışmaz.",
+    "alone": "Şimdi bir kez yeniden başlar (en çok bir dakika), sonra canlı olarak {{standby}} sunucusuna kopyalanır. Yedek sunucu açıkken boyutu ve adresi değiştirilemez.",
+    "offTitle": "Bu servis için yedek sunucu kapatılsın mı?",
+    "away": "Bu servisin yeri {{home}}, şimdilik {{server}} üzerinde çalışıyor.",
+    "switchTitle": "Servis şimdi {{server}} sunucusuna geçsin mi?"
   }
 }

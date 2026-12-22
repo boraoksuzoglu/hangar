@@ -42,7 +42,7 @@ export type Template = {
   description: string;
   main: string;
   tcp?: { port: number };
-  web?: { port: number };
+  web?: { port: number; health?: string };
   memory: string;
   connection?: { env: string[] };
   login?: { user: string };
@@ -315,6 +315,7 @@ export async function updateService(user: User, s: Service, input: { name?: unkn
     if (d && !d.includes('.') && config.domainSuffix) d = `${d}.${config.domainSuffix}`;
     if (!d) throw new HttpError(400, 'SERVICE_ADDRESS_EMPTY');
     if (d !== s.domain) {
+      notInFailover(s);
       const domain = checkDomain(d);
       await quota.enforce(user, s.owner_id, { kind: 'service', slug: s.slug, domains: [domain] });
       db.prepare('UPDATE services SET domain = ? WHERE id = ?').run(domain, s.id);

@@ -139,6 +139,8 @@ test('an app with a database: everything that uses it moves together', () => {
   db.exec(`UPDATE services SET public = 1 WHERE id = 1`);
   assert.equal(view().obstacle!.code, 'FAILOVER_SERVICE_PUBLIC');
   db.exec(`UPDATE services SET public = 0 WHERE id = 1; UPDATE apps SET services = '["orders","cache"]' WHERE id = 2`);
+  assert.equal(view().obstacle, null, 'Redis can be copied');
+  db.exec(`UPDATE services SET template = 'mongodb' WHERE id = 2`);
   assert.deepEqual(view().obstacle, { code: 'FAILOVER_SERVICE_KIND', params: { service: 'Cache' } });
   db.exec(`
     UPDATE apps SET services = '["orders"]' WHERE id = 2;
@@ -150,6 +152,30 @@ test('an app with a database: everything that uses it moves together', () => {
   const moved = { paired: true, guard: { groups: [{ id: 'gdata', owner: 'ptest-b', epoch: 2, missing: [] }] } };
   assert.equal(F.follow(pair, [null, moved as never]), true);
   assert.deepEqual([getApp('blog')!.server_id, getService('orders')!.server_id], [7, 7]);
+});
+
+test('a service with an address of its own, without any app', async () => {
+  db.exec(`
+    INSERT INTO services (id, slug, name, template, owner_id, domain, port, status) VALUES (4, 'site', 'Site', 'wordpress', 1, 'site.example.com', 54610, 'running');
+    INSERT INTO services (id, slug, name, template, owner_id, domain, port, status) VALUES (5, 'stats', 'Stats', 'plausible', 1, 'stats.example.com', 54611, 'running');
+    INSERT INTO resource_redirects (domain, service_id) VALUES ('www.site.example.com', 4);
+  `);
+  const site = { kind: 'service' as const, x: getService('site')! };
+  assert.deepEqual(F.failoverView(site).together, []);
+  assert.equal(F.failoverView(site).obstacle, null);
+  assert.equal(F.failoverView({ kind: 'service', x: getService('stats')! }).obstacle!.code, 'FAILOVER_SERVICE_KIND');
+  assert.deepEqual((await F.failoverCard(site)).folders, ['Site']);
+  db.exec(`
+    INSERT INTO failover_groups (id, tag, pair_id, home) VALUES (5, 'gsite', 1, NULL);
+    INSERT INTO failover_members (group_id, kind, slug) VALUES (5, 'service', 'site');
+  `);
+  assert.ok(['site.example.com', 'www.site.example.com'].every((d) => F.protectedDomains().get(d) === null));
+  const moved = { paired: true, guard: { groups: [{ id: 'gsite', owner: 'ptest-b', epoch: 2, missing: [] }] } };
+  assert.equal(F.follow(pair, [null, moved as never]), true);
+  assert.equal(getService('site')!.server_id, 7);
+  assert.equal(F.protectedDomains().get('www.site.example.com'), 7);
+  const g = F.failoverView({ kind: 'service', x: getService('site')! }).group!;
+  assert.deepEqual([g.services.map((s) => s.name), g.apps, g.atHome], [['Site'], [], false]);
 });
 
 test('a Supabase project: with every app on its server that uses it', () => {

@@ -141,7 +141,7 @@ export class Files {
       const s = this.d.store.files(key);
       if (!s) continue;
       if (rescue !== undefined) this.d.store.saveFiles(key, { ...s, rescue: true });
-      this.d.event('files-until', g.id, new Date(s.at).toISOString());
+      this.d.event(rescue === undefined ? 'folders-until' : 'files-until', g.id, new Date(s.at).toISOString());
     }
   }
 

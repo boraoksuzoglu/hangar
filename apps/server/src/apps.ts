@@ -594,11 +594,7 @@ export async function updateApp(user: User, a: App, input: AppInput) {
   if ('supabase_project' in v || 'services' in v)
     checkPlacement(a.server_id ?? null, v.supabase_project ?? a.supabase_project, v.services ?? a.services);
   linksFenced(a, v.services);
-  if (
-    v.catch_all === 1 ||
-    (v.services && v.services !== a.services) ||
-    (v.folders && v.folders !== a.folders && v.folders !== '[]')
-  )
+  if (v.catch_all === 1 || (v.services && v.services !== a.services))
     (await import('./failover.ts')).notProtected(a.slug);
   // The secret key opens the whole project: turning it on needs access to the
   // project, also when someone else had linked it.

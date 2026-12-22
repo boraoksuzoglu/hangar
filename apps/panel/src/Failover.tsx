@@ -32,6 +32,7 @@ type Group = {
   projects: { slug: string; name: string }[];
   data: 'complete' | 'copying' | 'behind' | 'unknown' | null;
   dataError: string | null;
+  behind: string[];
   files: 'complete' | 'copying' | null;
   server: string;
   standby: string;
@@ -60,6 +61,7 @@ type AppView = {
   obstacle: { code: string; params?: Record<string, unknown> } | null;
   together: string[];
   filesOnDisk: string[];
+  folders: string[];
   group: Group | null;
 };
 
@@ -148,7 +150,7 @@ export function FailoverSection({ servers }: { servers: { name: string; label: s
               <ul className="space-y-2 border-t border-line pt-3 text-sm">
                 {p.groups.map((g) => (
                   <li
-                    key={[...g.projects, ...g.apps][0]?.slug}
+                    key={[...g.projects, ...g.apps, ...g.services][0]?.slug}
                     className="flex flex-wrap items-center justify-between gap-2"
                   >
                     <span className="min-w-0 truncate">
@@ -248,9 +250,18 @@ function PairModal({
 }
 
 const WORDS = {
+  service: {
+    desc: 'service.desc',
+    what: 'service.what',
+    alone: 'service.alone',
+    away: 'service.away',
+    offTitle: 'service.offTitle',
+    switchTitle: 'service.switchTitle',
+  },
   app: {
     desc: 'app.desc',
     what: 'app.what',
+    alone: null,
     away: 'app.away',
     offTitle: 'app.offTitle',
     switchTitle: 'app.switchTitle',
@@ -258,13 +269,14 @@ const WORDS = {
   project: {
     desc: 'project.desc',
     what: 'project.what',
+    alone: 'project.alone',
     away: 'project.away',
     offTitle: 'project.offTitle',
     switchTitle: 'project.switchTitle',
   },
 } as const;
 
-/** App or project → Manage: its ready copy on the standby server. Nothing without a pair. */
+/** App, service or project → Manage: its ready copy on the standby server. Nothing without a pair. */
 export function FailoverCard({
   id,
   kind = 'app',
@@ -272,7 +284,7 @@ export function FailoverCard({
   onChange,
 }: {
   id?: string;
-  kind?: 'app' | 'project';
+  kind?: 'app' | 'service' | 'project';
   slug: string;
   onChange: () => void;
 }) {
@@ -294,7 +306,7 @@ export function FailoverCard({
   const along = g
     ? [
         ...g.projects.filter((x) => kind !== 'project' || x.slug !== slug),
-        ...g.services,
+        ...g.services.filter((x) => kind !== 'service' || x.slug !== slug),
         ...g.apps.filter((x) => kind !== 'app' || x.slug !== slug),
       ].map((x) => x.name)
     : [];
@@ -357,13 +369,18 @@ export function FailoverCard({
                   {t('app.together', { names: formatList(data.together), standby: nameOf(data.standby ?? '') })}
                 </Notice>
               ) : (
-                kind === 'project' && <Notice>{t('project.alone', { standby: nameOf(data.standby ?? '') })}</Notice>
+                words.alone && <Notice>{t(words.alone, { standby: nameOf(data.standby ?? '') })}</Notice>
               )}
             </>
           )}
           {data.filesOnDisk.length > 0 && (
             <Notice tone="warn">
               {t('files.disk', { names: formatList(data.filesOnDisk), standby: nameOf(data.standby ?? '') })}
+            </Notice>
+          )}
+          {data.folders.length > 0 && (
+            <Notice tone="warn">
+              {t('files.folders', { names: formatList(data.folders), standby: nameOf(data.standby ?? '') })}
             </Notice>
           )}
           <ErrorBox error={err} />
@@ -387,6 +404,7 @@ export function FailoverCard({
               )}
             </p>
           )}
+          {g.behind.length > 0 && <p className="text-sm">{t('data.behind', { names: formatList(g.behind) })}</p>}
           {g.files === 'copying' && <p className="text-sm">{t('files.copying', { standby: g.standby })}</p>}
           {g.dataError && <p className="text-xs break-words text-muted">{g.dataError}</p>}
           {g.problems.map((p) => (

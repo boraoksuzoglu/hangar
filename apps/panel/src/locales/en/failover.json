@@ -50,7 +50,7 @@
     "switchConfirm": "Switch",
     "movePlanned": "switched to {{server}}",
     "moveTakeover": "{{server}} took over",
-    "together": "{{names}} would move along. The database restarts once now, which takes a few seconds, and is then copied to {{standby}} live.",
+    "together": "{{names}} would move along. Databases restart once now, which takes a few seconds, and are then copied to {{standby}} live.",
     "along": "Moves together with {{names}}."
   },
   "wayBack": {
@@ -66,11 +66,12 @@
     "certificates-missing": "{{standby}} does not have the certificate of an address yet. Hangar copies it once it exists.",
     "dns-by-hand": "Hangar does not manage the DNS of these addresses, so visitors do not follow by themselves after an outage. Connect Cloudflare in Settings, or change the records by hand.",
     "data-behind": "{{standby}} does not have everything the database has right now. If {{server}} is lost before it has caught up, {{standby}} does not take over, so that no data is lost.",
-    "files-behind": "The Storage files can’t be copied to {{standby}} right now. If {{server}} is lost meanwhile, the newest ones are missing until it returns."
+    "files-behind": "The files can’t be copied to {{standby}} right now. If {{server}} is lost meanwhile, the newest ones are missing."
   },
   "data": {
     "complete": "{{standby}} has everything the database has: a takeover loses nothing.",
-    "copying": "The database is being copied to {{standby}}. It can take over once that is done."
+    "copying": "The database is being copied to {{standby}}. It can take over once that is done.",
+    "behind": "{{names}} confirms a write a moment before the copy has it: after a crash the very last ones can be missing. A planned switch loses nothing."
   },
   "project": {
     "desc": "A ready copy of this project on {{standby}}.",
@@ -82,6 +83,15 @@
   },
   "files": {
     "disk": "The Storage files of {{names}} are on this server’s disk. They are copied to {{standby}} every few seconds, so a file uploaded right before a crash can be missing until this server returns. With the files in a bucket such as Cloudflare R2 nothing can be missing: see Storage files.",
-    "copying": "The Storage files are being copied to {{standby}}. It can take over once that is done."
+    "copying": "The files are being copied to {{standby}}. It can take over once that is done.",
+    "folders": "The files of {{names}} are on this server’s disk. They are copied to {{standby}} every few seconds, so a change made right before a crash can be missing."
+  },
+  "service": {
+    "desc": "A ready copy of this service on {{standby}}.",
+    "what": "If this server is lost, the other one starts the service by itself within about two and a half minutes. It never runs on both.",
+    "alone": "It restarts once now, which takes up to a minute, and is then copied to {{standby}} live. While failover is on, its size and address cannot be changed.",
+    "offTitle": "Turn off failover for this service?",
+    "away": "This service belongs on {{home}} and runs on {{server}} for now.",
+    "switchTitle": "Move the service to {{server}} now?"
   }
 }

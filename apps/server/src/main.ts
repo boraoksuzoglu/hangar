@@ -1874,6 +1874,10 @@ api.delete('/failover/pairs/:id', adminOnly, async (c) => {
   return c.json({ ok: true });
 });
 const protectedApp = (c: Context<Env>): failover.Protectable => ({ kind: 'app', x: appOf(c) });
+const protectedService = (c: Context<Env>): failover.Protectable => ({
+  kind: 'service',
+  x: svc.serviceForUser(c.get('user'), c.req.param('slug') ?? ''),
+});
 const protectedProject = (c: Context<Env>): failover.Protectable => ({
   kind: 'project',
   x: projectForUser(c.get('user'), c.req.param('slug') ?? ''),
@@ -1888,6 +1892,17 @@ api.delete('/apps/:slug/failover', adminOnly, async (c) => {
 });
 api.post('/apps/:slug/failover/switch', adminOnly, async (c) =>
   c.json(await failover.switchOver(c.get('user'), protectedApp(c))),
+);
+api.get('/services/:slug/failover', async (c) => c.json(await failover.failoverCard(protectedService(c))));
+api.put('/services/:slug/failover', adminOnly, async (c) =>
+  c.json(await failover.protect(c.get('user'), protectedService(c), await body(c))),
+);
+api.delete('/services/:slug/failover', adminOnly, async (c) => {
+  await failover.unprotect(c.get('user'), protectedService(c));
+  return c.json({ ok: true });
+});
+api.post('/services/:slug/failover/switch', adminOnly, async (c) =>
+  c.json(await failover.switchOver(c.get('user'), protectedService(c))),
 );
 api.get('/projects/:slug/failover', async (c) => c.json(await failover.failoverCard(protectedProject(c))));
 api.put('/projects/:slug/failover', adminOnly, async (c) =>

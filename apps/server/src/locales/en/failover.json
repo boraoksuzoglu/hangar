@@ -31,11 +31,19 @@
     },
     "files-until": {
       "title": "Files of {{apps}} may be missing",
-      "text": "The Storage files are on the servers’ disks. {{server}} has everything uploaded until {{detail}}. What came later is on {{other}} and is fetched from there by itself once it is back."
+      "text": "The files are on the servers’ disks. {{server}} has everything uploaded until {{detail}}. What was uploaded later is on {{other}} and is fetched from there by itself once it is back."
     },
     "files-rescued": {
       "title": "The missing files of {{apps}} are back",
       "text": "{{server}} fetched the files that were only on {{other}} ({{detail}}): everything uploaded before the outage is there again."
+    },
+    "folders-until": {
+      "title": "The last file changes of {{apps}} may be missing",
+      "text": "{{server}} has the files as they were at {{detail}}. What changed after that is on {{other}}. Once it is back, it is put aside there for 14 days and not mixed in."
+    },
+    "files-kept": {
+      "title": "Files of {{apps}} were put aside",
+      "text": "{{server}} had files from its last moments that {{other}} never got. They are kept for 14 days, and nothing was mixed into what runs. Number and folder: {{detail}}"
     }
   }
 }

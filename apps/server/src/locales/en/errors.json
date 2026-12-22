@@ -116,7 +116,6 @@
   "FAILOVER_ALREADY_PAIRED": "{{server}} already belongs to a failover pair.",
   "FAILOVER_APP_BUSY": "The app is being deployed. Switch once the deploy is over.",
   "FAILOVER_APP_CATCH_ALL": "This app answers every unknown host name of its server, so it cannot move to another one by itself. Turn that off first.",
-  "FAILOVER_APP_FOLDERS": "This app keeps files in persistent folders on its server. Failover cannot protect such apps yet: the files would be missing on the other server.",
   "FAILOVER_APP_NOT_LIVE": "Deploy the app first: only a running version can be protected.",
   "FAILOVER_APP_ROUTES": "This app shares an address with other apps through path routes. Failover cannot protect such apps yet.",
   "FAILOVER_BUCKETS_DIFFER": "The two servers do not use the same backup storage. Save the backup settings again (Settings → Backups), then try again.",
@@ -532,12 +531,12 @@
   "VERIFY_DRILL_RUNNING": "A restore drill is running; verify when it has finished.",
   "VERIFY_KEY_NOT_SAVED": "Save the backup key once to verify backups weekly.",
   "VERIFY_NOTHING_TO_VERIFY": "There are no backups to verify.",
-  "FAILOVER_ARCH_DIFFERS": "The two servers have different processor types (x86 and ARM). A database can only be copied live between servers of the same type.",
-  "FAILOVER_NO_ROOM": "The other server has too little free disk space for a copy of the database: {{needed}} GB are needed, {{free}} GB are free.",
+  "FAILOVER_ARCH_DIFFERS": "The two servers have different processor types (x86 and ARM). A PostgreSQL database can only be copied live between servers of the same type.",
+  "FAILOVER_NO_ROOM": "The other server has too little free disk space for a copy of the data: {{needed}} GB are needed, {{free}} GB are free.",
   "FAILOVER_OTHER_APP": "{{app}} uses the same database and would have to move along, but failover cannot protect it. The reason is shown in {{app}} under Manage.",
-  "FAILOVER_SERVICE_KIND": "This app uses {{service}}. Failover can only copy PostgreSQL services live so far: the data of {{service}} would be missing on the other server.",
+  "FAILOVER_SERVICE_KIND": "Failover cannot copy {{service}} live. It can copy PostgreSQL, MariaDB, Redis, WordPress, Umami and Uptime Kuma: the data of others would be missing on the other server.",
   "FAILOVER_SERVICE_NOT_RUNNING": "{{service}} is not running, or is being changed right now. Try again when it runs.",
-  "FAILOVER_SERVICE_PROTECTED": "Failover protects {{service}} together with the apps that use it. Turn failover off in one of these apps first.",
+  "FAILOVER_SERVICE_PROTECTED": "{{service}} is protected by failover. Turn failover off for it, or for an app that uses it, first.",
   "FAILOVER_SERVICE_PUBLIC": "{{service}} is open to the internet. Its address would change with the server, so close it first.",
   "STORAGE_ALREADY_THERE": "The files are already there.",
   "STORAGE_BACKUP_BUCKET": "This is the bucket of the backups. Files in it are deleted by age or locked, so the files of a project need a bucket of their own.",
@@ -547,5 +546,5 @@
   "STORAGE_ON_DISK": "The files of this project are on this disk and in use.",
   "STORAGE_WHERE": "Choose where the files go: \"bucket\" or \"disk\".",
   "FAILOVER_PROJECT_PITR": "Point-in-time recovery is on for the Supabase project. Failover cannot protect such projects yet: turn it off first.",
-  "FAILOVER_PROJECT_PORT": "Port {{port}} is used by another program on {{server}}, so the project could not start there. Free it, then try again."
+  "FAILOVER_PORT_USED": "Port {{port}} is used by another program on {{server}}, so it could not start there. Free it, then try again."
 }

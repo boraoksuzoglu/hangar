@@ -21,7 +21,7 @@ import path from 'node:path';
 import type { Duplex, Readable, Writable } from 'node:stream';
 import type { Guard } from './failover-guard.ts';
 import { join } from './failover-link.ts';
-import { bridge, engineOf, unbridge, type Db, type DbState, type Engine } from './failover-engine.ts';
+import { bridge, engineOf, type Db, type DbState, type Engine } from './failover-engine.ts';
 import { pgPassword } from './failover-pg.ts';
 import type { DbMode, FailoverConfig, FailoverGroup, FailoverStore } from './failover-store.ts';
 import { log } from './log.ts';

@@ -116,7 +116,6 @@
   "FAILOVER_ALREADY_PAIRED": "{{server}} zaten bir yedekleme çiftinde.",
   "FAILOVER_APP_BUSY": "Uygulama yayınlanıyor. Yayın bitince geçiş yap.",
   "FAILOVER_APP_CATCH_ALL": "Bu uygulama, sunucusuna gelen bilinmeyen tüm adreslere yanıt veriyor; bu yüzden tek başına başka sunucuya geçemez. Önce bu ayarı kapat.",
-  "FAILOVER_APP_FOLDERS": "Bu uygulama, sunucusundaki kalıcı klasörlerde dosya tutuyor. Yedek sunucu bu tür uygulamaları henüz koruyamıyor: dosyalar diğer sunucuda olmazdı.",
   "FAILOVER_APP_NOT_LIVE": "Önce uygulamayı yayınla: sadece çalışan bir sürüm korunabilir.",
   "FAILOVER_APP_ROUTES": "Bu uygulama, yol yönlendirmeleriyle başka uygulamalarla aynı adresi paylaşıyor. Yedek sunucu bu tür uygulamaları henüz koruyamıyor.",
   "FAILOVER_BUCKETS_DIFFER": "İki sunucu aynı yedek deposunu kullanmıyor. Yedek ayarlarını yeniden kaydet (Ayarlar → Yedekler), sonra tekrar dene.",
@@ -532,12 +531,12 @@
   "VERIFY_DRILL_RUNNING": "Geri dönüş tatbikatı sürüyor; bitince doğrula.",
   "VERIFY_KEY_NOT_SAVED": "Haftalık doğrulama için yedek anahtarını bir kez kaydet.",
   "VERIFY_NOTHING_TO_VERIFY": "Doğrulanacak yedek yok.",
-  "FAILOVER_ARCH_DIFFERS": "İki sunucunun işlemci türü farklı (x86 ve ARM). Bir veritabanı yalnızca aynı türdeki sunucular arasında canlı kopyalanabilir.",
-  "FAILOVER_NO_ROOM": "Diğer sunucuda veritabanının kopyası için yeterli boş disk alanı yok: {{needed}} GB gerekiyor, {{free}} GB boş.",
+  "FAILOVER_ARCH_DIFFERS": "İki sunucunun işlemci türü farklı (x86 ve ARM). PostgreSQL veritabanı yalnızca aynı tür sunucular arasında canlı kopyalanabilir.",
+  "FAILOVER_NO_ROOM": "Diğer sunucuda verinin kopyası için yeterli boş disk alanı yok: {{needed}} GB gerekiyor, {{free}} GB boş.",
   "FAILOVER_OTHER_APP": "{{app}} aynı veritabanını kullanıyor ve birlikte geçmesi gerekir, ama yedek sunucu onu koruyamıyor. Nedeni {{app}} uygulamasının Yönet sayfasında yazıyor.",
-  "FAILOVER_SERVICE_KIND": "Bu uygulama {{service}} servisini kullanıyor. Yedek sunucuya şimdilik yalnızca PostgreSQL servisleri canlı kopyalanabiliyor; {{service}} verileri diğer sunucuda olmazdı.",
+  "FAILOVER_SERVICE_KIND": "Yedek sunucu {{service}} servisini canlı kopyalayamıyor. PostgreSQL, MariaDB, Redis, WordPress, Umami ve Uptime Kuma kopyalanabilir; diğerlerinin verisi öbür sunucuda olmazdı.",
   "FAILOVER_SERVICE_NOT_RUNNING": "{{service}} çalışmıyor ya da şu anda değiştiriliyor. Çalışınca yeniden dene.",
-  "FAILOVER_SERVICE_PROTECTED": "{{service}}, kendisini kullanan uygulamalarla birlikte yedek sunucuyla korunuyor. Önce bu uygulamalardan birinde korumayı kapat.",
+  "FAILOVER_SERVICE_PROTECTED": "{{service}} yedek sunucuyla korunuyor. Önce bu serviste ya da onu kullanan bir uygulamada yedek sunucuyu kapat.",
   "FAILOVER_SERVICE_PUBLIC": "{{service}} internete açık. Adresi sunucuyla birlikte değişirdi; önce dışarıya kapat.",
   "STORAGE_ALREADY_THERE": "Dosyalar zaten orada.",
   "STORAGE_BACKUP_BUCKET": "Bu, yedeklerin bucket'ı. Oradaki dosyalar süresi dolunca silinir ya da kilitlidir; proje dosyaları için ayrı bir bucket gerekir.",
@@ -547,5 +546,5 @@
   "STORAGE_ON_DISK": "Bu projenin dosyaları bu diskte ve kullanımda.",
   "STORAGE_WHERE": "Dosyaların nereye gideceğini seçin: \"bucket\" ya da \"disk\".",
   "FAILOVER_PROJECT_PITR": "Supabase projesinde belirli bir ana dönme (PITR) açık. Yedek sunucu böyle projeleri henüz koruyamıyor; önce onu kapat.",
-  "FAILOVER_PROJECT_PORT": "{{server}} üzerinde {{port}} portunu başka bir program kullanıyor; proje orada başlatılamaz. Portu boşaltıp yeniden dene."
+  "FAILOVER_PORT_USED": "{{server}} üzerinde {{port}} portunu başka bir program kullanıyor; orada başlatılamaz. Portu boşaltıp yeniden dene."
 }

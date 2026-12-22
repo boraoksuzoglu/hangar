@@ -35,11 +35,11 @@ test('every supported template: its parts are what its compose file says', () =>
     }
     if (p.web) assert.equal(p.web.container, named(p.web.service));
     // Nothing is left out: every service and every volume of the template.
-    const services = compose.slice(0, compose.indexOf('\nvolumes:')).match(/^  [a-z-]+:$/gm)!;
+    const services = compose.slice(0, compose.indexOf('\nvolumes:')).match(/^ {2}[a-z-]+:$/gm)!;
     assert.equal(services.length, Number(!!p.db) + Number(!!p.web), id);
     const volumes = compose
       .slice(compose.indexOf('\nvolumes:'), compose.indexOf('\nnetworks:'))
-      .match(/^  [a-z]+:$/gm)!;
+      .match(/^ {2}[a-z]+:$/gm)!;
     assert.equal(volumes.length, Number(!!p.db) + (p.web?.volumes.length ?? 0), id);
   }
   for (const id of ['plausible', 'mongodb', 'constructor', ''])

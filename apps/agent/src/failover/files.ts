@@ -47,16 +47,20 @@ const EVERY_MS = 15_000;
 const SETTLED_MS = 5_000; // its type is written a moment after the file itself
 const AT_ONCE = 6;
 const SAME_TICK_MS = 20; // clocks of file systems are coarse
-/** What is being copied. Beside a persistent folder, not in it: the app could put something there itself. */
+/**
+ * What is being copied. Beside a persistent folder, not in it: the app could
+ * put something there itself. (Only the panel's is no volume, and no app's.)
+ */
 const TMP = '.hangar-copy';
-const workOf = ({ root, live }: Pick<Set, 'root' | 'live'>) => path.join(live ? path.dirname(root) : root, TMP);
+const workOf = ({ root, live, inside }: Place) => path.join(live && !inside ? path.dirname(root) : root, TMP);
 const HEAD_MAX = 256 * 1024;
 
 const KEEP_DAYS = 14;
 
 type Entry = [file: string, size: number, mtime: number, ctime: number, x?: Extra];
 /** A folder that is kept the same. `live`: a persistent one. `rescue`: where new files are uploads. */
-type Set = { key: string; root: string; live: boolean; rescue?: string; skip: string[]; every: number };
+type Set = { key: string; root: string; live: boolean; inside?: true; rescue?: string; skip: string[]; every: number };
+type Place = Pick<Set, 'root' | 'live' | 'inside'>;
 type Deps = {
   store: FailoverStore;
   root: (app: string) => string;
@@ -125,6 +129,7 @@ export class Files {
           key: `${slug}@${f.id}`,
           root: f.path,
           live: true,
+          inside: f.inside,
           rescue: f.rescue,
           skip: [TMP, ...(f.skip ?? [])],
           every: f.every ?? EVERY_MS,
@@ -160,7 +165,8 @@ export class Files {
    */
   settledDown(g: FailoverGroup) {
     let ok = true;
-    for (const { key, root, live } of this.of(g)) {
+    for (const set of this.of(g)) {
+      const { key, root, live, inside } = set;
       if (this.placing.get(key)) ok = false;
       if (live && this.d.mine(g.id) && this.d.store.files(key)?.epoch === DAMAGED) {
         this.problems.set(key, 'a database was cut off while it was copied');
@@ -171,15 +177,15 @@ export class Files {
       if (this.checked.has(key)) continue;
       this.checked.set(
         key,
-        redoAll(root, workOf({ root, live }))
+        redoAll(root, workOf(set))
           .then(async (all) => {
             // Left by an older version, in the folder: not to be trusted, so everything comes again.
-            const old = !this.d.mine(g.id) && (await unless(fs.lstat(path.join(root, TMP)))) !== null;
+            const old = !inside && !this.d.mine(g.id) && (await unless(fs.lstat(path.join(root, TMP)))) !== null;
             const whole = all && !old;
             // In use here, there is no other one to fetch: better not started than on damaged data.
             if (!whole && this.d.mine(g.id)) throw new Error('a database was cut off while it was copied');
             if (!whole) this.damaged(key);
-            await clear({ root, live });
+            await clear(set);
             this.checked.set(key, true);
           })
           .catch((e: Error) => {
@@ -214,10 +220,10 @@ export class Files {
 
   /** Called when this server took the group over from one that is lost. */
   tookOver(g: FailoverGroup) {
-    for (const { key, root, live, rescue } of this.of(g)) {
+    for (const set of this.of(g)) {
+      const { key, live, rescue } = set;
       // Half a file, if one was just on its way; never what a cut off copy is finished with.
-      if (!this.placing.get(key) && (!live || this.checked.get(key) === true))
-        void clear({ root, live }).catch(() => {});
+      if (!this.placing.get(key) && (!live || this.checked.get(key) === true)) void clear(set).catch(() => {});
       const s = this.d.store.files(key);
       if (!s) continue;
       if (rescue !== undefined) this.d.store.saveFiles(key, { ...s, rescue: true });
@@ -603,7 +609,7 @@ async function redoAll(root: string, dir: string): Promise<boolean> {
   return whole;
 }
 
-async function clear(set: Pick<Set, 'root' | 'live'>) {
+async function clear(set: Place) {
   await fs.rm(workOf(set), { recursive: true, force: true });
   if (set.live) await fs.rm(path.join(set.root, TMP), { recursive: true, force: true });
 }

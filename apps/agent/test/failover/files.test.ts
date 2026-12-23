@@ -625,6 +625,20 @@ test('folders: what an app prepares for the copy in its own folder leads nowhere
   untouched();
 });
 
+test("folders: the panel's is no volume, so nothing is ever written beside it", async () => {
+  const d = b.store.desired('shop')!;
+  b.store.saveDesired('shop', { ...d, folders: d.folders!.map((f) => ({ ...f, inside: true as const })) });
+  // As the guard sees it: a mount of its own, in a file system it cannot write to.
+  const beside = at('b', '.hangar-copy');
+  fs.writeFileSync(beside, 'not a folder');
+  write(a, 'hangar.db', 'x');
+  assert.equal(await mirror(b), null);
+  assert.equal(read(b, 'hangar.db'), 'x');
+  assert.equal(fs.readFileSync(beside, 'utf8'), 'not a folder');
+  assert.ok(!fs.existsSync(path.join(b.data, '.hangar-copy')));
+  fs.rmSync(beside);
+});
+
 test('folders: a file is put in its place by the folder that was checked', async () => {
   const { putInside, snapshot } = await import('../../src/failover/folders.ts');
   const outside = at('outside3');

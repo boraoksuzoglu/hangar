@@ -462,13 +462,15 @@ for (const kind of ['postgres', 'mariadb'] as const)
   test(`a slow line (${kind}): a complete copy that falls far behind does not hold up the database`, async () => {
     const x = world(undefined, false, kind);
     await x.tick(40);
-    assert.ok(x.dbs.a.caughtUp(group));
+    assert.ok(x.dbs.a.caughtUp(group) && (await x.dbs.a.arrives(group, -1)));
     x.steps();
     x.w.stall = true;
     x.commit();
     await x.tick(8);
     assert.deepEqual([x.w.sync, x.w.confirmed], [true, []]);
     assert.ok(!x.dbs.a.caughtUp(group), 'no switch now');
+    assert.equal(await x.dbs.a.arrives(group, -1), false);
+    x.steps();
     await x.tick(8);
     assert.deepEqual([x.w.sync, x.w.confirmed], [false, [1]]);
     assert.deepEqual(x.steps(), ['sync false', 'event alone', 'a waits false']);

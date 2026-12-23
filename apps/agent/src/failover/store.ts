@@ -70,6 +70,7 @@ export type Folder = {
   rescue?: string;
   skip?: string[]; // names right below it that stay on their own server
   every?: number; // how often it is compared, in ms
+  inside?: true; // no volume of an app: what is being copied may lie in it
 };
 /**
  * `at`: everything the other server had at that moment (its clock) is here.

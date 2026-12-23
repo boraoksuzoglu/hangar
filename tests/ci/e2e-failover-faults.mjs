@@ -52,7 +52,7 @@ async function faults() {
   const slowest = gap();
   check('the copy keeps up', (await moves()) === 0 && slowest < 8, `${slowest} s for a write`);
   // More at once than fits through it for minutes.
-  sql(MAIN, 'CREATE TABLE much AS SELECT i, md5(i::text) FROM generate_series(1, 1000000) i');
+  sql(MAIN, 'CREATE TABLE much AS SELECT i, md5(i::text) FROM generate_series(1, 2500000) i');
   await sleep(45_000);
   const held = gap();
   check('much at once does not hold up the others for long', held < 25, `${held} s`);

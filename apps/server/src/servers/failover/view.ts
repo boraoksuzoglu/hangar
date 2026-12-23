@@ -117,6 +117,7 @@ export function groupView(p: Pair, g: Group) {
       ...(c.error ? { 'copy-failed': c.error } : {}),
       ...(broken ? { 'rehearsal-failed': broken } : {}),
       ...(noStorage.includes(true) ? { 'storage-unreachable': guards[noStorage.indexOf(true)]?.problems?.bucket } : {}),
+      ...(there?.files?.error ? { 'files-behind': there.files.error } : {}),
       ...(dns.length ? { 'dns-failed': [...new Set(dns)].join('; ') } : {}),
     } as Record<string, string | undefined>,
     rehearsedAt: c.rehearsed?.of === c.hash && !broken ? (c.rehearsed?.at ?? null) : null,

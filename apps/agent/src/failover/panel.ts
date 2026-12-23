@@ -34,7 +34,7 @@ const TOKEN_RE = /^hgn_[A-Za-z0-9_-]{43}$/;
 
 // Files on their way to or from an agent, and the nightly copy: only of use where they are.
 const SKIP = ['uploads', 'nodes', 'registry-backup.db', 'registry-backup.db-journal'];
-const folder = (): Folder => ({ id: 'data', path: DATA, skip: SKIP, every: 5_000 });
+const folder = (): Folder => ({ id: 'data', path: DATA, skip: SKIP, every: 5_000, inside: true });
 const key = `${PANEL}@data`;
 
 export const panelProtected = () => store.desired(PANEL) !== null;

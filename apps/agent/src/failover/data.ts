@@ -44,6 +44,7 @@ export type DataDeps = {
 };
 
 /** The copy may be away this long before the database goes on without it. */
+const ARRIVES_MS = 3_000;
 const ALONE_MS = 10_000;
 /** One that is connected but does not get there. */
 const STUCK_MS = 60_000;
@@ -441,6 +442,30 @@ export class Databases {
   }
 
   // ---------------- a planned switch ----------------
+
+  /**
+   * Before anything is stopped: is everything up to this moment there within
+   * seconds? What was seen a second ago is not enough: a database can write
+   * a lot at once by itself, and all of that would have to arrive while
+   * nothing runs. The checkpoint also makes the stop a short one.
+   */
+  async arrives(g: FailoverGroup, ms = ARRIVES_MS): Promise<boolean> {
+    for (const id of g.dbs) {
+      const db = this.d.store.database(id)!;
+      const e = this.engine(db.pg);
+      if (!e.lossless) continue;
+      await e.settle(db.pg);
+      const { at } = await e.state(db.pg);
+      const has = async () => {
+        const { copy } = await e.state(db.pg, at);
+        if (copy?.has !== null) return copy?.has === true;
+        return (await this.d.ask<{ all: boolean }>('has-all', { group: g.id, db: id, end: at })).all;
+      };
+      for (const until = this.d.now() + ms; !(await has()); await new Promise((ok) => setTimeout(ok, 200)))
+        if (this.d.now() > until) return false;
+    }
+    return true;
+  }
 
   /** After its containers were stopped: does the other server have everything? */
   async allThere(g: FailoverGroup): Promise<boolean> {

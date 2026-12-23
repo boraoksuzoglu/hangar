@@ -33,7 +33,7 @@ import {
   putInside,
   putSimple,
   rights,
-  roomFor,
+  mustFit,
   setRights,
   snapshot,
   unless,
@@ -421,7 +421,7 @@ export class Files {
     const { key, root, live } = set;
     const tmp = path.join(workOf(set), `${process.pid}-${++count}`);
     await fs.mkdir(path.dirname(tmp), { recursive: true });
-    await roomFor(path.dirname(tmp), size);
+    await mustFit(path.dirname(tmp), size);
     const from = await this.d.stream(`file${live && last ? '!' : ''}:${key}:${file}`).catch((e: Error) => {
       if (e.message === GONE) return null;
       throw e;

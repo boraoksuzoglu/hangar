@@ -189,7 +189,7 @@ export async function snapshot(root: string, file: string, to: string, stuckMs =
   if (!open) return false;
   const { size } = await open.stat();
   await open.close();
-  await roomFor(path.dirname(to), size);
+  await mustFit(path.dirname(to), size);
   const script = path.join(import.meta.dirname, 'snapshot.ts');
   const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', script, root, file, to], {
     env: {},
@@ -215,7 +215,7 @@ export async function snapshot(root: string, file: string, to: string, stuckMs =
 }
 
 /** A file can claim to be larger than any disk: it must not fill this one. */
-export async function roomFor(dir: string, size: number) {
+export async function mustFit(dir: string, size: number) {
   if (size < 1024 * 1024) return;
   const s = await fs.statfs(dir);
   if (s.bavail * s.bsize < size + Math.min(1024 ** 3, (s.blocks * s.bsize) / 20))

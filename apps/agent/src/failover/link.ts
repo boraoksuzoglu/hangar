@@ -103,7 +103,7 @@ export function linkServer(k: LinkKey, handlers: LinkHandlers) {
   server.on('connection', (s) => (s as Socket).setKeepAlive(true, 10_000));
   server.on('connect', async (req: http.IncomingMessage, socket: Duplex) => {
     socket.on('error', () => socket.destroy());
-    const to = await (handlers.tunnel?.(nameOf(req.url)) ?? Promise.resolve(null)).catch(() => null);
+    const to = await (async () => handlers.tunnel?.(nameOf(req.url)))().catch(() => null);
     if (!to || socket.destroyed) {
       to?.destroy();
       return socket.end('HTTP/1.1 503 Not here\r\n\r\n');

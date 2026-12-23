@@ -18,6 +18,10 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 - While Hangar is updated, two versions of the failover guard work together for some minutes. This is now tested, and an older one takes nothing over that needs a newer one.
 
+### Security
+
+- Failover with persistent folders: a program inside a protected app could make the failover guard write to files outside the app's folder. This matters if people you do not fully trust have apps on servers with failover. Nothing changes for installations without failover.
+
 ### Fixed
 
 - Failover: when a lot was written at once over a slow line between the two servers, every other change in the database could wait for minutes. The database now goes on without the copy after about 10 seconds, as it does when the copy cannot be reached, and it catches up by itself.

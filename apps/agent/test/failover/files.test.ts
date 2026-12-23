@@ -402,14 +402,14 @@ test('folders: of a large database only the changes come, also when the last tim
   assert.equal(await mirror(b), null);
   assert.deepEqual(b.asked.slice(-1), [`changes file:${SHOP}:big.db`]);
   assert.equal(rows(), 301);
-  assert.ok(!fs.existsSync(path.join(b.data, '.hangar-copy')));
+  assert.ok(!fs.existsSync(at('b', '.hangar-copy')));
   // The machine stopped while it was written into the copy.
   await pause();
   add.run('and one');
   const file = path.join(b.data, 'big.db');
   const before = fs.readFileSync(file);
-  fs.mkdirSync(path.join(b.data, '.hangar-copy'));
-  const redo = path.join(b.data, '.hangar-copy/redo-1-1');
+  fs.mkdirSync(at('b', '.hangar-copy'));
+  const redo = at('b', '.hangar-copy/redo-1-1');
   const { Readable } = await import('node:stream');
   const { BLOCK, difference, hashes, saveRedo } = await import('../../src/failover/blocks.ts');
   db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
@@ -428,9 +428,9 @@ test('folders: of a large database only the changes come, also when the last tim
   while (!again.settledDown(shop)) await pause();
   assert.equal(rows(), 302);
   assert.ok(again.complete(shop));
-  assert.ok(!fs.existsSync(path.join(b.data, '.hangar-copy')));
+  assert.ok(!fs.existsSync(at('b', '.hangar-copy')));
   // The same, but it does not fit: it has to come as a whole, and nothing starts before.
-  fs.mkdirSync(path.join(b.data, '.hangar-copy'));
+  fs.mkdirSync(at('b', '.hangar-copy'));
   await saveRedo(Readable.from(difference(from, Buffer.alloc(0))), [], redo);
   const cutOff = JSON.stringify({ file: 'big.db', size: s.size - 4096, mtime: 0 });
   fs.writeFileSync(`${redo}.json`, cutOff);
@@ -455,7 +455,7 @@ test('folders: taken over while a copy was being written, it is finished first',
   assert.equal(await mirror(b), null);
   assert.ok(b.files.complete(shop));
   // Stopped half-way: the file is of no use without what is in TMP.
-  const tmp = path.join(b.data, '.hangar-copy');
+  const tmp = at('b', '.hangar-copy');
   fs.mkdirSync(tmp);
   await saveRedo(Readable.from(difference(file, Buffer.alloc(0))), [], path.join(tmp, 'redo-1-1'));
   const { size, mtimeMs } = fs.statSync(file);
@@ -572,4 +572,77 @@ test('folders: nothing outside the folder is read or written', async () => {
   assert.equal(await mirror(b), null);
   assert.equal(fs.readFileSync(path.join(outside, 'secret'), 'utf8'), 'secret');
   assert.equal(read(b, 'way-out/secret'), 'not over the one outside');
+});
+
+test('folders: what an app prepares for the copy in its own folder leads nowhere', async () => {
+  const outside = at('outside2');
+  fs.mkdirSync(outside, { recursive: true });
+  const target = path.join(outside, 'target');
+  fs.writeFileSync(target, 'as it was');
+  fs.writeFileSync(`${target}-wal`, 'as it was');
+  const { saveRedo, difference } = await import('../../src/failover/blocks.ts');
+  const { Readable } = await import('node:stream');
+  write(b, 'evil', 'written by the app');
+  const plant = async (dir: string, file: string) => {
+    fs.mkdirSync(dir, { recursive: true });
+    await saveRedo(
+      Readable.from(difference(path.join(b.data, 'evil'), Buffer.alloc(0))),
+      [],
+      path.join(dir, 'redo-1-1'),
+    );
+    fs.writeFileSync(path.join(dir, 'redo-1-1.json'), JSON.stringify({ file, size: 18, mtime: 1 }));
+  };
+  const start = async () => {
+    const s = new Files((b.files as unknown as { d: ConstructorParameters<typeof Files>[0] }).d);
+    while (!s.settledDown(shop)) await pause();
+    return s;
+  };
+  const untouched = () => {
+    assert.equal(fs.readFileSync(target, 'utf8'), 'as it was');
+    assert.equal(fs.readFileSync(`${target}-wal`, 'utf8'), 'as it was');
+  };
+  fs.symlinkSync(target, path.join(b.data, 'link'));
+  for (const [owns, file] of [
+    ['b', '../../outside2/target'],
+    ['b', 'link'],
+    ['a', '../../outside2/target'],
+    ['a', 'link'],
+  ]) {
+    owner.server = owns;
+    await plant(path.join(b.data, '.hangar-copy'), file);
+    const s = await start();
+    untouched();
+    assert.ok(!fs.existsSync(path.join(b.data, '.hangar-copy')));
+    // Where it runs, its app cannot keep itself from starting. Where it is a copy, all of it comes again.
+    if (owns === 'a') assert.equal(s.complete(shop), false);
+  }
+  // A link in place of the folder.
+  owner.server = 'a';
+  fs.symlinkSync(outside, path.join(b.data, '.hangar-copy'));
+  write(a, 'new', 'x');
+  assert.equal(await mirror(b), null);
+  assert.deepEqual(fs.readdirSync(outside).sort(), ['target', 'target-wal']);
+  untouched();
+});
+
+test('folders: a file is put in its place by the folder that was checked', async () => {
+  const { putInside, snapshot } = await import('../../src/failover/folders.ts');
+  const outside = at('outside3');
+  fs.mkdirSync(outside, { recursive: true });
+  write(a, 'dir/one', '1');
+  const from = at('a', 'from');
+  fs.writeFileSync(from, 'new');
+  await putInside(a.data, 'dir/one', from);
+  assert.equal(read(a, 'dir/one'), 'new');
+  fs.writeFileSync(from, 'new');
+  fs.symlinkSync(outside, path.join(a.data, 'out'));
+  await assert.rejects(putInside(a.data, 'out/one', from));
+  assert.deepEqual(fs.readdirSync(outside), []);
+  // SQLite follows links by itself.
+  const db = new DatabaseSync(path.join(outside, 'theirs.db'));
+  db.exec('CREATE TABLE secret (x)');
+  db.close();
+  fs.symlinkSync(path.join(outside, 'theirs.db'), path.join(a.data, 'mine.db'));
+  assert.equal(await snapshot(a.data, 'mine.db', at('a', 'to')), false);
+  await assert.rejects(snapshot(a.data, 'out/theirs.db', at('a', 'to')), /not in the folder/);
 });

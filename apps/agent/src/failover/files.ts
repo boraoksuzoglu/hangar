@@ -29,6 +29,7 @@ import {
   folderInside,
   moveTo,
   openInside,
+  putInside,
   putSimple,
   rights,
   setRights,
@@ -44,7 +45,9 @@ const EVERY_MS = 15_000;
 const SETTLED_MS = 5_000; // its type is written a moment after the file itself
 const AT_ONCE = 6;
 const SAME_TICK_MS = 20; // clocks of file systems are coarse
+/** What is being copied. Beside a persistent folder, not in it: the app could put something there itself. */
 const TMP = '.hangar-copy';
+const workOf = ({ root, live }: Pick<Set, 'root' | 'live'>) => path.join(live ? path.dirname(root) : root, TMP);
 const HEAD_MAX = 256 * 1024;
 
 const KEEP_DAYS = 14;
@@ -165,12 +168,15 @@ export class Files {
       if (this.checked.has(key)) continue;
       this.checked.set(
         key,
-        redoAll(root)
-          .then(async (whole) => {
+        redoAll(root, workOf({ root, live }))
+          .then(async (all) => {
+            // Left by an older version, in the folder: not to be trusted, so everything comes again.
+            const old = !this.d.mine(g.id) && (await unless(fs.lstat(path.join(root, TMP)))) !== null;
+            const whole = all && !old;
             // In use here, there is no other one to fetch: better not started than on damaged data.
             if (!whole && this.d.mine(g.id)) throw new Error('a database was cut off while it was copied');
             if (!whole) this.damaged(key);
-            await fs.rm(path.join(root, TMP), { recursive: true, force: true });
+            await clear({ root, live });
             this.checked.set(key, true);
           })
           .catch((e: Error) => {
@@ -208,7 +214,7 @@ export class Files {
     for (const { key, root, live, rescue } of this.of(g)) {
       // Half a file, if one was just on its way; never what a cut off copy is finished with.
       if (!this.placing.get(key) && (!live || this.checked.get(key) === true))
-        void fs.rm(path.join(root, TMP), { recursive: true, force: true }).catch(() => {});
+        void clear({ root, live }).catch(() => {});
       const s = this.d.store.files(key);
       if (!s) continue;
       if (rescue !== undefined) this.d.store.saveFiles(key, { ...s, rescue: true });
@@ -307,7 +313,7 @@ export class Files {
       if (x?.t === 'd') await fs.rmdir(path.join(root, file)).catch(() => {});
       else await aside(file);
     }
-    await fs.rm(path.join(root, TMP), { recursive: true, force: true });
+    await clear(set);
     still();
     // With some still being written there, "until" is a little earlier.
     this.d.store.saveFiles(key, { epoch, at: young ? at - this.settled : at });
@@ -344,7 +350,7 @@ export class Files {
       if (!(await this.fetch(set, e, still, true, null))) throw new Error(`${e[0]} could not be read there`);
       n++;
     });
-    await fs.rm(path.join(root, TMP), { recursive: true, force: true });
+    await clear(set);
     still();
     this.d.store.saveFiles(key, { epoch: s.epoch, at: s.at });
     if (n) this.d.event('files-rescued', g.id, String(n));
@@ -403,13 +409,14 @@ export class Files {
    * only when it is whole. `aside` takes away the one that is there.
    */
   private async fetch(
-    { key, root, live }: Set,
+    set: Set,
     [file, size, mtime, , x]: Entry,
     still: () => void,
     last: boolean,
     aside: ((file: string) => Promise<void>) | null,
   ) {
-    const tmp = path.join(root, TMP, `${process.pid}-${++count}`);
+    const { key, root, live } = set;
+    const tmp = path.join(workOf(set), `${process.pid}-${++count}`);
     await fs.mkdir(path.dirname(tmp), { recursive: true });
     const from = await this.d.stream(`file${live && last ? '!' : ''}:${key}:${file}`).catch((e: Error) => {
       if (e.message === GONE) return null;
@@ -431,11 +438,10 @@ export class Files {
       await fs.utimes(tmp, new Date(), new Date(h.mtime ?? mtime));
       return await this.place(key, async () => {
         still();
-        const to = path.join(await folderInside(root, file, x), path.basename(file));
         if (x?.t === 'q')
           await dropBeside(root, file, aside ?? (async (f) => fs.rm(path.join(root, f), { force: true })));
         if (aside && live) await aside(file);
-        await fs.rename(tmp, to);
+        await putInside(root, file, tmp, x);
         return true;
       });
     } finally {
@@ -449,11 +455,12 @@ export class Files {
   }
 
   /** A database that is here already: only what changed in it. false: it has to come as a whole. */
-  private async update({ key, root }: Set, [file, , , , x]: Entry, still: () => void) {
+  private async update(set: Set, [file, , , , x]: Entry, still: () => void) {
+    const { key, root } = set;
     const to = path.join(await folderInside(root, file, x), path.basename(file));
     const { size: old } = await fs.stat(to);
     if (old < 4 * BLOCK || old > 32 * 1024 ** 3) return false;
-    const redo = path.join(root, TMP, `${REDO}${process.pid}-${++count}`);
+    const redo = path.join(workOf(set), `${REDO}${process.pid}-${++count}`);
     await fs.mkdir(path.dirname(redo), { recursive: true });
     const from = await this.d.stream(`file:${key}:${file}`, await hashes(to)).catch((e: Error) => {
       if (e.message === GONE) return null;
@@ -579,8 +586,7 @@ export class Files {
 }
 
 /** Finishes what a stop of the machine cut off (failover/blocks.ts). */
-async function redoAll(root: string): Promise<boolean> {
-  const dir = path.join(root, TMP);
+async function redoAll(root: string, dir: string): Promise<boolean> {
   let whole = true;
   for (const name of (await unless(fs.readdir(dir))) ?? []) {
     if (!name.startsWith(REDO) || name.includes('.')) continue;
@@ -591,6 +597,11 @@ async function redoAll(root: string): Promise<boolean> {
     whole = (await applyRedo(redo, to, size, mtime)) && whole;
   }
   return whole;
+}
+
+async function clear(set: Pick<Set, 'root' | 'live'>) {
+  await fs.rm(workOf(set), { recursive: true, force: true });
+  if (set.live) await fs.rm(path.join(set.root, TMP), { recursive: true, force: true });
 }
 
 async function syncFolder(dir: string) {

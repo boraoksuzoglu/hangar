@@ -28,9 +28,15 @@ export const unless = <T>(work: Promise<T>) =>
     throw e;
   });
 
-/** Opened only if it really is in the folder: a link on the way there would lead out of it. */
+/**
+ * Opened only if it really is in the folder: a link on the way there would
+ * lead out of it. Without waiting: it may be a pipe by now, that nobody ever
+ * writes to.
+ */
 export async function openInside(root: string, file: string) {
-  const open = await unless(fs.open(path.join(root, file), constants.O_RDONLY | constants.O_NOFOLLOW)).catch((e) => {
+  const open = await unless(
+    fs.open(path.join(root, file), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK),
+  ).catch((e) => {
     if ((e as NodeJS.ErrnoException).code === 'ELOOP') return null; // a link by now
     throw e;
   });
@@ -60,9 +66,25 @@ export async function folderInside(root: string, file: string, own?: { u: number
     if (s) continue;
     // Another file of the same folder may have been first.
     const made = await fs.mkdir(at, { recursive: true });
-    if (made && own) await fs.chown(at, own.u, own.g);
+    if (made && own) await fs.lchown(at, own.u, own.g);
   }
   return at;
+}
+
+/** Puts a finished file in its place, while the app may be running and changing folders for links. */
+export async function putInside(root: string, file: string, from: string, own?: { u: number; g: number }) {
+  const folder = await folderInside(root, file, own);
+  const open = await fs.open(folder, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    // By the folder that was opened, not by its name. (macOS: development only.)
+    const held = `/proc/self/fd/${open.fd}`;
+    const real = await fs.readlink(held).catch(() => null);
+    const inside = await fs.realpath(root);
+    if (real !== null && real !== inside && !real.startsWith(`${inside}/`)) throw new Error('not in the folder');
+    await fs.rename(from, path.join(real === null ? folder : held, path.basename(file)));
+  } finally {
+    await open.close();
+  }
 }
 
 async function isDatabase(root: string, file: string, size: number) {
@@ -127,6 +149,17 @@ export async function* walkLive(root: string, still: boolean, skip: string[], at
   }
 }
 
+/** SQLite opens by name: the app may have put a link there since it was checked. */
+async function openedInside(root: string, db: DatabaseSync) {
+  // Links are followed first, and the last part is never opened through one.
+  const { file } = db.prepare('PRAGMA database_list').get() as { file: string };
+  if (!file.startsWith(`${await fs.realpath(root)}/`)) return false;
+  const fds = await fs.readdir('/proc/self/fd').catch(() => null); // (macOS: development only)
+  if (!fds) return true;
+  const open = await Promise.all(fds.map((fd) => fs.readlink(`/proc/self/fd/${fd}`).catch(() => '')));
+  return open.includes(file);
+}
+
 /** A snapshot of a database that is in use, in a file of its own. */
 export async function snapshot(root: string, file: string, to: string) {
   const open = await openInside(root, file);
@@ -135,6 +168,7 @@ export async function snapshot(root: string, file: string, to: string) {
   // As the owner of the file SQLite makes what lies beside it, if it has to.
   const db = new DatabaseSync(path.join(root, file), { readOnly: true, timeout: 5_000 });
   try {
+    if (!(await openedInside(root, db))) throw new Error('not in the folder');
     // In one go: it would start over with every write in between.
     await backup(db, to, { rate: 1_000_000_000 });
     return true;

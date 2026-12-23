@@ -32,7 +32,7 @@ Every service gets, from Hangar, in its `.env` (600):
   sets: the other containers' limits (`HANGAR_MEM_DB`, `HANGAR_MEM_CH`) and
   the settings inside them (`PG_*`, `MARIADB_*`, `APACHE_WORKERS`, `MONGO_*`, `REDIS_*`, `NODE_HEAP_MB`;
   ClickHouse gets `clickhouse/hangar-size*.xml`). They are defined in
-  `apps/agent/src/service-sizes.ts`; a size change rewrites them and refreshes
+  `apps/agent/src/services/sizes.ts`; a size change rewrites them and refreshes
   the compose files from the template. Services made before sizes have no
   `HANGAR_SIZE` and keep their files until a size is picked.
 - `HANGAR_CPUS` – optional CPU limit in cores for each container (`cpus:`;

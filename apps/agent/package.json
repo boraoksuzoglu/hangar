@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node src/main.ts",
     "typecheck": "tsc -p .",
-    "test": "node --test src/*.test.ts"
+    "test": "node --test 'test/**/*.test.ts'"
   },
   "devDependencies": {
     "@types/node": "^24",

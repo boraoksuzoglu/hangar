@@ -3,7 +3,7 @@
 // agent that crashed or is being updated could not stop anything.
 //
 // It listens on a unix socket for the agent and on one TCP port for the
-// other server's guard (failover-link.ts).
+// other server's guard (failover/link.ts).
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -11,14 +11,14 @@ import http from 'node:http';
 import { pipeline } from 'node:stream/promises';
 import { timingSafeEqual } from 'node:crypto';
 import { createGzip } from 'node:zlib';
-import { startConfig } from './config.ts';
-import { bucketRecords } from './failover-bucket.ts';
-import { dockerApi, PANEL } from './failover-docker.ts';
-import { registryTooNew } from './failover-panel.ts';
-import { guardSocket, projectFiles, store } from './failover-local.ts';
-import { FailoverError, Runner } from './failover-run.ts';
-import { sinceBoot } from './failover-store.ts';
-import { log } from './log.ts';
+import { startConfig } from './lib/config.ts';
+import { bucketRecords } from './failover/bucket.ts';
+import { dockerApi, PANEL } from './failover/docker.ts';
+import { registryTooNew } from './failover/panel.ts';
+import { guardSocket, projectFiles, store } from './failover/local.ts';
+import { FailoverError, Runner } from './failover/run.ts';
+import { sinceBoot } from './failover/store.ts';
+import { log } from './lib/log.ts';
 
 const { agentToken } = startConfig();
 const config = store.config();

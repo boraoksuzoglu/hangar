@@ -16,7 +16,7 @@
 //       (and upload apps' code), and every project and service is marked
 //       "restoring". The old hangar.env is kept next to the new one for
 //       comparison. --rehearsal: the restored Hangar starts in rehearsal
-//       mode (server/rehearsal.ts): no notifications, scheduled backups,
+//       mode (server backups/rehearsal.ts): no notifications, scheduled backups,
 //       DNS changes, uptime checks or update checks until it is ended.
 //       Recoverable at every step: what it replaces is saved first
 //       (restore/previous-<time>/, never removed by Hangar), the new
@@ -50,7 +50,7 @@
 // the restored panel by itself). The env files of their apps and services
 // from the backup (servers/<name>/…) are kept in $HANGAR_HOME/restore/servers
 // (0600) until that server connects: the core then puts back what it is
-// missing (envfiles.ts) and the kept copies are removed. Their upload apps'
+// missing (backups/env-files.ts) and the kept copies are removed. Their upload apps'
 // code stays where it is: on the joined server, and in the bucket next to
 // the registry backup (servers/<name>/apps/<slug>/source.tar.age), from
 // where a lost joined server gets it back when it is rebuilt.
@@ -59,12 +59,21 @@ import fs from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { run } from './exec.ts';
-import { parseEnv, SLUG_RE } from './project-env.ts';
-import { HANGAR_HOME } from './projects.ts';
-import { download, listBackups, listObjects, rcloneEnv, REMOTE, spawnLogged, withIdentity, type S3 } from './backup.ts';
-import { listServiceBackups } from './services.ts';
-import { sourceMarkers } from './drill-plan.ts';
+import { run } from './lib/exec.ts';
+import { parseEnv, SLUG_RE } from './supabase/project-env.ts';
+import { HANGAR_HOME } from './supabase/projects.ts';
+import {
+  download,
+  listBackups,
+  listObjects,
+  rcloneEnv,
+  REMOTE,
+  spawnLogged,
+  withIdentity,
+  type S3,
+} from './backups/backup.ts';
+import { listServiceBackups } from './services/services.ts';
+import { sourceMarkers } from './backups/drill-plan.ts';
 
 const W = path.join(HANGAR_HOME, 'restore');
 const STAGED = path.join(W, 'hangar');
@@ -73,7 +82,7 @@ const STAGED_FROM = path.join(STAGED, '.hangar-staged-from');
 const STAGED_PLAN = path.join(STAGED, '.hangar-plan.json');
 const JOURNAL = path.join(W, 'install.json');
 const DATA = path.join(HANGAR_HOME, 'data');
-// While it exists the core refuses to start (server/db.ts).
+// While it exists the core refuses to start (server lib/db.ts).
 const GUARD = path.join(DATA, '.restore-installing');
 // One generation of Hangar's own state: replaced together, saved together.
 const DATA_FILES = ['hangar.db', 'hangar.db-wal', 'hangar.db-shm', 'github-app.json', 'notify.json', 'secret.key'];
@@ -239,7 +248,7 @@ async function stage(force: boolean, at: string | null) {
     serverEnv[name] = { apps: await n('apps'), services: await n('services') };
   }
   // Joined servers' uploaded code, next to the tarball (a lost joined server
-  // gets it back when it is rebuilt: server/dr.ts startRebuild).
+  // gets it back when it is rebuilt: server backups/dr.ts startRebuild).
   const sources: Record<string, number> = {};
   const lsSrc = await listObjects(s3, pick.prefix).catch(() => null);
   if (lsSrc)
@@ -406,7 +415,7 @@ async function prepareRegistry(rehearsal: boolean): Promise<string> {
     // Only what lived on this (main) server: joined servers keep theirs.
     const main = (t: string) => (hasServerId(db, t) ? ' WHERE server_id IS NULL' : '');
     const and = (t: string) => (hasServerId(db, t) ? ' AND server_id IS NULL' : '');
-    // Stopped before the disaster: stopped again once restored (server/dr.ts).
+    // Stopped before the disaster: stopped again once restored (server backups/dr.ts).
     const stoppedOf = (t: string) =>
       (
         db.prepare(`SELECT slug FROM ${t} WHERE status = 'stopped'${and(t)} ORDER BY slug`).all() as { slug: string }[]
@@ -416,7 +425,7 @@ async function prepareRegistry(rehearsal: boolean): Promise<string> {
     db.prepare(`UPDATE projects SET status = 'restoring', status_message = ?${main('projects')}`).run(msg);
     db.prepare(`UPDATE services SET status = 'restoring', status_message = ?${main('services')}`).run(msg);
     // The core's first start must leave these "restoring" rows to dr apply
-    // (server/recover.ts); dr apply removes the marker when it is done.
+    // (server system/recover.ts); dr apply removes the marker when it is done.
     db.prepare(
       `INSERT INTO kv (key, value) VALUES ('restore_all', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
     ).run(JSON.stringify({ since: new Date().toISOString(), from, at: staged.at ?? null, plan: staged.plan, stopped }));

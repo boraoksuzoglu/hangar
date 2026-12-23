@@ -6,11 +6,11 @@
 // begin prints "here" when the panel may run on this server, "away" when the
 // other one runs it. Exit code 1: the guard does not answer.
 
-import { agentConfig } from './config.ts';
-import { run } from './exec.ts';
-import { PANEL } from './failover-docker.ts';
-import { guardCall } from './failover-local.ts';
-import { hangarImage } from './maintenance.ts';
+import { agentConfig } from './lib/config.ts';
+import { run } from './lib/exec.ts';
+import { PANEL } from './failover/docker.ts';
+import { guardCall } from './failover/local.ts';
+import { hangarImage } from './system/maintenance.ts';
 
 const WAIT_MS = 90_000;
 const PAUSE_MS = 5 * 60_000;

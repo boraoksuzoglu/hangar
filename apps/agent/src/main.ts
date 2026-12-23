@@ -6,8 +6,8 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { backupFolders, deleteFolder, listFolderBackups, listFolders, restoreFolders } from './folders.ts';
-import { startConfig } from './config.ts';
+import { backupFolders, deleteFolder, listFolderBackups, listFolders, restoreFolders } from './apps/folders.ts';
+import { startConfig } from './lib/config.ts';
 import {
   AgentError,
   action,
@@ -26,13 +26,13 @@ import {
   migrateFeatures,
   reapMeta,
   projectDir,
-} from './projects.ts';
-import { checkBucket, dropDiskFiles, moveStorage, storageView } from './storage-bucket.ts';
-import { checkFileTypes } from './storage-files.ts';
-import { markOrigin, receiptOf, requireOrigin, requireReceipt, verifyOrigin } from './receipts.ts';
-import { confirmWithdrawn, siteStatus, syncSites, type Site } from './proxy-nginx.ts';
-import { caddyStatus, caddyWithdrawn, syncCaddy } from './proxy-caddy.ts';
-import { executeSql, generateTypes, lints } from './sql.ts';
+} from './supabase/projects.ts';
+import { checkBucket, dropDiskFiles, moveStorage, storageView } from './supabase/storage-bucket.ts';
+import { checkFileTypes } from './supabase/storage-files.ts';
+import { markOrigin, receiptOf, requireOrigin, requireReceipt, verifyOrigin } from './lib/receipts.ts';
+import { confirmWithdrawn, siteStatus, syncSites, type Site } from './proxy/nginx.ts';
+import { caddyStatus, caddyWithdrawn, syncCaddy } from './proxy/caddy.ts';
+import { executeSql, generateTypes, lints } from './supabase/sql.ts';
 import {
   backupConfigFile,
   writeBackupConfigFile,
@@ -47,24 +47,32 @@ import {
   setBackupTarget,
   sweepStaging,
   testBackupTarget,
-} from './backup.ts';
-import { forgetServerEnv, keptServerEnv, putBackEnvFiles, readEnvFiles } from './envfiles.ts';
-import { hostMetrics, managedContainers, systemOverview } from './system.ts';
-import { stopBuilder } from './apps.ts';
-import { upgradePlan, upgradeProject } from './upgrade.ts';
-import { cloneProject } from './clone.ts';
-import { verifyFoldersBackup, verifyProjectBackup, verifyServiceBackup } from './verify.ts';
-import { backupAppSources, restoreAppSources, serverRestoreFromBackup } from './app-sources.ts';
-import { drillBegin, drillCancel, drillEnd, drillItem, drillPreflight, drillRegistry, drillSweep } from './drill.ts';
-import { getLimits, setLimits } from './limits.ts';
-import { cleanLogs } from './log-retention.ts';
-import { mailTemplates, writeMailTemplates } from './mail-templates.ts';
-import { resourceDisk } from './disk.ts';
-import { projectSizes, readRequests } from './stats.ts';
-import { runJob, syncWorkers, workerLogs, workerStatus } from './jobs.ts';
-import { deleteSource, getArchive, listSource, putArchive, readSource, writeSource } from './source.ts';
-import { applyDiff, planDiff } from './schemadiff.ts';
-import { digests } from './baseimages.ts';
+} from './backups/backup.ts';
+import { forgetServerEnv, keptServerEnv, putBackEnvFiles, readEnvFiles } from './backups/env-files.ts';
+import { hostMetrics, managedContainers, systemOverview } from './system/host.ts';
+import { stopBuilder } from './apps/apps.ts';
+import { upgradePlan, upgradeProject } from './supabase/upgrade.ts';
+import { cloneProject } from './supabase/clone.ts';
+import { verifyFoldersBackup, verifyProjectBackup, verifyServiceBackup } from './backups/verify.ts';
+import { backupAppSources, restoreAppSources, serverRestoreFromBackup } from './apps/source-backup.ts';
+import {
+  drillBegin,
+  drillCancel,
+  drillEnd,
+  drillItem,
+  drillPreflight,
+  drillRegistry,
+  drillSweep,
+} from './backups/drill.ts';
+import { getLimits, setLimits } from './supabase/limits.ts';
+import { cleanLogs } from './system/log-retention.ts';
+import { mailTemplates, writeMailTemplates } from './supabase/mail-templates.ts';
+import { resourceDisk } from './system/disk.ts';
+import { projectSizes, readRequests } from './system/stats.ts';
+import { runJob, syncWorkers, workerLogs, workerStatus } from './apps/jobs.ts';
+import { deleteSource, getArchive, listSource, putArchive, readSource, writeSource } from './apps/source.ts';
+import { applyDiff, planDiff } from './supabase/schema-diff.ts';
+import { digests } from './apps/base-images.ts';
 import {
   disablePitr,
   enablePitr,
@@ -73,9 +81,9 @@ import {
   pitrRestore,
   pitrStatus,
   pitrTick,
-} from './pitr.ts';
-import { checkEndpoint, cleanMigration, dumpDatabase, loadDatabase, sweepMigrations } from './migrate.ts';
-import { secretValues } from './functions.ts';
+} from './backups/pitr.ts';
+import { checkEndpoint, cleanMigration, dumpDatabase, loadDatabase, sweepMigrations } from './supabase/migrate.ts';
+import { secretValues } from './supabase/functions.ts';
 import {
   deleteFunction,
   deployFunction,
@@ -84,7 +92,7 @@ import {
   getFunction,
   setSecrets,
   setVerifyJwt,
-} from './functions.ts';
+} from './supabase/functions.ts';
 import {
   applyUpdate,
   checkUpdates,
@@ -94,10 +102,10 @@ import {
   sourceBundle,
   updateLog,
   versionInfo,
-} from './maintenance.ts';
-import { connectPanel, followPanel, panelLinked, panelLinkState, takeFile } from './node.ts';
-import { probe } from './uptime.ts';
-import { startPanelWatch, writeAlertSettings } from './watch.ts';
+} from './system/maintenance.ts';
+import { connectPanel, followPanel, panelLinked, panelLinkState, takeFile } from './servers/node.ts';
+import { probe } from './servers/uptime.ts';
+import { startPanelWatch, writeAlertSettings } from './servers/watch.ts';
 import {
   backupService,
   createService,
@@ -115,8 +123,8 @@ import {
   setServiceSize,
   setServiceUrl,
   leftoverRestoreCopies,
-} from './services.ts';
-import { listSecretFiles, writeSecretFiles } from './secret-files.ts';
+} from './services/services.ts';
+import { listSecretFiles, writeSecretFiles } from './apps/secret-files.ts';
 import {
   activate,
   appAction,
@@ -129,8 +137,8 @@ import {
   readAppEnv,
   runImage,
   writeAppEnv,
-} from './apps.ts';
-import { log, publicDetail, routeResult } from './log.ts';
+} from './apps/apps.ts';
+import { log, publicDetail, routeResult } from './lib/log.ts';
 import {
   failoverCheck,
   failoverGroups,
@@ -142,14 +150,14 @@ import {
   removeCopy,
   startFailover,
   unprotectApp,
-} from './failover.ts';
+} from './failover/failover.ts';
 import {
   exportService,
   makeServiceCopy,
   protectService,
   removeServiceCopy,
   unprotectService,
-} from './failover-services.ts';
+} from './failover/services.ts';
 import {
   exportProject,
   makeProjectCopy,
@@ -157,10 +165,10 @@ import {
   protectProject,
   removeProjectCopy,
   unprotectProject,
-} from './failover-projects.ts';
-import { exportCerts, importCerts } from './failover-certs.ts';
-import { makePanelCopy, protectPanel, removePanelCopy, unprotectPanel } from './failover-panel.ts';
-import { guardCall } from './failover-local.ts';
+} from './failover/projects.ts';
+import { exportCerts, importCerts } from './failover/certs.ts';
+import { makePanelCopy, protectPanel, removePanelCopy, unprotectPanel } from './failover/panel.ts';
+import { guardCall } from './failover/local.ts';
 
 // Validated configuration; an empty HANGAR_AGENT_TOKEN (or any invalid
 // value) stops the agent here with the list of problems.
@@ -326,7 +334,7 @@ route('PUT', '/restore/env-files', async (_p, b) => putBackEnvFiles(b ?? {}));
 // A lost joined server: its env files from the registry backup (needs the
 // key) and where its upload apps' newest code is in the bucket.
 route('POST', '/restore/server-env/from-backup', async (_p, b) => serverRestoreFromBackup(b ?? {}));
-// Upload apps' code on a joined server (app-sources.ts): uploaded by this
+// Upload apps' code on a joined server (apps/source-backup.ts): uploaded by this
 // server next to the registry backup, put back when the server is rebuilt.
 route('POST', '/backup/app-sources', async (_p, b) => backupAppSources(b ?? {}));
 route('POST', '/restore/app-sources', async (_p, b) => restoreAppSources(b ?? {}));

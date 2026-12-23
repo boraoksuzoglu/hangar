@@ -1,4 +1,4 @@
-// The live copy of a PostgreSQL database (apps/agent/src/failover-pg.ts) with
+// The live copy of a PostgreSQL database (apps/agent/src/failover/pg.ts) with
 // real databases: copy, in sync, the first one killed in the middle of
 // writes, the copy promoted, the first one rewound, and a planned way back.
 // Every write that was confirmed has to be there at the end.
@@ -14,8 +14,8 @@ import { promisify } from 'node:util';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { join } from '../../apps/agent/src/failover-link.ts';
-import * as pg from '../../apps/agent/src/failover-pg.ts';
+import { join } from '../../apps/agent/src/failover/link.ts';
+import * as pg from '../../apps/agent/src/failover/pg.ts';
 
 const IMAGE = process.argv[2] ?? 'postgres:17-alpine';
 const SUPABASE = IMAGE.includes('supabase');

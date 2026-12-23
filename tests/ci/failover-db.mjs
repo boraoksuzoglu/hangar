@@ -1,5 +1,5 @@
 // The live copy of a MariaDB or Redis database (apps/agent/src/
-// failover-maria.ts, failover-redis.ts) with real databases: copy, cut off,
+// failover/maria.ts, failover/redis.ts) with real databases: copy, cut off,
 // the first one killed in the middle of writes, the copy promoted, the first
 // one back as a copy, and a planned way back.
 //
@@ -16,10 +16,10 @@ import net from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { PassThrough } from 'node:stream';
-import { join } from '../../apps/agent/src/failover-link.ts';
-import { bridge, engineOf, unbridge } from '../../apps/agent/src/failover-engine.ts';
-import * as maria from '../../apps/agent/src/failover-maria.ts';
-import { LINK } from '../../apps/agent/src/failover-offline.ts';
+import { join } from '../../apps/agent/src/failover/link.ts';
+import { bridge, engineOf, unbridge } from '../../apps/agent/src/failover/engine.ts';
+import * as maria from '../../apps/agent/src/failover/maria.ts';
+import { LINK } from '../../apps/agent/src/failover/offline.ts';
 
 const IMAGE = process.argv[2] ?? 'mariadb:11.8';
 const MARIA = IMAGE.includes('mariadb');
@@ -109,7 +109,7 @@ const healthy = (d) =>
   );
 const has = (d, end) => e.hasAll(d, end).catch(() => false);
 const other = (d) => (d === a ? b : a);
-/** What failover-data.ts does with a copy, until it is connected. */
+/** What failover/data.ts does with a copy, until it is connected. */
 async function follow(d) {
   await up(d);
   await until(`${d.container} to follow`, 40, async () => {
@@ -160,7 +160,7 @@ async function main() {
   fs.mkdirSync(DIR, { recursive: true });
   // What the bridge needs of Hangar's image.
   const src = new URL('../../apps/agent/src', import.meta.url).pathname;
-  const from = `FROM node:24-alpine\nWORKDIR /app\nCOPY failover-bridge.ts failover-link.ts failover-blocks.ts apps/agent/src/\n`;
+  const from = `FROM node:24-alpine\nWORKDIR /app\nCOPY failover/bridge.ts failover/link.ts failover/blocks.ts apps/agent/src/failover/\n`;
   execFileSync('docker', ['build', '-q', '-t', 'zz-fo-guard', '-f', '-', src], {
     input: from,
     stdio: ['pipe', 'ignore', 'inherit'],
@@ -333,7 +333,7 @@ try {
     await promisify(execFile)('docker', [
       ...['run', '--rm', '--network', `container:zz-fo-${at}`, '-v', `${DIR}/${at}:${LINK}:ro`, '--user', '65534'],
       ...['--read-only', '--cap-drop', 'ALL', '--memory', '64m', 'zz-fo-guard'],
-      ...['timeout', '3', 'node', 'apps/agent/src/failover-bridge.ts', '7398', `${LINK}/${e.door}`],
+      ...['timeout', '3', 'node', 'apps/agent/src/failover/bridge.ts', '7398', `${LINK}/${e.door}`],
     ]).catch((x) => console.log(`---- bridge of ${at}: exit ${x.code}\n${x.stderr}`));
 }
 clean();

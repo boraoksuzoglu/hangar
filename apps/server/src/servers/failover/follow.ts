@@ -214,8 +214,7 @@ export function mayReturn(
 
 const triedBack = new Map<string, string>();
 // group -> day
-async function wayBack(p: Pair) {
-  const now = new Date();
+export async function wayBack(p: Pair, now = new Date()) {
   const day = localParts(now).day;
   for (const g of groupsOf(p)) {
     if (same(placeOf(g), g.home) || triedBack.get(g.tag) === day || busy.has(g.tag)) continue;

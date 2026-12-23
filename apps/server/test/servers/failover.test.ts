@@ -6,6 +6,7 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -13,7 +14,22 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hangar-failover-'));
 process.env.HANGAR_DATA = dir;
 process.env.HANGAR_PROXY_MODE = 'caddy';
 process.env.HANGAR_PANEL_URL = 'https://panel.example.com';
-after(() => fs.rmSync(dir, { recursive: true, force: true }));
+// The agent of this server, as far as a test needs it.
+const answers: Record<string, (() => unknown) | undefined> = {};
+const asked: string[] = [];
+const agent = http.createServer((req, res) => {
+  asked.push(`${req.method} ${req.url}`);
+  const answer = answers[`${req.method} ${req.url}`];
+  res.writeHead(answer ? 200 : 404, { 'content-type': 'application/json' });
+  res.end(JSON.stringify(answer?.() ?? {}));
+});
+process.env.HANGAR_AGENT_SOCKET = path.join(dir, 'agent.sock');
+agent.listen(process.env.HANGAR_AGENT_SOCKET);
+after(() => {
+  agent.closeAllConnections();
+  agent.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
 
 const { db, kvGet, kvSet } = await import('../../src/lib/db.ts');
 const F = await import('../../src/servers/failover.ts');
@@ -242,6 +258,54 @@ test('the way back by itself: at night, to a server that is well, and not again 
   assert.equal(F.mayReturn(g('night', [lost(1), lost(2), lost(3)]), now, well, 3), false);
   assert.equal(F.mayReturn(g('night', [lost(1), lost(2), lost(9)]), now, well, 3), true);
   assert.equal(F.mayReturn(g('night', [lost(1), lost(2, true), lost(3)]), now, well, 3), true);
+});
+
+test('at night it really goes back: once, and only when all is well', async () => {
+  const { seen, groupOfApp } = await import('../../src/servers/failover/model.ts');
+  const night = new Date('2026-05-06T03:30:00Z');
+  // It belongs on the second server and runs on this one, whose guard is asked to hand it over.
+  db.exec(`UPDATE failover_groups SET home = 7, way_back = 'night', moves = '[]' WHERE id = 1`);
+  let owner = { owner: 'ptest-a', epoch: 7 };
+  const status = (problems = {}) => ({
+    paired: true,
+    guard: {
+      health: { lease: 9, promise: 9, peerSilent: 0 },
+      ...{ problems, events: [] },
+      groups: [{ id: 'gtest', ...owner, missing: [], versions: {} }],
+    },
+  });
+  answers['GET /failover'] = () => status();
+  answers['POST /failover/switch'] = () => ((owner = { owner: 'ptest-b', epoch: 8 }), {});
+  const see = (homeGoodSince: number) => {
+    seen.set('0', { at: Date.now(), error: '', goodSince: 0, status: status() as never });
+    seen.set('7', { at: Date.now(), error: '', goodSince: homeGoodSince, status: status() as never });
+  };
+  kvSet('failover_certs', JSON.stringify({ 7: ['shop.example.com'] }));
+  const switches = () => asked.filter((x) => x.startsWith('POST /failover/switch')).length;
+  const H = 3600_000;
+
+  see(night.getTime() - H / 2);
+  await F.wayBack(pair, night);
+  assert.equal(switches(), 0, 'its server has only been back for half an hour');
+  see(night.getTime() - 2 * H);
+  await F.wayBack(pair, new Date(night.getTime() + 10 * H));
+  assert.equal(switches(), 0, 'not in the afternoon');
+  db.exec(`UPDATE failover_groups SET copy = '{"hash":"h","error":"no space left"}' WHERE id = 1`);
+  await F.wayBack(pair, night);
+  assert.equal(switches(), 0, 'not to a copy that failed');
+  db.exec(`UPDATE failover_groups SET copy = '{}' WHERE id = 1`);
+  await F.wayBack(pair, night);
+  assert.equal(switches(), 1);
+  assert.equal(getApp('shop')!.server_id, 7);
+  assert.equal(JSON.parse(groupOfApp('shop')!.moves).at(-1).planned, true);
+  await F.wayBack(pair, night);
+  assert.equal(switches(), 1, 'it is at home');
+  // Tried once a night: whatever sent it away again is still there.
+  db.exec(`UPDATE apps SET server_id = NULL WHERE id = 1`);
+  await F.wayBack(pair, night);
+  assert.equal(switches(), 1);
+  db.exec(`UPDATE failover_groups SET home = NULL, way_back = 'button', moves = '[]' WHERE id = 1`);
+  seen.clear();
 });
 
 test('an app with a database: everything that uses it moves together', () => {

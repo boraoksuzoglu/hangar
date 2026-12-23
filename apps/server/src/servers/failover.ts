@@ -15,7 +15,7 @@ export { DEFAULT_PORT, pairOf, type Protectable, panel, groupOfApp } from './fai
 export { notProtected, projectNotProtected, protectedDomains, addStandbySites } from './failover/addresses.ts';
 export { candidates, pair, renewKeys, unpair } from './failover/pairs.ts';
 export { protect, unprotect } from './failover/protect.ts';
-export { follow, switchOver, mayReturn, startFailover } from './failover/follow.ts';
+export { follow, switchOver, mayReturn, wayBack, startFailover } from './failover/follow.ts';
 export { overview, failoverCard, failoverView } from './failover/view.ts';
 
 /** Before a deploy: whether the app may run on the server the registry names. */

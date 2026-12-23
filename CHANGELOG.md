@@ -11,6 +11,7 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ### Fixed
 
+- The **Stable releases** channel offered a new version as soon as its tag existed, before its tests had passed. It now waits for the published release.
 - Overview: in windows about 1024 pixels wide the map was partly covered by the panels beside it.
 
 ## [0.8.2] - 2026-12-23

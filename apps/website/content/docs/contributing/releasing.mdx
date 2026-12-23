@@ -11,7 +11,7 @@ Hangar uses [semantic versions](https://semver.org/): `MAJOR.MINOR.PATCH`, with 
 | ------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | The version (the single source) | `VERSION` at the repository root, one line, for example `0.1.0`                                                   |
 | Release notes                   | `CHANGELOG.md` ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/)); new entries go under `## [Unreleased]` |
-| A release                       | the annotated Git tag `vX.Y.Z` on `main`, optionally with a GitHub release carrying the same notes                |
+| A release                       | the annotated Git tag `vX.Y.Z` on `main` and the GitHub release that the tag's tests create, with the same notes  |
 
 `./hangar up` and `./hangar update` pass `VERSION` and the commit to the image build (`HANGAR_VERSION`, `HANGAR_COMMIT` → `HANGAR_BUILD_VERSION`, `HANGAR_BUILD_COMMIT`), and `VERSION` and `CHANGELOG.md` are copied into the image. The panel (Settings → System), `hangar_status` and joined servers report the version baked into the running image; `./hangar version` prints the checkout's and the running image's.
 
@@ -22,7 +22,7 @@ Add a line under `## [Unreleased]` for each change that people who run Hangar wi
 ## Cutting a release
 
 1. Make sure `main` is green and up to date, and that `## [Unreleased]` lists what is in the release.
-2. Run the end-to-end test on that commit: **Actions → E2E → Run workflow** on `main` (or `gh workflow run e2e.yml --ref main`), and wait until it passes (about 30 minutes). Installs on the stable channel take a tag as soon as it is pushed, so the test has to pass before the tag exists.
+2. Run the end-to-end test on that commit: **Actions → E2E → Run workflow** on `main` (or `gh workflow run e2e.yml --ref main`), and wait until it passes (about 30 minutes). Installs up to 0.8.2 take a tag as soon as it is pushed, so the test has to pass before the tag exists.
 3. Run the release script with the new version:
    ```bash
    scripts/release.sh 0.3.0
@@ -32,7 +32,7 @@ Add a line under `## [Unreleased]` for each change that people who run Hangar wi
    ```bash
    git push origin main && git push origin v0.3.0
    ```
-5. The tag starts the **Release** workflow (`.github/workflows/release.yml`). It checks `VERSION` and `CHANGELOG.md` against the tag (the version's section must be dated, not `Unreleased`), runs CI and the E2E test again on the tagged commit, and only if both pass creates the GitHub release with that version's changelog section as its notes. If it fails, fix forward with a new patch version.
+5. The tag starts the **Release** workflow (`.github/workflows/release.yml`). It checks `VERSION` and `CHANGELOG.md` against the tag (the version's section must be dated, not `Unreleased`), runs CI and the E2E test again on the tagged commit, and only if both pass creates the GitHub release with that version's changelog section as its notes. If it fails, nothing is published: fix forward with a new patch version.
 
 ### Releasing the version already in VERSION
 
@@ -44,6 +44,6 @@ scripts/release.sh
 
 After the same checks (a clean tree, a passed E2E run on this commit), it dates the section (`## [0.1.0] - <today>`), puts an empty `## [Unreleased]` on top for the next release, commits `Release v0.1.0` and creates the tag `v0.1.0`; `VERSION` stays as it is. The normal flow above then works for every later version. The Release workflow refuses a tag whose section still says `Unreleased`.
 
-Installs on the stable channel see the release at their next daily check (or at once with **Check**) and notify their admins.
+Installs on the stable channel see the published release at their next daily check (or at once with **Check**) and notify their admins.
 
 To undo a tag that was not pushed yet: `git tag -d v0.3.0 && git reset --hard HEAD~1`. A pushed release is never moved or deleted; fix forward with `0.3.1`.

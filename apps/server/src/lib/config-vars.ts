@@ -263,7 +263,7 @@ export const SERVER_VARS: readonly VarSpec[] = [
     kind: 'enum',
     values: ['stable', 'main'],
     group: 'Updates',
-    doc: 'stable (release tags) or main (every commit). The panel setting wins. Unset: stable for new installs; installs made before this setting existed keep main.',
+    doc: 'stable (published releases) or main (every commit). The panel setting wins. Unset: stable for new installs; installs made before this setting existed keep main.',
   },
   {
     name: 'HANGAR_BUILD_VERSION',

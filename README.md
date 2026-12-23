@@ -32,7 +32,7 @@ It also runs what sits next to your projects (apps, Postgres, Redis, MongoDB), s
 - **Multi-user panel.** Two-step login (passkeys, TOTP, recovery codes, trusted networks), login alerts, an audit log, per-member quotas, groups, and light and dark themes.
 - **Monitoring and notifications.** Telegram, email, Discord, Slack, ntfy and webhooks. Alerts for 5xx spikes and error logs, uptime checks, a public status page and a weekly health report.
 - **MCP for AI agents.** One endpoint (`/mcp`) with `supabase_*`, `app_*`, `service_*` and `hangar_*` tools. Tokens can be limited to one project, made read-only, or barred from destructive tools.
-- **Updates.** Hangar updates itself from its Git repository, either from the latest `main` or from stable release tags.
+- **Updates.** Hangar updates itself from its Git repository, either from the latest `main` or from stable releases.
 
 ## Architecture
 

@@ -4,10 +4,11 @@
 // the Hangar GitHub App can read it).
 //
 // Update channels: "main" follows the newest commit on the repo's branch
-// (the default); "stable" follows the newest release tag vX.Y.Z on GitHub
-// (pre-releases are skipped). Stable reads the tags, CHANGELOG.md at the
-// tag and release notes through GitHub's REST API: without a token for a
-// public repo, with the GitHub App's installation token for a private one.
+// (the default); "stable" follows the newest release vX.Y.Z on GitHub
+// (pre-releases are skipped, and so is a tag whose release is not published:
+// its tests are still running, or failed). Stable reads the tags, releases
+// and CHANGELOG.md at the tag through GitHub's REST API: without a token for
+// a public repo, with the GitHub App's installation token for a private one.
 
 import { agent } from '../lib/agent.ts';
 import { audit, db, kvDelete, kvGet, kvSet, type User } from '../lib/db.ts';
@@ -128,6 +129,17 @@ async function listTags(repo: string, tok: string | undefined): Promise<Tag[]> {
   return out;
 }
 
+type Published = { tag_name: string; body: string | null; published_at: string | null };
+
+/** The newest published releases; drafts and pre-releases are left out. */
+async function listPublished(repo: string, tok: string | undefined): Promise<Published[]> {
+  const all = await ghGet<(Published & { draft: boolean; prerelease: boolean })[]>(
+    `/repos/${repo}/releases?per_page=100`,
+    tok,
+  );
+  return all.filter((r) => !r.draft && !r.prerelease);
+}
+
 /** Notes of the given versions: CHANGELOG.md at the tag first, GitHub release texts for what it lacks. */
 async function releaseNotes(
   repo: string,
@@ -135,6 +147,7 @@ async function releaseNotes(
   tag: string,
   from: string,
   versions: string[],
+  published: Published[],
 ): Promise<ReleaseNote[]> {
   const file = await ghGet<{ content?: string; encoding?: string }>(
     `/repos/${repo}/contents/CHANGELOG.md?ref=${encodeURIComponent(tag)}`,
@@ -148,21 +161,10 @@ async function releaseNotes(
       ? { version: v, date: s.date, body: s.body, source: 'changelog' }
       : { version: v, date: null, body: '', source: 'none' };
   });
-  if (notes.some((n) => n.source === 'none')) {
-    type Rel = {
-      tag_name: string;
-      body: string | null;
-      draft: boolean;
-      prerelease: boolean;
-      published_at: string | null;
-    };
-    const rel = await ghGet<Rel[]>(`/repos/${repo}/releases?per_page=100`, tok).catch(() => [] as Rel[]);
-    for (const n of notes) {
-      const r =
-        n.source === 'none' ? rel.find((x) => !x.draft && !x.prerelease && x.tag_name === `v${n.version}`) : undefined;
-      if (r?.body?.trim())
-        Object.assign(n, { body: r.body.trim(), date: r.published_at?.slice(0, 10) ?? null, source: 'release' });
-    }
+  for (const n of notes) {
+    const r = n.source === 'none' ? published.find((x) => x.tag_name === `v${n.version}`) : undefined;
+    if (r?.body?.trim())
+      Object.assign(n, { body: r.body.trim(), date: r.published_at?.slice(0, 10) ?? null, source: 'release' });
   }
   return notes;
 }
@@ -247,8 +249,10 @@ export async function checkForUpdates(): Promise<UpdateCheck> {
   let result: UpdateCheck;
   if (channel === 'stable') {
     if (!v.githubRepo) throw new HttpError(409, 'UPDATE_STABLE_NEEDS_GITHUB');
-    const releases = stableReleases(await listTags(v.githubRepo, tok));
-    const newest = releases[0];
+    const [tags, published] = await Promise.all([listTags(v.githubRepo, tok), listPublished(v.githubRepo, tok)]);
+    const releases = stableReleases(tags);
+    // A fork that only makes tags has no releases: there the tags count.
+    const newest = published.length ? releases.find((x) => published.some((p) => p.tag_name === x.tag)) : releases[0];
     if (!newest || compareSemver(newest.version, current.version) <= 0) {
       result = {
         ...base,
@@ -259,7 +263,10 @@ export async function checkForUpdates(): Promise<UpdateCheck> {
       };
     } else {
       const r = await agent<AgentCheck>('POST', '/hangar/update-check', { token: tok, tag: newest.tag }, 180_000);
-      const newer = releases.filter((x) => compareSemver(x.version, current.version) > 0).map((x) => x.version);
+      // Also the versions in between that were never published: what they changed comes with this one.
+      const newer = releases
+        .filter((x) => compareSemver(x.version, current.version) > 0 && compareSemver(x.version, newest.version) <= 0)
+        .map((x) => x.version);
       const has = r.behind.length > 0;
       result = {
         ...base,
@@ -268,7 +275,7 @@ export async function checkForUpdates(): Promise<UpdateCheck> {
         current,
         latestRelease: newest.version,
         available: has ? { version: newest.version, commit: r.target?.commit ?? newest.commit, tag: newest.tag } : null,
-        notes: has ? await releaseNotes(v.githubRepo, tok, newest.tag, current.version, newer) : [],
+        notes: has ? await releaseNotes(v.githubRepo, tok, newest.tag, current.version, newer, published) : [],
         totalCommits: r.behindCount ?? r.behind.length,
         compareUrl: web && has ? `${web}/compare/${r.commit}...${newest.tag}` : null,
       };

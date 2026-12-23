@@ -239,12 +239,16 @@ test('hangar versions: running version, update channel, main and stable checks, 
   assert.equal(hangarCalls.length, calls, 'nothing newer: the agent is not asked');
 
   // Stable: the newest vX.Y.Z by semver (0.10.0 > 0.9.0; pre-releases skipped), notes of every version in between.
-  fake.hangarTags = ['v0.1.0', 'v0.2.0', 'v0.2.1', 'v0.9.0', 'v0.10.0', 'v0.11.0-rc.1', 'v1.0.0-beta.1', 'release'].map(
-    (name, i) => ({ name, commit: { sha: String(i).repeat(40) } }),
-  );
+  // v0.12.0 has no release (its tests are not done, or failed) and v0.13.0 only a draft: neither is offered.
+  fake.hangarTags = [
+    ...['v0.1.0', 'v0.2.0', 'v0.2.1', 'v0.9.0', 'v0.10.0', 'v0.11.0-rc.1', 'v1.0.0-beta.1', 'release'],
+    ...['v0.12.0', 'v0.13.0'],
+  ].map((name, i) => ({ name, commit: { sha: String(i).repeat(40) } }));
   hangarChangelogs['v0.10.0'] =
     '# Changelog\n\n## [Unreleased]\n\n## [0.10.0] - 2026-12-20\n\n### Added\n\n- **Big** thing\n\n## [0.9.0] - 2026-12-18\n\n- Nine\n\n## [0.2.0] - 2026-12-11\n\n- Two\n';
   fake.hangarReleases = [
+    { tag_name: 'v0.13.0', body: '', draft: true, prerelease: false, published_at: null },
+    { tag_name: 'v0.10.0', body: '', draft: false, prerelease: false, published_at: '2026-12-20T09:00:00Z' },
     {
       tag_name: 'v0.2.1',
       body: '- Hotfix from the release page',
@@ -323,7 +327,7 @@ test('hangar versions: running version, update channel, main and stable checks, 
   fake.hangarReleases = [];
   r = await call('/api/system/update-check', { method: 'POST', cookie: admin });
   assert.equal(r.status, 200, r.text);
-  assert.equal(r.json.available.tag, 'v0.10.0');
+  assert.equal(r.json.available.tag, 'v0.13.0', 'a repo without any release: its tags count');
   const privCalls = ghCalls.slice(gh2).filter((x) => x.includes('/repos/example-org/private-site/'));
   assert.ok(privCalls.length >= 2 && privCalls.every((x) => x.endsWith(' token')), privCalls.join('\n'));
   assert.equal(hangarCalls.at(-1)!.body.token, 'ghs_testtoken', 'the agent fetches with the token too');

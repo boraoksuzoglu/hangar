@@ -63,7 +63,10 @@ export function groupView(p: Pair, g: Group) {
   const guards = [seenOf(at)?.status?.guard, seenOf(to)?.status?.guard];
   // It answers, but could not renew its permission: the storage, not the server.
   const noStorage = guards.map((x) => !!x?.health && (x.health.lease === null || x.health.lease >= LEASE_OK_MS));
-  const dns = guards.map((x) => (addressesOf(g).some((d) => x?.problems?.addresses?.includes(`${d}: `)) ? x : null));
+  // The guard names those of all its groups; this may be shown to the owner of one.
+  const dns = guards
+    .flatMap((x) => x?.problems?.addresses?.split('; ') ?? [])
+    .filter((text) => addressesOf(g).some((d) => text.startsWith(`${d}: `)));
   const broken = c.rehearsed?.of === c.hash ? (c.rehearsed?.error ?? null) : null;
   const problems = [
     ...(!noStorage[0] && !working(seenOf(at)?.status ?? null) ? ['owner-unreachable'] : []),
@@ -74,7 +77,7 @@ export function groupView(p: Pair, g: Group) {
       : []),
     ...(c.error ? ['copy-failed'] : []),
     ...(broken ? ['rehearsal-failed'] : []),
-    ...(cloudflareAccess() && dns.some((x) => x) ? ['dns-failed'] : []),
+    ...(cloudflareAccess() && dns.length ? ['dns-failed'] : []),
     ...(data === 'behind' ? ['data-behind'] : []),
     ...(there?.files?.error ? ['files-behind'] : []),
     ...(missingCerts.some((d) => !have.includes(d)) ? ['certificates-missing'] : []),
@@ -109,7 +112,7 @@ export function groupView(p: Pair, g: Group) {
       ...(c.error ? { 'copy-failed': c.error } : {}),
       ...(broken ? { 'rehearsal-failed': broken } : {}),
       ...(noStorage.includes(true) ? { 'storage-unreachable': guards[noStorage.indexOf(true)]?.problems?.bucket } : {}),
-      ...(dns.some((x) => x) ? { 'dns-failed': dns.find((x) => x)?.problems.addresses } : {}),
+      ...(dns.length ? { 'dns-failed': [...new Set(dns)].join('; ') } : {}),
     } as Record<string, string | undefined>,
     rehearsedAt: c.rehearsed?.of === c.hash && !broken ? (c.rehearsed?.at ?? null) : null,
     moves: (JSON.parse(g.moves) as Move[]).reverse().map((m) => ({ at: m.at, to: label(m.to), planned: m.planned })),

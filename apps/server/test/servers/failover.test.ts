@@ -212,6 +212,10 @@ test('what is wrong with a protected app, and what the machine said about it', a
     ['storage-unreachable'],
     { 'storage-unreachable': 'the storage answered HTTP 503 (write)' },
   ]);
+  const addresses = 'other.example.com: HTTP 403; shop.example.com: not in a zone';
+  assert.deepEqual(look(says(9, 9), says(9, 9, { addresses }))[1], {
+    'dns-failed': 'shop.example.com: not in a zone',
+  });
   db.prepare('UPDATE failover_groups SET copy = ? WHERE id = ?').run(
     JSON.stringify({
       hash: 'h',

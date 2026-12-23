@@ -9,6 +9,8 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-23
+
 ### Added
 
 - **Failover for the panel itself** (beta): if the main server is lost, the panel starts on the other one by itself, at the same address and with the same accounts, and goes on managing everything. Turn it on in Settings → Servers.

@@ -9,6 +9,8 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+## [0.8.5] - 2026-12-23
+
 ### Fixed
 
 - Failover of a project with point-in-time recovery: if a switch cut off a full copy and the server was lost soon after, the next full copy came up to 30 minutes late. Until then no moment after the takeover could be restored. It is now made at once.

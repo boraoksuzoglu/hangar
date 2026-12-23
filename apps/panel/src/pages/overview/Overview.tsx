@@ -63,8 +63,9 @@ export function OverviewPage() {
     setViewState(v);
   };
 
-  const wide = size.w >= 1024;
-  const roomy = size.w >= 1360;
+  // As the classes below see it (lg:, min-[1360px]:): the window, not the map.
+  const wide = window.innerWidth >= 1024;
+  const roomy = window.innerWidth >= 1360;
   const leftPad = wide ? (roomy ? 336 : 290) : 0;
   const rightPad = wide ? (roomy ? 372 : 318) : 0;
   const mapH = wide ? size.h : 560;

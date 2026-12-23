@@ -9,6 +9,10 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+### Fixed
+
+- Overview: in windows about 1024 pixels wide the map was partly covered by the panels beside it.
+
 ## [0.8.2] - 2026-12-23
 
 ### Added

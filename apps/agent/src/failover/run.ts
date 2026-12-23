@@ -521,10 +521,18 @@ export class Runner {
   /** Moves a group that runs here to the other server. Throws when it stays here. */
   async switchTo(id: string): Promise<void> {
     const g = this.group(id);
+    const canTake = () =>
+      this.link.ask<{ ok: boolean; why?: string; soon?: true }>('can-take', {
+        group: id,
+        versions: this.versions(g),
+        needs: NEEDS,
+      });
     // Before anything is stopped for it.
     const there = () => !g.dbs.length || this.data.caughtUp(g);
-    for (const until = this.d.now() + SURE_MS; this.guard.mayRun(id) && !there() && this.d.now() < until;)
+    for (const until = this.d.now() + SURE_MS; g.dbs.length && this.guard.mayRun(id) && this.d.now() < until;) {
+      if (there() && !(await canTake().catch(() => null))?.soon) break;
       await sleep(200);
+    }
     if (!this.guard.mayRun(id)) throw new FailoverError('FAILOVER_NOT_HERE', 'the group does not run on this server');
     if (this.frozen.size || this.opening.has(id))
       throw new FailoverError('FAILOVER_SWITCH_RUNNING', 'another switch is still running');
@@ -533,11 +541,9 @@ export class Runner {
     if (!there()) throw new FailoverError('FAILOVER_PEER_NOT_READY', 'the copy of the database is not complete yet');
     this.frozen.add(id);
     try {
-      const other = await this.link
-        .ask<{ ok: boolean; why?: string }>('can-take', { group: id, versions: this.versions(g), needs: NEEDS })
-        .catch((e: Error) => {
-          throw new FailoverError('FAILOVER_PEER_UNREACHABLE', `the other server does not answer (${e.message})`);
-        });
+      const other = await canTake().catch((e: Error) => {
+        throw new FailoverError('FAILOVER_PEER_UNREACHABLE', `the other server does not answer (${e.message})`);
+      });
       if (!other.ok) throw new FailoverError('FAILOVER_PEER_NOT_READY', other.why ?? 'the other server is not ready');
       await this.stopAll(g);
       if (g.dbs.length && !(await this.data.allThere(g)))
@@ -589,7 +595,8 @@ export class Runner {
       const [here, there] = [this.versions(g), body.versions as Record<string, number | null>];
       const old = Object.keys(here).find((slug) => here[slug] !== there?.[slug]);
       if (old) return { ok: false, why: `the newest version of ${old} is not there yet` };
-      if (!this.data.following(g)) return { ok: false, why: 'its copy of the database does not follow' };
+      // Also for a moment after its guard was started.
+      if (!this.data.following(g)) return { ok: false, soon: true, why: 'its copy of the database does not follow' };
       const lease = this.guard.health().lease;
       if (lease === null || lease > 40_000) return { ok: false, why: 'it cannot reach the backup storage' };
       if (this.dockerDownSince !== null) return { ok: false, why: 'Docker does not answer there' };

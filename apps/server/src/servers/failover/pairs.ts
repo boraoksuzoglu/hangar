@@ -37,7 +37,7 @@ const HOST_RE = /^[A-Za-z0-9.:-]{1,253}$/;
 /** Two servers from now on watch each other. */
 export async function pair(
   user: User,
-  input: { a?: unknown; b?: unknown; hostA?: unknown; hostB?: unknown; port?: unknown },
+  input: { a?: unknown; b?: unknown; hostA?: unknown; hostB?: unknown; port?: unknown; bucket?: unknown },
 ) {
   return alone('pairing', () => pairNow(user, input));
 }
@@ -53,15 +53,9 @@ async function pairNow(user: User, input: Parameters<typeof pair>[1]) {
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new HttpError(400, 'FAILOVER_PORT_INVALID');
   const [hostA, hostB] = [await hostOf(a, input.hostA), await hostOf(b, input.hostB)];
 
-  const checks = await Promise.all(
-    [a, b].map((s) =>
-      nodes.agentOn<{ bucket: string }>(s, 'POST', '/failover/check', {}, 60_000).catch((e: HttpError) => {
-        if (e.status === 404) throw new HttpError(409, 'FAILOVER_SERVER_OUTDATED', { server: label(s) });
-        throw e;
-      }),
-    ),
-  );
-  if (checks[0].bucket !== checks[1].bucket) throw new HttpError(409, 'FAILOVER_BUCKETS_DIFFER');
+  const bucket = ownBucket(input.bucket);
+
+  await checkBucket([a, b], bucket);
 
   const p: Pair = {
     id: 0,
@@ -72,6 +66,7 @@ async function pairNow(user: User, input: Parameters<typeof pair>[1]) {
     host_b: hostB,
     port,
     key_enc: encrypt(randomBytes(32).toString('base64')),
+    bucket_enc: bucket ? encrypt(JSON.stringify(bucket)) : null,
   };
   const done: Server[] = []; // one that belongs to another pair keeps it
   try {
@@ -87,10 +82,57 @@ async function pairNow(user: User, input: Parameters<typeof pair>[1]) {
     throw e;
   }
   db.prepare(
-    'INSERT INTO failover_pairs (tag, server_a, server_b, host_a, host_b, port, key_enc) VALUES (?, ?, ?, ?, ?, ?, ?)',
-  ).run(p.tag, a, b, hostA, hostB, port, p.key_enc);
+    'INSERT INTO failover_pairs (tag, server_a, server_b, host_a, host_b, port, key_enc, bucket_enc) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(p.tag, a, b, hostA, hostB, port, p.key_enc, p.bucket_enc);
   audit(user.id, 'failover.pair', `${label(a)} + ${label(b)}`, `port ${port}`);
   return overview();
+}
+
+/** Both reach the same storage, and it can decide between them. */
+async function checkBucket(servers: Server[], bucket: Record<string, string> | null) {
+  const checks = await Promise.all(
+    servers.map((s) =>
+      nodes.agentOn<{ bucket: string }>(s, 'POST', '/failover/check', { bucket }, 60_000).catch((e: HttpError) => {
+        if (e.status === 404) throw new HttpError(409, 'FAILOVER_SERVER_OUTDATED', { server: label(s) });
+        throw e;
+      }),
+    ),
+  );
+  // An agent from before 0.8.4 does not know about it and checks the backup storage.
+  const old = servers.find((_, i) => bucket && !checks[i].bucket.endsWith(`/${bucket.bucket}`));
+  if (old !== undefined) throw new HttpError(409, 'FAILOVER_SERVER_OUTDATED', { server: label(old) });
+  if (checks[0].bucket !== checks[1].bucket) throw new HttpError(409, 'FAILOVER_BUCKETS_DIFFER');
+}
+
+/** New access keys for a pair's own bucket; what is protected stays protected. */
+export async function renewKeys(user: User, id: number, input: { accessKeyId?: unknown; secretAccessKey?: unknown }) {
+  return alone('pairing', async () => {
+    const p = pairById(id);
+    if (!p) throw new HttpError(404, 'FAILOVER_PAIR_NOT_FOUND');
+    if (!p.bucket_enc) throw new HttpError(409, 'FAILOVER_BUCKET_NOT_OWN');
+    const { accessKeyId, secretAccessKey } = ownBucket(input) ?? {};
+    if (!accessKeyId || !secretAccessKey) throw new HttpError(400, 'FAILOVER_BUCKET_INVALID');
+    const servers = [p.server_a, p.server_b];
+    for (const s of servers) if (!online(s)) throw new HttpError(503, 'SERVER_NOT_CONNECTED');
+    const bucket = { ...(JSON.parse(decrypt(p.bucket_enc)) as object), accessKeyId, secretAccessKey };
+    await checkBucket(servers, bucket as Record<string, string>);
+    const bucket_enc = encrypt(JSON.stringify(bucket));
+    db.prepare('UPDATE failover_pairs SET bucket_enc = ? WHERE id = ?').run(bucket_enc, id);
+    for (const s of servers) await pairOn({ ...p, bucket_enc }, s);
+    audit(user.id, 'failover.keys', `${label(p.server_a)} + ${label(p.server_b)}`);
+    return overview();
+  });
+}
+
+const BUCKET_FIELDS = ['bucket', 'endpoint', 'region', 'accessKeyId', 'secretAccessKey'] as const;
+
+/** A bucket of its own for the records. The agents check it (failover/place.ts). */
+function ownBucket(input: unknown): Record<string, string> | null {
+  if (!input || typeof input !== 'object') return null;
+  const given = input as Record<string, unknown>;
+  return Object.fromEntries(
+    BUCKET_FIELDS.map((k) => [k, typeof given[k] === 'string' ? given[k].trim() : '']).filter(([, v]) => v),
+  );
 }
 
 async function hostOf(s: Server, given: unknown): Promise<string> {
@@ -114,6 +156,7 @@ export const pairOn = (p: Pair, s: Server) =>
       me: nameOn(p, s),
       peer: nameOn(p, other(p, s)),
       key: decrypt(p.key_enc),
+      bucket: p.bucket_enc ? JSON.parse(decrypt(p.bucket_enc)) : null,
       listen: { host: '::', port: p.port },
       to: { host: same(s, p.server_a) ? p.host_b : p.host_a, port: p.port },
     },

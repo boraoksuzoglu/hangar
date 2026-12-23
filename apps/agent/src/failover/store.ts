@@ -20,6 +20,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { S3 } from '../backups/backup.ts';
+import type { OwnBucket } from './place.ts';
 import type { Saved } from './guard.ts';
 import type { PgDb } from './pg.ts';
 
@@ -45,6 +46,7 @@ export type FailoverConfig = {
   // The bucket is fixed when the servers are paired: two guards that look at
   // different buckets would not see each other.
   s3: S3;
+  own?: OwnBucket; // what an admin gave for it (failover/place.ts); none: the backup storage
   dns: { api: string; token: string; proxied: boolean } | null;
   ips: { v4: string | null; v6: string | null }; // this server's, for the addresses
   groups: FailoverGroup[];

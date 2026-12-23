@@ -9,6 +9,14 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+### Added
+
+- **Failover with a separate bucket**: if your backup bucket has a lock (recommended for backups on Cloudflare R2), choose another bucket for failover's records when you pair two servers. The lock on the backups stays. Its access keys can be renewed without turning failover off.
+
+### Fixed
+
+- Pairing two servers with a locked backup bucket said that the storage "cannot refuse a second write". It now names the lock and what to do.
+
 ## [0.8.3] - 2026-12-23
 
 ### Fixed

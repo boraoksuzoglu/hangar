@@ -22,6 +22,7 @@ import {
   type Move,
   DEFAULT_PORT,
   pairs,
+  bucketName,
   online,
   LEASE_OK_MS,
   groupsOf,
@@ -103,6 +104,7 @@ export function overview() {
     pairs: pairs().map((p) => ({
       id: p.id,
       port: p.port,
+      bucket: bucketName(p),
       servers: [p.server_a, p.server_b].map((s) => {
         const x = seenOf(s);
         return {

@@ -403,7 +403,7 @@ route('POST', '/apps/:slug/activate', async (p, b) =>
 );
 // Failover (optional): failover.ts.
 route('GET', '/failover', async () => failoverStatus());
-route('POST', '/failover/check', async () => failoverCheck());
+route('POST', '/failover/check', async (_p, b) => failoverCheck(b ?? {}));
 route('PUT', '/failover', async (_p, b) => failoverPair(b ?? {}));
 route('DELETE', '/failover', async () => failoverUnpair());
 route('PUT', '/failover/groups', async (_p, b) => failoverGroups(b ?? {}));

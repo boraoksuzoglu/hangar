@@ -58,7 +58,7 @@ The `_hangar` backup is what makes [disaster recovery](/docs/disaster-recovery) 
    node tools/age-keygen.mjs ~/hangar-backup.agekey
    ```
    It writes the private key (mode 600) and prints only the public key. **Keep the private key in your password manager.** Every restore needs it; if it is lost, no backup can be opened.
-2. **A bucket.** For example on Cloudflare R2: create a bucket (with EU jurisdiction the endpoint is `https://<account>.eu.r2.cloudflarestorage.com`), choose a lifecycle rule and, ideally, a bucket lock shorter than the lifecycle, and create an API token with **Object Read & Write** on that bucket only.
+2. **A bucket.** For example on Cloudflare R2: create a bucket (with EU jurisdiction the endpoint is `https://<account>.eu.r2.cloudflarestorage.com`), choose a lifecycle rule and, ideally, a bucket lock shorter than the lifecycle ([failover](/docs/failover#a-locked-backup-bucket) then needs a second bucket), and create an API token with **Object Read & Write** on that bucket only.
 3. **The panel.** In **Settings → Backups** enter the endpoint, bucket, region (`auto` for R2), access key ID, secret access key and the public key; **Test connection**, then save. The settings are written to `config/backup.env` (mode 600) on the server and passed to joined servers.
 
 ## Schedule

@@ -61,6 +61,12 @@ test('failover: only admins, only between paired servers, and a protected app is
   assert.equal(await refused('PATCH', '/apps/fo-app', { catchAll: true }), 'FAILOVER_PROTECTED');
   assert.equal(await refused('DELETE', '/servers/990'), 'SERVER_IN_FAILOVER_PAIR');
   assert.equal(await refused('DELETE', '/failover/pairs/99'), 'FAILOVER_PAIR_IN_USE');
+  // Its records in the backup storage: no keys of their own to renew.
+  const keys = { accessKeyId: 'trial-key-1', secretAccessKey: 'trial-secret' };
+  assert.equal((await get('/failover')).json.pairs[0].bucket, null);
+  assert.equal((await send('PUT', '/failover/pairs/99/keys', keys, member)).status, 403);
+  assert.equal(await refused('PUT', '/failover/pairs/98/keys', keys), 'FAILOVER_PAIR_NOT_FOUND');
+  assert.equal(await refused('PUT', '/failover/pairs/99/keys', keys), 'FAILOVER_BUCKET_NOT_OWN');
   reg.exec(`
     DELETE FROM failover_members; DELETE FROM failover_groups; DELETE FROM failover_pairs;
     DELETE FROM servers WHERE id = 990; DELETE FROM apps WHERE slug = 'fo-app';

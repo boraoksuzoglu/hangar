@@ -17,6 +17,8 @@ import {
   StatusPill,
   usePoll,
 } from './ui/index.ts';
+import { Segmented } from './Segmented.tsx';
+import { BucketFields, BucketKeysModal, bucketReady, NO_BUCKET } from './FailoverBucket.tsx';
 
 type State = 'ready' | 'preparing' | 'switching';
 type Problem =
@@ -57,7 +59,7 @@ type PairServer = {
   bucketChanged: boolean;
   problems: Record<string, string>;
 };
-type Pair = { id: number; port: number; servers: PairServer[]; groups: Group[] };
+type Pair = { id: number; port: number; bucket: string | null; servers: PairServer[]; groups: Group[] };
 type AppView = {
   paired: boolean;
   standby: string | null;
@@ -94,6 +96,7 @@ export function FailoverSection({ servers }: { servers: { name: string; label: s
   const { data, reload } = usePoll(() => api<{ defaultPort: number; pairs: Pair[] }>('/failover'), 10_000);
   const nameOf = useServerName();
   const [adding, setAdding] = useState(false);
+  const [keysOf, setKeysOf] = useState<Pair | null>(null);
   const [err, setErr] = useState<string | null>(null);
   if (!data || (servers.length < 2 && !data.pairs.length)) return null;
   const paired = new Set(data.pairs.flatMap((p) => p.servers.map((s) => s.name)));
@@ -148,6 +151,14 @@ export function FailoverSection({ servers }: { servers: { name: string; label: s
                 </li>
               ))}
             </ul>
+            {p.bucket && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <span className="min-w-0 break-words text-muted">{t('bucket.own', { bucket: p.bucket })}</span>
+                <Button variant="ghost" onClick={() => setKeysOf(p)}>
+                  {t('bucket.keys')}
+                </Button>
+              </div>
+            )}
             {p.servers.some((s) => s.bucketChanged) && <Notice tone="warn">{t('pair.bucketChanged')}</Notice>}
             {p.groups.length ? (
               <ul className="space-y-2 border-t border-line pt-3 text-sm">
@@ -171,6 +182,9 @@ export function FailoverSection({ servers }: { servers: { name: string; label: s
             )}
           </div>
         ))}
+        {keysOf?.bucket && (
+          <BucketKeysModal pair={keysOf.id} bucket={keysOf.bucket} onClose={() => (setKeysOf(null), reload())} />
+        )}
         {adding && (
           <PairModal
             servers={free}
@@ -201,6 +215,8 @@ function PairModal({
   const [hostA, setHostA] = useState('');
   const [hostB, setHostB] = useState('');
   const [port, setPort] = useState(String(defaultPort));
+  const [where, setWhere] = useState<'backups' | 'own'>('backups');
+  const [bucket, setBucket] = useState(NO_BUCKET);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const submit = async (e: FormEvent) => {
@@ -208,7 +224,10 @@ function PairModal({
     setBusy(true);
     setErr(null);
     try {
-      await api('/failover/pairs', { method: 'POST', body: { a, b, hostA, hostB, port: Number(port) } });
+      await api('/failover/pairs', {
+        method: 'POST',
+        body: { a, b, hostA, hostB, port: Number(port), ...(where === 'own' ? { bucket } : {}) },
+      });
       onDone();
     } catch (e2) {
       setErr(errorText(e2));
@@ -239,13 +258,30 @@ function PairModal({
         <Field label={t('add.port')} hint={t('add.portHint')}>
           <input inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, ''))} />
         </Field>
+        <Field label={t('bucket.where')} hint={t('bucket.whereHint')} group>
+          <Segmented
+            label={t('bucket.where')}
+            options={[
+              { id: 'backups', label: t('bucket.backups') },
+              { id: 'own', label: t('bucket.separate') },
+            ]}
+            value={where}
+            onChange={setWhere}
+          />
+        </Field>
+        {where === 'own' && <BucketFields value={bucket} onChange={setBucket} />}
         <Notice>{t('add.needs')}</Notice>
         <ErrorBox error={err} />
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>
             {t('common:actions.cancel')}
           </Button>
-          <Button type="submit" variant="primary" loading={busy} disabled={a === b || !port}>
+          <Button
+            type="submit"
+            variant="primary"
+            loading={busy}
+            disabled={a === b || !port || (where === 'own' && !bucketReady(bucket))}
+          >
             {t('add.submit')}
           </Button>
         </div>

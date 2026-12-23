@@ -160,12 +160,16 @@ async function main() {
   await freshCode();
   const refused = await api('POST', '/failover/pairs', { a: 'main', b: 'main' });
   check('two different servers', refused.code === 'FAILOVER_SAME_SERVER', JSON.stringify(refused));
+  t2.makeBucket('hangar-records');
   const pair = await must('POST', '/failover/pairs', {
     a: 'main',
     b: 'second',
     hostA: 'panel.failover.test',
     hostB: 'second.failover.test',
+    // As with a locked backup bucket: the records go to one of their own.
+    bucket: { bucket: 'hangar-records' },
   });
+  check('the records are in their own bucket', pair.pairs[0].bucket === 'hangar-records');
   check(
     'both guards work',
     pair.pairs[0].servers.every((s) => s.working && s.linked),
@@ -183,6 +187,15 @@ async function main() {
     'it cannot be deleted or moved by hand',
     (await api('POST', '/apps/shop/move', { server: 'second' })).code === 'FAILOVER_PROTECTED',
   );
+
+  step('new access keys for the records');
+  await freshCode();
+  const keys = (accessKeyId, secretAccessKey) => ({ accessKeyId, secretAccessKey });
+  const wrong = await api('PUT', `/failover/pairs/${pair.pairs[0].id}/keys`, keys('wrong-key', 'wrong-secret'));
+  check('wrong ones are refused', wrong.code === 'FAILOVER_BUCKET_UNREACHABLE', JSON.stringify(wrong));
+  await must('PUT', `/failover/pairs/${pair.pairs[0].id}/keys`, keys(t2.s3.user, t2.s3.pass));
+  g = await ready(names);
+  check('the app stays protected, where it was', g.standby === 'second' && running(MAIN) && !running(SECOND));
 
   step('a deploy reaches the copy');
   const two = await deploy('v2');

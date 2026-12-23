@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { db, type Project } from '../../lib/db.ts';
 import { config } from '../../lib/config.ts';
 import { notifyT } from '../../lib/locale.ts';
+import { decrypt } from '../../users/security.ts';
 import * as nodes from '../nodes.ts';
 import { getApp, type App } from '../../apps/apps.ts';
 import { getService, templates, type Service } from '../../services/services.ts';
@@ -24,6 +25,7 @@ export type Pair = {
   host_b: string;
   port: number;
   key_enc: string;
+  bucket_enc: string | null; // a bucket of its own for the records (JSON); null: the backup storage
 };
 
 export type Move = { at: string; to: Server; planned: boolean };
@@ -93,6 +95,10 @@ export const pairById = (id: number) =>
   db.prepare('SELECT * FROM failover_pairs WHERE id = ?').get(id) as Pair | undefined;
 
 export const pairOf = (server: Server) => pairs().find((p) => same(p.server_a, server) || same(p.server_b, server));
+
+/** The name of its own bucket, for the panel; the keys never leave the core but to the agents. */
+export const bucketName = (p: Pair) =>
+  p.bucket_enc ? (JSON.parse(decrypt(p.bucket_enc)) as { bucket: string }).bucket : null;
 
 export const groupsOf = (p: Pair) =>
   db.prepare('SELECT * FROM failover_groups WHERE pair_id = ? ORDER BY id').all(p.id) as Group[];

@@ -611,4 +611,6 @@ export const migrations: string[] = [
     PRIMARY KEY (kind, slug)
   );
   `,
+  // 40: a bucket of its own for a pair's records (agent failover/place.ts).
+  `ALTER TABLE failover_pairs ADD COLUMN bucket_enc TEXT;`,
 ];

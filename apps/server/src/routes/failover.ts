@@ -17,6 +17,11 @@ failoverRoutes.post('/failover/pairs', adminOnly, async (c) => {
   return c.json(await failover.pair(c.get('user'), await body(c)));
 });
 
+failoverRoutes.put('/failover/pairs/:id/keys', adminOnly, async (c) => {
+  fresh(c);
+  return c.json(await failover.renewKeys(c.get('user'), Number(c.req.param('id')), await body(c)));
+});
+
 failoverRoutes.delete('/failover/pairs/:id', adminOnly, async (c) => {
   fresh(c);
   await failover.unpair(c.get('user'), Number(c.req.param('id')));

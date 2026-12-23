@@ -21,6 +21,13 @@ export type Records = {
   put<T>(key: string, body: T, only: Condition): Promise<Stored<T> | null>;
 };
 
+/** The bucket lets nobody change an object: useless here, and never "somebody else was first". */
+export class BucketLocked extends Error {
+  constructor() {
+    super('the storage is locked: objects in it cannot be changed');
+  }
+}
+
 const TIMEOUT_MS = 8_000;
 export function bucketRecords(s3: S3): Records {
   const request = async (method: string, key: string, body = '', extra: Record<string, string> = {}) => {
@@ -36,7 +43,7 @@ export function bucketRecords(s3: S3): Records {
   // The body can name the bucket and the access key: only the status is reported.
   const failed = async (what: string, res: Response) => {
     await res.body?.cancel().catch(() => {});
-    return new Error(`the backup storage answered HTTP ${res.status} (${what})`);
+    return new Error(`the storage answered HTTP ${res.status} (${what})`);
   };
   return {
     async get<T>(key: string) {
@@ -54,10 +61,12 @@ export function bucketRecords(s3: S3): Records {
         'content-type': 'application/json',
         ...('etag' in only ? { 'if-match': only.etag } : { 'if-none-match': '*' }),
       });
+      // R2 says 409 for a bucket lock too, whatever the condition.
+      if (res.status === 409 && /<Code>ObjectLocked/.test(await res.text())) throw new BucketLocked();
       // 412: another version is there; 409: another write was faster;
       // 404: If-Match on a record that is gone.
       if (res.status === 412 || res.status === 409 || res.status === 404) {
-        await res.body?.cancel().catch(() => {});
+        if (!res.bodyUsed) await res.body?.cancel().catch(() => {});
         return null;
       }
       const etag = res.headers.get('etag');

@@ -13,7 +13,7 @@ Failover is **optional** and off until you turn it on. You pair two of your serv
 ## What you need
 
 - **Two servers in the panel** ([joining a server](/docs/servers#joining-a-server)). Put them at **different providers**: an outage of a whole provider or data centre then takes only one of them. The processor type may differ for apps, the copy is then built on the second server. PostgreSQL, MariaDB (with WordPress) and Supabase projects need the same type on both.
-- **Backup storage that can refuse a second write** (conditional writes): Cloudflare R2 and AWS S3 can. Both servers write there who is in charge. Hangar tests this when you pair them.
+- **Backup storage that can refuse a second write** (conditional writes): Cloudflare R2 and AWS S3 can. Both servers write there who is in charge. Hangar tests this when you pair them. If your backup bucket has a **bucket lock**, use [a separate bucket](#a-locked-backup-bucket).
 - **One open TCP port** on both servers (7443 unless you choose another). Allow only the other server's address in both firewalls. The connection is encrypted and each side proves that it holds the pair's key.
 - **DNS that Hangar can change**: [Cloudflare connected](/docs/domains#dns-automation). Without it the app still moves, but visitors only follow through the first server while that one is up; after an outage you change the records by hand.
 
@@ -26,6 +26,15 @@ A pair makes about 260,000 small writes to the storage per month. Cloudflare R2 
 3. **Settings → Servers → Failover of the panel → Turn on**, if one of the two is the main server ([the panel itself](#the-panel-itself)).
 
 From then on every deploy also goes to the copy, with the app's settings, secret files and certificates.
+
+### A locked backup bucket
+
+A bucket lock on Cloudflare R2 keeps backups from being deleted, and also refuses every change of a file that is already there. The two servers change their records every few seconds, so they need a place without a lock. Keep the lock on the backups and give failover its own bucket:
+
+1. Create a second bucket without a lock, and an access key with **Object Read & Write** on it only.
+2. In **Pair servers** choose **Separate bucket** and enter its name and keys. What you leave empty is taken from the backup storage. With another endpoint, the keys are required: those of the backups are never sent there.
+
+The bucket only gets a few small files, never your data. Hangar keeps its keys encrypted. To change them later, use **New access keys** on the pair; what is protected stays protected. Do not add a lock to this bucket later: neither server could take over from the other any more.
 
 ## Apps with a database
 

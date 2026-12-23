@@ -17,7 +17,7 @@
     "remove": "Çifti kaldır",
     "removeTitle": "{{a}} ve {{b}} çifti kaldırılsın mı?",
     "removeBody": "Sunucular birbirini izlemeyi bırakır. Uygulamalar oldukları yerde çalışmaya devam eder.",
-    "bucketChanged": "Bu sunucular eşleştirildikten sonra yedek deposu değişti. Çifti kaldırıp yeniden ekle.",
+    "bucketChanged": "Bu sunucular eşleştirildikten sonra depo değişti. Çifti kaldırıp yeniden ekle.",
     "runsOn": "{{server}} üzerinde",
     "noApps": "Henüz korunan uygulama yok. Bir uygulamanın Yönet bölümünden yedek sunucuyu aç."
   },
@@ -29,8 +29,27 @@
     "hostAuto": "Açık IP adresi",
     "port": "Port",
     "portHint": "TCP, iki sunucuda da açık olmalı. Güvenlik duvarlarında sadece diğer sunucunun adresine izin ver.",
-    "needs": "İki sunucuya da yedek deposu gerekli (Cloudflare R2 ya da AWS S3): kimin görevde olduğunu oraya yazarlar. Tek bir kesinti ikisini birden götürmesin diye farklı sağlayıcılarda olsunlar.",
+    "needs": "İki sunucu, kimin görevde olduğunu bu depoya yazar (Cloudflare R2 ya da AWS S3). Tek bir kesinti ikisini birden götürmesin diye farklı sağlayıcılarda olsunlar.",
     "submit": "Eşleştir"
+  },
+  "bucket": {
+    "where": "Kimin görevde olduğunun yazıldığı yer",
+    "whereHint": "Yedek bucket'ında kilit varsa ayrı bir bucket seç: buradaki kayıtların değiştirilebilmesi gerekir. Kilit yerinde kalabilir.",
+    "backups": "Yedek deposu",
+    "separate": "Ayrı bucket",
+    "name": "Bucket",
+    "nameHint": "Bucket kilidi olmasın. İçine sadece birkaç küçük dosya yazılır.",
+    "asBackups": "Yedeklerdekiyle aynı",
+    "accessKeyId": "Access key ID",
+    "secretAccessKey": "Secret access key",
+    "endpoint": "Endpoint",
+    "endpointHint": "Farklı bir endpoint için kendi anahtarları gerekir.",
+    "region": "Bölge",
+    "own": "Kayıtlar {{bucket}} bucket'ında",
+    "keys": "Yeni erişim anahtarları",
+    "keysTitle": "{{bucket}} için yeni erişim anahtarları",
+    "keysHint": "İki sunucu da bağlı olmalı. Korunan her şey korunmaya devam eder.",
+    "keysSave": "Kaydet"
   },
   "app": {
     "title": "Yedek sunucu",

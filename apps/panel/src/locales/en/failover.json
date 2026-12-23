@@ -17,7 +17,7 @@
     "remove": "Remove pair",
     "removeTitle": "Remove the pair {{a}} and {{b}}?",
     "removeBody": "The servers stop watching each other. Apps keep running where they are.",
-    "bucketChanged": "The backup storage has changed since these servers were paired. Remove the pair and add it again.",
+    "bucketChanged": "The storage has changed since these servers were paired. Remove the pair and add it again.",
     "runsOn": "on {{server}}",
     "noApps": "No app is protected yet. Turn failover on in an app under Manage."
   },
@@ -29,8 +29,27 @@
     "hostAuto": "Its public IP address",
     "port": "Port",
     "portHint": "TCP, open on both servers. Allow only the other server’s address in the firewalls.",
-    "needs": "Both servers need the backup storage (Cloudflare R2 or AWS S3): they write there who is in charge. Put them at different providers, so that one outage does not take both.",
+    "needs": "The two servers write to this storage (Cloudflare R2 or AWS S3) who is in charge. Put them at different providers, so that one outage does not take both.",
     "submit": "Pair"
+  },
+  "bucket": {
+    "where": "Where they note who is in charge",
+    "whereHint": "If the backup bucket has a lock, choose a separate bucket: records in it must be changeable. The lock can stay.",
+    "backups": "Backup storage",
+    "separate": "Separate bucket",
+    "name": "Bucket",
+    "nameHint": "Without a bucket lock. It only gets a few small files.",
+    "asBackups": "As for the backups",
+    "accessKeyId": "Access key ID",
+    "secretAccessKey": "Secret access key",
+    "endpoint": "Endpoint",
+    "endpointHint": "Another endpoint needs keys of its own.",
+    "region": "Region",
+    "own": "Records in the bucket {{bucket}}",
+    "keys": "New access keys",
+    "keysTitle": "New access keys for {{bucket}}",
+    "keysHint": "Both servers must be connected. What is protected stays protected.",
+    "keysSave": "Save"
   },
   "app": {
     "title": "Failover",

@@ -130,7 +130,10 @@ Generated from the error catalog in the server code. `code` never changes with t
 | `FAILOVER_APP_ROUTES` | This app shares an address with other apps through path routes. Failover cannot protect such apps yet. |
 | `FAILOVER_ARCH_DIFFERS` | The two servers have different processor types (x86 and ARM). A PostgreSQL or MariaDB database can only be copied live between servers of the same type. |
 | `FAILOVER_BUCKETS_DIFFER` | The two servers do not use the same backup storage. Save the backup settings again (Settings → Backups), then try again. |
-| `FAILOVER_BUCKET_UNREACHABLE` | A server could not reach the backup storage. Check it in Settings → Backups. |
+| `FAILOVER_BUCKET_INVALID` | Check the separate bucket: its name, an https endpoint, and both access keys. Another endpoint always needs keys of its own. |
+| `FAILOVER_BUCKET_LOCKED` | This bucket is locked (bucket lock), so nothing in it can be changed. Failover changes small records all the time. Leave the lock as it is and choose a separate bucket without one for failover. |
+| `FAILOVER_BUCKET_NOT_OWN` | These servers use the backup storage. Change its access keys in Settings → Backups. |
+| `FAILOVER_BUCKET_UNREACHABLE` | A server could not reach the storage. Check its settings and access keys: Settings → Backups, or the separate bucket you entered. |
 | `FAILOVER_BUCKET_UNSUITABLE` | This storage cannot refuse a second write to the same file (conditional writes), so it cannot decide which server may run an app. Cloudflare R2 and AWS S3 can. |
 | `FAILOVER_BUSY` | Failover is already changing this app. Try again in a moment. |
 | `FAILOVER_GROUP_UNKNOWN` | The server does not know this app's failover yet. Try again in a minute. |
@@ -143,7 +146,7 @@ Generated from the error catalog in the server code. `code` never changes with t
 | `FAILOVER_NOT_HERE` | Failover: the app may not run on this server right now. It moved to the other one, or this server lost its permission. |
 | `FAILOVER_NOT_PAIRED` | &#123;&#123;server&#125;&#125; has no standby server yet. An admin can pair it in Settings → Servers. |
 | `FAILOVER_NOT_PROTECTED` | This app is not protected by failover. |
-| `FAILOVER_NO_BUCKET` | Failover needs a backup storage: both servers write there who is in charge. Set it up in Settings → Backups. |
+| `FAILOVER_NO_BUCKET` | Failover needs a storage where both servers write who is in charge. Set up the backups in Settings → Backups, or enter a separate bucket with its endpoint and access keys. |
 | `FAILOVER_NO_ROOM` | The other server has too little free disk space for a copy of the data: &#123;&#123;needed&#125;&#125; GB are needed, &#123;&#123;free&#125;&#125; GB are free. |
 | `FAILOVER_OTHER_APP` | &#123;&#123;app&#125;&#125; uses the same database and would have to move along, but failover cannot protect it. The reason is shown in &#123;&#123;app&#125;&#125; under Manage. |
 | `FAILOVER_PAIR_CHANGED` | The server belongs to another pair by now. Reload the page. |

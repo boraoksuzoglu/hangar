@@ -22,14 +22,15 @@ import {
   type DeployInput,
   type RunImageInput,
 } from '../apps/apps.ts';
-import { backupConfig } from '../backups/backup.ts';
+import { backupConfig, type S3 } from '../backups/backup.ts';
 import { agentConfig } from '../lib/config.ts';
 import { run, tail, withLock } from '../lib/exec.ts';
 import { importCerts } from './certs.ts';
 import { unprotectProject } from './projects.ts';
 import { refreshPanel } from './panel.ts';
 import { roomFor, unprotectService } from './services.ts';
-import { bucketRecords, conditionalWrites } from './bucket.ts';
+import { bucketRecords, BucketLocked, conditionalWrites } from './bucket.ts';
+import { readOwnBucket, recordsPlace, samePlace, type OwnBucket } from './place.ts';
 import { dockerApi } from './docker.ts';
 import { KILL_MS } from './guard.ts';
 import { linkClient } from './link.ts';
@@ -55,11 +56,23 @@ const isPort = (p: unknown): p is number => Number.isInteger(p) && (p as number)
 
 // ---------------- the pair ----------------
 
-/** Whether this server can be paired: its backup storage has to refuse a write that comes second. */
-export async function failoverCheck() {
-  const { s3 } = backupConfig();
+function placeOf(input: unknown): { own?: OwnBucket; s3: S3 } {
+  let own: OwnBucket | undefined;
+  try {
+    own = readOwnBucket(input);
+  } catch (e) {
+    throw new AgentError(400, (e as Error).message, 'FAILOVER_BUCKET_INVALID');
+  }
+  const s3 = recordsPlace(backupConfig().s3, own);
   if (!s3) throw new AgentError(409, 'failover needs a backup storage (Settings → Backups)', 'FAILOVER_NO_BUCKET');
+  return { own, s3 };
+}
+
+/** Whether this server can be paired: the storage has to refuse a write that comes second. */
+export async function failoverCheck(input: { bucket?: unknown } = {}) {
+  const { s3 } = placeOf(input.bucket);
   const ok = await conditionalWrites(bucketRecords(s3)).catch((e) => {
+    if (e instanceof BucketLocked) throw new AgentError(409, e.message, 'FAILOVER_BUCKET_LOCKED');
     throw new AgentError(502, (e as Error).message, 'FAILOVER_BUCKET_UNREACHABLE');
   });
   if (!ok)
@@ -72,7 +85,7 @@ export async function failoverCheck() {
   return { bucket: `${s3.endpoint}/${s3.bucket}`, arch: process.arch };
 }
 
-export async function failoverPair(input: Partial<FailoverConfig>) {
+export async function failoverPair(input: Partial<FailoverConfig> & { bucket?: unknown }) {
   const { me, peer, key, listen, to } = input;
   if (typeof me !== 'string' || typeof peer !== 'string' || !ID_RE.test(me) || !ID_RE.test(peer) || me === peer)
     throw bad('server name');
@@ -81,8 +94,7 @@ export async function failoverPair(input: Partial<FailoverConfig>) {
   const cur = store.config();
   if (cur && cur.me !== me)
     throw new AgentError(409, 'this server is already paired with another one', 'FAILOVER_ALREADY_PAIRED');
-  const { s3 } = backupConfig();
-  if (!s3) throw new AgentError(409, 'failover needs a backup storage', 'FAILOVER_NO_BUCKET');
+  const { own, s3 } = placeOf(input.bucket);
   if (!cur && !(await portIsFree(listen!.port)))
     throw new AgentError(409, `port ${listen!.port} is taken on this server`, 'FAILOVER_PORT_TAKEN', {
       port: listen!.port,
@@ -94,11 +106,16 @@ export async function failoverPair(input: Partial<FailoverConfig>) {
     listen: listen!,
     to: to!,
     s3,
+    own,
     dns: cur?.dns ?? null,
     ips: cur?.ips ?? { v4: null, v6: null },
     groups: cur?.groups ?? [],
   });
-  await startGuard(true);
+  // New access keys alone reach the running guard by themselves (guard.ts).
+  const link = (c: Pick<FailoverConfig, 'peer' | 'key' | 'listen' | 'to'>) =>
+    JSON.stringify([c.peer, c.key, c.listen.host, c.listen.port, c.to.host, c.to.port]);
+  const onlyKeys = !!cur && samePlace(s3, cur.s3) && link(cur) === link({ peer, key, listen: listen!, to: to! });
+  await startGuard(!onlyKeys);
   return { ok: true };
 }
 
@@ -154,7 +171,7 @@ export async function failoverGroups(input: { groups?: unknown; dns?: unknown; i
     dns: dns ? { api: dns.api, token: dns.token, proxied: dns.proxied === true } : null,
     ips: { v4: ips.v4 ?? null, v6: ips.v6 ?? null },
     rev: '',
-    s3: sameBucket(c.s3),
+    s3: currentKeys(c),
   });
   const done = await guardCall('POST', '/reload', {}, 60_000);
   // Only now: until the guard knows it, the core has to send it again.
@@ -164,14 +181,14 @@ export async function failoverGroups(input: { groups?: unknown; dns?: unknown; i
 }
 
 // New access keys for the same place are taken over; another place never.
-function sameBucket(cur: FailoverConfig['s3']) {
-  const { s3 } = backupConfig();
-  return s3 && s3.endpoint === cur.endpoint && s3.bucket === cur.bucket ? s3 : cur;
+function currentKeys(c: FailoverConfig) {
+  const now = recordsPlace(backupConfig().s3, c.own);
+  return now && samePlace(now, c.s3) ? now : c.s3;
 }
 
 function newKeys() {
   const c = store.config();
-  if (c && JSON.stringify(sameBucket(c.s3)) !== JSON.stringify(c.s3)) store.saveConfig({ ...c, s3: sameBucket(c.s3) });
+  if (c && JSON.stringify(currentKeys(c)) !== JSON.stringify(c.s3)) store.saveConfig({ ...c, s3: currentKeys(c) });
 }
 
 /** The pair ends. What runs here goes on as an ordinary app; copies for the other server go. */
@@ -217,14 +234,13 @@ const running = async (container: string) => (await dockerApi().list([], [contai
 export async function failoverStatus() {
   const c = store.config();
   if (!c) return { paired: false };
-  const { s3 } = backupConfig();
   return {
     paired: true,
     me: c.me,
     arch: process.arch,
     build: agentConfig().buildCommit || null,
     rev: c.rev ?? '',
-    bucketChanged: !s3 || s3.endpoint !== c.s3.endpoint || s3.bucket !== c.s3.bucket,
+    bucketChanged: !samePlace(recordsPlace(backupConfig().s3, c.own), c.s3),
     guard: await guardCall<object>('GET', '/status').catch((e) => ({ error: (e as Error).message })),
   };
 }

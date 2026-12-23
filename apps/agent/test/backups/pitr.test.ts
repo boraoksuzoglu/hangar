@@ -943,6 +943,25 @@ test('failover: WAL of the time before a takeover goes to its archive, from a se
   store.removeDatabase('sb-demo');
 });
 
+test('failover: a base backup that a switch cut off does not hold up the one after the next takeover', async () => {
+  reset();
+  fs.rmSync(genDir(), { recursive: true, force: true });
+  const bases = () => fs.existsSync(path.join(genDir(), 'base')) && fs.readdirSync(path.join(genDir(), 'base')).length;
+  setMarker({ generation: GEN, systemId: SYSID, lastBase: undefined, lastBaseAttempt: undefined });
+  fs.writeFileSync(flag('timeline'), '2');
+  fs.writeFileSync(flag('fail-upload'), '');
+  await P.pitrTick();
+  fs.rmSync(flag('fail-upload'));
+  assert.deepEqual([marker().lastBase, marker().attemptTimeline], [undefined, 2]);
+  await P.pitrTick();
+  assert.ok(!marker().lastBase, 'the same database waits before it tries again');
+  fs.writeFileSync(flag('timeline'), '4');
+  await P.pitrTick();
+  fs.rmSync(flag('timeline'));
+  assert.ok(marker().lastBase);
+  assert.ok(bases());
+});
+
 test('failover: the server that took over starts with a base backup, and both name one archive', async () => {
   reset();
   fs.rmSync(genDir(), { recursive: true, force: true });

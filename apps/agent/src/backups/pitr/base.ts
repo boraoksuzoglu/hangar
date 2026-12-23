@@ -36,6 +36,7 @@ export async function baseBackupLocked(slug: string) {
       409,
       `the database is not the one this archive belongs to (system identifier ${id.systemId}, archive: ${m.systemId}); turn point-in-time recovery off and on`,
     );
+  await patchMarker(slug, { attemptTimeline: id.timeline });
   await upgradeArchiveCommand(slug).catch(() => {});
   const dir = projectDir(slug);
   const gen = archivePrefix(slug, m);

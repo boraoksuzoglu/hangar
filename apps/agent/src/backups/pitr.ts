@@ -217,14 +217,14 @@ export async function pitrBeforeDelete(slug: string, discard = false) {
 }
 
 // It went on from a copy: what it archives now does not continue the last base.
-async function tookOverSince(slug: string, m: Marker) {
-  if (!m.timeline) return false;
+async function tookOverSince(slug: string, timeline?: number) {
+  if (!timeline) return false;
   const now = await dbIdentity(slug).catch(() => null);
-  return !!now && now.timeline > m.timeline;
+  return !!now && now.timeline > timeline;
 }
 
 // Every minute: ship WAL; once a day: a new base backup (after a failed one,
-// the next try is 30 minutes later). Under the project's lock, so a disable
+// the next try is 30 minutes later, or at once after a takeover). Under the project's lock, so a disable
 // (or a restore of it) never runs alongside.
 let shipping = false;
 
@@ -266,8 +266,14 @@ export async function pitrTick() {
           await upgradeArchiveCommand(slug).catch(() => {});
           await shipOne(slug);
           const failed = !cur.lastBase || cur.lastBase < (cur.lastBaseAttempt ?? '');
-          if (failed && !olderThan(cur.lastBaseAttempt, 30 * 60_000)) return;
-          if (olderThan(cur.lastBase, DAY) || (await tookOverSince(slug, cur))) await baseBackupLocked(slug);
+          // One that a switch or a crash cut off says nothing about this server now.
+          if (
+            failed &&
+            !olderThan(cur.lastBaseAttempt, 30 * 60_000) &&
+            !(await tookOverSince(slug, cur.attemptTimeline))
+          )
+            return;
+          if (olderThan(cur.lastBase, DAY) || (await tookOverSince(slug, cur.timeline))) await baseBackupLocked(slug);
         });
       } catch (e) {
         await patchMarker(slug, { lastError: msgOf(e) }).catch(() => log.error('pitr', `${slug}: ${msgOf(e)}`));

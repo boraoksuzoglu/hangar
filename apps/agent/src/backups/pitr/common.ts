@@ -32,6 +32,7 @@ export type Marker = {
   disabling?: boolean;
   lastBase?: string;
   lastBaseAttempt?: string;
+  attemptTimeline?: number; // the database's at that attempt
   lastShipped?: string;
   lastShippedAt?: string;
   lastError?: string;

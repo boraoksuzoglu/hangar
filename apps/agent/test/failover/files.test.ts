@@ -643,6 +643,24 @@ test('folders: a file is put in its place by the folder that was checked', async
   db.exec('CREATE TABLE secret (x)');
   db.close();
   fs.symlinkSync(path.join(outside, 'theirs.db'), path.join(a.data, 'mine.db'));
+  // One that cannot be used: an error, and no wait for ever.
+  const { execFileSync } = await import('node:child_process');
+  const own = new DatabaseSync(path.join(a.data, 'own.db'));
+  own.exec('CREATE TABLE t (x); INSERT INTO t VALUES (1)');
+  own.close();
+  assert.equal(await snapshot(a.data, 'own.db', at('a', 'to')), true);
+  execFileSync('mkfifo', [path.join(a.data, 'own.db-journal')]);
+  await assert.rejects(snapshot(a.data, 'own.db', at('a', 'to2'), 1_000), /own\.db: SQLite/);
   assert.equal(await snapshot(a.data, 'mine.db', at('a', 'to')), false);
   await assert.rejects(snapshot(a.data, 'out/theirs.db', at('a', 'to')), /not in the folder/);
+});
+
+test('folders: a file that claims to be larger than the disk does not fill it', async () => {
+  fs.writeFileSync(path.join(a.data, 'huge'), '');
+  fs.truncateSync(path.join(a.data, 'huge'), 8 * 1024 ** 4);
+  await assert.rejects(
+    mirror(b).then((e) => assert.equal(e, null)),
+    /not enough free space/,
+  );
+  assert.ok(!fs.existsSync(path.join(b.data, 'huge')));
 });

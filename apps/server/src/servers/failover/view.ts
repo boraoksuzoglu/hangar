@@ -1,7 +1,12 @@
 // Failover as the panel and AI clients see it.
 
 import * as nodes from '../nodes.ts';
+import { getApp } from '../../apps/apps.ts';
 import { cloudflareAccess } from '../../domains/dns.ts';
+import { getService } from '../../services/services.ts';
+import { getProject } from '../../supabase/projects.ts';
+import type { User } from '../../lib/db.ts';
+import { mayAccess } from '../../users/scope.ts';
 import {
   type Pair,
   type Group,
@@ -148,8 +153,9 @@ export function overview() {
  * With what an admin has to know before turning it on: whose Storage files are
  * on the server's disk, and what else keeps files there.
  */
-export async function failoverCard(t: Protectable) {
+export async function failoverCard(user: User, t: Protectable) {
   const view = failoverView(t);
+  if (user.role !== 'admin') return { ...forMember(user, view), filesOnDisk: [], folders: [] };
   if (view.group || !view.paired || view.obstacle) return { ...view, filesOnDisk: [], folders: [] };
   const { apps, services, projects } = together(t);
   const all = await Promise.all(
@@ -161,6 +167,25 @@ export async function failoverCard(t: Protectable) {
   );
   const folders = [...services.filter((s) => partsOf(s).folders), ...apps.filter((a) => a.folders !== '[]')];
   return { ...view, filesOnDisk: all.flat(), folders: folders.map((x) => x.name) };
+}
+
+/** What goes with their app may be somebody else's, and what a machine said is for an admin. */
+function forMember(user: User, view: ReturnType<typeof failoverView>): ReturnType<typeof failoverView> {
+  const g = view.group;
+  if (!g) return { ...view, obstacle: null, together: [] };
+  const services = g.services.filter((x) => mayAccess(user, 'service', getService(x.slug)!));
+  return {
+    ...view,
+    group: {
+      ...g,
+      apps: g.apps.filter((x) => mayAccess(user, 'app', getApp(x.slug)!)),
+      services,
+      projects: g.projects.filter((x) => mayAccess(user, 'project', getProject(x.slug)!)),
+      behind: g.behind.filter((name) => services.some((x) => x.name === name)),
+      dataError: null,
+      details: {},
+    },
+  };
 }
 
 export function failoverView(t: Protectable) {

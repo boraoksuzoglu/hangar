@@ -27,11 +27,13 @@ import { applyRedo, BLOCK, difference, hashes, saveRedo } from './blocks.ts';
 import {
   dropBeside,
   folderInside,
+  MAX_FILES,
   moveTo,
   openInside,
   putInside,
   putSimple,
   rights,
+  roomFor,
   setRights,
   snapshot,
   unless,
@@ -75,7 +77,7 @@ const same = (s: { size: number; mtime: number }, size: number, mtime: number) =
   // A time that was set comes back up to a millisecond off.
   s.size === size && Math.abs(s.mtime - mtime) < 2;
 
-async function* walk(root: string, at = ''): AsyncGenerator<Entry> {
+async function* walk(root: string, at = '', seen = { n: 0 }): AsyncGenerator<Entry> {
   // One that was just emptied. The root itself has to be there: without it
   // (a disk that is not mounted) everything would look deleted.
   const all = at
@@ -84,7 +86,8 @@ async function* walk(root: string, at = ''): AsyncGenerator<Entry> {
   for (const e of all) {
     const file = at ? `${at}/${e.name}` : e.name;
     if (file === TMP) continue;
-    if (e.isDirectory()) yield* walk(root, file);
+    if (++seen.n > MAX_FILES) throw new Error(`more than ${MAX_FILES} files in one folder`);
+    if (e.isDirectory()) yield* walk(root, file, seen);
     else if (e.isFile()) {
       const s = await unless(fs.lstat(path.join(root, file)));
       if (s?.isFile()) yield [file, s.size, Math.floor(s.mtimeMs), Math.floor(s.ctimeMs)];
@@ -418,6 +421,7 @@ export class Files {
     const { key, root, live } = set;
     const tmp = path.join(workOf(set), `${process.pid}-${++count}`);
     await fs.mkdir(path.dirname(tmp), { recursive: true });
+    await roomFor(path.dirname(tmp), size);
     const from = await this.d.stream(`file${live && last ? '!' : ''}:${key}:${file}`).catch((e: Error) => {
       if (e.message === GONE) return null;
       throw e;

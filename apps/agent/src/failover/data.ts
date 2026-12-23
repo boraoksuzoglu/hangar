@@ -273,7 +273,7 @@ export class Databases {
       if (!s.copy?.near || !s.copy.has || !same) return;
       // From the next look on every commit waits, and `mark` is taken then.
       await this.engine(db.pg).setWaits(db.pg, true);
-      w.badSince = this.d.now();
+      if (this.d.guard().synced(g.id) === false) w.badSince = this.d.now();
       return;
     }
     if (w.mark !== null && s.copy?.sync && same) {

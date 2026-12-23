@@ -46,6 +46,27 @@ test('without the key nothing is asked or answered', async () => {
   assert.equal(asked, 0);
 });
 
+test('many who connect and say nothing do not keep the other server out', async () => {
+  const at = await listen({ ask: async () => 'here' });
+  const link = linkClient({ me: 'a', peer: 'b', key }, { ...at, host: '127.0.0.1' });
+  assert.equal(await link.ask('x'), 'here');
+  // From another address than the other server's.
+  const knock = () =>
+    new Promise<net.Socket>((ok) => {
+      const s = net.connect({ ...at, localAddress: '127.0.0.1', host: '127.0.0.1' }, () => ok(s));
+      s.on('error', () => ok(s));
+    });
+  const server = open.at(-1) as unknown as net.Server;
+  const strange = (s: net.Socket) => Object.defineProperty(s, 'remoteAddress', { value: '192.0.2.9' });
+  server.prependListener('connection', strange);
+  const all = await Promise.all([...Array(600)].map(knock));
+  await new Promise((ok) => setTimeout(ok, 200));
+  assert.equal(await new Promise((ok) => server.getConnections((_e, n) => ok(n <= 502))), true);
+  server.off('connection', strange);
+  assert.equal(await link.ask('x'), 'here');
+  all.forEach((s) => s.destroy());
+});
+
 test('a client does not talk to a server without the key', async () => {
   const s = linkServer({ me: 'b', peer: 'a', key: randomBytes(32) }, { ask: async () => 'fooled' });
   open.push(s);

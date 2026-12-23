@@ -9,10 +9,11 @@
 // - The app can put anything into its folder, links included, and this runs
 //   as root: nothing outside the folder is ever read or written.
 
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { backup, DatabaseSync } from 'node:sqlite';
 
 export type Kind = 'f' | 'd' | 'l' | 'q'; // file, folder, link, SQLite database
 export type Extra = { t: Kind; m: number; u: number; g: number; l?: string };
@@ -20,6 +21,7 @@ export type LiveEntry = [file: string, size: number, mtime: number, ctime: numbe
 
 const BESIDE = ['-wal', '-shm', '-journal'];
 const MAGIC = 'SQLite format 3\0';
+export const MAX_FILES = 300_000; // each of them is held in memory while two folders are compared
 
 /** null only when it is not there. Any other error must not pass for a deleted file. */
 export const unless = <T>(work: Promise<T>) =>
@@ -73,17 +75,26 @@ export async function folderInside(root: string, file: string, own?: { u: number
 
 /** Puts a finished file in its place, while the app may be running and changing folders for links. */
 export async function putInside(root: string, file: string, from: string, own?: { u: number; g: number }) {
-  const folder = await folderInside(root, file, own);
+  const folder = await hold(root, await folderInside(root, file, own));
+  try {
+    await fs.rename(from, path.join(folder.at, path.basename(file)));
+  } finally {
+    await folder.close();
+  }
+}
+
+/** Opens a folder in `root`. `at` stays the folder that was checked, whatever its name leads to later. */
+async function hold(root: string, folder: string) {
   const open = await fs.open(folder, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
   try {
-    // By the folder that was opened, not by its name. (macOS: development only.)
     const held = `/proc/self/fd/${open.fd}`;
-    const real = await fs.readlink(held).catch(() => null);
+    const real = await fs.readlink(held).catch(() => null); // (macOS: development only)
     const inside = await fs.realpath(root);
     if (real !== null && real !== inside && !real.startsWith(`${inside}/`)) throw new Error('not in the folder');
-    await fs.rename(from, path.join(real === null ? folder : held, path.basename(file)));
-  } finally {
+    return { at: real === null ? folder : held, close: () => open.close() };
+  } catch (e) {
     await open.close();
+    throw e;
   }
 }
 
@@ -103,78 +114,112 @@ async function isDatabase(root: string, file: string, size: number) {
  * Everything in a folder, each folder before what is in it. `still`: nothing
  * writes to it any more, so databases are plain files with what lies beside them.
  */
-export async function* walkLive(root: string, still: boolean, skip: string[], at = ''): AsyncGenerator<LiveEntry> {
-  const all = at
-    ? ((await unless(fs.readdir(path.join(root, at), { withFileTypes: true }))) ?? [])
-    : await fs.readdir(root, { withFileTypes: true });
-  const names = new Set(all.map((e) => e.name));
-  const databases = new Map<string, boolean>();
-  const database = async (name: string) => {
-    if (!databases.has(name)) {
+export async function* walkLive(
+  root: string,
+  still: boolean,
+  skip: string[],
+  at = '',
+  seen = { n: 0 },
+): AsyncGenerator<LiveEntry> {
+  // A link or gone by now: the next time.
+  const folder = await unless(hold(root, path.join(root, at))).catch((e) => {
+    if (at && (e as NodeJS.ErrnoException).code === 'ELOOP') return null;
+    throw e;
+  });
+  if (!folder) {
+    if (at) return;
+    throw new Error('the folder is missing');
+  }
+  try {
+    const all: string[] = [];
+    for await (const e of await fs.opendir(folder.at)) {
+      if (++seen.n > MAX_FILES) throw new Error(`more than ${MAX_FILES} files in one folder`);
+      all.push(e.name);
+    }
+    const names = new Set(all);
+    const databases = new Map<string, boolean>();
+    const database = async (name: string) => {
+      if (!databases.has(name)) {
+        const s = await unless(fs.lstat(path.join(folder.at, name)));
+        const file = at ? `${at}/${name}` : name;
+        databases.set(name, !!s?.isFile() && (await isDatabase(root, file, s.size)));
+      }
+      return databases.get(name)!;
+    };
+    for (const name of all) {
       const file = at ? `${at}/${name}` : name;
-      const s = await unless(fs.lstat(path.join(root, file)));
-      databases.set(name, !!s?.isFile() && (await isDatabase(root, file, s.size)));
-    }
-    return databases.get(name)!;
-  };
-  for (const e of all) {
-    const file = at ? `${at}/${e.name}` : e.name;
-    if (skip.includes(file)) continue;
-    const s = await unless(fs.lstat(path.join(root, file)));
-    if (!s) continue;
-    const x = (t: Kind, l?: string): Extra => ({ t, m: s.mode & 0o7777, u: s.uid, g: s.gid, ...(l ? { l } : {}) });
-    const times = [Math.floor(s.mtimeMs), Math.floor(s.ctimeMs)] as const;
-    if (s.isDirectory()) {
-      yield [file, 0, ...times, x('d')];
-      yield* walkLive(root, still, skip, file);
-    } else if (s.isSymbolicLink()) {
-      const to = await unless(fs.readlink(path.join(root, file)));
-      if (to) yield [file, 0, ...times, x('l', to)];
-    } else if (s.isFile()) {
-      const end = BESIDE.find((b) => e.name.endsWith(b));
-      const of = end && e.name.slice(0, -end.length);
-      if (of && names.has(of) && (await database(of))) {
-        // Shared memory means nothing without the processes that use it.
-        if (!still || end === '-shm') continue;
+      if (skip.includes(file)) continue;
+      const s = await unless(fs.lstat(path.join(folder.at, name)));
+      if (!s) continue;
+      const x = (t: Kind, l?: string): Extra => ({ t, m: s.mode & 0o7777, u: s.uid, g: s.gid, ...(l ? { l } : {}) });
+      const times = [Math.floor(s.mtimeMs), Math.floor(s.ctimeMs)] as const;
+      if (s.isDirectory()) {
+        yield [file, 0, ...times, x('d')];
+        yield* walkLive(root, still, skip, file, seen);
+      } else if (s.isSymbolicLink()) {
+        const to = await unless(fs.readlink(path.join(folder.at, name)));
+        if (to) yield [file, 0, ...times, x('l', to)];
+      } else if (s.isFile()) {
+        const end = BESIDE.find((b) => name.endsWith(b));
+        const of = end && name.slice(0, -end.length);
+        if (of && names.has(of) && (await database(of))) {
+          // Shared memory means nothing without the processes that use it.
+          if (!still || end === '-shm') continue;
+        }
+        if (still || !(await database(name))) yield [file, s.size, ...times, x('f')];
+        else {
+          // New changes are in the log beside it at first.
+          const wal = await unless(fs.lstat(path.join(folder.at, `${name}-wal`)));
+          const last = wal?.size ? Math.max(s.mtimeMs, wal.mtimeMs) : s.mtimeMs;
+          yield [file, s.size, Math.floor(last), times[1], x('q')];
+        }
       }
-      if (still || !(await database(e.name))) yield [file, s.size, ...times, x('f')];
-      else {
-        // New changes are in the log beside it at first.
-        const wal = await unless(fs.lstat(path.join(root, `${file}-wal`)));
-        const last = wal?.size ? Math.max(s.mtimeMs, wal.mtimeMs) : s.mtimeMs;
-        yield [file, s.size, Math.floor(last), times[1], x('q')];
-      }
+      // Sockets, pipes and devices mean nothing on another server.
     }
-    // Sockets, pipes and devices mean nothing on another server.
+  } finally {
+    await folder.close();
   }
 }
 
-/** SQLite opens by name: the app may have put a link there since it was checked. */
-async function openedInside(root: string, db: DatabaseSync) {
-  // Links are followed first, and the last part is never opened through one.
-  const { file } = db.prepare('PRAGMA database_list').get() as { file: string };
-  if (!file.startsWith(`${await fs.realpath(root)}/`)) return false;
-  const fds = await fs.readdir('/proc/self/fd').catch(() => null); // (macOS: development only)
-  if (!fds) return true;
-  const open = await Promise.all(fds.map((fd) => fs.readlink(`/proc/self/fd/${fd}`).catch(() => '')));
-  return open.includes(file);
-}
+const STUCK_MS = 60_000;
 
 /** A snapshot of a database that is in use, in a file of its own. */
-export async function snapshot(root: string, file: string, to: string) {
+export async function snapshot(root: string, file: string, to: string, stuckMs = STUCK_MS) {
   const open = await openInside(root, file);
   if (!open) return false;
+  const { size } = await open.stat();
   await open.close();
-  // As the owner of the file SQLite makes what lies beside it, if it has to.
-  const db = new DatabaseSync(path.join(root, file), { readOnly: true, timeout: 5_000 });
+  await roomFor(path.dirname(to), size);
+  const script = path.join(import.meta.dirname, 'snapshot.ts');
+  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', script, root, file, to], {
+    env: {},
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  let said = '';
+  child.stderr.on('data', (d) => (said = (said + d).slice(-4_000)));
+  // It may take long, but not without anything being written.
+  let [last, since] = [-1, Date.now()];
+  const watch = setInterval(async () => {
+    const now = (await fs.stat(to).catch(() => null))?.size ?? 0;
+    if (now !== last) [last, since] = [now, Date.now()];
+    else if (Date.now() - since >= stuckMs) child.kill('SIGKILL');
+  }, stuckMs / 10);
   try {
-    if (!(await openedInside(root, db))) throw new Error('not in the folder');
-    // In one go: it would start over with every write in between.
-    await backup(db, to, { rate: 1_000_000_000 });
+    const [code] = (await once(child, 'close')) as [number | null];
+    if (code === null) throw new Error(`${file}: SQLite does not get on with it`);
+    if (code) throw new Error(`${file}: ${/^\w*Error.*: (.+)$/m.exec(said)?.[1] ?? 'SQLite failed'}`);
     return true;
   } finally {
-    db.close();
+    clearInterval(watch);
   }
+}
+
+/** A file can claim to be larger than any disk: it must not fill this one. */
+export async function roomFor(dir: string, size: number) {
+  if (size < 1024 * 1024) return;
+  const s = await fs.statfs(dir);
+  if (s.bavail * s.bsize < size + Math.min(1024 ** 3, (s.blocks * s.bsize) / 20))
+    throw new Error('not enough free space on the disk');
 }
 
 /** Of the folder itself. */

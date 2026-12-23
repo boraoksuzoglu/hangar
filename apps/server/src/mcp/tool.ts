@@ -83,7 +83,7 @@ export const failoverArgs = {
 export async function failoverTool(x: Protectable, a: Record<string, any>, ctx: Ctx) {
   const f = await import('../servers/failover.ts');
   const act = need(a, 'action');
-  if (act === 'status') return f.failoverCard(x);
+  if (act === 'status') return f.failoverCard(ctx.user, x);
   if (ctx.readOnly) throw new HttpError(403, 'MCP_FAILOVER_READ_ONLY');
   if (act === 'protect') return f.protect(ctx.user, x, { wayBack: a.way_back });
   if (act === 'switch') return f.switchOver(ctx.user, x);

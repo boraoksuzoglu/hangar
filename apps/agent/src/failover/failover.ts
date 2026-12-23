@@ -35,6 +35,7 @@ import { dockerApi } from './docker.ts';
 import { KILL_MS } from './guard.ts';
 import { linkClient } from './link.ts';
 import { guardCall, guardSocket, store } from './local.ts';
+import { dropTwins } from './rehearse.ts';
 import { foldersOfApp, volumesDir } from './volumes.ts';
 import { parseFolders, useFolders } from '../apps/folders.ts';
 import { sinceBoot, type FailoverConfig, type FailoverGroup } from './store.ts';
@@ -291,7 +292,7 @@ export function guardArgs(image: string, volumes: string) {
     'no-new-privileges',
     '--read-only',
     '--memory',
-    '256m',
+    '512m',
     // Last to go when the machine runs out of memory.
     '--oom-score-adj',
     '-900',
@@ -369,6 +370,7 @@ export function startFailover() {
   const guard = once('the guard', () => (newKeys(), startGuard()));
   void guard();
   setInterval(guard, 60_000).unref();
+  void once('left-over trials', () => dropTwins())();
   const panel = once('the panel', refreshPanel);
   void panel();
   setInterval(panel, 60_000).unref();

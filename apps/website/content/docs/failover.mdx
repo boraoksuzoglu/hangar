@@ -61,6 +61,7 @@ Files that live on the server's disk are copied too: the persistent folders of a
 - **A planned switch** waits for the last files: nothing is missing.
 - **After a crash**, what was written in the last seconds can be missing. Hangar tells you up to which moment everything is there.
 - **When the lost server returns**, new uploads of WordPress are fetched from it. Whatever else is different there is not mixed in: it is put aside on that server for 14 days, in `/opt/hangar/failover/kept`, and you are told.
+- **Up to 300,000 files** in one folder. With more, nothing of it is copied, and Hangar tells you.
 - **SQLite files** are copied as a consistent snapshot, also while they are in use. A folder that holds the files of another kind of database is not safe to copy this way: use a database service for that.
 
 ## Supabase projects

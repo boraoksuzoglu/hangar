@@ -30,6 +30,8 @@ const TLS = {
   ciphers: 'TLS_AES_128_GCM_SHA256:TLS_CHACHA20_POLY1305_SHA256',
 };
 const MAX_BODY = 1024 * 1024;
+const HANDSHAKE_MS = 5_000;
+const MAX_STRANGERS = 500; // connections that have not shown the key yet
 const IDLE_MS = 5 * 60_000; // Docker may take its time with a large layer
 
 export type LinkHandlers = {
@@ -66,7 +68,7 @@ export function linkServer(k: LinkKey, handlers: LinkHandlers) {
     {
       ...TLS,
       pskCallback: (_s: TLSSocket, identity: string) => (identity === k.peer ? k.key : null),
-      handshakeTimeout: 5_000,
+      handshakeTimeout: HANDSHAKE_MS,
     },
     async (req, res) => {
       const answer = (status: number, body: unknown) => {
@@ -113,6 +115,23 @@ export function linkServer(k: LinkKey, handlers: LinkHandlers) {
   });
   // Anyone can knock on the port; a failed handshake costs nothing further.
   server.on('tlsClientError', (_e, s) => s.destroy());
+  // Nor do many who say nothing: only the other server ever gets past the
+  // handshake, so whoever comes from its address is not counted with them.
+  let strangers = 0;
+  let peer: string | undefined;
+  server.on('secureConnection', (s) => (peer = s.remoteAddress));
+  server.prependListener('connection', (s: Socket) => {
+    if (s.remoteAddress === peer && peer) return;
+    if (strangers >= MAX_STRANGERS) return void s.destroy();
+    strangers++;
+    let counted = true;
+    const known = () => {
+      if (counted) strangers--;
+      counted = false;
+    };
+    s.once('close', known);
+    setTimeout(known, HANDSHAKE_MS).unref();
+  });
   server.maxConnections = 5_000;
   server.requestTimeout = 60_000;
   return server;

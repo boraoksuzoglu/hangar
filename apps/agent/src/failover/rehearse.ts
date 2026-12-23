@@ -17,7 +17,7 @@ import { store } from './local.ts';
 
 type Inspected = {
   Image: string;
-  Config: Record<string, unknown>;
+  Config: Record<string, unknown> & { Labels?: Record<string, string> | null };
   HostConfig: Record<string, unknown>;
   Mounts: { Type: string; Source: string; Name?: string; Destination: string }[];
 };
@@ -34,9 +34,20 @@ export function twinOf(c: Inspected) {
   return {
     Image: c.Image,
     ...pick(c.Config, ['Env', 'Cmd', 'Entrypoint', 'User', 'WorkingDir', 'Tty']),
-    Labels: { [LABEL]: '1' },
+    // Those of the image come on top: with one that says it is a container of Hangar it would be taken for that.
+    Labels: { ...Object.fromEntries(Object.keys(c.Config.Labels ?? {}).map((l) => [l, ''])), [LABEL]: '1' },
     HostConfig: {
-      ...pick(c.HostConfig, ['Memory', 'MemorySwap', 'NanoCpus', 'PidsLimit', 'ShmSize', 'Tmpfs', 'Ulimits', 'Init']),
+      ...pick(c.HostConfig, [
+        'Memory',
+        'MemorySwap',
+        'NanoCpus',
+        'PidsLimit',
+        'ShmSize',
+        'Tmpfs',
+        'Ulimits',
+        'Init',
+        'LogConfig',
+      ]),
       ...pick(c.HostConfig, ['CapAdd', 'CapDrop', 'SecurityOpt', 'ReadonlyRootfs']),
       NetworkMode: 'none',
       RestartPolicy: { Name: 'no' },
@@ -47,13 +58,18 @@ export function twinOf(c: Inspected) {
   };
 }
 
+const remove = (docker: DockerApi, id: string) => docker.call('DELETE', `/containers/${id}?force=1&v=1`, 30_000);
+
+/** What an agent that was stopped in the middle left behind. */
+export async function dropTwins(docker = dockerApi()) {
+  const filters = encodeURIComponent(JSON.stringify({ label: [LABEL] }));
+  for (const c of (await docker.call('GET', `/containers/json?all=1&filters=${filters}`, 10_000)) as { Id: string }[])
+    await remove(docker, c.Id).catch(() => {});
+}
+
 /** Why one of these containers could not be started; null: all could. */
 export async function rehearse(docker: DockerApi, names: string[], watchMs = WATCH_MS): Promise<string | null> {
-  // What an agent that was stopped in the middle left behind.
-  const filters = encodeURIComponent(JSON.stringify({ label: [LABEL] }));
-  const remove = (id: string) => docker.call('DELETE', `/containers/${id}?force=1&v=1`, 30_000);
-  for (const c of (await docker.call('GET', `/containers/json?all=1&filters=${filters}`, 10_000)) as { Id: string }[])
-    await remove(c.Id).catch(() => {});
+  await dropTwins(docker);
   for (const name of names) {
     const c = (await docker.call('GET', `/containers/${encodeURIComponent(name)}/json`, 10_000)) as Inspected;
     const { Id } = (await docker.call('POST', '/containers/create', 30_000, twinOf(c))) as { Id: string };
@@ -69,7 +85,7 @@ export async function rehearse(docker: DockerApi, names: string[], watchMs = WAT
     } catch (e) {
       return `${name}: ${(e as Error).message}`;
     } finally {
-      await remove(Id).catch(() => {});
+      await remove(docker, Id).catch(() => {});
     }
   }
   return null;
@@ -79,10 +95,10 @@ export async function rehearse(docker: DockerApi, names: string[], watchMs = WAT
 export async function rehearseCopies(input: { apps?: unknown }) {
   const slugs = Array.isArray(input.apps) ? input.apps.map(String) : [];
   const docker = dockerApi();
-  // Never beside what runs: this server may have taken over a moment ago.
-  if ((await docker.list(slugs)).some((b) => b.running))
-    throw new AgentError(409, 'it runs on this server', 'FAILOVER_RUNS_HERE');
   for (const slug of slugs) {
+    // Never beside what runs: this server may have taken over a moment ago.
+    if ((await docker.list(slugs)).some((b) => b.running))
+      throw new AgentError(409, 'it runs on this server', 'FAILOVER_RUNS_HERE');
     const d = store.desired(slug);
     // The panel's copy is the image this agent runs from.
     if (!d || slug === PANEL) continue;

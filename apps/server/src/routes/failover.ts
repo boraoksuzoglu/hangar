@@ -30,7 +30,9 @@ failoverRoutes.delete('/failover/pairs/:id', adminOnly, async (c) => {
   return c.json({ ok: true });
 });
 
-failoverRoutes.get('/failover/panel', adminOnly, async (c) => c.json(await failover.failoverCard(failover.panel())));
+failoverRoutes.get('/failover/panel', adminOnly, async (c) =>
+  c.json(await failover.failoverCard(c.get('user'), failover.panel())),
+);
 
 failoverRoutes.put('/failover/panel', adminOnly, async (c) =>
   c.json(await failover.protect(c.get('user'), failover.panel(), await body(c))),
@@ -57,7 +59,9 @@ const protectedProject = (c: Context<Env>): failover.Protectable => ({
   x: projectForUser(c.get('user'), c.req.param('slug') ?? ''),
 });
 
-failoverRoutes.get('/apps/:slug/failover', async (c) => c.json(await failover.failoverCard(protectedApp(c))));
+failoverRoutes.get('/apps/:slug/failover', async (c) =>
+  c.json(await failover.failoverCard(c.get('user'), protectedApp(c))),
+);
 
 failoverRoutes.put('/apps/:slug/failover', adminOnly, async (c) =>
   c.json(await failover.protect(c.get('user'), protectedApp(c), await body(c))),
@@ -72,7 +76,9 @@ failoverRoutes.post('/apps/:slug/failover/switch', adminOnly, async (c) =>
   c.json(await failover.switchOver(c.get('user'), protectedApp(c))),
 );
 
-failoverRoutes.get('/services/:slug/failover', async (c) => c.json(await failover.failoverCard(protectedService(c))));
+failoverRoutes.get('/services/:slug/failover', async (c) =>
+  c.json(await failover.failoverCard(c.get('user'), protectedService(c))),
+);
 
 failoverRoutes.put('/services/:slug/failover', adminOnly, async (c) =>
   c.json(await failover.protect(c.get('user'), protectedService(c), await body(c))),
@@ -87,7 +93,9 @@ failoverRoutes.post('/services/:slug/failover/switch', adminOnly, async (c) =>
   c.json(await failover.switchOver(c.get('user'), protectedService(c))),
 );
 
-failoverRoutes.get('/projects/:slug/failover', async (c) => c.json(await failover.failoverCard(protectedProject(c))));
+failoverRoutes.get('/projects/:slug/failover', async (c) =>
+  c.json(await failover.failoverCard(c.get('user'), protectedProject(c))),
+);
 
 failoverRoutes.put('/projects/:slug/failover', adminOnly, async (c) =>
   c.json(await failover.protect(c.get('user'), protectedProject(c), await body(c))),

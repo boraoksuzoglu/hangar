@@ -34,7 +34,7 @@ test('the twin of a copy: the same program, without a network, a label or a plac
     Image: 'sha256:abc',
     Env: ['DATABASE_URL=postgres://zz'],
     Cmd: ['node', 'server.js'],
-    Labels: { 'hangar.rehearsal': '1' },
+    Labels: { 'hangar.app': '', 'hangar.rehearsal': '1' },
     HostConfig: {
       Memory: 512,
       CapDrop: ['ALL'],

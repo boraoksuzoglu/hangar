@@ -21,6 +21,9 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 ### Security
 
 - Failover with persistent folders: a program inside a protected app could make the failover guard write to files outside the app's folder. This matters if people you do not fully trust have apps on servers with failover. Nothing changes for installations without failover.
+- Failover: such a program could also hold up the guard for all apps, with a pipe or a very large number of files in its folder, or fill the other server's disk with a file that only claims to be large. A folder is now copied up to 300,000 files, and only what fits on the disk.
+- Failover: many connections to the port between the two servers that never say anything no longer keep the other server out.
+- Failover: people who are not admins see only their own apps and services on the failover card, and no messages from the servers.
 
 ### Fixed
 

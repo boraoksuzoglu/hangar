@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import type { User } from '../../src/lib/db.ts';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hangar-failover-'));
 process.env.HANGAR_DATA = dir;
@@ -312,7 +313,7 @@ test('at night it really goes back: once, and only when all is well', async () =
   seen.clear();
 });
 
-test('an app with a database: everything that uses it moves together', () => {
+test('an app with a database: everything that uses it moves together', async () => {
   db.exec(`
     INSERT INTO services (id, slug, name, template, owner_id, port, status) VALUES (1, 'orders', 'Orders', 'postgres', 1, 54600, 'running');
     INSERT INTO services (id, slug, name, template, owner_id, port, status) VALUES (2, 'cache', 'Cache', 'redis', 1, 54601, 'running');
@@ -338,6 +339,26 @@ test('an app with a database: everything that uses it moves together', () => {
   `);
   assert.throws(() => notInFailover(getService('orders')!), { code: 'FAILOVER_SERVICE_PROTECTED' });
   notInFailover(getService('cache')!);
+  // Its owner is told about their own app, not about what somebody else has beside it.
+  db.exec(`
+    INSERT INTO users (id, email, password_hash, role) VALUES (9, 'member@example.com', 'x', 'member');
+    UPDATE apps SET owner_id = 9 WHERE slug = 'blog';
+  `);
+  const blog = { kind: 'app' as const, x: getApp('blog')! };
+  const { copy } = db.prepare("SELECT copy FROM failover_groups WHERE tag = 'gdata'").get() as { copy: string };
+  const setCopy = (x: string) => db.prepare("UPDATE failover_groups SET copy = ? WHERE tag = 'gdata'").run(x);
+  setCopy(JSON.stringify({ error: 'as it said' }));
+  const card = async (id: number, role: string) => (await F.failoverCard({ id, role } as User, blog)).group!;
+  const [all, own] = [await card(1, 'admin'), await card(9, 'member')];
+  assert.deepEqual(
+    all.services.map((x) => x.slug),
+    ['orders'],
+  );
+  assert.equal(all.details['copy-failed'], 'as it said');
+  assert.deepEqual([own.apps.map((x) => x.slug), own.services, own.behind, own.details], [['blog'], [], [], {}]);
+  assert.ok(own.problems.includes('copy-failed'), 'but that there is a problem');
+  db.exec("UPDATE apps SET owner_id = 1 WHERE slug = 'blog'");
+  setCopy(copy);
   const moved = { paired: true, guard: { groups: [{ id: 'gdata', owner: 'ptest-b', epoch: 2, missing: [] }] } };
   assert.equal(F.follow(pair, [null, moved as never]), true);
   assert.deepEqual([getApp('blog')!.server_id, getService('orders')!.server_id], [7, 7]);
@@ -353,7 +374,8 @@ test('a service with an address of its own, without any app', async () => {
   assert.deepEqual(F.failoverView(site).together, []);
   assert.equal(F.failoverView(site).obstacle, null);
   assert.equal(F.failoverView({ kind: 'service', x: getService('stats')! }).obstacle!.code, 'FAILOVER_SERVICE_KIND');
-  assert.deepEqual((await F.failoverCard(site)).folders, ['Site']);
+  const admin = { id: 1, role: 'admin' } as User;
+  assert.deepEqual((await F.failoverCard(admin, site)).folders, ['Site']);
   db.exec(`
     INSERT INTO failover_groups (id, tag, pair_id, home) VALUES (5, 'gsite', 1, NULL);
     INSERT INTO failover_members (group_id, kind, slug) VALUES (5, 'service', 'site');

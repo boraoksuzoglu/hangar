@@ -417,6 +417,28 @@ test('a copy that does not start any more is made anew', async () => {
   assert.ok(x.dbs.a.synced(group));
 });
 
+test('nobody waits any more, for whatever reason: that goes on record before anything else', async () => {
+  const x = world();
+  await x.tick(40);
+  assert.ok(x.w.sync);
+  x.steps();
+  x.w.bucket = false;
+  Object.assign(x.s.a, { waits: false, waiting: false });
+  // Confirmed after the look that found the copy complete, and before they wait again.
+  x.w.answering = async () => {
+    x.w.stall = true;
+    x.commit();
+  };
+  await x.tick(3);
+  assert.deepEqual([x.w.confirmed, x.s.a.waits], [[1], true]);
+  x.w.bucket = true;
+  await x.tick(3);
+  assert.equal(x.w.sync, false);
+  x.w.stall = false;
+  await x.tick(40);
+  assert.deepEqual([x.w.sync, x.s.a.waits], [true, true]);
+});
+
 test('a copy that is connected but never gets there does not hold up the database', async () => {
   const x = world();
   await x.tick(40);

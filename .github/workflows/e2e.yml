@@ -8,7 +8,9 @@ name: E2E
 # Two more jobs use two servers: one moves an app between them
 # (tests/ci/e2e-move.mjs), one lets them fail (tests/ci/e2e-failover.mjs, and
 # e2e-failover-data.mjs for an app with a database, e2e-failover-project.mjs
-# for a Supabase project).
+# for a Supabase project, e2e-failover-update.mjs for an update from the last
+# release meanwhile, e2e-failover-faults.mjs for a slow line, a full disk, a
+# frozen server and failures in any order).
 # Another job lets a database with a live copy fail (tests/ci/failover-pg.mjs).
 #
 # The script is destructive, so it only ever runs on a GitHub-hosted runner:

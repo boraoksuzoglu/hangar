@@ -25,12 +25,13 @@ const { renderCaddyfile } = await import('../../src/proxy/caddy.ts');
 const app = { container: 'hangar-app-web-1', port: 4001, workers: [], stopped: false, deploy: 1 };
 
 /** A guard that answers `allowed` and remembers what it was asked. */
-function fakeGuard(allowed: boolean) {
+function fakeGuard(allowed: boolean, lease = Infinity) {
   const asked: { app: string; ms: number }[] = [];
   const server = http.createServer(async (req, res) => {
     let raw = '';
     for await (const c of req) raw += c;
     assert.equal(req.headers.authorization, 'Bearer zz-test-token');
+    if (req.url === '/status') return res.end(JSON.stringify({ health: { lease, promise: null } }));
     asked.push(JSON.parse(raw));
     res.end(JSON.stringify({ protected: true, allowed }));
   });
@@ -96,6 +97,11 @@ test('with the guard gone the agent ends what may no longer run', async () => {
   store.saveState({ ok: 1_000_000 });
   await watchGuard(1_020_000, docker);
   assert.deepEqual(killed, []);
+  // It has one, but could not write that down (a full disk).
+  const guard = await fakeGuard(true, 5_000);
+  await watchGuard(1_200_000, docker);
+  assert.deepEqual(killed, []);
+  guard.close();
   await watchGuard(1_200_000, docker);
   assert.deepEqual(killed, ['hangar-app-web-2']);
 });

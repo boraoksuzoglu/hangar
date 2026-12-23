@@ -12,6 +12,15 @@ import path from 'node:path';
 
 const SRC = path.resolve(import.meta.dirname, '../..');
 
+const DOCKERD = 'dockerd --host=unix:///var/run/docker.sock';
+const ownDisk = (size) =>
+  [
+    'mkdir -p /disk /opt/hangar /var/lib/docker',
+    `if [ ! -f /disk.img ]; then apk add --no-cache e2fsprogs >/dev/null && truncate -s ${size} /disk.img && mkfs.ext4 -qm 0 /disk.img; fi`,
+    'at=$(losetup -f) && { [ -b $at ] || mknod $at b 7 ${at#/dev/loop}; } && mount -o loop /disk.img /disk',
+    'mkdir -p /disk/hangar /disk/docker && mount --bind /disk/hangar /opt/hangar && mount --bind /disk/docker /var/lib/docker',
+  ].join(' && ');
+
 /** `name`: of the test (its containers, network and host names carry it). */
 export function twoServers(name) {
   const P = `hangar-e2e-${name}`;
@@ -160,8 +169,12 @@ export function twoServers(name) {
     port = Number(docker('port', server, '8000').split(':').pop());
   };
 
-  /** Installs both; returns the backup key and the second server's id. */
-  async function setUp() {
+  /**
+   * Installs both; returns the backup key and the second server's id. `ref`:
+   * another version than HEAD. `disk`: the second server gets one of this
+   * size at /disk, with everything of Docker and Hangar on it, that can be filled.
+   */
+  async function setUp({ ref, disk } = {}) {
     step('two empty servers and a backup store');
     removeAll();
     docker('network', 'create', NET);
@@ -195,8 +208,9 @@ export function twoServers(name) {
         'DOCKER_TLS_CERTDIR=',
         ...more,
         'docker:29-dind',
-        'dockerd',
-        '--host=unix:///var/run/docker.sock',
+        ...(disk && name === SECOND
+          ? ['sh', '-c', `${ownDisk(disk)} && exec dockerd-entrypoint.sh ${DOCKERD}`]
+          : DOCKERD.split(' ')),
       );
     server(MAIN, `panel.${name}.test`, '-p', '127.0.0.1::8000', '-v', `${SRC}:/checkout:ro`);
     server(SECOND, `second.${name}.test`, '-p', '127.0.0.1::8000');
@@ -236,6 +250,7 @@ export function twoServers(name) {
       MAIN,
       'install',
       `git config --global --add safe.directory '*' && git clone -q /checkout /opt/hangar/src &&
+     ${ref ? `git -C /opt/hangar/src checkout -q ${ref} &&` : ''}
      HANGAR_PANEL_URL=http://${PANEL} HANGAR_ALLOW_INSECURE_PANEL=1 HANGAR_PROXY_MODE=caddy HANGAR_CADDY_LOCAL_CERTS=true \
      HANGAR_BACKUP_AGE_RECIPIENT=${recipient} HANGAR_YES=1 HANGAR_QUIET=1 /opt/hangar/src/install.sh`,
     );

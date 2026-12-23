@@ -82,7 +82,7 @@ jobs:
     name: Two servers (${{ matrix.name }})
     if: github.event_name != 'schedule' || github.repository == 'boraoksuzoglu/hangar'
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -93,6 +93,9 @@ jobs:
           - { name: failover of a project with files on disk, script: e2e-failover-project.mjs, args: --disk }
           - { name: failover of WordPress and services with files, script: e2e-failover-services.mjs }
           - { name: failover of the panel, script: e2e-failover-panel.mjs }
+          - { name: an update while failover protects, script: e2e-failover-update.mjs }
+          - { name: failover with a slow line and a full disk, script: e2e-failover-faults.mjs }
+          - { name: failover with random failures, script: e2e-failover-faults.mjs, args: --random }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,6 +104,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+      - name: A slow line for the tests
+        if: contains(matrix.script, 'faults')
+        run: sudo modprobe sch_netem || { sudo apt-get update -q && sudo apt-get install -yq "linux-modules-extra-$(uname -r)" && sudo modprobe sch_netem; }
       - name: Kill, cut off and switch two servers
         run: node "tests/ci/$SCRIPT" ${ARGS:+"$ARGS"}
         env:

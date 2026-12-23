@@ -8,179 +8,23 @@
 // leaves them). The committed state (HEAD) is tested. Needs: Docker, Node 24,
 // ~7 GB disk. Takes about 20 minutes: the waiting times are the real ones.
 
-import { execFileSync, spawn } from 'node:child_process';
-import fs from 'node:fs';
-import path from 'node:path';
+import { notesApp } from './notes-app.mjs';
 import { twoServers } from './two-servers.mjs';
 
 const t2 = twoServers('fodata');
-const { NET, MAIN, SECOND, work, step, check, sleep, docker, on, tryOn, until, api, must, freshCode } = t2;
-const SITE = 'notes.fodata.test';
-const DB = 'hangar-svc-notes-db';
-
-// No packages from the network: psql and busybox are all it needs.
-const FILES = {
-  Dockerfile: `FROM postgres:17-alpine
-COPY run.sh answer.sh /
-USER postgres
-ENTRYPOINT ["sh", "/run.sh"]
-`,
-  'run.sh': `until psql "$DATABASE_URL" -qc 'CREATE TABLE IF NOT EXISTS notes (n bigint PRIMARY KEY)'; do sleep 1; done
-exec nc -lk -p "\${PORT:-3000}" -e sh /answer.sh
-`,
-  'answer.sh': `read -r _ path _
-while read -r h && [ "$h" != "$(printf '\\r')" ]; do :; done
-q() { psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atqc "$1" 2>&1; }
-case $path in
-  /add/*) body=$(q "INSERT INTO notes VALUES (\${path#/add/}) RETURNING n") && code=200 ;;
-  /count) body=$(q 'SELECT count(*) FROM notes') && code=200 ;;
-  *) body=$(q 'SELECT 1') && code=200 ;;
-esac
-printf 'HTTP/1.1 %s x\\r\\nContent-Length: %s\\r\\nConnection: close\\r\\n\\r\\n%s' "\${code:-500}" "\${#body}" "$body"
-`,
-};
-
-const visit = (s, at = '/') =>
-  tryOn(
-    s,
-    'curl',
-    ...['-sk', '-m', '70', '-w', ' %{http_code}', '--resolve', `${SITE}:443:127.0.0.1`, `https://${SITE}${at}`],
-  );
-const running = (s) => {
-  const r = tryOn(s, 'docker', 'ps', '-q', '--filter', 'label=hangar.app=notes');
-  return !r.startsWith('error') && r !== '';
-};
-const sql = (s, q) => on(s, 'docker', 'exec', DB, 'psql', '-U', 'app', '-d', 'app', '-Atc', q);
-const view = async () => (await must('GET', '/apps/notes/failover')).group;
-const ready = (where) =>
-  until(`the copy to be complete (app on ${where})`, 420, async () => {
-    const g = await view().catch(() => null);
-    return (
-      g?.server === where &&
-      g.state === 'ready' &&
-      g.data === 'complete' &&
-      !g.problems.some((p) => p !== 'dns-by-hand') &&
-      g
-    );
-  });
-
-// ---- the writers ----
-const confirmed = new Set();
-const errors = [];
-let slowest = 0;
-let last = 0;
-const writers = [];
-let next = 0;
-function write(s) {
-  let stop = false;
-  const loop = () => {
-    const from = ++next * 1_000_000;
-    const c = spawn('docker', [
-      'exec',
-      s,
-      'sh',
-      '-c',
-      `i=${from}; while :; do i=$((i+1)); r=$(curl -sk -m 90 -w ' %{http_code}' --resolve ${SITE}:443:127.0.0.1 https://${SITE}/add/$i); echo "$i $r" | tr '\\n' ' '; echo; sleep 0.1; done`,
-    ]);
-    let rest = '';
-    c.stdout.on('data', (d) => {
-      const lines = (rest + d).split('\n');
-      rest = lines.pop(); // (not complete yet)
-      for (const line of lines) {
-        const [n, body, code] = line.trim().split(' ');
-        if (code === '200' && body === n) {
-          confirmed.add(Number(n));
-          if (last) slowest = Math.max(slowest, Date.now() - last);
-          last = Date.now();
-        } else errors.push(`${s === MAIN ? 'main' : 'second'}: ${line.trim().slice(0, 120)}`);
-      }
-    });
-    c.on('close', () => !stop && setTimeout(loop, 1000));
-    writers.push(() => ((stop = true), c.kill()));
-  };
-  loop();
-}
-/** What was confirmed until now has to be in the database that runs on `s`. */
-function nothingLost(s, when) {
-  const mine = [...confirmed];
-  const there = new Set(sql(s, 'SELECT n FROM notes').split('\n').map(Number));
-  const gone = mine.filter((n) => !there.has(n));
-  check(`nothing is lost ${when} (${mine.length} confirmed)`, mine.length > 0 && !gone.length, gone.join(' '));
-}
-async function writesGoOn(what, seconds) {
-  const from = confirmed.size;
-  await until(what, seconds, () => confirmed.size > from + 5);
-}
-
-// ---- never two databases that take writes ----
-const seen = { both: 0, looks: 0 };
-const watchers = [];
-function watch() {
-  const state = new Map();
-  for (const s of [MAIN, SECOND]) {
-    let stop = false;
-    const loop = () => {
-      const c = spawn('docker', [
-        'exec',
-        s,
-        'sh',
-        '-c',
-        `while :; do echo "$(date +%s) $(docker exec ${DB} psql -U app -d app -Atc 'SELECT pg_is_in_recovery()' 2>/dev/null)"; sleep 0.5; done`,
-      ]);
-      c.stdout.on('data', (d) => {
-        for (const line of String(d).trim().split('\n')) {
-          const [at, copy] = line.split(' ');
-          state.set(s, { at: Number(at), live: copy === 'f' });
-          const [a, b] = [state.get(MAIN), state.get(SECOND)];
-          seen.looks++;
-          if (a?.live && b?.live && Math.abs(a.at - b.at) <= 1) seen.both++;
-        }
-      });
-      c.on('close', () => {
-        state.delete(s);
-        if (!stop) setTimeout(loop, 500);
-      });
-      watchers.push(() => ((stop = true), c.kill()));
-    };
-    loop();
-  }
-}
+const { NET, MAIN, SECOND, step, check, sleep, docker, on, tryOn, until, api, must } = t2;
+const app = notesApp(t2, 'fodata');
+const { DB, visit, running, sql, view, ready, watch, unwatch, seen } = app;
+const { write, quiet, writesGoOn, nothingLost, confirmed, errors } = app;
 
 async function main() {
   const { second } = await t2.setUp();
   const names = (await must('GET', '/servers')).main.name;
 
-  step('an app with a database on the main server');
-  await must('POST', '/services', { template: 'postgres', name: 'Notes DB', slug: 'notes-db' });
-  await until('the database', 300, async () => (await must('GET', '/services/notes-db')).service.status === 'running');
-  await must('POST', '/apps', { name: 'Notes', slug: 'notes', domain: SITE, services: ['notes-db'] });
-  const src = path.join(work, 'app');
-  fs.mkdirSync(src, { recursive: true });
-  for (const [name, text] of Object.entries(FILES)) fs.writeFileSync(path.join(src, name), text);
-  await must(
-    'PUT',
-    '/apps/notes/source/archive?deploy=1',
-    undefined,
-    execFileSync('tar', ['czf', '-', '-C', src, '.'], { env: { ...process.env, COPYFILE_DISABLE: '1' } }),
-  );
-  await sleep(1000);
-  const d = await until('the deploy', 600, async () => {
-    const x = (await must('GET', '/apps/notes')).deployments[0];
-    return ['live', 'failed', 'error', 'cancelled'].includes(x?.status) && x;
-  });
-  check('deployed', d.status === 'live', JSON.stringify(d));
-  await until('its address', 60, () => visit(MAIN).endsWith(' 200'));
-  // Something to copy.
-  sql(MAIN, 'CREATE TABLE filler AS SELECT i, md5(i::text) FROM generate_series(1, 300000) i');
+  await app.deploy();
 
   step('pairing and protecting');
-  await freshCode();
-  await must('POST', '/failover/pairs', {
-    a: 'main',
-    b: 'second',
-    hostA: 'panel.fodata.test',
-    hostB: 'second.fodata.test',
-  });
+  await app.pair();
   const before = await must('GET', '/apps/notes/failover');
   check('the database moves along', before.together.join() === 'Notes DB' && !before.obstacle, JSON.stringify(before));
   await must('PUT', '/apps/notes/failover', {});
@@ -209,7 +53,7 @@ async function main() {
   await ready(names);
   await writesGoOn('writes at home', 60);
   nothingLost(MAIN, 'by the way back');
-  console.log(`  longest time without a confirmed write: ${(slowest / 1000).toFixed(1)} s`);
+  console.log(`  longest time without a confirmed write: ${app.gap()} s`);
   check('writers noticed nothing (at most a few)', errors.length - t <= 6, errors.slice(t).join(' | '));
 
   step('the copy cannot be reached');
@@ -254,10 +98,10 @@ async function main() {
   nothingLost(MAIN, 'after all');
 
   step('ending it');
-  writers.forEach((stop) => stop());
+  quiet();
   await sleep(1000);
   await must('DELETE', '/apps/notes/failover');
-  watchers.forEach((stop) => stop());
+  unwatch();
   await until('the copy to go', 120, () => tryOn(SECOND, 'docker', 'ps', '-aq', '--filter', `name=${DB}`) === '');
   check('with its data', tryOn(SECOND, 'docker', 'volume', 'ls', '-q', '--filter', 'name=notes-db') === '');
   await until('the app', 60, () => visit(MAIN, '/count').endsWith(' 200'));

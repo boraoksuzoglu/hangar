@@ -5,6 +5,7 @@
 //   - a copy that starts has every write that was ever confirmed;
 //   - once everything works again, every group runs, on one server.
 // FAILOVER_SEEDS=5000 runs more of them, FAILOVER_SEED=7 one with its story.
+// FAILOVER_OLD=/path/to/guard.ts: server b runs that one (of another release).
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -12,6 +13,7 @@ import type { Condition, Records, Stored } from '../../src/failover/bucket.ts';
 import {
   Guard,
   KILL_MS,
+  PROTOCOL,
   TAKE_MS,
   type Group,
   type GuardEvent,
@@ -19,6 +21,10 @@ import {
   type Owner,
   type Saved,
 } from '../../src/failover/guard.ts';
+
+const Old = process.env.FAILOVER_OLD
+  ? ((await import(process.env.FAILOVER_OLD)) as { Guard: typeof Guard }).Guard
+  : Guard;
 
 const GROUPS: Group[] = [
   { id: 'shop', data: true, home: 'a' },
@@ -143,6 +149,7 @@ class Server {
   life = 0; // a new one after every guard restart or reboot: old timers stop
   bootAt: number;
   disk: Saved = {};
+  diskFull = false;
   guard!: Guard;
   running = new Map<string, { letIn: boolean; alone: boolean; busy: boolean; badFor: number }>();
   stopping = new Set<string>();
@@ -217,7 +224,7 @@ class Server {
         },
       );
     const raw = w.records(this.me);
-    const guard = new Guard({
+    const guard = new (this.me === 'b' ? Old : Guard)({
       me: this.me,
       peer: this.peer,
       groups: () => GROUPS,
@@ -249,7 +256,10 @@ class Server {
         }
       },
       load: () => structuredClone(this.disk),
-      save: (s) => (this.disk = structuredClone(s)),
+      save: (s) => {
+        if (this.diskFull) throw new Error('no space left on device');
+        this.disk = structuredClone(s);
+      },
       event: (e) => {
         this.events.push(e);
         w.tell(`${this.me}: ${JSON.stringify(e)}`);
@@ -371,6 +381,7 @@ async function scenario(seed: number) {
       'switch',
       'switch',
       'cut-off',
+      'disk',
     ]);
     w.tell(`-- ${kind} ${s.me} ${(ms / 1000).toFixed(0)} s`);
     if (kind === 'die') s.dieFor(ms);
@@ -388,6 +399,9 @@ async function scenario(seed: number) {
     } else if (kind === 'answers') {
       w.loseAnswers = 0.4;
       w.at(ms, () => (w.loseAnswers = 0));
+    } else if (kind === 'disk') {
+      s.diskFull = true;
+      w.at(ms, () => (s.diskFull = false));
     } else if (kind === 'guard' && s.alive && !s.frozen) s.startGuard();
     else if (kind === 'switch') {
       const g = pick(GROUPS).id;
@@ -404,6 +418,7 @@ async function scenario(seed: number) {
   w.loseAnswers = 0;
   w.failTakeovers = 0;
   for (const s of [a, b]) {
+    s.diskFull = false;
     if (!s.alive || s.frozen) s.boot();
   }
   await w.run(600_000);
@@ -504,6 +519,33 @@ test('a copy that is not complete is not started; the server that comes back goe
   assert.ok(a.running.get('shop')?.letIn);
   assert.equal(a.running.has('site'), false);
   assert.deepEqual(w.problems, []);
+});
+
+test('a server without room on its disk goes on, and takes nothing over', async () => {
+  const { w, a, b } = await calm();
+  a.diskFull = b.diskFull = true;
+  await w.run(900_000);
+  assert.deepEqual([a.running.size, b.running.size], [2, 1]);
+  assert.deepEqual([...a.events, ...b.events], []);
+  a.die();
+  await w.run(400_000);
+  assert.equal(b.running.has('shop'), false, 'it could not remember it after a restart');
+  b.diskFull = false;
+  await w.run(60_000);
+  assert.ok(b.running.get('shop')?.letIn && b.running.has('site'));
+  assert.deepEqual(w.problems, []);
+});
+
+test('what a server runs that asks for a newer guard is not taken over by an older one', async () => {
+  const { w, a, b } = await calm();
+  a.die();
+  (w.objects.get('_failover/lease/a') as Stored<Lease>).body.needs = PROTOCOL + 1;
+  await w.run(400_000);
+  assert.equal(b.running.has('site'), false);
+  assert.deepEqual(b.events, [{ type: 'not-taken', groups: ['shop', 'site'], tooOld: true }]);
+  a.boot();
+  await w.run(120_000);
+  assert.ok(a.running.get('shop')?.letIn);
 });
 
 test('an announced pause is waited for', async () => {

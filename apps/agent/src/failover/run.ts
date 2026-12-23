@@ -16,7 +16,7 @@ import { processStart, type Box, type Docker } from './docker.ts';
 import { Databases, type DataDeps } from './data.ts';
 import { engineOf } from './engine.ts';
 import { Files } from './files.ts';
-import { Guard, NOBODY } from './guard.ts';
+import { Guard, NEEDS, NOBODY, PROTOCOL } from './guard.ts';
 import { join, linkClient, linkServer, type Link } from './link.ts';
 import type { Desired, FailoverApp, FailoverConfig, FailoverGroup, FailoverStore } from './store.ts';
 import { log } from '../lib/log.ts';
@@ -45,6 +45,7 @@ const SWITCH_GRACE_S = 30; // planned: nobody is waiting for the time to run out
 const SYNC_WAIT_MS = 30_000;
 const LAST_FILES_MS = 5 * 60_000; // most came before: only what is seconds old
 const DNS_CHECK_MS = 5 * 60_000;
+const TOO_OLD = 'it has an older version of Hangar: update it';
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 
 export class FailoverError extends Error {
@@ -147,7 +148,7 @@ export class Runner {
         this.event(
           e.type,
           'groups' in e ? e.groups : [],
-          e.type === 'not-taken' ? e.groups.map(why).join('; ') : undefined,
+          e.type !== 'not-taken' ? undefined : e.tooOld ? TOO_OLD : e.groups.map(why).join('; '),
         );
       },
     });
@@ -528,7 +529,7 @@ export class Runner {
     this.frozen.add(id);
     try {
       const other = await this.link
-        .ask<{ ok: boolean; why?: string }>('can-take', { group: id, versions: this.versions(g) })
+        .ask<{ ok: boolean; why?: string }>('can-take', { group: id, versions: this.versions(g), needs: NEEDS })
         .catch((e: Error) => {
           throw new FailoverError('FAILOVER_PEER_UNREACHABLE', `the other server does not answer (${e.message})`);
         });
@@ -576,6 +577,7 @@ export class Runner {
     if (name === 'state') return { groups: this.states() };
     const g = this.group(String(body.group));
     if (name === 'can-take') {
+      if (Number(body.needs ?? 1) > PROTOCOL) return { ok: false, why: TOO_OLD };
       const missing = this.missing(g);
       if (missing.length) return { ok: false, why: missing.join('; ') };
       // A switch on purpose must not bring back an older version.

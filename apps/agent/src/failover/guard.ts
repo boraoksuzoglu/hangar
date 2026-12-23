@@ -21,6 +21,11 @@
 //   120 s   the other server takes over, counted from when it SAW the last
 //           renewal (later than it was sent) on its own clock
 //
+// Two versions of this file work together: after an update the other server
+// follows minutes later, or not at all if its update fails. So what a record
+// or a question means never changes; new fields are optional, and one that a
+// server has to understand before it may take over raises NEEDS.
+//
 // Clocks are never compared between servers; `now` is the time since boot,
 // suspend included, so a machine that was frozen knows it on waking up.
 //
@@ -36,6 +41,9 @@ export const KILL_MS = 85_000;
 export const TAKE_MS = 120_000;
 /** Longest pause a server may announce (an update, a planned reboot). */
 export const MAX_HOLD_MS = 15 * 60_000;
+/** What this version understands, and what the other server has to understand to take over from it. */
+export const PROTOCOL = 1;
+export const NEEDS = 1;
 // Only a server that is itself well connected takes over.
 const HEALTHY_MS = 40_000;
 
@@ -52,6 +60,8 @@ export type Lease = {
   // flag: a leftover from an earlier time never counts.
   sync: Record<string, number>;
   holdMs?: number;
+  /** The least PROTOCOL of a server that takes over from this one (none: 1). */
+  needs?: number;
   // Group -> version of its owner record when the takeover began. Only that
   // version may be taken.
   taking?: Record<string, string>;
@@ -84,7 +94,8 @@ export type Saved = {
 
 export type GuardEvent =
   | { type: 'took-over'; groups: string[] }
-  | { type: 'not-taken'; groups: string[] } // the other server is gone, but nothing here is complete
+  // The other server is gone, but nothing here is complete, or this version of Hangar is too old for it.
+  | { type: 'not-taken'; groups: string[]; tooOld?: boolean }
   | { type: 'fenced' }
   | { type: 'reclaimed' };
 
@@ -168,8 +179,9 @@ export class Guard {
   }
 
   private keep(change: Partial<Saved>) {
-    this.saved = { ...this.saved, ...change };
-    this.d.save(this.saved);
+    const next = { ...this.saved, ...change };
+    this.d.save(next); // throws on a full disk: then nothing is built on it
+    this.saved = next;
   }
 
   /** Time since the newest permission was asked for. */
@@ -297,7 +309,7 @@ export class Guard {
       this.lease = null;
       const done = await records.put<Lease>(
         leaseKey(me),
-        { ...change(next), nonce: randomUUID() },
+        { ...change(next), needs: NEEDS > 1 ? NEEDS : undefined, nonce: randomUUID() },
         known ? { etag: known.etag } : { absent: true },
       );
       if (done) {
@@ -497,11 +509,14 @@ export class Guard {
     }
     await this.readOwners();
     const theirs = this.d.groups().filter((g) => this.owner(g.id)?.server === peer);
-    const taking = theirs.filter((g) => this.d.ready(g.id) && this.complete(g, this.owner(g.id)!, r.body));
+    const tooOld = (r.body.needs ?? 1) > PROTOCOL;
+    const taking = tooOld
+      ? []
+      : theirs.filter((g) => this.d.ready(g.id) && this.complete(g, this.owner(g.id)!, r.body));
     if (!taking.length) {
       // Its lease is left alone: when it comes back it simply goes on.
       if (theirs.length && this.reported !== r.etag)
-        this.d.event?.({ type: 'not-taken', groups: theirs.map((g) => g.id) });
+        this.d.event?.({ type: 'not-taken', groups: theirs.map((g) => g.id), ...(tooOld ? { tooOld } : {}) });
       this.reported = r.etag;
       return;
     }

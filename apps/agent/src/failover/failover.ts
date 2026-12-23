@@ -334,13 +334,19 @@ export function guardArgs(image: string, volumes: string) {
 /**
  * A second pair of eyes: the guard renews its permission every 20 s and says
  * so on disk. If that stops (it crashed, it hangs), the other server takes
- * over; whatever runs here is ended before that.
+ * over; whatever runs here is ended before that. A guard that answers is
+ * asked first: on a full disk it cannot write, but still knows.
  */
 export async function watchGuard(now = sinceBoot(), docker = dockerApi()) {
   const c = store.config();
   if (!c?.groups.length) return;
   const { ok } = store.state();
   if (ok !== undefined && now - ok < KILL_MS) return;
+  const health = await guardCall<{ health: { lease: number | null; promise: number | null } }>('GET', '/status', undefined, 3_000).then(
+    (s) => s.health,
+    () => null,
+  );
+  if (Math.min(health?.lease ?? Infinity, health?.promise ?? Infinity) < KILL_MS) return;
   const live = c.groups.flatMap((g) => g.dbs.map((id) => store.database(id))).filter((d) => d && d.mode !== 'standby');
   const boxes = await docker.list(
     c.groups.flatMap((g) => g.apps.map((a) => a.slug)),

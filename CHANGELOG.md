@@ -9,6 +9,10 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+### Fixed
+
+- After an update with `./hangar update`, the panel could go on offering the version that was just installed, or an older one, until the next daily check. It now checks again right after an update.
+
 ## [0.8.5] - 2026-12-23
 
 ### Fixed

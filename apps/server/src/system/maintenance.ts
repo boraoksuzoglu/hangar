@@ -198,13 +198,17 @@ export function lastUpdate(): { at: string; from: Build; to: Build } | null {
   return raw ? JSON.parse(raw) : null;
 }
 
-function recordRunningBuild() {
+export function recordRunningBuild() {
   const now: Build = { version: runningVersion(), commit: runningCommit() };
   if (!now.commit) return;
   const raw = kvGet('running_build');
   const prev = raw ? (JSON.parse(raw) as Build) : null;
-  if (prev && (prev.commit !== now.commit || prev.version !== now.version))
+  if (prev && (prev.commit !== now.commit || prev.version !== now.version)) {
     kvSet('last_update', JSON.stringify({ at: new Date().toISOString(), from: prev, to: now }));
+    // The last check was made for the build before: it would offer what is installed now, or something older.
+    kvDelete('update_check');
+    kvDelete('update_check_day');
+  }
   kvSet('running_build', JSON.stringify(now));
 }
 

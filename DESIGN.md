@@ -3,10 +3,10 @@
 This is the reference for how the Hangar panel looks and behaves. It describes the design that exists in the code today; it does not propose a new one. Every token, value and component below comes from the panel source:
 
 - [`apps/panel/src/index.css`](apps/panel/src/index.css): tokens, utilities, base styles, motion
-- [`apps/panel/src/ui.tsx`](apps/panel/src/ui.tsx): the component library
-- [`apps/panel/src/theme.tsx`](apps/panel/src/theme.tsx): the light/dark theme and glow helpers
-- [`apps/panel/src/brands.tsx`](apps/panel/src/brands.tsx): brand logos
-- [`apps/panel/src/CodeBlock.tsx`](apps/panel/src/CodeBlock.tsx), [`CodeEditor.tsx`](apps/panel/src/CodeEditor.tsx), [`KeyValueEditor.tsx`](apps/panel/src/KeyValueEditor.tsx): shared editors
+- [`apps/panel/src/components/ui/`](apps/panel/src/components/ui/index.ts): the component library
+- [`apps/panel/src/lib/theme.tsx`](apps/panel/src/lib/theme.tsx): the light/dark theme and glow helpers
+- [`apps/panel/src/components/brands.tsx`](apps/panel/src/components/brands.tsx): brand logos
+- [`apps/panel/src/components/CodeBlock.tsx`](apps/panel/src/components/CodeBlock.tsx), [`CodeEditor.tsx`](apps/panel/src/components/CodeEditor.tsx), [`KeyValueEditor.tsx`](apps/panel/src/components/KeyValueEditor.tsx): shared editors
 - [`apps/panel/index.html`](apps/panel/index.html): the theme script that runs before the first paint, and the favicon
 
 **Rule zero:** use what exists. If the panel already has a component for a job, use it, and extend it when it falls short. Don't write a second one. If the code and this document disagree, the code wins: fix this document in the same pull request.
@@ -50,7 +50,7 @@ Hangar is quiet, dark and precise, with one bright accent:
 - The theme lives on `<html>` as `data-theme="dark|light"`. The dark theme also gets the `dark` class.
 - Two Tailwind custom variants follow it: `dark:` applies only in the dark theme and `light:` only in the light theme.
 - The choice is stored per browser in `localStorage` under `hangar-theme`: `light`, `dark`, or absent for "system".
-- `index.html` applies the theme before the first paint, so it never flashes. [`theme.tsx`](apps/panel/src/theme.tsx) keeps it applied afterwards: on a system change, a change in another tab, or `setThemePref()`.
+- `index.html` applies the theme before the first paint, so it never flashes. [`theme.tsx`](apps/panel/src/lib/theme.tsx) keeps it applied afterwards: on a system change, a change in another tab, or `setThemePref()`.
 - Users switch with `ThemeSwitch` (system / light / dark), which appears in the account menu, the mobile drawer and the Account page.
 - The public status page (`/status`) always follows the system setting. Use `useSystemTheme()` for any other page that must do the same.
 - `meta[name=theme-color]` is `#050607` (dark) or `#f4f5f0` (light).
@@ -154,7 +154,7 @@ These tokens are for specific visualisations; don't use them for general UI:
 
 ### Identity colours (hard-coded on purpose)
 
-- `KIND_COLOR` in `ui.tsx` gives each kind of resource its glow: `supabase: '#338ced'`, `app: '#e76624'`, `service: '#00a888'`. Use it as the fallback of `brandGlow()`.
+- `KIND_COLOR` in `components/ui/` gives each kind of resource its glow: `supabase: '#338ced'`, `app: '#e76624'`, `service: '#00a888'`. Use it as the fallback of `brandGlow()`.
 - Brand logos keep their brand colour (see [Icons and brand logos](#icons-and-brand-logos)).
 - `Logo` uses its own lime gradient (`#e9ff9e` → `#9fd62a`) on `#0c0e0f`, the same in both themes.
 
@@ -219,7 +219,7 @@ Rules:
 Coloured glows always go through `--glow-strength`, so they soften in the light theme:
 
 ```tsx
-import { glow, glowColor } from './theme.tsx';
+import { glow, glowColor } from '../../lib/theme.tsx';
 
 <span style={{ background: color, boxShadow: glow(color) }} />            // 0 0 10px <color, mixed>
 <span className="shadow-[0_0_10px_color-mix(in_srgb,var(--warn)_var(--glow-strength),transparent)]" />
@@ -281,7 +281,7 @@ Weights:
 
 ## Components
 
-Import from `./ui.tsx` unless noted. The examples use react-i18next's `t()` for text, because every user-facing string goes through i18n (see [Copy and language](#copy-and-language)). For brevity they write keys as `<namespace>.<key>`; in the code a component takes its namespaces from the hook and uses the `ns:` prefix only for another one:
+Import from `components/ui/index.ts` unless noted. The examples use react-i18next's `t()` for text, because every user-facing string goes through i18n (see [Copy and language](#copy-and-language)). For brevity they write keys as `<namespace>.<key>`; in the code a component takes its namespaces from the hook and uses the `ns:` prefix only for another one:
 
 ```tsx
 const { t } = useTranslation(['projects', 'common']);
@@ -532,7 +532,7 @@ return (
 ### Copying: `CopyField`, `CopyButton`, `CodeBlock`
 
 - **`CopyField value secret onReveal`** shows one value (a URL, a key or a connection string) in a monospace pill, with a Copy button. A `secret` without a value shows dots and a Show button that calls `onReveal`.
-- **`CopyButton`** (`ui.tsx`) is a regular button that says "Copied" for 1.5 s.
+- **`CopyButton`** (`components/ui/`) is a regular button that says "Copied" for 1.5 s.
 - **`CodeBlock code lang title wrap maxHeight actions`** (`CodeBlock.tsx`) is read-only code (commands, config files, snippets), highlighted with the `--syn-*` colours. It has an icon copy button and an optional file-name bar.
   - Its highlighter loads on demand.
   - Use `wrap` for long one-line commands.
@@ -679,7 +679,7 @@ Rows inside a card are separated by hairlines (`divide-y divide-[var(--line)]` o
 ## Icons and brand logos
 
 - **Line icons** are inline SVG on a 24 px grid: `stroke="currentColor"`, round caps and joins, stroke width 1.7 to 2.2. They take their colour from the text.
-  - `StateIcon` (`ui.tsx`) has the shared set: `inbox`, `backup`, `key`, `user`, `globe`, `clock`, `bolt`, `server`, `search`, `folder`, `link`, `list`, `shield`, `code`, `layers`, `alert`, `bell`.
+  - `StateIcon` (`components/ui/`) has the shared set: `inbox`, `backup`, `key`, `user`, `globe`, `clock`, `bolt`, `server`, `search`, `folder`, `link`, `list`, `shield`, `code`, `layers`, `alert`, `bell`.
   - Add new shared icons there, not as one-off copies.
   - There is no icon font and no icon package; don't add one.
 - **Brand logos** come from [Simple Icons](https://simpleicons.org/) (CC0) through `brands.tsx`:
@@ -688,9 +688,9 @@ Rows inside a card are separated by hairlines (`divide-y divide-[var(--line)]` o
   - `hasBrand(id)` tells whether a logo exists.
   - Logos keep their brand colour. Near-black logos (GitHub, Next.js, Umami) are drawn in `--text`, so they stay visible in both themes.
   - To add a brand, import it from `simple-icons` into `BRANDS`.
-  - Slack is not in Simple Icons; its logo is drawn in `pages/Notifications.tsx`.
+  - Slack is not in Simple Icons; its logo is drawn in `pages/settings/notifications/ChannelIcon.tsx`.
   - Brand names and logos are trademarks of their owners. Use them only to identify the integration.
-- **Hangar's logo** is `Logo` in `ui.tsx`: a hangar arch in a lime gradient on a dark rounded tile, the same in both themes. The favicon in `index.html` is the flat version.
+- **Hangar's logo** is `Logo` in `components/ui/`: a hangar arch in a lime gradient on a dark rounded tile, the same in both themes. The favicon in `index.html` is the flat version.
 
 ## Motion
 
@@ -772,7 +772,7 @@ The project owner has explicitly rejected these, or they contradict the system a
    - empty or loading state: `EmptyState` / `LoadGate`;
    - option picker: `OptionCards` / `chipClass`;
    - save button row: `SaveBar`.
-2. **Native browser dialogs** (`window.confirm`, `prompt`, `alert`). Use `ask()` or a `Modal`. (`ask()` falls back to `confirm()` only when no `ConfirmHost` is mounted.) Known leftovers to migrate: token revocation in `pages/Mcp.tsx` and the typed confirmation in `pages/SchemaDiff.tsx`.
+2. **Native browser dialogs** (`window.confirm`, `prompt`, `alert`). Use `ask()` or a `Modal`. (`ask()` falls back to `confirm()` only when no `ConfirmHost` is mounted.) Known leftovers to migrate: token revocation in `pages/settings/Mcp.tsx` and the typed confirmation in `pages/supabase/SchemaDiff.tsx`.
 3. **Hard-coded colours:** `bg-white/…`, `text-white`, `text-black`, `#fff`, `#000`, Tailwind palette colours (`text-green-500`, `bg-red-600`) or one-off hex values. Use the tokens. The only deliberate exceptions:
    - brand logos and `KIND_COLOR`;
    - the `Logo` gradient;
@@ -794,7 +794,7 @@ The project owner has explicitly rejected these, or they contradict the system a
 
 ## Checklist for UI changes
 
-- [ ] Uses existing components from `ui.tsx` and the shared modules; nothing duplicated.
+- [ ] Uses existing components from `components/ui/` and the shared modules; nothing duplicated.
 - [ ] Colours, radii, shadows and fonts come from the tokens and utilities above.
 - [ ] Looks right in **both** themes.
 - [ ] Works at **375 px** and on wide screens.

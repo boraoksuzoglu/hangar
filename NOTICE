@@ -29,7 +29,7 @@ Supabase self-hosting setup (Apache License 2.0)
   templates/supabase/hangar.override.yml, not in the copy.
   Copyright 2024 Supabase. Licensed under the Apache License, Version 2.0;
   see templates/supabase/upstream/LICENSE.
-  apps/agent/src/project-env.ts generates keys in the same formats as
+  apps/agent/src/supabase/project-env.ts generates keys in the same formats as
   upstream's docker/utils/generate-keys.sh and add-new-auth-keys.sh (no code
   is copied from them).
 

@@ -10,7 +10,7 @@
 // arrange them; a card opens a side panel with details.
 //
 // Cards, arrows, edge labels, the toolbar and the side panel are copied from
-// apps/panel/src/pages/GroupCanvas.tsx so the two look and behave alike; keep
+// apps/panel/src/pages/groups/GroupCanvas.tsx so the two look and behave alike; keep
 // them in step. The panel's texts come from its locales; here they come from
 // messages.ts (English only). Differences:
 // - the demo data (GROUPS, which the server map also draws);
@@ -84,7 +84,7 @@ type Saved = Record<string, [number, number]>;
 
 // ---------------------------------------------------------------- demo data (made up)
 
-// Edges as the server builds them (group-graph.ts): ids, kinds and labels.
+// Edges as the server builds them (groups/graph.ts): ids, kinds and labels.
 const E = (kind: GEdge['kind'], from: string, to: string, label: string): GEdge => ({
   id: `${kind}:${from}>${to}`,
   from,
@@ -564,7 +564,7 @@ function wrapRows(nodes: LNode[], pos: Pos, max: number): Pos {
 
 // ---------------------------------------------------------------- small pieces
 
-/** The group's icon: a stack of layers (Groups.tsx's GroupIcon). */
+/** The group's icon: a stack of layers (groups/GroupTag.tsx's GroupIcon). */
 function GroupIcon({ size = 14 }: { size?: number }) {
   return (
     <svg
@@ -585,7 +585,7 @@ function GroupIcon({ size = 14 }: { size?: number }) {
   );
 }
 
-/** ui.tsx's Dot: a glowing status dot, pulsing while something is in progress. */
+/** ui/Status.tsx's Dot: a glowing status dot, pulsing while something is in progress. */
 function Dot({ color, pulse = false, size = 8 }: { color: string; pulse?: boolean; size?: number }) {
   return (
     <span className="relative inline-flex shrink-0" style={{ width: size, height: size }}>

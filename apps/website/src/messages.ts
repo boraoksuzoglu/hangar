@@ -131,7 +131,7 @@ export const t = {
     title: 'Hangar keeps Supabase light.',
     lead: 'A project runs only the Supabase components it needs, and the tools you open now and then start when you use them. A small server fits more projects.',
     presetsLabel: 'Pick what a project runs',
-    // Idle memory as measured and shown by the panel (apps/panel/src/SupabaseComponents.tsx).
+    // Idle memory as measured and shown by the panel (apps/panel/src/pages/supabase/SupabaseComponents.tsx).
     presets: [
       { name: 'Database only', runs: 'Postgres and the API gateway', mb: 140 },
       { name: 'Lite', runs: '+ Auth', mb: 155 },
@@ -224,7 +224,7 @@ export const t = {
       legendLinked: 'linked',
       legendRunning: 'running',
       // The group canvas (group-canvas.tsx), checked against /docs/concepts#groups
-      // and apps/server/src/group-graph.ts: members are apps, services
+      // and apps/server/src/groups/graph.ts: members are apps, services
       // (ready-made apps too) and Supabase projects; the workers and cron jobs
       // of member apps get cards of their own; arrows go from each consumer to
       // what it uses.

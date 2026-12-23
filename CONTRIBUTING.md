@@ -98,8 +98,8 @@ Tests come in tiers. The first runs anywhere; the others need Docker, root and a
 
 1. **Unit and API tests: `pnpm test`.**
    - Needs nothing but Node.
-   - The agent tests (`apps/agent/src/*.test.ts`) are unit tests.
-   - The server tests include `apps/server/src/api.test.ts`. It starts the real core against a fake agent, a fake GitHub and a fake Telegram, then runs scenarios through the HTTP API and MCP.
+   - The agent tests (`apps/agent/test/`) are unit tests.
+   - The server tests include `apps/server/test/api.test.ts` with its parts in `api/`. It starts the real core against a fake agent, a fake GitHub and a fake Telegram, then runs scenarios through the HTTP API and MCP.
    - Add or extend a test for every behaviour you change.
 2. **Clean-install end-to-end: `sudo env "PATH=$PATH" tests/ci/e2e.sh --throwaway-machine`.**
    - It installs Hangar the way the README says (built-in Caddy, local certificates).
@@ -172,7 +172,7 @@ Before you open a pull request:
 - [ ] API errors use error codes, not free-text messages that the panel shows as they are.
 - [ ] UI changes follow [DESIGN.md](DESIGN.md). Include screenshots of the dark and light themes and of a phone-width (375 px) view.
 - [ ] Changes people who run Hangar will notice have a line in [CHANGELOG.md](CHANGELOG.md) under the unreleased section: short, plain English, in the right group (Added, Changed, Fixed, Removed, Security).
-- [ ] Database changes are a **new** migration appended to the list in `apps/server/src/db.ts`. Shipped migrations are never edited, reordered or removed.
+- [ ] Database changes are a **new** migration appended to the list in `apps/server/src/lib/migrations.ts`. Shipped migrations are never edited, reordered or removed.
 - [ ] Security defaults are not weakened (agent token, HTTPS-only panel, `127.0.0.1` bindings, 2FA defaults, token scopes, the outbound URL guards).
 - [ ] No secrets, real domains, IP addresses or personal data in code, fixtures, screenshots or commit messages. Use `example.com` and the [documentation IP ranges](https://datatracker.ietf.org/doc/html/rfc5737).
 - [ ] No working notes, plans or reports committed. Keep them outside the repository; `.gitignore` ignores `/notes/` and `*.local.md`.
@@ -189,7 +189,7 @@ What is translated:
 
 - the panel, through [react-i18next](https://react.i18next.com/). Resources are JSON files per language and feature namespace, in `apps/panel/src/locales/<lang>/<namespace>.json`. The languages the panel ships are listed in `apps/panel/src/i18n/locales.ts`;
 - notifications, emails and the weekly report the server sends, in `apps/server/src/locales/<lang>/<namespace>.json`. The server supports a language when its folder exists;
-- API errors. The server answers a stable error code with an English message; the codes are declared in `apps/server/src/errors.ts` and their texts are the server's catalog, `apps/server/src/locales/<lang>/errors.json`. The panel loads that catalog as its `errors` namespace and shows an error with `errorText()` from `apps/panel/src/api.ts`, which translates it by code;
+- API errors. The server answers a stable error code with an English message; the codes are declared in `apps/server/src/lib/errors.ts` and their texts are the server's catalog, `apps/server/src/locales/<lang>/errors.json`. The panel loads that catalog as its `errors` namespace and shows an error with `errorText()` from `apps/panel/src/lib/api.ts`, which translates it by code;
 - the one-click services' size names, hints and template descriptions: also server catalogs (`sizes.json`, `templates.json`), which the panel loads by id.
 
 Texts the server stores once and shows to everyone (status messages, deployment errors, drill and verification report lines) are English.

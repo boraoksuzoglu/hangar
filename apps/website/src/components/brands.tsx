@@ -1,5 +1,5 @@
 // Brand logos (Simple Icons, CC0), drawn the way the dashboard draws them
-// (apps/panel/src/brands.tsx): brand colour, near-black logos in the text colour.
+// (apps/panel/src/components/brands.tsx): brand colour, near-black logos in the text colour.
 import {
   siClaude,
   siCloudflare,

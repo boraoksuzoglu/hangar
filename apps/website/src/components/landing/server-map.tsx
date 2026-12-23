@@ -6,7 +6,7 @@
 // the group's node into it, and "←" or Escape shrinks it back); Escape, a
 // click on the background or "All servers" zooms out.
 //
-// Drawing, layout and motion are copied from apps/panel/src/pages/Overview.tsx
+// Drawing, layout and motion are copied from apps/panel/src/pages/overview/Overview.tsx
 // (Core, place(), the all-servers layout, spokes, link curves, node drawing,
 // the glide) so the two look and move alike; keep them in step. The panel's
 // texts come from its locales; here they come from messages.ts (English only).

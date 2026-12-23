@@ -1,6 +1,6 @@
 import { useId } from 'react';
 
-// The Hangar mark, as in the dashboard (apps/panel/src/ui.tsx → Logo): an
+// The Hangar mark, as in the dashboard (apps/panel/src/components/ui/Logo.tsx → Logo): an
 // arch with a door, lime on a dark tile. public/logo.svg is the same mark.
 export const HANGAR_ARCH = 'M6.5 24V17a9.5 9.5 0 0 1 19 0v7';
 export const HANGAR_DOOR = 'M12 24v-5h8v5';

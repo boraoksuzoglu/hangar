@@ -1,8 +1,8 @@
-// Copied unchanged from apps/panel/src/canvas-layout.ts for the landing
+// Copied unchanged from apps/panel/src/pages/groups/canvas-layout.ts for the landing
 // page's group canvas (components/landing/group-canvas.tsx); keep the two in
 // step. Below this header the file is the panel's.
 //
-// Layout and edge routing for the group canvas (pages/GroupCanvas.tsx).
+// Layout and edge routing for the group canvas (pages/groups/GroupCanvas.tsx).
 //
 // Layout: layers on the dependency graph (edges go from a consumer to what it
 // uses). A node's layer is the longest path from a source; sources move down

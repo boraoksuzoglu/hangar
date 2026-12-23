@@ -1,4 +1,4 @@
-// Line icons from the dashboard (apps/panel/src/ui.tsx → StateIcon): 24px
+// Line icons from the dashboard (apps/panel/src/components/ui/ → StateIcon): 24px
 // grid, stroke = currentColor.
 const PATHS = {
   globe:

@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning src/main.ts",
     "typecheck": "tsc -p .",
-    "test": "node --disable-warning=ExperimentalWarning --test src/*.test.ts"
+    "test": "node --disable-warning=ExperimentalWarning --test 'test/**/*.test.ts'"
   },
   "dependencies": {
     "@hono/node-server": "~2.1.13",

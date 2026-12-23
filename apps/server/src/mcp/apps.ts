@@ -1,22 +1,22 @@
 // app_* tools: websites and servers (Next.js, Node, static sites, Dockerfile),
 // their deployments, env, jobs and workers.
 
-import { agent } from '../agent.ts';
-import { serverName } from '../nodes.ts';
-import { audit, type User } from '../db.ts';
-import * as A from '../apps.ts';
-import * as J from '../jobs.ts';
-import { appStats } from '../stats.ts';
-import { outdatedFor } from '../appupdates.ts';
-import { HttpError } from '../errors.ts';
-import { serviceEnvNames } from '../services.ts';
+import { agent } from '../lib/agent.ts';
+import { serverName } from '../servers/nodes.ts';
+import { audit, type User } from '../lib/db.ts';
+import * as A from '../apps/apps.ts';
+import * as J from '../apps/jobs.ts';
+import { appStats } from '../monitoring/stats.ts';
+import { outdatedFor } from '../apps/base-images.ts';
+import { HttpError } from '../lib/errors.ts';
+import { serviceEnvNames } from '../services/services.ts';
 import { type Tool, appArg, confirmArg, failoverArgs, failoverTool, need, str } from './tool.ts';
-import { effectiveWatchPaths } from '../app-watch.ts';
-import { checksOf, requiredChecksOf } from '../app-checks.ts';
-import { listSecretFiles } from '../secret-files.ts';
-import { foldersOf } from '../app-folders.ts';
-import { routesView } from '../app-routes.ts';
-import { groupRef } from '../groups.ts';
+import { effectiveWatchPaths } from '../apps/watch-paths.ts';
+import { checksOf, requiredChecksOf } from '../apps/checks.ts';
+import { listSecretFiles } from '../apps/secret-files.ts';
+import { foldersOf } from '../apps/folders.ts';
+import { routesView } from '../apps/path-routes.ts';
+import { groupRef } from '../groups/groups.ts';
 
 const settingsProps = {
   name: { type: 'string', description: 'Display name.' },
@@ -355,7 +355,7 @@ export function appTools(): Tool[] {
       destructive: true,
       run: async (a, ctx) => {
         const x = app(ctx.user, a);
-        const r = await (await import('../move.ts')).moveApp(ctx.user, x, { server: a.server });
+        const r = await (await import('../servers/move.ts')).moveApp(ctx.user, x, { server: a.server });
         return {
           ...r,
           next: 'Follow the build with app_get_deployment. Once the new one is live, the original stops and is kept on the old server: remove it with hangar_moved_original_manage when the move is confirmed.',

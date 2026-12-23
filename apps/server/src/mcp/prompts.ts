@@ -1,6 +1,6 @@
 // MCP prompts (admins): guided moves between supabase.com and Hangar.
 
-import { config } from '../config.ts';
+import { config } from '../lib/config.ts';
 
 export type Prompt = {
   name: string;

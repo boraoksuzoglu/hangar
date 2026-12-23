@@ -34,7 +34,7 @@ const PANEL = path.join(ROOT, 'apps/panel');
 const SRC = path.join(PANEL, 'src');
 const LOCALES_DIR = path.join(SRC, 'locales');
 const ALLOWLIST = path.join(PANEL, 'i18n-allowlist.json');
-// The server's error catalog: code -> English template (apps/server/src/errors.ts).
+// The server's error catalog: code -> English template (apps/server/src/lib/errors.ts).
 const SERVER_ERRORS = path.join(ROOT, 'apps/server/src/locales/en/errors.json');
 
 const args = process.argv.slice(2);

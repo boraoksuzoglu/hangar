@@ -1,5 +1,5 @@
 // MCP tool reference, generated from the tool definitions the server
-// registers (apps/server/src/mcp.ts → the `ALL` list and the modules it
+// registers (apps/server/src/mcp/server.ts → the `ALL` list and the modules it
 // spreads in), plus the prompts. Tool names, descriptions and schemas are
 // English on purpose: they are what AI clients read.
 import fs from 'node:fs';
@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { scratchServerEnv } from './server-env.mjs';
 import { BANNER_MD, DOCS, REPO, WEBSITE, code, front, mdx, write } from './util.mjs';
 
-const MCP_TS = 'apps/server/src/mcp.ts';
+const MCP_TS = 'apps/server/src/mcp/server.ts';
 
 const FAMILIES = [
   { prefix: 'hangar_', title: 'Hangar' },
@@ -48,9 +48,9 @@ const L = {
 function toolFactories() {
   const src = fs.readFileSync(path.join(REPO, MCP_TS), 'utf8');
   const imports = new Map();
-  for (const m of src.matchAll(/import\s*\{([^}]+)\}\s*from\s*'\.\/(mcp\/[\w-]+)\.ts'/g))
+  for (const m of src.matchAll(/import\s*\{([^}]+)\}\s*from\s*'\.\/([\w-]+)\.ts'/g))
     for (const name of m[1].split(',').map((s) => s.trim().replace(/^type\s+/, '')))
-      if (name) imports.set(name, `apps/server/src/${m[2]}.ts`);
+      if (name) imports.set(name, `apps/server/src/mcp/${m[2]}.ts`);
   const all = /const ALL\b[^=]*=\s*\[([\s\S]*?)\];/.exec(src);
   if (!all) throw new Error(`${MCP_TS}: the ALL tool list was not found`);
   const order = [...all[1].matchAll(/\.\.\.(\w+)\(\)/g)].map((m) => m[1]);

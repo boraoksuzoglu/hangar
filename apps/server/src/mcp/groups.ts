@@ -3,9 +3,9 @@
 // are unchanged. Suggestions come from real links (app services, Supabase
 // project, path routes, same repo); nothing is grouped automatically.
 
-import * as G from '../groups.ts';
-import { describeGraph, groupGraph } from '../group-graph.ts';
-import { HttpError } from '../errors.ts';
+import * as G from '../groups/groups.ts';
+import { describeGraph, groupGraph } from '../groups/graph.ts';
+import { HttpError } from '../lib/errors.ts';
 import { type Tool, need, str } from './tool.ts';
 
 const memberList = (g: G.GroupView) =>

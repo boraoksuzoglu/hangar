@@ -1,6 +1,6 @@
 // REST endpoint list, generated from the Hono route registrations of the
-// core (apps/server/src/main.ts, and apps/server/src/routes/*.ts once the
-// routes are split out). It reads the source text: method, path, the
+// core (apps/server/src/http.ts and apps/server/src/routes/*.ts). It reads the
+// source text: method, path, the
 // middleware named in the registration, and whether the handler asks for a
 // recent sign-in. The prose around it (auth, CSRF, errors) lives in
 // content/docs/api/index.mdx.
@@ -12,11 +12,10 @@ const SERVER = 'apps/server/src';
 const METHODS = 'get|post|put|patch|delete|all';
 
 function sources() {
-  const files = [path.join(SERVER, 'main.ts')];
+  const files = [path.join(SERVER, 'http.ts')];
   const routes = path.join(REPO, SERVER, 'routes');
   if (fs.existsSync(routes))
-    for (const f of fs.readdirSync(routes).sort())
-      if (f.endsWith('.ts') && !f.endsWith('.test.ts')) files.push(path.join(SERVER, 'routes', f));
+    for (const f of fs.readdirSync(routes).sort()) if (f.endsWith('.ts')) files.push(path.join(SERVER, 'routes', f));
   return files.map((f) => ({ file: f, text: fs.readFileSync(path.join(REPO, f), 'utf8') }));
 }
 
@@ -30,22 +29,31 @@ function prefixes(all) {
     const p = parent.get(v);
     if (!p || seen.has(v)) return '';
     seen.add(v);
-    return resolve(p.of, seen) + p.at;
+    return resolve(p.of, seen) + p.at.replace(/\/$/, '');
   };
   return resolve;
+}
+
+/** Routers mounted after the `use('*', …)` that loads the session user: they need a session. */
+function sessionRouters(all) {
+  const out = new Set();
+  for (const { text } of all)
+    for (const m of text.matchAll(/^[ \t]*(\w+)\.use\(\s*'\*'[\s\S]*?^\}\);/gm))
+      if (/sessionUser\(/.test(m[0]))
+        for (const r of text.slice(m.index).matchAll(new RegExp(`\\b${m[1]}\\.route\\('[^']*',\\s*(\\w+)\\)`, 'g')))
+          out.add(r[1]);
+  return out;
 }
 
 function routes() {
   const all = sources();
   const prefixOf = prefixes(all);
+  const needSession = sessionRouters(all);
+  if (!needSession.size) throw new Error(`${SERVER}/routes: the session check was not found`);
   const out = [];
   for (const { file, text } of all) {
     const re = new RegExp(`^[ \\t]*(\\w+)\\.(${METHODS})\\(\\s*'([^']+)'([^\\n]*)`, 'gm');
     const found = [...text.matchAll(re)];
-    // Where a router starts requiring a session: its `use('*', …)` that loads the session user.
-    const sessionAt = new Map();
-    for (const m of text.matchAll(/^[ \t]*(\w+)\.use\(\s*'\*'[\s\S]*?^\}\);/gm))
-      if (/sessionUser\(/.test(m[0]) && !sessionAt.has(m[1])) sessionAt.set(m[1], m.index);
     found.forEach((m, i) => {
       const [, router, method, p, rest] = m;
       const end = i + 1 < found.length ? found[i + 1].index : text.length;
@@ -54,12 +62,11 @@ function routes() {
       const admin = /\badminOnly\b/.test(head);
       const fresh = /\bfresh\(c\)/.test(body);
       const bearer = /Bearer/.test(body);
-      const after = sessionAt.has(router) && m.index > sessionAt.get(router);
       let access;
       if (p === '/mcp') access = 'mcp-token';
       else if (p.startsWith('/__hangar/studio')) access = 'studio';
       else if (/x-hub-signature/.test(body)) access = 'signature';
-      else if (after) access = admin ? 'admin' : 'session';
+      else if (needSession.has(router)) access = admin ? 'admin' : 'session';
       else if (bearer && /sessionUser\(/.test(body)) access = 'session-or-token';
       else if (bearer) access = 'token';
       else access = 'public';
@@ -74,7 +81,7 @@ function routes() {
     });
   }
   // The joined servers' WebSocket is upgraded outside Hono.
-  const nodesTs = path.join(REPO, SERVER, 'nodes.ts');
+  const nodesTs = path.join(REPO, SERVER, 'servers/nodes.ts');
   if (fs.existsSync(nodesTs) && fs.readFileSync(nodesTs, 'utf8').includes('/api/nodes/connect'))
     out.push({ method: 'WS', path: '/api/nodes/connect', access: 'token', fresh: false });
   if (out.length < 10) throw new Error(`only ${out.length} routes found in ${SERVER}: did the route layout change?`);
@@ -112,7 +119,7 @@ function section(p) {
 function page(list) {
   const out = [
     front({ title: L.title, description: L.description }),
-    BANNER_MD(`${SERVER}/main.ts`),
+    BANNER_MD(`${SERVER}/routes`),
     '',
     L.intro(list.length),
     '',

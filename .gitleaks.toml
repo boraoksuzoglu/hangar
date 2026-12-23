@@ -32,7 +32,8 @@ regexes = ['''^[0-9a-f]{20,24}$''']
 [[allowlists]]
 description = "Test fixtures: a throw-away test key and fake tokens"
 condition = "AND"
-paths = ['''(^|/)apps/(server|agent)/src/[^/]+\.test\.ts$''']
+# In src/ until 0.8.2; the whole history is scanned.
+paths = ['''(^|/)apps/(server|agent)/src/[^/]+\.test\.ts$''', '''(^|/)apps/(server|agent)/test/.+\.ts$''']
 regexes = [
   '''-----BEGIN PRIVATE KEY-----''',
   '''^AGE-SECRET-KEY-1[A-Z]+$''',
@@ -48,5 +49,8 @@ regexes = [
 # spelled SYNTH-… (or SYNTH …) so a real secret in these files is still found.
 description = "Synthetic values in the log-redaction tests"
 condition = "AND"
-paths = ['''(^|/)apps/agent/src/log\.test\.ts$''', '''(^|/)apps/server/src/api\.test\.ts$''']
+paths = [
+  '''(^|/)apps/agent/(src|test/lib)/log\.test\.ts$''',
+  '''(^|/)apps/server/(src/api\.test|test/api/[a-z-]+)\.ts$''',
+]
 regexes = ['''^SYNTH[- A-Z0-9]*$''']

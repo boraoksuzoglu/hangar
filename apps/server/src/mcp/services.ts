@@ -4,27 +4,27 @@
 // Apps) and hangar_* tools (Hangar itself: servers, DNS, URLs, the
 // restore drill).
 
-import * as nodes from '../nodes.ts';
-import { BlockedUrlError, guardedFetch } from '../../../agent/src/net-guard.ts';
-import * as S from '../services.ts';
-import { HttpError } from '../errors.ts';
-import { isAdmin } from '../scope.ts';
-import { listProjects } from '../projects.ts';
-import { listApps } from '../apps.ts';
-import { config } from '../config.ts';
-import { checkDns } from '../dns.ts';
-import { backupStatus } from '../backups.ts';
-import * as uptime from '../uptime.ts';
-import { groupRef, listGroups } from '../groups.ts';
-import { quotaView, fmtMb } from '../quotas.ts';
-import * as maint from '../maintenance.ts';
+import * as nodes from '../servers/nodes.ts';
+import { BlockedUrlError, guardedFetch } from '../../../agent/src/lib/net-guard.ts';
+import * as S from '../services/services.ts';
+import { HttpError } from '../lib/errors.ts';
+import { isAdmin } from '../users/scope.ts';
+import { listProjects } from '../supabase/projects.ts';
+import { listApps } from '../apps/apps.ts';
+import { config } from '../lib/config.ts';
+import { checkDns } from '../domains/dns.ts';
+import { backupStatus } from '../backups/backups.ts';
+import * as uptime from '../monitoring/uptime.ts';
+import { groupRef, listGroups } from '../groups/groups.ts';
+import { quotaView, fmtMb } from '../users/quotas.ts';
+import * as maint from '../system/maintenance.ts';
 import { type Tool, confirmArg, failoverArgs, failoverTool, need, serviceArg, str, waitFor } from './tool.ts';
 
 async function serviceInfo(s: S.Service) {
   const t = (await S.templates()).find((x) => x.id === s.template);
   return {
     slug: s.slug,
-    server: (await import('../nodes.ts')).serverName(s.server_id) ?? 'main',
+    server: (await import('../servers/nodes.ts')).serverName(s.server_id) ?? 'main',
     name: s.name,
     group: groupRef(s),
     type: s.template,
@@ -312,7 +312,7 @@ export function hangarTools(): Tool[] {
       input: { type: 'object', properties: { ...failoverArgs }, required: ['action'] },
       admin: true,
       readOnlyOk: true,
-      run: async (a, ctx) => failoverTool((await import('../failover.ts')).panel(), a, ctx),
+      run: async (a, ctx) => failoverTool((await import('../servers/failover.ts')).panel(), a, ctx),
     },
     {
       name: 'hangar_status',
@@ -557,7 +557,7 @@ export function hangarTools(): Tool[] {
       admin: true,
       readOnlyOk: true,
       run: async (a, ctx) => {
-        const N = await import('../notify.ts');
+        const N = await import('../monitoring/notify.ts');
         const act = need(a, 'action');
         const view = () => {
           const s = N.publicSettings();
@@ -612,7 +612,7 @@ export function hangarTools(): Tool[] {
       admin: true,
       readOnlyOk: true,
       run: async (a, ctx) => {
-        const D = await import('../drill.ts');
+        const D = await import('../backups/drill.ts');
         const act = str(a.action) || 'report';
         if (act === 'report') {
           if (!str(a.report_id)) return D.drillView();
@@ -623,7 +623,7 @@ export function hangarTools(): Tool[] {
         if (ctx.readOnly) throw new HttpError(403, 'TOKEN_READ_ONLY');
         if (act === 'cancel') return D.cancelDrill(ctx.user);
         if (act !== 'start') throw new HttpError(400, 'UNKNOWN_ACTION');
-        const { storedIdentity } = await import('../verify.ts');
+        const { storedIdentity } = await import('../backups/verify.ts');
         if (storedIdentity() === null) throw new HttpError(400, 'MCP_DRILL_KEY_NOT_STORED');
         return D.startDrill(ctx.user, {}, 'mcp');
       },
@@ -648,8 +648,8 @@ export function hangarTools(): Tool[] {
       admin: true,
       readOnlyOk: true,
       run: async (a, ctx) => {
-        const Q = await import('../quotas.ts');
-        const { db } = await import('../db.ts');
+        const Q = await import('../users/quotas.ts');
+        const { db } = await import('../lib/db.ts');
         const act = need(a, 'action');
         const member = () => {
           const u = db.prepare('SELECT id, email, role FROM users WHERE email = ?').get(need(a, 'user')) as
@@ -709,7 +709,7 @@ export function hangarTools(): Tool[] {
         const kind = ['app', 'service', 'project'].includes(str(a.kind))
           ? (str(a.kind) as 'app' | 'service' | 'project')
           : undefined;
-        return { kept: (await import('../move.ts')).keptCopies({ kind, slug: str(a.slug) || undefined }) };
+        return { kept: (await import('../servers/move.ts')).keptCopies({ kind, slug: str(a.slug) || undefined }) };
       },
     },
     {
@@ -738,7 +738,7 @@ export function hangarTools(): Tool[] {
       admin: true,
       destructive: true,
       run: async (a, ctx) => {
-        const m = await import('../move.ts');
+        const m = await import('../servers/move.ts');
         const id = need(a, 'move_id');
         if (a.action === 'remove')
           return m.removeKept(ctx.user, id, str(a.confirm), { role: a.role, server: a.server_id });

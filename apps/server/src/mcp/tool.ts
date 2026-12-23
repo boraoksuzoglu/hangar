@@ -3,10 +3,10 @@
 // Names are grouped by what they manage: supabase_* (Supabase projects),
 // app_* (apps), service_* (one-click templates: services and ready-made web apps), hangar_* (Hangar itself).
 
-import type { User } from '../db.ts';
-import { HttpError } from '../errors.ts';
-import type { Protectable } from '../failover.ts';
-import type { ResourceKind } from '../scope.ts';
+import type { User } from '../lib/db.ts';
+import { HttpError } from '../lib/errors.ts';
+import type { Protectable } from '../servers/failover.ts';
+import type { ResourceKind } from '../users/scope.ts';
 
 export type Ctx = {
   // A limited token's user carries its scope (scope.ts): what it may reach.
@@ -81,7 +81,7 @@ export const failoverArgs = {
 };
 
 export async function failoverTool(x: Protectable, a: Record<string, any>, ctx: Ctx) {
-  const f = await import('../failover.ts');
+  const f = await import('../servers/failover.ts');
   const act = need(a, 'action');
   if (act === 'status') return f.failoverCard(x);
   if (ctx.readOnly) throw new HttpError(403, 'MCP_FAILOVER_READ_ONLY');

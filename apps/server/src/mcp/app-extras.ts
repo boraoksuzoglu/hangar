@@ -1,18 +1,18 @@
 // app_secret_files, app_folders and app_routes: secret files mounted into an
 // app's containers, folders whose content deploys keep, and path prefixes of other apps' domains an app serves.
 
-import { audit } from '../db.ts';
-import * as A from '../apps.ts';
-import { HttpError } from '../errors.ts';
+import { audit } from '../lib/db.ts';
+import * as A from '../apps/apps.ts';
+import { HttpError } from '../lib/errors.ts';
 import {
   deleteSecretFile,
   listSecretFiles,
   MAX_SECRET_FILES,
   secretFilesPending,
   setSecretFile,
-} from '../secret-files.ts';
-import { backupFolders, folderBackupHistory, listFolders } from '../app-folders.ts';
-import { incomingRoutes, routesView, setRoutes } from '../app-routes.ts';
+} from '../apps/secret-files.ts';
+import { backupFolders, folderBackupHistory, listFolders } from '../apps/folders.ts';
+import { incomingRoutes, routesView, setRoutes } from '../apps/path-routes.ts';
 import { type Tool, appArg, need, str } from './tool.ts';
 
 export function appExtraTools(): Tool[] {

@@ -22,9 +22,9 @@ const upgraded = new Set();
 import fs from 'node:fs';
 import path from 'node:path';
 const tplDir = new URL('../templates/services', import.meta.url).pathname;
-const { sizingOf } = await import('../apps/agent/src/service-sizes.ts');
-const { mailTemplateViews, mergeTemplates } = await import('../apps/agent/src/mail-templates.ts');
-const { composeVolumes } = await import('../apps/agent/src/compose-volumes.ts');
+const { sizingOf } = await import('../apps/agent/src/services/sizes.ts');
+const { mailTemplateViews, mergeTemplates } = await import('../apps/agent/src/supabase/mail-templates.ts');
+const { composeVolumes } = await import('../apps/agent/src/services/compose-volumes.ts');
 const templates = fs
   .readdirSync(tplDir)
   .filter((d) => fs.existsSync(path.join(tplDir, d, 'service.json')))

@@ -30,8 +30,8 @@
 //   status                         (every project, app and service: server and state; used by ./hangar status)
 
 import fs from 'node:fs';
-import { db, kvGet, type User } from './db.ts';
-import { createToken } from './mcp.ts';
+import { db, kvGet, type User } from './lib/db.ts';
+import { createToken } from './mcp/server.ts';
 import {
   addDomain,
   createProject,
@@ -40,12 +40,12 @@ import {
   removeDomain,
   setPrimaryDomain,
   waitForJob,
-} from './projects.ts';
-import { backupProject, restoreFromBackup, runNightly } from './backups.ts';
-import { createApp, deleteApp, enqueueDeploy, getApp } from './apps.ts';
-import { resetTwoFactor } from './security.ts';
-import { startUpgrade, upgradePlan } from './upgrades.ts';
-import * as svc from './services.ts';
+} from './supabase/projects.ts';
+import { backupProject, restoreFromBackup, runNightly } from './backups/backups.ts';
+import { createApp, deleteApp, enqueueDeploy, getApp } from './apps/apps.ts';
+import { resetTwoFactor } from './users/security.ts';
+import { startUpgrade, upgradePlan } from './supabase/upgrades.ts';
+import * as svc from './services/services.ts';
 
 const [group, cmd, who, ...rest] = process.argv.slice(2);
 // --name value options; bare --flags are booleans.
@@ -112,7 +112,7 @@ async function main() {
   if (group === 'status') return status();
   if (group === 'dr' && cmd === 'pending') {
     // ./hangar restore-all --resume, after the install ended (agent dr.ts done).
-    const { restoreAllState } = await import('./recover.ts');
+    const { restoreAllState } = await import('./system/recover.ts');
     console.log(restoreAllState(db) ?? 'no');
     return;
   }
@@ -120,7 +120,7 @@ async function main() {
     // ./hangar restore-all, after the old registry is in place.
     let identity = '';
     for await (const chunk of process.stdin) identity += chunk;
-    const { restoreAll } = await import('./dr.ts');
+    const { restoreAll } = await import('./backups/dr.ts');
     // dr apply [--at <YYYY-MM-DD/HHMMSSZ>]
     const argv = process.argv.slice(4);
     const at = argv[0] === '--at' ? argv[1] : undefined;
@@ -230,7 +230,7 @@ async function main() {
     // Its persistent folders. restore: <app> <source>, the private key on stdin.
     const a = getApp(args[0] ?? '');
     if (!a) throw new Error('app not found');
-    const f = await import('./app-folders.ts');
+    const f = await import('./apps/folders.ts');
     if (cmd === 'backup') {
       const b = await f.backupFolders(a, 'manual', user.id);
       if (!b) throw new Error('this app has no persistent folder with data yet');
@@ -247,7 +247,7 @@ async function main() {
   } else if (group === 'backup' && cmd === 'verify') {
     let identity = '';
     for await (const chunk of process.stdin) identity += chunk;
-    const v = await import('./verify.ts');
+    const v = await import('./backups/verify.ts');
     await v.startVerification(user, identity);
     while (v.verifyView().running) await new Promise((r) => setTimeout(r, 2000));
     for (const r of v.verifyView().results)
@@ -258,7 +258,7 @@ async function main() {
   } else if (group === 'pitr') {
     const p = getProject(args[0] ?? '');
     if (!p) throw new Error('project not found');
-    const pitr = await import('./pitr.ts');
+    const pitr = await import('./backups/pitr.ts');
     if (cmd === 'enable' || cmd === 'disable')
       console.log(JSON.stringify(await pitr.setPitr(user, p, cmd === 'enable')));
     else if (cmd === 'status') console.log(JSON.stringify(await pitr.pitrStatus(p)));

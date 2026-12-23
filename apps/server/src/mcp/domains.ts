@@ -3,9 +3,9 @@
 // points at: a main domain, a redirect, a Supabase project's extra address or
 // a path route (a host + path served by an app); or a redirect to any URL.
 
-import * as D from '../domains.ts';
-import { proxyStatus } from '../projects.ts';
-import { HttpError } from '../errors.ts';
+import * as D from '../domains/domains.ts';
+import { proxyStatus } from '../supabase/projects.ts';
+import { HttpError } from '../lib/errors.ts';
 import { type Tool, need, str } from './tool.ts';
 
 const target = (a: Record<string, any>) => ({

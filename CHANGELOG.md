@@ -9,6 +9,8 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+## [0.8.4] - 2026-12-23
+
 ### Added
 
 - **Failover with a separate bucket**: if your backup bucket has a lock (recommended for backups on Cloudflare R2), choose another bucket for failover's records when you pair two servers. The lock on the backups stays. Its access keys can be renewed without turning failover off.

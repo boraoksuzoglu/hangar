@@ -25,7 +25,7 @@ let home = '';
 const serverOf = (name) => (name === home ? MAIN : SECOND);
 const other = (s) => (s === MAIN ? SECOND : MAIN);
 const nameOf = (s) => (s === MAIN ? home : 'second');
-const ready = (s) => app.ready(nameOf(s));
+const ready = (s, seconds) => app.ready(nameOf(s), seconds);
 const moves = async () => (await view()).moves.length;
 const boxOf = (s) => tryOn(s, 'docker', 'ps', '-q', '--no-trunc', '--filter', 'label=hangar.app=notes');
 /** After its server was away. */
@@ -49,7 +49,18 @@ async function faults() {
   gap();
   await sleep(60_000);
   await ready(MAIN);
-  check('the copy keeps up', (await moves()) === 0 && gap() < 12);
+  const slowest = gap();
+  check('the copy keeps up', (await moves()) === 0 && slowest < 8, `${slowest} s for a write`);
+  // More at once than fits through it for minutes.
+  sql(MAIN, 'CREATE TABLE much AS SELECT i, md5(i::text) FROM generate_series(1, 1000000) i');
+  await sleep(45_000);
+  const held = gap();
+  check('much at once does not hold up the others for long', held < 25, `${held} s`);
+  const refused = await api('POST', '/apps/notes/failover/switch', {});
+  check('no switch while the copy is behind', refused.status === 409, JSON.stringify(refused));
+  check('and the app went on', gap() < 5 && running(MAIN));
+  sql(MAIN, 'DROP TABLE much');
+  await ready(MAIN, 900);
   await change(SECOND);
   await writesGoOn('writes there', 90);
   nothingLost(SECOND, 'by a switch over it');

@@ -47,8 +47,8 @@ export function notesApp(t2, name) {
   };
   const sql = (s, q) => on(s, 'docker', 'exec', DB, 'psql', '-U', 'app', '-d', 'app', '-Atc', q);
   const view = async () => (await must('GET', '/apps/notes/failover')).group;
-  const ready = (where) =>
-    until(`the copy to be complete (app on ${where})`, 420, async () => {
+  const ready = (where, seconds = 420) =>
+    until(`the copy to be complete (app on ${where})`, seconds, async () => {
       const g = await view().catch(() => null);
       return (
         g?.server === where &&
@@ -175,6 +175,8 @@ export function notesApp(t2, name) {
     check('deployed', d.status === 'live', JSON.stringify(d));
     await until('its address', 60, () => visit(MAIN).endsWith(' 200'));
     sql(MAIN, `CREATE TABLE filler AS SELECT i, md5(i::text) FROM generate_series(1, ${rows}) i`);
+    // Otherwise it happens by itself, at some moment of the test.
+    sql(MAIN, 'VACUUM ANALYZE filler');
   }
   async function pair() {
     await freshCode();

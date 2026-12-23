@@ -131,7 +131,7 @@
   "FAILOVER_HOST_INVALID": "Enter an IP address or a host name for the server.",
   "FAILOVER_HOST_UNKNOWN": "The public address of {{server}} is not known. Enter it by hand.",
   "FAILOVER_LINK_BLOCKED": "The two servers cannot reach each other on TCP port {{port}}. Open the port in both firewalls (only for the other server's address), then try again.",
-  "FAILOVER_NOT_HANDED_OVER": "The switch could not be recorded in the backup storage. The app stays where it was.",
+  "FAILOVER_NOT_HANDED_OVER": "The switch did not finish: {{detail}}",
   "FAILOVER_NOT_HERE": "Failover: the app may not run on this server right now. It moved to the other one, or this server lost its permission.",
   "FAILOVER_NOT_PAIRED": "{{server}} has no standby server yet. An admin can pair it in Settings → Servers.",
   "FAILOVER_NOT_PROTECTED": "This app is not protected by failover.",

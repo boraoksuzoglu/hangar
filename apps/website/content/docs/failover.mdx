@@ -43,7 +43,7 @@ An app moves together with the services it uses, and with every other app that u
 While the copy is complete, PostgreSQL and MariaDB confirm a change only once **both servers have it**. A takeover therefore loses nothing that an app was told is saved. Three things follow from that:
 
 - **Each change waits for the other server and back.** Between two data centres in the same country that is usually a few milliseconds per transaction. Put the servers on different continents and every write takes that much longer.
-- **If the copy cannot be reached**, changes wait for about 10 to 15 seconds. Then the database goes on without the copy, and you are told. The copy catches up by itself later.
+- **If the copy cannot be reached, or falls behind** (a new index of several GB over a slow line, for example), changes wait for about 10 to 15 seconds. Then the database goes on without the copy, and you are told. The copy catches up by itself later.
 - **If the server is lost during such a time**, the other one does **not** take over: it would bring back an older state. The app stays down until its server returns. The panel shows this as a problem on the app's page as long as it lasts.
 
 When a lost server returns, its old database is wound back to where the two parted and becomes the copy. If that is not possible, it is copied anew.
@@ -123,7 +123,7 @@ You choose per app what happens next:
 
 ## Switching by hand
 
-**Switch to…** on the app's page moves it now, for maintenance or as a test. Visitors wait a few seconds and are then passed on. If the app does not become healthy on the other server, it goes back by itself.
+**Switch to…** on the app's page moves it now, for maintenance or as a test. It only begins when the other server has nearly everything already. Visitors wait a few seconds and are then passed on. If the app does not become healthy on the other server, it goes back by itself.
 
 Open WebSocket connections are closed by a switch; clients reconnect.
 

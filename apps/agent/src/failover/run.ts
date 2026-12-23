@@ -43,7 +43,7 @@ const HEALTH_MS = 120_000;
 const STOP_GRACE_S = 10; // permission lost: 25 s are left before everything is killed
 const SWITCH_GRACE_S = 30; // planned: nobody is waiting for the time to run out
 const SYNC_WAIT_MS = 30_000;
-const SURE_MS = 10_000; // a guard that has just started has not looked at the copy yet
+const SURE_MS = 15_000; // for a copy that is a little behind, or a guard that has just started
 const LAST_FILES_MS = 5 * 60_000; // most came before: only what is seconds old
 const DNS_CHECK_MS = 5 * 60_000;
 const DNS_DRY_MS = 3600_000; // could the server that stands by do it?
@@ -521,15 +521,16 @@ export class Runner {
   /** Moves a group that runs here to the other server. Throws when it stays here. */
   async switchTo(id: string): Promise<void> {
     const g = this.group(id);
-    const synced = () => !g.dbs.length || this.data.synced(g);
-    for (const until = this.d.now() + SURE_MS; this.guard.mayRun(id) && !synced() && this.d.now() < until;)
+    // Before anything is stopped for it.
+    const there = () => !g.dbs.length || this.data.caughtUp(g);
+    for (const until = this.d.now() + SURE_MS; this.guard.mayRun(id) && !there() && this.d.now() < until;)
       await sleep(200);
     if (!this.guard.mayRun(id)) throw new FailoverError('FAILOVER_NOT_HERE', 'the group does not run on this server');
     if (this.frozen.size || this.opening.has(id))
       throw new FailoverError('FAILOVER_SWITCH_RUNNING', 'another switch is still running');
     if (g.apps.some((a) => this.isPaused(a.slug)))
       throw new FailoverError('FAILOVER_APP_BUSY', 'an app of this group is being deployed');
-    if (!synced()) throw new FailoverError('FAILOVER_PEER_NOT_READY', 'the copy of the database is not complete yet');
+    if (!there()) throw new FailoverError('FAILOVER_PEER_NOT_READY', 'the copy of the database is not complete yet');
     this.frozen.add(id);
     try {
       const other = await this.link

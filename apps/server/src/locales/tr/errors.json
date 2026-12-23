@@ -131,7 +131,7 @@
   "FAILOVER_HOST_INVALID": "Sunucu için bir IP adresi ya da alan adı gir.",
   "FAILOVER_HOST_UNKNOWN": "{{server}} sunucusunun açık adresi bilinmiyor. Elle gir.",
   "FAILOVER_LINK_BLOCKED": "İki sunucu {{port}} numaralı TCP portundan birbirine ulaşamıyor. Portu iki güvenlik duvarında da aç (sadece diğer sunucunun adresi için), sonra tekrar dene.",
-  "FAILOVER_NOT_HANDED_OVER": "Geçiş yedek deposuna yazılamadı. Uygulama olduğu yerde kalıyor.",
+  "FAILOVER_NOT_HANDED_OVER": "Geçiş tamamlanamadı: {{detail}}",
   "FAILOVER_NOT_HERE": "Yedek sunucu: uygulama şu anda bu sunucuda çalışamaz. Diğer sunucuya geçti ya da bu sunucu iznini kaybetti.",
   "FAILOVER_NOT_PAIRED": "{{server}} için henüz yedek sunucu yok. Yönetici, Ayarlar → Sunucular bölümünden eşleştirebilir.",
   "FAILOVER_NOT_PROTECTED": "Bu uygulama yedek sunucuyla korunmuyor.",

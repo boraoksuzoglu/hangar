@@ -47,6 +47,12 @@ export type DataDeps = {
 const ALONE_MS = 10_000;
 /** One that is connected but does not get there. */
 const STUCK_MS = 60_000;
+/**
+ * So far behind a complete one may be. Every commit waits for all that is on
+ * its way before it: over a slow line, a new index alone would hold them up
+ * for minutes.
+ */
+const SLOW_MS = 10_000;
 const RETRY_MS = 15_000;
 /** How often a database with a complete copy is looked at. */
 const GOOD_MS = 2_500;
@@ -59,10 +65,14 @@ type Watch = {
   busy: boolean; // something is being done with it
   next: number; // not before
   mine: boolean;
-  mark: string | null; // the log when commits began to wait for the copy
+  // Where the log was at some look after commits began to wait for the copy.
+  // Once the copy has that, it is complete, and the next one is taken.
+  mark: string | null;
+  markAt: number;
   pid: number; // the connection it was seen complete on
   before: string | null; // where the log was at the last look
   good: boolean;
+  late: boolean; // complete, but it did not have the last mark yet
   badSince: number | null;
   up: boolean; // where the group runs: it takes writes
   receiving: boolean;
@@ -91,9 +101,11 @@ export class Databases {
         next: -Infinity,
         mine: false,
         mark: null,
+        markAt: 0,
         pid: 0,
         before: null,
         good: false,
+        late: false,
         badSince: null,
         up: false,
         receiving: false,
@@ -144,6 +156,11 @@ export class Databases {
   /** The other server's copies are complete, and that is on record. */
   synced(g: FailoverGroup) {
     return g.dbs.every((id) => this.of(id).good) && this.d.guard().synced(g.id) === true;
+  }
+
+  /** The same, and there is next to nothing left to send: a switch does not take long. */
+  caughtUp(g: FailoverGroup) {
+    return this.synced(g) && g.dbs.every((id) => !this.of(id).late);
   }
 
   /** A copy here that receives everything (asked before a planned switch). */
@@ -217,7 +234,7 @@ export class Databases {
     }
     let s: DbState;
     try {
-      s = await this.engine(db.pg).state(db.pg, w.mark ?? undefined);
+      s = await this.engine(db.pg).state(db.pg, w.mark ?? w.before ?? undefined);
       await this.askCopy(g, id, s, w);
     } catch (e) {
       bad();
@@ -252,17 +269,25 @@ export class Databases {
     if (!s.waits) {
       bad();
       w.badSince = -Infinity; // nobody waits: that has to be on record at once
-      if (!s.copy?.near || !same) return;
+      // `has`: what was there at the last look. Otherwise they would wait long.
+      if (!s.copy?.near || !s.copy.has || !same) return;
       // From the next look on every commit waits, and `mark` is taken then.
       await this.engine(db.pg).setWaits(db.pg, true);
       w.badSince = this.d.now();
       return;
     }
-    if (w.mark !== null && s.copy?.sync && s.copy.has && same) {
-      w.good = true;
-      w.badSince = null;
-      w.next = this.d.now() + GOOD_MS;
-      return;
+    if (w.mark !== null && s.copy?.sync && same) {
+      w.late = !s.copy.has;
+      if (s.copy.has) {
+        w.mark = s.at;
+        w.markAt = this.d.now();
+        w.good = true;
+        w.badSince = null;
+        w.next = this.d.now() + GOOD_MS;
+        return;
+      }
+      if (w.good && this.d.now() - w.markAt < SLOW_MS) return;
+      if (w.good) w.badSince = -Infinity; // they have waited long enough
     }
     w.good = false;
     w.badSince ??= this.d.now();
@@ -280,6 +305,7 @@ export class Databases {
     if (w.mark === null && s.copy) {
       await this.engine(db.pg).settle(db.pg);
       w.mark = (await this.engine(db.pg).state(db.pg)).at;
+      w.markAt = this.d.now();
     }
   }
 
@@ -292,7 +318,7 @@ export class Databases {
       );
     // Near: it has what was there at the last look.
     if (s.copy?.near === null) s.copy.near = !s.waits && w.before !== null && (await has(w.before));
-    if (s.copy?.has === null) s.copy.has = s.waits && (await has(w.mark ?? s.at));
+    if (s.copy?.has === null) s.copy.has = s.waits ? await has(w.mark ?? s.at) : s.copy.near;
     w.before = s.at;
   }
 

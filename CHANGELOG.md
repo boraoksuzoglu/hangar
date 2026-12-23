@@ -20,6 +20,8 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ### Fixed
 
+- Failover: when a lot was written at once over a slow line between the two servers, every other change in the database could wait for minutes. The database now goes on without the copy after about 10 seconds, as it does when the copy cannot be reached, and it catches up by itself.
+- Failover: a planned switch is refused before anything is stopped if the other server is too far behind. Before, the app was down for up to a minute first.
 - Failover: on a server whose disk was full, protected apps that ran well could be stopped.
 - After an update with `./hangar update`, the panel could go on offering the version that was just installed, or an older one, until the next daily check. It now checks again right after an update.
 

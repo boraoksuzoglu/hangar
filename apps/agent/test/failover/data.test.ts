@@ -323,9 +323,10 @@ test('a copy that is connected but behind does not count', async () => {
   await x.tick(15);
   x.commit(); // confirmed: the database is alone
   assert.deepEqual([x.w.sync, x.w.confirmed], [false, [1]]);
+  await x.tick();
   Object.assign(x.w, { link: true, stall: true });
   await x.tick(20);
-  assert.ok(x.s.a.waiting && !x.w.sync);
+  assert.ok(!x.s.a.waits && !x.w.sync, 'nobody waits for one that is behind');
   x.w.stall = false;
   await x.tick(5);
   assert.ok(x.w.sync);
@@ -422,14 +423,40 @@ test('a copy that is connected but never gets there does not hold up the databas
   x.w.link = false;
   await x.tick(15);
   x.commit();
-  Object.assign(x.w, { link: true, stall: true });
-  await x.tick(5);
+  x.w.link = true;
+  while (!x.s.a.waits) await x.tick();
+  // Just before they begin to wait for it.
+  x.w.stall = true;
+  x.commit();
+  await x.tick(2);
   x.commit();
   await x.tick(40);
-  assert.deepEqual([x.w.sync, x.w.confirmed], [false, [1]]);
-  await x.tick(40);
   assert.deepEqual([x.w.sync, x.w.confirmed], [false, [1, 2]]);
+  await x.tick(40);
+  assert.deepEqual([x.w.sync, x.w.confirmed], [false, [1, 2, 3]]);
 });
+
+for (const kind of ['postgres', 'mariadb'] as const)
+  test(`a slow line (${kind}): a complete copy that falls far behind does not hold up the database`, async () => {
+    const x = world(undefined, false, kind);
+    await x.tick(40);
+    assert.ok(x.dbs.a.caughtUp(group));
+    x.steps();
+    x.w.stall = true;
+    x.commit();
+    await x.tick(8);
+    assert.deepEqual([x.w.sync, x.w.confirmed], [true, []]);
+    assert.ok(!x.dbs.a.caughtUp(group), 'no switch now');
+    await x.tick(8);
+    assert.deepEqual([x.w.sync, x.w.confirmed], [false, [1]]);
+    assert.deepEqual(x.steps(), ['sync false', 'event alone', 'a waits false']);
+    x.commit();
+    await x.tick(60);
+    assert.deepEqual([x.steps(), x.w.confirmed], [[], [1, 2]], 'and nobody waits until it is near again');
+    x.w.stall = false;
+    await x.tick(10);
+    assert.ok(x.w.sync && x.dbs.a.caughtUp(group));
+  });
 
 test('a planned switch: handed over only when everything is there, and nothing is wound back', async () => {
   const x = world();

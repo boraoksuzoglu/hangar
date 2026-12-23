@@ -9,6 +9,8 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-23
+
 ### Fixed
 
 - The **Stable releases** channel offered a new version as soon as its tag existed, before its tests had passed. It now waits for the published release.

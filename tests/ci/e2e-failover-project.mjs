@@ -191,9 +191,12 @@ function ordinary(there) {
 
 /** A backup of the protected project, restored with its keys as a new one. */
 async function backup(s, slug, identity) {
+  const all = async () => (await must('GET', '/projects/shop/backups')).backups;
+  // Not the one Hangar makes by itself soon after its start: that can be from before there was anything in it.
+  const before = Math.max(0, ...(await all()).map((b) => b.id));
   await must('POST', '/projects/shop/backups', {});
   const { prefix } = await until('a backup', 300, async () =>
-    (await must('GET', '/projects/shop/backups')).backups.find((b) => b.status === 'ok' && b.prefix),
+    (await all()).find((b) => b.id > before && b.status === 'ok' && b.prefix),
   );
   await freshCode();
   await must('POST', '/restore', {

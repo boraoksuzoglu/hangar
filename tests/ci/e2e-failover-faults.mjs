@@ -209,6 +209,11 @@ async function main() {
   await ready(MAIN);
   const size = sql(MAIN, 'SELECT pg_size_pretty(pg_database_size(current_database()))');
   console.log(`  the copy (${size}) took ${Math.round((Date.now() - t) / 1000)} s`);
+  await until('the copy to be tried', 180, async () => (await view()).rehearsedAt);
+  check(
+    'and nothing of that is left',
+    tryOn(SECOND, 'docker', 'ps', '-aq', '--filter', 'label=hangar.rehearsal') === '',
+  );
   [MAIN, SECOND].forEach(app.write);
   await writesGoOn('writes', 60);
 

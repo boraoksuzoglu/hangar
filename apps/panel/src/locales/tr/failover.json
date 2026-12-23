@@ -83,7 +83,8 @@
     "movePlanned": "{{server}} sunucusuna geçirildi",
     "moveTakeover": "{{server}} devraldı",
     "together": "{{names}} birlikte geçer. Veritabanları şimdi bir kez yeniden başlar (birkaç saniye), sonra canlı olarak {{standby}} sunucusuna kopyalanır.",
-    "along": "{{names}} ile birlikte geçer."
+    "along": "{{names}} ile birlikte geçer.",
+    "rehearsed": "{{standby}} üzerinde en son denendi: {{time}}. Orada başlatılabiliyor."
   },
   "wayBack": {
     "button": "Ben söyleyince dönsün",
@@ -98,7 +99,11 @@
     "certificates-missing": "{{standby}} üzerinde bir adresin sertifikası henüz yok. Oluşunca Hangar kopyalar.",
     "dns-by-hand": "Bu adreslerin DNS kayıtlarını Hangar yönetmiyor; kesintiden sonra ziyaretçiler kendiliğinden geçmez. Ayarlar bölümünden Cloudflare bağla ya da kayıtları elle değiştir.",
     "data-behind": "{{standby}} şu anda veritabanındaki her şeye sahip değil. O yetişmeden {{server}} çökerse veri kaybolmasın diye {{standby}} devralmaz.",
-    "files-behind": "Dosyalar şu anda {{standby}} sunucusuna kopyalanamıyor. {{server}} bu sırada çökerse en yeni dosyalar eksik kalır."
+    "files-behind": "Dosyalar şu anda {{standby}} sunucusuna kopyalanamıyor. {{server}} bu sırada çökerse en yeni dosyalar eksik kalır.",
+    "storage-unreachable": "Failover kayıtlarının tutulduğu depo yanıt vermiyor. Çalışanlar devam eder ama şu anda hiçbir sunucu devralamaz.",
+    "link-down": "{{server}} ile {{standby}} birbirine doğrudan ulaşamıyor. Eşleştirmenin portunun ikisinde de açık olduğunu kontrol et.",
+    "rehearsal-failed": "{{standby}} üzerindeki kopya duruyor ama başlatılamıyor. Yeniden yayınla; Hangar bir saat içinde yeniden dener.",
+    "dns-failed": "DNS kayıtları değiştirilemiyor: kesintiden sonra ziyaretçiler diğer sunucuya geçmez. Ayarlar bölümünden Cloudflare anahtarını kontrol et."
   },
   "data": {
     "complete": "Veritabanında ne varsa {{standby}} üzerinde de var: devralmada veri kaybolmaz.",

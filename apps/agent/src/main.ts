@@ -167,6 +167,7 @@ import {
   unprotectProject,
 } from './failover/projects.ts';
 import { exportCerts, importCerts } from './failover/certs.ts';
+import { rehearseCopies } from './failover/rehearse.ts';
 import { makePanelCopy, protectPanel, removePanelCopy, unprotectPanel } from './failover/panel.ts';
 import { guardCall } from './failover/local.ts';
 
@@ -433,6 +434,7 @@ route('DELETE', '/failover/projects/:slug', async (p) => unprotectProject(p.slug
 route('PUT', '/failover/project-copies/:slug', async (p, b) => makeProjectCopy(p.slug, b));
 route('DELETE', '/failover/project-copies/:slug', async (p) => removeProjectCopy(p.slug));
 route('PUT', '/failover/copies/:slug', async (p, b) => makeCopy(p.slug, b ?? {}));
+route('POST', '/failover/rehearse', async (_p, b) => rehearseCopies(b ?? {}));
 route('DELETE', '/failover/copies/:slug', async (p) => removeCopy(p.slug));
 route('PUT', '/failover/panels/core', async (_p, b) => protectPanel(b ?? {}));
 route('DELETE', '/failover/panels/core', async () => unprotectPanel());

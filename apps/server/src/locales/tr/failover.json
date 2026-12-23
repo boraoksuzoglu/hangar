@@ -46,5 +46,27 @@
       "title": "{{apps}} dosyalarından bazıları kenara ayrıldı",
       "text": "{{server}} üzerinde, kapanmadan hemen önce değişen ve {{other}} sunucusuna ulaşmamış dosyalar vardı. 14 gün saklanır, çalışan dosyalara karıştırılmadı. Sayı ve klasör: {{detail}}"
     }
+  },
+  "lost": {
+    "title": "{{apps}}: şu anda korunmuyor",
+    "text": "On dakikadan uzun süredir diğer sunucu görevi hiç ya da eksiksiz devralamaz durumda. Her şey olduğu yerde çalışmaya devam ediyor."
+  },
+  "back": {
+    "title": "{{apps}}: yeniden korunuyor",
+    "text": "Diğer sunucu yeniden devralabilir.",
+    "each": "{{standby}} üzerinde hazır bir kopya var."
+  },
+  "why": {
+    "copying": "{{standby}} üzerindeki kopya henüz tamamlanmadı.",
+    "owner-unreachable": "{{server}} sunucusuna ulaşılamıyor.",
+    "standby-unreachable": "{{standby}} sunucusuna ulaşılamıyor.",
+    "storage-unreachable": "Failover kayıtlarının tutulduğu depo yanıt vermiyor.",
+    "link-down": "{{server}} ile {{standby}} birbirine doğrudan ulaşamıyor. Eşleştirmenin güvenlik duvarındaki portuna bak.",
+    "copy-failed": "{{standby}} üzerindeki kopya hazırlanamadı.",
+    "rehearsal-failed": "{{standby}} üzerindeki kopya duruyor ama başlatılamıyor.",
+    "dns-failed": "DNS kayıtları değiştirilemiyor, bu yüzden ziyaretçiler diğer sunucuya geçemez.",
+    "data-behind": "{{standby}} şu anda veritabanındaki her şeye sahip değil.",
+    "files-behind": "Dosyalar {{standby}} sunucusuna kopyalanamıyor.",
+    "certificates-missing": "{{standby}} üzerinde bir adresin sertifikası yok."
   }
 }

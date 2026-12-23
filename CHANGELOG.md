@@ -9,8 +9,18 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+### Added
+
+- **Failover tells you when it could not help**: if something has not been protected for ten minutes, you get a notification with the reason, and another one when all is well again. New reasons are shown too: the storage does not answer, the servers do not reach each other, the DNS records cannot be changed.
+- **Failover tries its copies**: after each deploy and once a week, the other server starts each copy for a few seconds, closed off from network and data, to see whether it would run.
+
+### Changed
+
+- While Hangar is updated, two versions of the failover guard work together for some minutes. This is now tested, and an older one takes nothing over that needs a newer one.
+
 ### Fixed
 
+- Failover: on a server whose disk was full, protected apps that ran well could be stopped.
 - After an update with `./hangar update`, the panel could go on offering the version that was just installed, or an older one, until the next daily check. It now checks again right after an update.
 
 ## [0.8.5] - 2026-12-23

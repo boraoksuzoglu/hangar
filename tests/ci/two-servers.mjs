@@ -16,7 +16,7 @@ const DOCKERD = 'dockerd --host=unix:///var/run/docker.sock';
 const ownDisk = (size) =>
   [
     'mkdir -p /disk /opt/hangar /var/lib/docker',
-    `if [ ! -f /disk.img ]; then apk add --no-cache e2fsprogs >/dev/null && truncate -s ${size} /disk.img && mkfs.ext4 -qm 0 /disk.img; fi`,
+    `if [ ! -f /disk.img ]; then apk --wait 60 add --no-cache e2fsprogs >/dev/null && truncate -s ${size} /disk.img && mkfs.ext4 -qm 0 /disk.img; fi`,
     'at=$(losetup -f) && { [ -b $at ] || mknod $at b 7 ${at#/dev/loop}; } && mount -o loop /disk.img /disk',
     'mkdir -p /disk/hangar /disk/docker && mount --bind /disk/hangar /opt/hangar && mount --bind /disk/docker /var/lib/docker',
   ].join(' && ');
@@ -216,7 +216,7 @@ export function twoServers(name) {
     server(SECOND, `second.${name}.test`, '-p', '127.0.0.1::8000');
     await Promise.all(
       [MAIN, SECOND].map(async (s) => {
-        await long(s, `tools-${s}`, 'apk add --no-cache bash git openssl curl tar iproute2 socat >/dev/null');
+        await long(s, `tools-${s}`, 'apk --wait 60 add --no-cache bash git openssl curl tar iproute2 socat >/dev/null');
         await until(`Docker on ${s}`, 60, () => !tryOn(s, 'docker', 'info').startsWith('error'));
       }),
     );

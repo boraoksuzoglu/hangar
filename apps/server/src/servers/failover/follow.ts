@@ -10,6 +10,7 @@ import { inRehearsal } from '../../backups/rehearsal.ts';
 import { every } from '../../lib/schedule.ts';
 import { localParts } from '../../monitoring/report.ts';
 import { log } from '../../../../agent/src/lib/log.ts';
+import { warn } from './alerts.ts';
 import {
   type Group,
   panelOf,
@@ -243,6 +244,7 @@ async function watch() {
     } finally {
       servers.forEach((s, i) => tell(p, s, all[i]));
     }
+    warn(p);
     for (const [i, s] of servers.entries()) {
       try {
         // A server set up anew knows nothing of the pair.

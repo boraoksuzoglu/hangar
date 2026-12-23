@@ -28,7 +28,7 @@ export type RunnerDeps = {
   now: () => number;
   /** Sends an image to the other server. */
   sendImage?: (image: string, out: NodeJS.WritableStream) => Promise<void>;
-  dns?: (domain: string, to: FailoverConfig['ips']) => Promise<boolean>;
+  dns?: (domain: string, to: FailoverConfig['ips'], dry: boolean) => Promise<boolean>;
   engine?: DataDeps['engine'];
   /** Where an app keeps its files on this server. */
   filesOf?: (app: string) => string;
@@ -45,6 +45,7 @@ const SWITCH_GRACE_S = 30; // planned: nobody is waiting for the time to run out
 const SYNC_WAIT_MS = 30_000;
 const LAST_FILES_MS = 5 * 60_000; // most came before: only what is seconds old
 const DNS_CHECK_MS = 5 * 60_000;
+const DNS_DRY_MS = 3600_000; // could the server that stands by do it?
 const TOO_OLD = 'it has an older version of Hangar: update it';
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 
@@ -77,7 +78,7 @@ export class Runner {
   private readonly planned = new Set<string>(); // groups the other server handed over just now
   private readonly doors = new Map<number, { server: net.Server; group: string; app: string }>();
   private readonly passedOn = new Map<string, Set<Duplex>>(); // group -> its visitors' connections to the other server
-  private readonly dnsAt = new Map<string, number>();
+  private readonly dnsAt = new Map<string, { at: number; dry: boolean }>();
   private readonly problems = new Map<string, string>();
   private readonly timers: NodeJS.Timeout[] = [];
   private server: ReturnType<typeof linkServer> | null = null;
@@ -94,9 +95,9 @@ export class Runner {
     this.link = linkClient(key, c.to);
     this.point =
       d.dns ??
-      ((domain, to) => {
+      ((domain, to, dry) => {
         if (!this.config.dns) throw new Error('no Cloudflare token: change the DNS record by hand');
-        return dnsClient(this.config.dns).point(domain, to);
+        return dnsClient(this.config.dns).point(domain, to, dry);
       });
     this.data = new Databases({
       store: d.store,
@@ -702,22 +703,29 @@ export class Runner {
 
   // ---------------- addresses ----------------
 
-  /** The addresses of what runs and is open here point here. Repeated: a change by hand is put right. */
+  /**
+   * The addresses of what runs and is open here point here. Repeated: a change
+   * by hand is put right. For what the other server runs: whether this one
+   * could, before it has to.
+   */
   async addresses() {
     const failed: string[] = [];
     for (const g of this.config.groups) {
-      if (!this.guard.mayRun(g.id) || !this.guard.owner(g.id)?.open || this.frozen.has(g.id)) continue;
-      if (this.d.now() - (this.dnsAt.get(g.id) ?? -Infinity) < DNS_CHECK_MS) continue;
+      const dry = this.guard.owner(g.id)?.server === this.config.peer;
+      const mine = this.guard.mayRun(g.id) && this.guard.owner(g.id)?.open && !this.frozen.has(g.id);
+      if (!mine && !(dry && this.config.dns)) continue;
+      const known = this.dnsAt.get(g.id);
+      if (known?.dry === dry && this.d.now() - known.at < (dry ? DNS_DRY_MS : DNS_CHECK_MS)) continue;
       let ok = true;
       for (const domain of g.domains) {
         try {
-          if (await this.point(domain, this.config.ips)) this.event('address', [g.id], domain);
+          if (await this.point(domain, this.config.ips, dry)) this.event('address', [g.id], domain);
         } catch (e) {
           ok = false;
           failed.push(`${domain}: ${(e as Error).message}`);
         }
       }
-      if (ok) this.dnsAt.set(g.id, this.d.now());
+      if (ok) this.dnsAt.set(g.id, { at: this.d.now(), dry });
     }
     if (failed.length) throw new Error(failed.join('; '));
   }

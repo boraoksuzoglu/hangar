@@ -60,10 +60,21 @@ export function groupView(p: Pair, g: Group) {
   const c = copyOf(g);
   const missingCerts = proxyOn(to) === 'none' ? [] : addressesOf(g);
   const have = certsOn()[String(to ?? 0)] ?? [];
+  const guards = [seenOf(at)?.status?.guard, seenOf(to)?.status?.guard];
+  // It answers, but could not renew its permission: the storage, not the server.
+  const noStorage = guards.map((x) => !!x?.health && (x.health.lease === null || x.health.lease >= LEASE_OK_MS));
+  const dns = guards.map((x) => (addressesOf(g).some((d) => x?.problems?.addresses?.includes(`${d}: `)) ? x : null));
+  const broken = c.rehearsed?.of === c.hash ? (c.rehearsed?.error ?? null) : null;
   const problems = [
-    ...(!working(seenOf(at)?.status ?? null) ? ['owner-unreachable'] : []),
-    ...(!working(seenOf(to)?.status ?? null) ? ['standby-unreachable'] : []),
+    ...(!noStorage[0] && !working(seenOf(at)?.status ?? null) ? ['owner-unreachable'] : []),
+    ...(!noStorage[1] && !working(seenOf(to)?.status ?? null) ? ['standby-unreachable'] : []),
+    ...(noStorage.includes(true) ? ['storage-unreachable'] : []),
+    ...(guards.every((x) => x?.health) && guards.some((x) => (x!.health.promise ?? Infinity) > LEASE_OK_MS * 2)
+      ? ['link-down']
+      : []),
     ...(c.error ? ['copy-failed'] : []),
+    ...(broken ? ['rehearsal-failed'] : []),
+    ...(cloudflareAccess() && dns.some((x) => x) ? ['dns-failed'] : []),
     ...(data === 'behind' ? ['data-behind'] : []),
     ...(there?.files?.error ? ['files-behind'] : []),
     ...(missingCerts.some((d) => !have.includes(d)) ? ['certificates-missing'] : []),
@@ -93,7 +104,14 @@ export function groupView(p: Pair, g: Group) {
           ? 'ready'
           : 'preparing',
     problems,
-    copyError: c.error ?? null,
+    /** What the machine said about a problem, as it said it. */
+    details: {
+      ...(c.error ? { 'copy-failed': c.error } : {}),
+      ...(broken ? { 'rehearsal-failed': broken } : {}),
+      ...(noStorage.includes(true) ? { 'storage-unreachable': guards[noStorage.indexOf(true)]?.problems?.bucket } : {}),
+      ...(dns.some((x) => x) ? { 'dns-failed': dns.find((x) => x)?.problems.addresses } : {}),
+    } as Record<string, string | undefined>,
+    rehearsedAt: c.rehearsed?.of === c.hash && !broken ? (c.rehearsed?.at ?? null) : null,
     moves: (JSON.parse(g.moves) as Move[]).reverse().map((m) => ({ at: m.at, to: label(m.to), planned: m.planned })),
   };
 }

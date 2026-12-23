@@ -30,9 +30,10 @@ export const PANEL_BOX = 'hangar-core-1';
 const runs = (c: Container) => !['created', 'exited', 'dead'].includes(c.State);
 
 export function dockerApi(socketPath = SOCKET) {
-  const call = (method: string, path: string, timeoutMs: number) =>
+  const call = (method: string, path: string, timeoutMs: number, body?: unknown) =>
     new Promise<unknown>((resolve, reject) => {
-      const req = http.request({ socketPath, method, path, agent: false }, async (res) => {
+      const headers = body === undefined ? {} : { 'content-type': 'application/json' };
+      const req = http.request({ socketPath, method, path, headers, agent: false }, async (res) => {
         try {
           let raw = '';
           for await (const c of res) raw += c;
@@ -56,7 +57,7 @@ export function dockerApi(socketPath = SOCKET) {
         clearTimeout(timer);
         reject(e);
       });
-      req.end();
+      req.end(body === undefined ? undefined : JSON.stringify(body));
     });
   const at = (name: string) => `/containers/${encodeURIComponent(name)}`;
   return {
@@ -93,6 +94,7 @@ export function dockerApi(socketPath = SOCKET) {
       }
       return boxes;
     },
+    call,
     start: (name: string) => call('POST', `${at(name)}/start`, 60_000),
     stop: (name: string, graceS: number) => call('POST', `${at(name)}/stop?t=${graceS}`, (graceS + 10) * 1000),
     kill: (name: string) => call('POST', `${at(name)}/kill`, 5_000),
@@ -109,7 +111,9 @@ export function dockerApi(socketPath = SOCKET) {
     },
   };
 }
-export type Docker = ReturnType<typeof dockerApi>;
+export type DockerApi = ReturnType<typeof dockerApi>;
+/** What the guard uses of it. */
+export type Docker = Omit<DockerApi, 'call'>;
 
 /** Something that tells a process from another one that got its number later. */
 export function processStart(pid: number): string | null {

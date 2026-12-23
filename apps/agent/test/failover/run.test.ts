@@ -160,7 +160,7 @@ async function pair(name: string) {
       docker,
       records,
       now: () => Math.round(performance.now()),
-      dns: async (domain, to) => (dns.push(`${domain} -> ${to.v4}`), true),
+      dns: async (domain, to, dry) => (dry || dns.push(`${domain} -> ${to.v4}`), !dry),
       tickMs: 50,
       healthMs: 1_000,
     });

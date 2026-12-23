@@ -104,6 +104,127 @@ test('the standby server gets the same address, once it has the certificate', ()
   assert.equal(main.length, 2);
 });
 
+test('people are told once when something is no longer protected, and once when it is again', async () => {
+  const { judge } = await import('../../src/servers/failover/alerts.ts');
+  const MIN = 60_000;
+  const ok = { state: 'ready' as const, problems: ['dns-by-hand'] };
+  const gone = { state: 'preparing' as const, problems: ['standby-unreachable'] };
+  /** Each step: minutes, what the panel shows, what is said then. */
+  const story = (
+    ...steps: [number, { state: 'ready' | 'preparing' | 'switching'; problems: string[] }, string | null][]
+  ) => {
+    let t = {};
+    for (const [at, view, want] of steps) {
+      const r = judge(t, view, at * MIN);
+      assert.equal(Array.isArray(r.say) ? r.say.join() : r.say, want, `minute ${at}`);
+      t = JSON.parse(JSON.stringify(r.next));
+    }
+  };
+  story(
+    [0, ok, null],
+    [1, gone, null],
+    [10, gone, null],
+    [11, gone, 'standby-unreachable'],
+    [90, gone, null],
+    [91, ok, 'back'],
+    [92, ok, null],
+  );
+  story([0, ok, null], [1, gone, null], [5, ok, null], [6, gone, null], [15, gone, null]); // counted anew
+  // The first copy of a large database takes hours; one that fails is told.
+  const copying = { state: 'preparing' as const, problems: [] };
+  story(
+    [0, copying, null],
+    [300, copying, null],
+    [301, ok, null],
+    [302, copying, null],
+    [340, copying, null],
+    [347, copying, 'copying'],
+  );
+  story(
+    [0, { ...copying, problems: ['copy-failed'] }, null],
+    [10, { ...copying, problems: ['copy-failed'] }, 'copy-failed'],
+  );
+  // A switch is no trouble, and the end of this one is told by the guard.
+  const behind = { state: 'preparing' as const, problems: ['data-behind'] };
+  story(
+    [0, ok, null],
+    [1, behind, null],
+    [12, behind, 'data-behind'],
+    [13, { ...ok, state: 'switching' }, null],
+    [14, ok, null],
+  );
+  // One that lasts does not hide the next.
+  const dns = { ...ok, problems: ['dns-failed'] };
+  const both = { ...gone, problems: ['dns-failed', 'standby-unreachable'] };
+  story(
+    [0, dns, null],
+    [10, dns, 'dns-failed'],
+    [90, both, null],
+    [100, both, 'standby-unreachable'],
+    [110, dns, null],
+    [111, ok, 'back'],
+  );
+});
+
+test('what is wrong with a protected app, and what the machine said about it', async () => {
+  const { groupView } = await import('../../src/servers/failover/view.ts');
+  const { seen, groupOfApp } = await import('../../src/servers/failover/model.ts');
+  const g = groupOfApp('shop')!;
+  const says = (lease: number, promise: number, problems = {}) => ({
+    at: Date.now(),
+    error: '',
+    goodSince: null,
+    status: {
+      paired: true,
+      guard: {
+        health: { lease, promise, peerSilent: 0 },
+        problems,
+        events: [],
+        groups: [{ id: g.tag, epoch: 9, missing: [], versions: {} }],
+      },
+    } as never,
+  });
+  const look = (a: ReturnType<typeof says>, b: ReturnType<typeof says>) => {
+    seen.set('0', a);
+    seen.set('7', b);
+    const v = groupView(pair, g);
+    return [v.problems.filter((p) => !['dns-by-hand', 'certificates-missing'].includes(p)), v.details];
+  };
+  assert.deepEqual(look(says(9, 9), says(9, 9)), [[], {}]);
+  assert.deepEqual(look(says(9, 200_000), says(9, 9)), [['link-down'], {}]);
+  assert.deepEqual(look(says(9, 9), says(90_000, 9, { bucket: 'the storage answered HTTP 503 (write)' })), [
+    ['storage-unreachable'],
+    { 'storage-unreachable': 'the storage answered HTTP 503 (write)' },
+  ]);
+  db.prepare('UPDATE failover_groups SET copy = ? WHERE id = ?').run(
+    JSON.stringify({
+      hash: 'h',
+      rehearsed: { of: 'h', at: '2026-05-05T00:00:00Z', error: 'shop-1: exec format error' },
+    }),
+    g.id,
+  );
+  const broken = groupOfApp('shop')!;
+  assert.ok(groupView(pair, broken).problems.includes('rehearsal-failed'));
+  assert.equal(groupView(pair, broken).rehearsedAt, null);
+  // Said after ten minutes, with the reason, and on record.
+  const { warn } = await import('../../src/servers/failover/alerts.ts');
+  const said = () =>
+    db.prepare(`SELECT action, target, detail FROM audit WHERE action IN ('failover.lost', 'failover.back')`).all() as {
+      action: string;
+      target: string;
+      detail: string;
+    }[];
+  warn(pair, 1_000);
+  assert.deepEqual(said(), []);
+  warn(pair, 700_000);
+  warn(pair, 800_000);
+  assert.equal(said().length, 1);
+  assert.equal(said()[0].target, 'Shop');
+  assert.match(said()[0].detail, /cannot be started\. \(shop-1: exec format error\)/);
+  db.prepare(`UPDATE failover_groups SET copy = '{}' WHERE id = ?`).run(g.id);
+  seen.clear();
+});
+
 test('the way back by itself: at night, to a server that is well, and not again and again', () => {
   const now = new Date('2026-05-05T03:30:00Z');
   const lost = (days: number, planned = false) => ({

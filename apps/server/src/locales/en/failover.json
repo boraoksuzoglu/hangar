@@ -46,5 +46,27 @@
       "title": "Files of {{apps}} were put aside",
       "text": "{{server}} had files from its last moments that {{other}} never got. They are kept for 14 days, and nothing was mixed into what runs. Number and folder: {{detail}}"
     }
+  },
+  "lost": {
+    "title": "{{apps}}: not protected right now",
+    "text": "For more than ten minutes the other server could not have taken over, or not completely. Everything goes on running where it is."
+  },
+  "back": {
+    "title": "{{apps}}: protected again",
+    "text": "The other server can take over again.",
+    "each": "{{standby}} has a ready copy."
+  },
+  "why": {
+    "copying": "The copy on {{standby}} is not complete yet.",
+    "owner-unreachable": "{{server}} can’t be reached.",
+    "standby-unreachable": "{{standby}} can’t be reached.",
+    "storage-unreachable": "The storage for failover’s records does not answer.",
+    "link-down": "{{server}} and {{standby}} do not reach each other directly. Look at the firewall port of the pair.",
+    "copy-failed": "The copy on {{standby}} could not be made.",
+    "rehearsal-failed": "The copy on {{standby}} is there but cannot be started.",
+    "dns-failed": "The DNS records can’t be changed, so visitors would not follow.",
+    "data-behind": "{{standby}} does not have everything the database has.",
+    "files-behind": "The files can’t be copied to {{standby}}.",
+    "certificates-missing": "{{standby}} does not have the certificate of an address."
   }
 }

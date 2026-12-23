@@ -13,7 +13,11 @@ type State = 'ready' | 'preparing' | 'switching';
 type Problem =
   | 'owner-unreachable'
   | 'standby-unreachable'
+  | 'storage-unreachable'
+  | 'link-down'
   | 'copy-failed'
+  | 'rehearsal-failed'
+  | 'dns-failed'
   | 'data-behind'
   | 'files-behind'
   | 'certificates-missing'
@@ -35,7 +39,8 @@ type Group = {
   wayBack: WayBack;
   state: State;
   problems: Problem[];
-  copyError: string | null;
+  details: Partial<Record<Problem, string>>;
+  rehearsedAt: string | null;
   moves: { at: string; to: string; planned: boolean }[];
 };
 type PairServer = {
@@ -366,11 +371,14 @@ export function FailoverCard({
           {g.problems.map((p) => (
             <Notice key={p} tone={p === 'dns-by-hand' ? 'info' : 'warn'}>
               {t(`problem.${p}`, { server: g.server, standby: g.standby })}
-              {p === 'copy-failed' && g.copyError && (
-                <span className="mt-1 block text-xs break-words">{g.copyError}</span>
-              )}
+              {g.details[p] && <span className="mt-1 block text-xs break-words">{g.details[p]}</span>}
             </Notice>
           ))}
+          {g.rehearsedAt && kind !== 'panel' && (
+            <p className="text-xs text-muted">
+              {t('app.rehearsed', { standby: g.standby, time: formatDate(g.rehearsedAt) })}
+            </p>
+          )}
           {admin && (
             <Field label={t('app.wayBack')} group>
               <OptionCards<WayBack>

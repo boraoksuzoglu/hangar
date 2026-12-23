@@ -342,7 +342,12 @@ export async function watchGuard(now = sinceBoot(), docker = dockerApi()) {
   if (!c?.groups.length) return;
   const { ok } = store.state();
   if (ok !== undefined && now - ok < KILL_MS) return;
-  const health = await guardCall<{ health: { lease: number | null; promise: number | null } }>('GET', '/status', undefined, 3_000).then(
+  const health = await guardCall<{ health: { lease: number | null; promise: number | null } }>(
+    'GET',
+    '/status',
+    undefined,
+    3_000,
+  ).then(
     (s) => s.health,
     () => null,
   );

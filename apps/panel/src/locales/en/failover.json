@@ -83,7 +83,8 @@
     "movePlanned": "switched to {{server}}",
     "moveTakeover": "{{server}} took over",
     "together": "{{names}} would move along. Databases restart once now, which takes a few seconds, and are then copied to {{standby}} live.",
-    "along": "Moves together with {{names}}."
+    "along": "Moves together with {{names}}.",
+    "rehearsed": "Last tried on {{standby}}: {{time}}. It can be started there."
   },
   "wayBack": {
     "button": "Return when I say so",
@@ -98,7 +99,11 @@
     "certificates-missing": "{{standby}} does not have the certificate of an address yet. Hangar copies it once it exists.",
     "dns-by-hand": "Hangar does not manage the DNS of these addresses, so visitors do not follow by themselves after an outage. Connect Cloudflare in Settings, or change the records by hand.",
     "data-behind": "{{standby}} does not have everything the database has right now. If {{server}} is lost before it has caught up, {{standby}} does not take over, so that no data is lost.",
-    "files-behind": "The files can’t be copied to {{standby}} right now. If {{server}} is lost meanwhile, the newest ones are missing."
+    "files-behind": "The files can’t be copied to {{standby}} right now. If {{server}} is lost meanwhile, the newest ones are missing.",
+    "storage-unreachable": "The storage for failover’s records does not answer. What runs goes on, but no server could take over now.",
+    "link-down": "{{server}} and {{standby}} do not reach each other directly. Check that the port of the pair is open on both.",
+    "rehearsal-failed": "The copy on {{standby}} is there but cannot be started. Deploy again; Hangar tries it again within the hour.",
+    "dns-failed": "The DNS records can’t be changed: after an outage visitors would not follow. Check the Cloudflare token in Settings."
   },
   "data": {
     "complete": "{{standby}} has everything the database has: a takeover loses nothing.",

@@ -15,7 +15,9 @@ import { log } from '../../../../agent/src/lib/log.ts';
 import {
   type Pair,
   type Group,
+  type Server,
   other,
+  partsOf,
   sha,
   here,
   seenOf,
@@ -39,11 +41,21 @@ import {
 import { busy } from './protect.ts';
 import { proxyChanged, settleProxy, domainsOf, serviceDomains, projectDomains, certsOn, proxyOn } from './addresses.ts';
 
-type Copy = { hash?: string; error?: string; tried?: number; at?: string };
+/** `rehearsed`: whether the copy with this hash could really be started (the agent's failover/rehearse.ts). */
+type Copy = {
+  hash?: string;
+  error?: string;
+  tried?: number;
+  at?: string;
+  rehearsed?: { of: string; at: string; error: string | null };
+};
 
 const CERTS_MS = 3600_000;
 
 const RETRY_MS = 2 * 60_000;
+
+const REHEARSE_MS = 7 * 86400_000;
+const REHEARSE_AGAIN_MS = 3600_000; // after a failure
 
 // ---------------- the ready copy ----------------
 
@@ -212,21 +224,49 @@ export async function keepCopies() {
         ...(await Promise.all(membersOf(g).map((a) => copyApp(p, g, a)))).filter((x) => x !== null),
       ];
       const hash = sha(todo.map((t) => t.hash));
-      if (!todo.length || (before.hash === hash && !before.error && !there.missing.length)) continue;
+      if (!todo.length) continue;
+      if (before.hash === hash && !before.error && !there.missing.length) {
+        await rehearse(g, before, hash, to);
+        continue;
+      }
       if (before.hash === hash && Date.now() - (before.tried ?? 0) < RETRY_MS) continue;
       try {
         for (const t of todo) await t.make();
-        saveCopy(g, { hash, tried: Date.now(), at: new Date().toISOString() });
+        saveCopy(g, { hash, tried: Date.now(), at: new Date().toISOString(), rehearsed: before.rehearsed });
         proxyChanged(); // the version that would start there is another one now
       } catch (e) {
         const error = (e as Error).message;
         if (before.error !== error) log.error('failover', `copy on ${label(to)}: ${error}`);
-        saveCopy(g, { hash, tried: Date.now(), error, at: before.at });
+        saveCopy(g, { hash, tried: Date.now(), error, at: before.at, rehearsed: before.rehearsed });
       }
       await ask(to);
     }
     await keepCerts(p).catch((e) => log.error('failover', `certificates: ${(e as Error).message}`));
     await settleProxy();
+  }
+}
+
+/** Is the copy good for anything? Tried after every change of it, and once a week. */
+async function rehearse(g: Group, copy: Copy, hash: string, to: Server) {
+  const last = copy.rehearsed;
+  const wait = last?.error ? REHEARSE_AGAIN_MS : REHEARSE_MS;
+  if (last?.of === hash && Date.now() - Date.parse(last.at) < wait) return;
+  const apps = [
+    ...projectsOf(g).map((x) => `sb.${x.slug}`),
+    ...servicesOf(g)
+      .filter((x) => partsOf(x).web)
+      .map((x) => `svc.${x.slug}`),
+    ...membersOf(g).map((a) => a.slug),
+  ];
+  try {
+    const { error } = apps.length
+      ? await nodes.agentOn<{ error: string | null }>(to, 'POST', '/failover/rehearse', { apps }, 10 * 60_000)
+      : { error: null };
+    if (error) log.error('failover', `the copy on ${label(to)} cannot be started: ${error}`);
+    saveCopy(g, { ...copy, rehearsed: { of: hash, at: new Date().toISOString(), error } });
+  } catch (e) {
+    // Unclear (its agent is older, or was restarted): says nothing about the copy.
+    log.debug('failover', `rehearsal on ${label(to)}: ${(e as Error).message}`);
   }
 }
 

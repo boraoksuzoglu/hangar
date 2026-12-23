@@ -40,14 +40,18 @@ export function dnsClient(c: DnsConfig) {
       .sort((a, b) => b.name.length - a.name.length)[0];
   };
   return {
-    /** Returns whether something had to be changed. Safe to repeat. */
-    async point(domain: string, to: Ips): Promise<boolean> {
+    /**
+     * Returns whether something had to be changed. Safe to repeat. `dry`:
+     * only finds out whether it could, for the server that stands by.
+     */
+    async point(domain: string, to: Ips, dry = false): Promise<boolean> {
       if (!to.v4 && !to.v6) throw new Error('the public address of this server is not known');
       const zone = await zoneOf(domain);
       if (!zone) throw new Error(`${domain} is not in a Cloudflare zone this token can change`);
       const base = `/zones/${zone.id}/dns_records`;
       const recs = await cf<Rec[]>('GET', `${base}?name=${encodeURIComponent(domain)}&per_page=100`);
       if (recs.some((r) => r.type === 'CNAME')) throw new Error(`${domain} has a CNAME record`);
+      if (dry) return false;
       const proxied = recs.find((r) => r.type === 'A' || r.type === 'AAAA')?.proxied ?? c.proxied;
       let changed = false;
       for (const [type, content] of [

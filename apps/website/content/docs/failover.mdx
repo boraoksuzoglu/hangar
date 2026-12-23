@@ -100,6 +100,18 @@ A reboot is usually over before the 120 seconds are.
   rather than risk running twice.
 </Callout>
 
+## Knowing that it would work
+
+A copy that cannot take over is only noticed on the day it is needed. So Hangar looks after it:
+
+- **You are told** through your [notification channels](/docs/notifications) when something has not been protected for ten minutes, with the reason: a server or the storage that does not answer, the servers not reaching each other, a copy that failed or fell behind, DNS records that cannot be changed. And again when all is well.
+- **Every copy is tried**, after each deploy and once a week. The other server starts a twin of each container for a few seconds, without a network and without write access, so it reaches no database and no visitor. This finds an image that is damaged or cannot run there. It does not replace a real [switch](#switching-by-hand), which is the best test.
+- **The DNS records are checked** from the other server too, before it has to change them.
+
+## Updates
+
+Protected apps go on running while Hangar is updated, and stay protected. The other server is updated by itself a few minutes after the main one; until then both versions work together. If a version ever needs something that an older one does not know, the older server takes nothing over until it is updated, and says so.
+
 ## The way back
 
 When the lost server returns, it starts none of the apps that moved. It becomes the standby of the server that replaced it, so the apps are protected again, in the other direction. Nothing is urgent.
@@ -122,6 +134,7 @@ Open WebSocket connections are closed by a switch; clients reconnect.
 - Failover reacts to a lost **server**. An app that is broken itself, by a bad deploy for example, would be just as broken on the other one.
 - When a machine freezes for minutes and wakes up, an app that moved away meanwhile runs there for a moment until the guard ends it.
 - A protected database cannot be stopped, resized, restored, opened to the internet or moved. Turn failover off for that, then on again.
+- A full disk stops no protected app by itself. But a server with a full disk takes nothing over.
 - The other server needs free disk space for the whole database, and both keep up to 4 GB of changes for a copy that is away. One that was away for longer is made anew.
 - Path routes and **Send unknown domain names to this app** are not supported yet.
 - The guard reaches Docker and the folders of Supabase projects on its server, like the agent does, and the data folder of the panel. The storage key and the DNS token are kept on both servers.

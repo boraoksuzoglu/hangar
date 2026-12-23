@@ -2,9 +2,9 @@
 // account menu, the mobile drawer, Account → Language and the screens before
 // sign-in. More than three languages turn it into a select.
 import { useTranslation } from 'react-i18next';
-import { api } from '../api.ts';
-import { useAppState } from '../App.tsx';
-import { Segmented } from '../Segmented.tsx';
+import { api } from '../lib/api.ts';
+import { useAppState } from '../lib/app-state.ts';
+import { Segmented } from '../components/Segmented.tsx';
 import { LOCALES, setLocale, useLocale, type Locale } from './index.ts';
 
 export function LanguageSwitch({ size = 'md', className = '' }: { size?: 'sm' | 'md'; className?: string }) {

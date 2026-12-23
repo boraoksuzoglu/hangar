@@ -30,6 +30,9 @@ test('failover: only admins, only between paired servers, and a protected app is
     filesOnDisk: [],
     folders: [],
   });
+  assert.equal((await get('/failover/servers', member)).status, 403);
+  const free = (await get('/failover/servers')).json.servers;
+  assert.deepEqual([free[0].name, free[0].online], ['main', true]);
   const send = (method: string, p: string, body: unknown = {}, cookie = admin) =>
     call(`/api${p}`, { method, cookie, body });
   assert.equal((await send('PUT', '/apps/fo-app/failover', {}, member)).status, 403);
@@ -52,6 +55,9 @@ test('failover: only admins, only between paired servers, and a protected app is
     INSERT INTO failover_groups (id, tag, pair_id, home) VALUES (99, 'gfo', 99, NULL);
     INSERT INTO failover_members (group_id, kind, slug) VALUES (99, 'app', 'fo-app');
   `);
+  assert.ok(
+    !(await get('/failover/servers')).json.servers.some((s: { name: string }) => ['main', 'fo-node'].includes(s.name)),
+  );
   const g = (await get('/apps/fo-app/failover')).json.group;
   assert.equal(g.standby, 'fo-node');
   assert.ok(g.problems.includes('standby-unreachable'), JSON.stringify(g));

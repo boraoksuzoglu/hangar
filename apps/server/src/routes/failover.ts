@@ -12,6 +12,8 @@ export const failoverRoutes = new Hono<Env>();
 // ---- failover (optional): two servers that stand in for each other (failover.ts) ----
 failoverRoutes.get('/failover', adminOnly, (c) => c.json(failover.overview()));
 
+failoverRoutes.get('/failover/servers', adminOnly, async (c) => c.json(await failover.candidates()));
+
 failoverRoutes.post('/failover/pairs', adminOnly, async (c) => {
   fresh(c);
   return c.json(await failover.pair(c.get('user'), await body(c)));

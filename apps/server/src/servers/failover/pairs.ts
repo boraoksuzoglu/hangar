@@ -2,6 +2,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { audit, db, kvSet, type User } from '../../lib/db.ts';
+import { config } from '../../lib/config.ts';
 import { HttpError } from '../../lib/errors.ts';
 import { decrypt, encrypt } from '../../users/security.ts';
 import * as nodes from '../nodes.ts';
@@ -133,6 +134,35 @@ function ownBucket(input: unknown): Record<string, string> | null {
   return Object.fromEntries(
     BUCKET_FIELDS.map((k) => [k, typeof given[k] === 'string' ? given[k].trim() : '']).filter(([, v]) => v),
   );
+}
+
+/** The servers that can still be paired, and what the panel can say about them beforehand. */
+export async function candidates() {
+  const main = await serverIps();
+  const target = await nodes
+    .agentOn<{ bucket: string }>(null, 'GET', '/backup/target', undefined, 8_000)
+    .catch(() => null);
+  return {
+    storage: target ? !!target.bucket : true, // unknown: the check when pairing decides
+    servers: [
+      {
+        id: null,
+        name: 'main',
+        online: online(null),
+        address: main.v4 ?? main.v6,
+        arch: config.coreOn ? null : process.arch,
+      },
+      ...nodes.listServers().map((s) => ({
+        id: s.id,
+        name: s.name,
+        online: s.online,
+        address: s.info.ipv4 ?? s.info.ipv6 ?? null,
+        arch: s.info.arch ?? null,
+      })),
+    ]
+      .filter((s) => !pairOf(s.id))
+      .map(({ id, ...s }) => ({ ...s, label: label(id) })),
+  };
 }
 
 async function hostOf(s: Server, given: unknown): Promise<string> {

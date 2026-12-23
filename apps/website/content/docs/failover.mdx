@@ -21,7 +21,7 @@ A pair makes about 260,000 small writes to the storage per month. Cloudflare R2 
 
 ## Turning it on
 
-1. **Settings → Servers → Failover → Pair servers.** Choose the two servers. Hangar checks the storage, the port in both directions and starts a small **guard** on each.
+1. **Settings → Servers → Failover → Pair servers.** Choose the two servers and open the port with the command shown for each. Hangar checks the storage, the port in both directions and starts a small **guard** on each.
 2. **App, service or project → Manage → Failover → Turn on.** The copy is made in the background. It is protected once it says **Copy ready**.
 3. **Settings → Servers → Failover of the panel → Turn on**, if one of the two is the main server ([the panel itself](#the-panel-itself)).
 
@@ -32,7 +32,7 @@ From then on every deploy also goes to the copy, with the app's settings, secret
 A bucket lock on Cloudflare R2 keeps backups from being deleted, and also refuses every change of a file that is already there. The two servers change their records every few seconds, so they need a place without a lock. Keep the lock on the backups and give failover its own bucket:
 
 1. Create a second bucket without a lock, and an access key with **Object Read & Write** on it only.
-2. In **Pair servers** choose **Separate bucket** and enter its name and keys. What you leave empty is taken from the backup storage. With another endpoint, the keys are required: those of the backups are never sent there.
+2. In **Pair servers → Advanced** choose **Separate bucket** and enter its name and keys. What you leave empty is taken from the backup storage. With another endpoint, the keys are required: those of the backups are never sent there.
 
 The bucket only gets a few small files, never your data. Hangar keeps its keys encrypted. To change them later, use **New access keys** on the pair; what is protected stays protected. Do not add a lock to this bucket later: neither server could take over from the other any more.
 

@@ -53,7 +53,7 @@ export function BucketFields({ value: f, onChange }: Change) {
         <input value={f.bucket} onChange={(e) => set('bucket', e.target.value)} />
       </Field>
       <Keys value={f} onChange={onChange} placeholder={same} />
-      <div className="grid gap-3 sm:grid-cols-[1fr_140px]">
+      <div className="grid gap-3 sm:grid-cols-2">
         <Field label={t('bucket.endpoint')} hint={t('bucket.endpointHint')}>
           <input value={f.endpoint} onChange={(e) => set('endpoint', e.target.value)} placeholder={same} />
         </Field>

@@ -13,7 +13,7 @@ import { type App } from '../apps/apps.ts';
 import { groupOfApp, inGuard, ask } from './failover/model.ts';
 export { DEFAULT_PORT, pairOf, type Protectable, panel, groupOfApp } from './failover/model.ts';
 export { notProtected, projectNotProtected, protectedDomains, addStandbySites } from './failover/addresses.ts';
-export { pair, renewKeys, unpair } from './failover/pairs.ts';
+export { candidates, pair, renewKeys, unpair } from './failover/pairs.ts';
 export { protect, unprotect } from './failover/protect.ts';
 export { follow, switchOver, mayReturn, startFailover } from './failover/follow.ts';
 export { overview, failoverCard, failoverView } from './failover/view.ts';

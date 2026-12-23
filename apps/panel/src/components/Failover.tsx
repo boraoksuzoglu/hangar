@@ -1,24 +1,13 @@
 // Failover of an app, project or service: its card, turning it on and switching.
 
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { api, ApiError, errorText } from '../lib/api.ts';
 import { useAppState } from '../lib/app-state.ts';
 import { formatDate, formatList } from '../i18n/format.ts';
-import {
-  ask,
-  Button,
-  ErrorBox,
-  Field,
-  Modal,
-  Notice,
-  OptionCards,
-  SettingsSection,
-  StatusPill,
-  usePoll,
-} from './ui/index.ts';
-import { Segmented } from './Segmented.tsx';
-import { BucketFields, BucketKeysModal, bucketReady, NO_BUCKET } from './FailoverBucket.tsx';
+import { ask, Button, ErrorBox, Field, Notice, OptionCards, SettingsSection, StatusPill, usePoll } from './ui/index.ts';
+import { BucketKeysModal } from './FailoverBucket.tsx';
+import { PairModal } from './FailoverPair.tsx';
 
 type State = 'ready' | 'preparing' | 'switching';
 type Problem =
@@ -100,7 +89,7 @@ export function FailoverSection({ servers }: { servers: { name: string; label: s
   const [err, setErr] = useState<string | null>(null);
   if (!data || (servers.length < 2 && !data.pairs.length)) return null;
   const paired = new Set(data.pairs.flatMap((p) => p.servers.map((s) => s.name)));
-  const free = servers.filter((s) => !paired.has(s.label)).map((s) => ({ ...s, label: nameOf(s.label) }));
+  const free = servers.filter((s) => !paired.has(s.label));
   const remove = async (p: Pair) => {
     const ok = await ask({
       title: t('pair.removeTitle', { a: nameOf(p.servers[0].name), b: nameOf(p.servers[1].name) }),
@@ -187,106 +176,14 @@ export function FailoverSection({ servers }: { servers: { name: string; label: s
         )}
         {adding && (
           <PairModal
-            servers={free}
             port={data.defaultPort}
+            nameOf={nameOf}
             onClose={() => setAdding(false)}
             onDone={() => (setAdding(false), reload())}
           />
         )}
       </div>
     </SettingsSection>
-  );
-}
-
-function PairModal({
-  servers,
-  port: defaultPort,
-  onClose,
-  onDone,
-}: {
-  servers: { name: string; label: string }[];
-  port: number;
-  onClose: () => void;
-  onDone: () => void;
-}) {
-  const { t } = useTranslation(['failover', 'common']);
-  const [a, setA] = useState(servers[0].name);
-  const [b, setB] = useState(servers[1].name);
-  const [hostA, setHostA] = useState('');
-  const [hostB, setHostB] = useState('');
-  const [port, setPort] = useState(String(defaultPort));
-  const [where, setWhere] = useState<'backups' | 'own'>('backups');
-  const [bucket, setBucket] = useState(NO_BUCKET);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setErr(null);
-    try {
-      await api('/failover/pairs', {
-        method: 'POST',
-        body: { a, b, hostA, hostB, port: Number(port), ...(where === 'own' ? { bucket } : {}) },
-      });
-      onDone();
-    } catch (e2) {
-      setErr(errorText(e2));
-      setBusy(false);
-    }
-  };
-  const side = (value: string, set: (v: string) => void, host: string, setHost: (v: string) => void, label: string) => (
-    <div className="grid gap-3 sm:grid-cols-2">
-      <Field label={label}>
-        <select value={value} onChange={(e) => set(e.target.value)}>
-          {servers.map((s) => (
-            <option key={s.name} value={s.name}>
-              {s.label}
-            </option>
-          ))}
-        </select>
-      </Field>
-      <Field label={t('add.host')}>
-        <input value={host} onChange={(e) => setHost(e.target.value)} placeholder={t('add.hostAuto')} />
-      </Field>
-    </div>
-  );
-  return (
-    <Modal open onClose={onClose} title={t('add.title')}>
-      <form onSubmit={submit} className="space-y-4">
-        {side(a, setA, hostA, setHostA, t('add.first'))}
-        {side(b, setB, hostB, setHostB, t('add.second'))}
-        <Field label={t('add.port')} hint={t('add.portHint')}>
-          <input inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, ''))} />
-        </Field>
-        <Field label={t('bucket.where')} hint={t('bucket.whereHint')} group>
-          <Segmented
-            label={t('bucket.where')}
-            options={[
-              { id: 'backups', label: t('bucket.backups') },
-              { id: 'own', label: t('bucket.separate') },
-            ]}
-            value={where}
-            onChange={setWhere}
-          />
-        </Field>
-        {where === 'own' && <BucketFields value={bucket} onChange={setBucket} />}
-        <Notice>{t('add.needs')}</Notice>
-        <ErrorBox error={err} />
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={onClose}>
-            {t('common:actions.cancel')}
-          </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            loading={busy}
-            disabled={a === b || !port || (where === 'own' && !bucketReady(bucket))}
-          >
-            {t('add.submit')}
-          </Button>
-        </div>
-      </form>
-    </Modal>
   );
 }
 

@@ -9,6 +9,8 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+## [0.8.6] - 2026-12-24
+
 ### Added
 
 - **Failover tells you when it could not help**: if something has not been protected for ten minutes, you get a notification with the reason, and another one when all is well again. New reasons are shown too: the storage does not answer, the servers do not reach each other, the DNS records cannot be changed.

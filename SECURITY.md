@@ -66,6 +66,7 @@ Read this before you install Hangar or give someone access to it.
 ### Network exposure
 
 - Projects, apps and services listen on `127.0.0.1`. Only the proxy (ports 80 and 443) faces the internet, and the core listens on `127.0.0.1` by default.
+- **WireGuard** (optional, added by an admin) opens one UDP port to the internet, or two. It does not answer anyone whose key it does not know. It runs in a container with `NET_ADMIN` in a network of its own, without the Docker socket, and joins the networks of the databases that devices may reach. A device reaches only what an admin allowed for it; its private key is shown once and not stored. The server's own public address counts as internet: a device that may use the internet reaches it from inside your provider's firewall.
 - **Making a service public bypasses your firewall.** Docker-published ports skip ufw and iptables rules on the host, and a public Postgres, MongoDB or Redis is protected by its password only, with no TLS. Prefer an SSH tunnel.
 - The panel must use HTTPS. Plain HTTP is allowed only for `localhost`, `127.0.0.1` and `[::1]`, or with `HANGAR_ALLOW_INSECURE_PANEL=1`. On HTTP, logins, session cookies and the join command travel unencrypted.
 - The client IP is used for trusted-network logins, rate limits and the audit log. It is taken from `X-Real-IP` / `X-Forwarded-For` only when the request comes from Hangar's own proxy or from an address listed in `HANGAR_TRUSTED_PROXIES`.

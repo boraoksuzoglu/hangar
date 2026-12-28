@@ -1,0 +1,72 @@
+---
+title: WireGuard (VPN)
+description: Connect phones and computers to your server, use the internet through it and reach databases without opening them.
+---
+
+With WireGuard, your phone or computer gets an encrypted connection to your server. Through it you can use the internet with the server's address, and reach the databases on the server without making them public.
+
+For admins only: a device is a way into your servers.
+
+## Set it up
+
+1. **New app → Ready-made → WireGuard**, choose the server and create it. If a firewall of your provider is in front of the server, let UDP port 51820 in. ufw needs no rule: ports published by Docker pass it.
+2. **New device**: give it a name and choose what it may use.
+3. Install the [WireGuard app](https://www.wireguard.com/install/) on the device and scan the QR code, or import the file.
+
+The file holds the device's private key. It is **shown once** and not stored: make one per device, and if it gets lost, choose **New file** in the device's menu. The old one stops working at once.
+
+Each server can have one WireGuard. It needs a kernel with WireGuard, which every current Linux distribution has (5.6 and newer).
+
+## What a device may use
+
+- **Internet through this server**: all traffic of the device goes through the server. Off: only the addresses inside the VPN do, the rest goes as usual.
+- **Databases**: none, all databases of this server (every Supabase project and database service, also ones created later), or only the ones you tick.
+
+Everything else is refused: other devices, other containers, the server's own ports, private networks and the address where clouds hand out credentials. A change applies at once, also to connections that are open.
+
+The server's public address counts as internet. A device that uses the internet through the server reaches there what the server's own firewall lets in, but a firewall of your provider is not in between.
+
+IPv6 is refused inside the VPN, so that a device does not show its own address by accident. Websites work over IPv4.
+
+## Connect to a database
+
+Every database has an address of its own inside the VPN, listed under **Databases** on the WireGuard page. Take the connection string of the project or service and replace the host and port with it; user, password and database name stay the same. The address does not change when the database is restored or updated.
+
+Only databases on the same server can be reached. For one on another server, add a WireGuard there too.
+
+### Other addresses
+
+**Other address** adds something Hangar did not create: a port of another container on the server, or of the server itself (SSH, for example). Nobody may use it until you allow it for a device.
+
+## Settings
+
+- **Server address**: an IP address or a domain that points to the server. With a domain, devices need no new file when the server's address changes. If you use a CDN such as Cloudflare, the record must be "DNS only".
+- **UDP port**: 51820 by default. Devices need a new file if you change it.
+- **Also on UDP 443**: for hotels, schools and offices that let only common ports through. In the device's settings, change the port at the end of _Endpoint_ to 443. Not possible with Hangar's own proxy (Caddy), which uses UDP 443 for HTTP/3.
+- **Name servers**: used by devices that go to the internet through the server.
+
+## Take over an existing WireGuard
+
+If the server already runs WireGuard with `wg-quick`, Hangar can continue it with the same keys, port and addresses. The devices keep their settings and are cut off for a few seconds.
+
+```bash
+sudo ./hangar vpn import wg0
+```
+
+Run it in Hangar's folder on the main server. It says what will change and asks before it does anything. If Hangar's WireGuard does not start, the old one is put back.
+
+- **Rights.** Devices could reach every port of the server until then. Now they reach only what you allow; the internet stays on if your setup had it. Databases are off: turn them on in each device's settings.
+- **Containers published at the VPN's address** (`10.8.0.1:27017:27017` in a compose file) stay reachable there. Docker cannot start such a container again once the server no longer has that address, so take the line out of its ports; the command lists the ones it finds.
+- **Second port.** A `PostUp` rule that redirects a UDP port to WireGuard is taken over as the second port. Other rules in `PostUp` are not.
+- **Not possible**: devices that lead to a whole network (a site-to-site connection), or more than one address per device.
+
+On a joined server, turn on **This server already has WireGuard** when you create it in the panel, paste the file, stop the old one yourself and press **Start**.
+
+To go back: stop it in the panel, then `sudo systemctl enable --now wg-quick@wg0`. The old file is not changed or deleted.
+
+## Good to know
+
+- WireGuard runs in a container with a network of its own and changes nothing in the server's firewall. It keeps running while the panel is stopped or updated, and comes back by itself after a reboot.
+- Its settings and keys are part of the panel's own backup, which is encrypted.
+- [Failover](/docs/failover) does not cover it.
+- Adding, changing and removing devices is written to the audit log.

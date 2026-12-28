@@ -9,6 +9,11 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+### Added
+
+- **WireGuard** (New app → Ready-made): connect your phone and computers to a server with a QR code, use the internet through it, and reach its databases without opening them to the internet. You choose for each device what it may use; everything else is refused. For admins. [How it works](https://hangar.borao.dev/docs/wireguard/)
+- `./hangar vpn import` takes over a WireGuard you set up yourself (`wg-quick`): same keys, port and addresses, so the devices need no change.
+
 ## [0.8.6] - 2026-12-24
 
 ### Added

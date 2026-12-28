@@ -15,6 +15,7 @@
     "apps",
     "static-sites",
     "services",
+    "wireguard",
     "domains",
     "servers",
     "failover",

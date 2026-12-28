@@ -10,6 +10,7 @@
   "project": "Supabase project <b>{{name}}</b>: {{problems}}",
   "app": "App <b>{{name}}</b>: {{problems}}",
   "service": "Service <b>{{name}}</b>: {{problems}}",
+  "vpn": "WireGuard{{where}}: not running, devices cannot connect",
   "recovered": "Recovered: {{what}}",
   "onServer": " (server: <b>{{name}}</b>)",
   "spikeApp": "<b>{{name}}</b>: 5xx errors increased in the app{{server}}",

@@ -211,9 +211,13 @@ function wish(v: Vpn) {
   };
 }
 
+/** Whether it ran when its server was last asked; not there: the server did not answer. */
+const runs = new Map<number, boolean>();
+
 async function push(v: Vpn) {
   const w = wish(v);
-  await nodes.agentOn(v.server_id, 'PUT', '/vpn', w, 180_000);
+  const s = await nodes.agentOn<AgentStatus>(v.server_id, 'PUT', '/vpn', w, 180_000);
+  runs.set(v.id, s.running);
   sent.set(v.id, JSON.stringify(w));
 }
 
@@ -252,7 +256,10 @@ function countTraffic(v: Vpn, s: AgentStatus) {
 
 async function ask(v: Vpn): Promise<AgentStatus | null> {
   const s = await nodes.agentOn<AgentStatus>(v.server_id, 'GET', '/vpn', undefined, 20_000).catch(() => null);
-  if (s) countTraffic(v, s);
+  if (s) {
+    countTraffic(v, s);
+    runs.set(v.id, s.running);
+  } else runs.delete(v.id);
   return s;
 }
 
@@ -295,11 +302,18 @@ export function listVpns() {
       server: v.server_id,
       serverName: shownName(v),
       active: v.active === 1,
+      state: !v.active ? 'ready' : runs.get(v.id) === false ? 'stopped' : 'running',
       devices: d.length,
       online: d.filter((x) => x.enabled && now - x.last_seen < ONLINE_S + 60).length,
     };
   });
 }
+
+/** Those that should run and do not (for the watcher, monitoring/monitor.ts). */
+export const brokenVpns = () =>
+  all<Vpn>('SELECT * FROM vpns WHERE active = 1')
+    .filter((v) => runs.get(v.id) === false)
+    .map((v) => ({ id: v.id, server: label(v) }));
 
 export async function vpnView(id: number) {
   const v = getVpn(id);

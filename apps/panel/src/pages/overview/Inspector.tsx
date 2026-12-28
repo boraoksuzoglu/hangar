@@ -34,8 +34,9 @@ export function Inspector({
   const linkedTo = n.links.map((l) => nodes.find((x) => x.id === l)).filter((x): x is Node => !!x);
   const usedBy = nodes.filter((x) => x.links.includes(n.id));
   const kindLabel = t(n.ready ? 'kind.ready' : `kind.${n.kind}`);
-  const restartPath =
-    n.kind === 'supabase'
+  const restartPath = n.vpn
+    ? null
+    : n.kind === 'supabase'
       ? `/projects/${n.slug}/actions/restart`
       : n.ready || n.kind === 'service'
         ? `/services/${n.slug}/actions/restart`

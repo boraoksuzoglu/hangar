@@ -9,6 +9,11 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+### Added
+
+- WireGuard is on the Overview map, with how many devices are connected.
+- You get a notification when WireGuard should run and does not, and another one when it runs again.
+
 ### Fixed
 
 - Taking over a WireGuard: a note elsewhere in the old file no longer becomes a device's name.

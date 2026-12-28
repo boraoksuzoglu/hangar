@@ -101,6 +101,16 @@ test('vpn: create, devices, databases, other addresses, remove', async () => {
   assert.equal(v.devices[0].online, true);
   assert.equal(v.devices[1].online, false);
 
+  // For the map: how it is, how many are connected; and that it does not run.
+  const listed = async () => (await api('GET', '')).json.vpns[0];
+  assert.deepEqual([(await listed()).state, (await listed()).online], ['running', 1]);
+  vpnAsked.broken = true;
+  assert.equal((await api('GET', V)).json.state, 'stopped');
+  assert.equal((await listed()).state, 'stopped');
+  vpnAsked.broken = false;
+  await api('GET', V);
+  assert.equal((await listed()).state, 'running');
+
   // Off: the server does not know it any more. A new key: the old one stops.
   await api('PATCH', D, { enabled: false });
   assert.equal(vpnAsked.now!.devices.length, 1);
@@ -133,6 +143,7 @@ test('vpn: taking over a WireGuard that is there already', async () => {
   assert.equal(vpnAsked.now, null, 'not started yet');
   let v = (await api('GET', '')).json.vpns[0];
   assert.equal(v.active, false);
+  assert.equal(v.state, 'ready');
   assert.equal((await cli(['vpn', 'start', 'admin'])).code, 0);
   assert.equal(vpnAsked.now!.privateKey, s.privateKey);
   assert.equal(vpnAsked.now!.address, '10.8.0.1/24');

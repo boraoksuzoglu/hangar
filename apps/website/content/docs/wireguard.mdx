@@ -67,6 +67,7 @@ To go back: stop it in the panel, then `sudo systemctl enable --now wg-quick@wg0
 ## Good to know
 
 - WireGuard runs in a container with a network of its own and changes nothing in the server's firewall. It keeps running while the panel is stopped or updated, and comes back by itself after a reboot.
+- It is on the **Overview** map with its memory use and how many devices are connected. If it should run and does not, you get a [notification](/docs/notifications).
 - Its settings and keys are part of the panel's own backup, which is encrypted.
 - [Failover](/docs/failover) does not cover it.
 - Adding, changing and removing devices is written to the audit log.

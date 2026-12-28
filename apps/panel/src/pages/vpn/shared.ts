@@ -5,6 +5,8 @@ export type VpnItem = {
   server: number | null;
   serverName: string | null;
   active: boolean;
+  /** ready: not started. stopped: it should run and does not. */
+  state: 'ready' | 'running' | 'stopped';
   devices: number;
   online: number;
 };

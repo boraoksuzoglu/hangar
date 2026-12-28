@@ -163,6 +163,8 @@ async function main() {
   const vpn = () => must('GET', `/vpns/${id}`);
   let v = await vpn();
   check('it runs, on a server that never had it', v.state === 'running' && !v.pending, JSON.stringify(v));
+  const map = (await must('GET', '/overview')).groups.filter((g) => g.type === 'vpn');
+  check('it is on the map, with its memory', map.length === 1 && map[0].memBytes > 0, JSON.stringify(map));
   check(
     'only its UDP port is open',
     sh(`docker port hangar-vpn`)

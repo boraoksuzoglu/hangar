@@ -48,6 +48,8 @@
     "titleMem": "{{name}} — {{status}} · {{mem}}",
     "otherSystem": "diğer sistem",
     "stopped": "durdu",
+    "devices_one": "{{count}} cihaz · şu an bağlı: {{online}}",
+    "devices_other": "{{count}} cihaz · şu an bağlı: {{online}}",
     "resources_one": "{{count}} kaynak",
     "resources_other": "{{count}} kaynak",
     "containers_one": "{{count}} container",

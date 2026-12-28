@@ -2,7 +2,8 @@
 // projects, apps, services and the other systems on the server orbit it.
 // Lines show real links (an app -> its Supabase project and databases).
 // Ready-made web apps (Umami… template services with category "app") are
-// shown and counted as apps; the other services are infrastructure.
+// shown and counted as apps, and so is WireGuard; the other services are
+// infrastructure.
 // Grouped resources (a product made of several apps/services/projects) are
 // one node per group per server; its members are listed when it is selected.
 // Glass panels float over the map: server vitals on the left, the selected
@@ -14,6 +15,7 @@ import { api, type Project } from '../../lib/api.ts';
 import { EmptyState, ErrorState, Loading, usePoll } from '../../components/ui/index.ts';
 import { type Host, type Hub, type Kind, type Overview, type ServiceRow, problemNode, uptimeParts } from './model.ts';
 import { place, placeHubs } from './layout.ts';
+import type { VpnItem } from '../vpn/shared.ts';
 import { type AppRow, buildNodes, resolveNode } from './nodes.ts';
 import { GroupInspector } from './GroupInspector.tsx';
 import { Inspector } from './Inspector.tsx';
@@ -46,6 +48,7 @@ export function OverviewPage() {
         api<{ projects: Project[] }>('/projects'),
         api<{ apps: AppRow[] }>('/apps'),
         api<{ services: ServiceRow[] }>('/services').catch(() => ({ services: [] as ServiceRow[] })),
+        api<{ vpns: VpnItem[] }>('/vpns').catch(() => ({ vpns: [] as VpnItem[] })),
       ]),
     15_000,
   );
@@ -266,6 +269,7 @@ export function OverviewPage() {
             roomFor={roomFor}
             nodes={nodes}
             services={lists.data[2].services}
+            vpns={lists.data[3].vpns}
             onSelect={(id) => setSelected(resolveNode(nodes, id))}
             reload={lists.reload}
           />

@@ -48,6 +48,8 @@
     "titleMem": "{{name}} — {{status}} · {{mem}}",
     "otherSystem": "other system",
     "stopped": "stopped",
+    "devices_one": "{{count}} device · {{online}} connected now",
+    "devices_other": "{{count}} devices · {{online}} connected now",
     "resources_one": "{{count}} resource",
     "resources_other": "{{count}} resources",
     "containers_one": "{{count}} container",

@@ -218,6 +218,7 @@ http
           { type: 'other', name: 'other-stack', memBytes: 2.1e9, cpu: 4.2, containers: 8 },
           { type: 'other', name: 'docker-compose', memBytes: 1.4e9, cpu: 2.1, containers: 8 },
           { type: 'hangar', name: 'Hangar', memBytes: 2.1e8, cpu: 0.4, containers: 3 },
+          ...(vpn ? [{ type: 'vpn', name: 'WireGuard', memBytes: 2.4e7, cpu: 0.1, containers: 1 }] : []),
           ...[...projects.keys()].map((k) => ({
             type: 'supabase',
             name: k,

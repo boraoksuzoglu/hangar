@@ -10,6 +10,7 @@ import { proxyStatus } from '../supabase/projects.ts';
 import { templates } from '../services/services.ts';
 import { log } from '../../../agent/src/lib/log.ts';
 import { every } from '../lib/schedule.ts';
+import { brokenVpns } from '../vpn/vpn.ts';
 
 export type Host = {
   cpuPercent: number;
@@ -182,6 +183,11 @@ async function watch() {
     if (bad.length)
       problems.set(`service:${sv.slug}`, notifyT(what, { name: esc(sv.name), problems: esc(bad.join(', ')) }));
   }
+
+  // WireGuard: its keeper asks the servers every minute.
+  const several = (await import('../servers/nodes.ts')).listServers().length > 0;
+  for (const v of brokenVpns())
+    problems.set(`vpn:${v.id}`, notifyT('monitor:vpn', { where: several ? ` (<b>${esc(v.server)}</b>)` : '' }));
 
   // Two checks in a row before telling anyone (restarts during deploys).
   for (const [key, reason] of problems) {

@@ -5,6 +5,7 @@ import { fmtMem } from '../../lib/api.ts';
 import { formatDate } from '../../i18n/format.ts';
 import { Dot, isReadyApp } from '../../components/ui/index.ts';
 import { type Overview, type Node, type ServiceRow, KIND, problemNode } from './model.ts';
+import type { VpnItem } from '../vpn/shared.ts';
 import { Panel, Big, Row } from './Vitals.tsx';
 import { SavingsRow, GroupsPanel } from './GroupsPanel.tsx';
 import { NodeIcon } from './NodeIcon.tsx';
@@ -14,6 +15,7 @@ export function Summary({
   roomFor,
   nodes,
   services,
+  vpns,
   onSelect,
   reload,
 }: {
@@ -21,12 +23,13 @@ export function Summary({
   roomFor: number;
   nodes: Node[];
   services: ServiceRow[];
+  vpns: VpnItem[];
   onSelect: (id: string) => void;
   reload: () => void;
 }) {
   const { t } = useTranslation(['overview', 'common']);
   const b = d.lastNightlyBackup;
-  // Ready-made web apps count as apps, not services.
+  // Ready-made web apps and WireGuard count as apps, not services.
   const ready = services.filter(isReadyApp);
   const readyRunning = ready.filter((s) => s.status === 'running').length;
   const heavy = nodes
@@ -45,8 +48,8 @@ export function Summary({
             color={KIND.supabase.color}
           />
           <Big
-            value={d.counts.appsLive + readyRunning}
-            total={d.counts.apps + ready.length}
+            value={d.counts.appsLive + readyRunning + vpns.filter((v) => v.state === 'running').length}
+            total={d.counts.apps + ready.length + vpns.length}
             label={t('summary.apps')}
             color={KIND.app.color}
           />

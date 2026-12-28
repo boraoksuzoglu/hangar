@@ -28,7 +28,7 @@ export function ServerPanel({
   const diskP = pct(h.diskUsed, h.diskTotal);
   const groupMem: Record<string, number> = { supabase: 0, app: 0, service: 0, hangar: 0, other: 0 };
   for (const g of shown.groups) {
-    const t = g.type === 'service' && isReadyApp(g) ? 'app' : g.type;
+    const t = g.type === 'vpn' || (g.type === 'service' && isReadyApp(g)) ? 'app' : g.type;
     groupMem[t] = (groupMem[t] ?? 0) + g.memBytes;
   }
   const osMem = Math.max(0, h.memUsed - Object.values(groupMem).reduce((a, b) => a + b, 0));

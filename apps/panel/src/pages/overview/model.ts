@@ -17,7 +17,7 @@ export type Host = {
   diskFree: number;
 };
 
-export type GroupType = 'supabase' | 'app' | 'service' | 'hangar' | 'other';
+export type GroupType = 'supabase' | 'app' | 'service' | 'vpn' | 'hangar' | 'other';
 
 // category: a service's template category ("app": a ready-made web app).
 export type Group = {
@@ -94,6 +94,8 @@ export type Node = {
   hub: number; // server: 0 = the main one
   // A ready-made web app: kind 'app', but a service underneath (id service:<slug>, /services API).
   ready?: boolean;
+  // A WireGuard: kind 'app' and ready-made too, but neither an app nor a service underneath (id vpn:<id>).
+  vpn?: boolean;
   // Groups: the member nodes on this hub and how many members it has in all (every server).
   members?: Node[];
   total?: number;

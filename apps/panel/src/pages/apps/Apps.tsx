@@ -348,7 +348,9 @@ export function AppsPage() {
                 icon={<BrandLogo id="wireguard" size={18} />}
                 title="WireGuard"
                 subtitle="VPN"
-                status={<StatusBadge status={v.active ? 'running' : 'stopped'} />}
+                status={
+                  <StatusBadge status={v.state === 'ready' ? 'stopped' : v.state === 'stopped' ? 'error' : 'running'} />
+                }
                 badge={<ReadyBadge />}
                 value={formatNumber(v.online)}
                 label={t('vpn:card.online')}

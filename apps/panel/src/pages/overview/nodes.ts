@@ -5,6 +5,7 @@ import type { TFunction } from 'i18next';
 import type { Project } from '../../lib/api.ts';
 import { isReadyApp, servicePath } from '../../components/ui/index.ts';
 import { hasBrand } from '../../components/brands.tsx';
+import { vpnPath, type VpnItem } from '../vpn/shared.ts';
 import type { GroupRef } from '../../components/groups/index.ts';
 import type { Group, GroupType, Kind, Node, Overview, ServiceRow } from './model.ts';
 
@@ -21,7 +22,7 @@ export type AppRow = {
   group?: GroupRef | null;
 };
 
-export type Lists = [{ projects: Project[] }, { apps: AppRow[] }, { services: ServiceRow[] }];
+export type Lists = [{ projects: Project[] }, { apps: AppRow[] }, { services: ServiceRow[] }, { vpns: VpnItem[] }];
 
 const appStatus = (s: string, building: boolean) =>
   building || s === 'building'
@@ -55,7 +56,7 @@ const worst = (list: string[]) =>
   list.reduce((w, x) => ((RANK[x] ?? 1) > (RANK[w] ?? 1) ? x : w), list[0] ?? 'running');
 
 export function buildNodes(ov: Overview, lists: Lists, t: TFunction<['overview', 'common']>): Node[] {
-  const [{ projects }, { apps }, { services }] = lists;
+  const [{ projects }, { apps }, { services }, { vpns }] = lists;
   const groupsOf = (hub: number) => (hub === 0 ? ov.groups : (ov.servers?.find((x) => x.id === hub)?.groups ?? []));
   let hubNow = 0;
   const g = (type: GroupType, name: string) => groupsOf(hubNow).find((x) => x.type === type && x.name === name);
@@ -142,6 +143,24 @@ export function buildNodes(ov: Overview, lists: Lists, t: TFunction<['overview',
       ],
     );
     n.brand = hasBrand(a.framework) ? a.framework : null;
+    out.push(n);
+  }
+  for (const v of vpns) {
+    hubNow = v.server ?? 0;
+    const n = make(
+      'app',
+      String(v.id),
+      'WireGuard',
+      t('node.devices', { count: v.devices, online: v.online }),
+      v.state === 'running' ? 'running' : v.state === 'ready' ? 'stopped' : 'error',
+      groupsOf(hubNow).find((x) => x.type === 'vpn'),
+      problem(`vpn:${v.id}`),
+      vpnPath(v.id),
+    );
+    n.id = `vpn:${v.id}`;
+    n.ready = true;
+    n.vpn = true;
+    n.brand = 'wireguard';
     out.push(n);
   }
   // Grouped resources become one node per group per server (the hub is part

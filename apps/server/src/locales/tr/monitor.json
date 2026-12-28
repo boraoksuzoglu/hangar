@@ -10,6 +10,7 @@
   "project": "Supabase projesi <b>{{name}}</b>: {{problems}}",
   "app": "Uygulama <b>{{name}}</b>: {{problems}}",
   "service": "Servis <b>{{name}}</b>: {{problems}}",
+  "vpn": "WireGuard{{where}}: çalışmıyor, cihazlar bağlanamıyor",
   "recovered": "Düzeldi: {{what}}",
   "onServer": " (sunucu: <b>{{name}}</b>)",
   "spikeApp": "<b>{{name}}</b> uygulamasında 5xx hataları arttı{{server}}",

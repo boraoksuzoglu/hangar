@@ -73,7 +73,7 @@ function parseSize(s: string): number {
 }
 
 export type Group = {
-  type: 'supabase' | 'app' | 'service' | 'hangar' | 'other';
+  type: 'supabase' | 'app' | 'service' | 'vpn' | 'hangar' | 'other';
   name: string;
   memBytes: number;
   cpu: number;
@@ -89,17 +89,18 @@ export async function containerGroups(): Promise<Group[]> {
     [
       'ps',
       '--format',
-      '{{.ID}}\t{{.Names}}\t{{.Label "com.docker.compose.project"}}\t{{.Label "hangar.app"}}\t{{.Label "hangar.service"}}',
+      '{{.ID}}\t{{.Names}}\t{{.Label "com.docker.compose.project"}}\t{{.Label "hangar.app"}}\t{{.Label "hangar.service"}}\t{{.Label "hangar.vpn"}}',
     ],
     { timeoutMs: 30_000 },
   );
   const meta = new Map<string, { type: Group['type']; name: string }>();
   for (const line of ps.stdout.split('\n')) {
-    const [id, name, project, app, service] = line.split('\t');
+    const [id, name, project, app, service, vpn] = line.split('\t');
     if (!id) continue;
     let g: { type: Group['type']; name: string };
     if (app) g = { type: 'app', name: app };
     else if (service) g = { type: 'service', name: service };
+    else if (vpn) g = { type: 'vpn', name: 'WireGuard' };
     else if (project === 'hangar' || name.startsWith('buildx_buildkit_hangar')) g = { type: 'hangar', name: 'Hangar' };
     else if (project?.startsWith('hangar-')) g = { type: 'supabase', name: project.slice(7) };
     else g = { type: 'other', name: project || name };

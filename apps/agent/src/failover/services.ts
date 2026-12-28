@@ -24,6 +24,7 @@ import { volumePath, volumesBytes } from './volumes.ts';
 import { parseEnv } from '../supabase/project-env.ts';
 import { AgentError, HANGAR_HOME } from '../supabase/projects.ts';
 import { serviceDir } from '../services/services.ts';
+import { withoutVpn } from '../vpn/networks.ts';
 
 const OVERRIDE = 'compose.override.yml';
 /** The settings of a MariaDB database that is copied. */
@@ -374,7 +375,8 @@ export async function removeServiceCopy(slug: string) {
       await unbridge(known.pg);
       await run('docker', ['rm', '-f', pg.helperName(known.pg.id)], { timeoutMs: 60_000 });
     }
-    if (existsSync(path.join(dir, 'compose.yml'))) await composeOk(slug, ['down', '-v', '--remove-orphans']);
+    if (existsSync(path.join(dir, 'compose.yml')))
+      await withoutVpn(`hangar-svc-${slug}`, () => composeOk(slug, ['down', '-v', '--remove-orphans']));
     await fs.rm(dir, { recursive: true, force: true });
     store.removeDesired(key);
     if (known) store.removeDatabase(known.pg.id);

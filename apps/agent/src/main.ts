@@ -170,6 +170,7 @@ import { exportCerts, importCerts } from './failover/certs.ts';
 import { rehearseCopies } from './failover/rehearse.ts';
 import { makePanelCopy, protectPanel, removePanelCopy, unprotectPanel } from './failover/panel.ts';
 import { guardCall } from './failover/local.ts';
+import { putVpn, removeVpn, startVpn, vpnContainers, vpnStatus } from './vpn/vpn.ts';
 
 // Validated configuration; an empty HANGAR_AGENT_TOKEN (or any invalid
 // value) stops the agent here with the list of problems.
@@ -442,6 +443,11 @@ route('PUT', '/failover/panel-copies/core', async (_p, b) => makePanelCopy(b ?? 
 route('DELETE', '/failover/panel-copies/core', async () => removePanelCopy());
 route('POST', '/failover/certs/export', async (_p, b) => exportCerts(b ?? {}));
 route('PUT', '/failover/certs', async (_p, b) => importCerts(b ?? {}));
+// WireGuard (optional): vpn/vpn.ts.
+route('GET', '/vpn', async () => vpnStatus());
+route('PUT', '/vpn', async (_p, b) => putVpn(b));
+route('DELETE', '/vpn', async () => removeVpn());
+route('GET', '/vpn/containers', async () => vpnContainers());
 route('POST', '/apps/:slug/static/prepare', async (p, b) => prepareStatic(p.slug, String(b?.image ?? '')));
 route('POST', '/apps/:slug/containers/:container/:act', async (p) => appAction(p.slug, p.act, p.container));
 route('DELETE', '/apps/:slug', async (p, b) => deleteApp(p.slug, b?.receipt, b?.origin));
@@ -587,6 +593,9 @@ setInterval(() => reapMeta().catch((e) => log.error('projects', `meta reaper: ${
 
 // Failover, if this server is paired: its guard keeps running.
 startFailover();
+
+// WireGuard, if it is set up here: of this version, and in the networks it needs.
+startVpn();
 
 // A joined server: take requests from the panel too.
 connectPanel(dispatch, PROXY_MODE);

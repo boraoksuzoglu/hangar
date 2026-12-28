@@ -60,6 +60,7 @@ export {
   snapshotName,
   copyVolume,
 } from './restore.ts';
+import { withoutVpn } from '../vpn/networks.ts';
 export { freezeStops, backupService, listServiceBackups } from './backup.ts';
 
 const secret = (kind: string) => {
@@ -278,7 +279,7 @@ export async function deleteService(slug: string, confirm: string, receipt?: unk
     await requireReceipt(serviceDir(slug), own);
     await requireOrigin(serviceDir(slug), kept);
     const images = await compose(slug, ['config', '--images'], 60_000);
-    await composeOk(slug, ['down', '-v', '--remove-orphans']);
+    await withoutVpn(`hangar-svc-${slug}`, () => composeOk(slug, ['down', '-v', '--remove-orphans']));
     // Its images too, 100 MB to over 1 GB: Docker keeps one that another
     // container still uses, and a new service downloads them again.
     if (images.code === 0)

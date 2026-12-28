@@ -24,7 +24,8 @@ COPY --from=dockercli /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/l
 # age (backup encryption), rclone (S3-compatible upload), git (app sources and
 # Hangar's own updates), curl (./hangar waits for the core with it).
 # attr: the types of Supabase Storage files are extended attributes.
-RUN apk add --no-cache age rclone tar attr git curl findutils unzip
+# wireguard-tools-wg, nftables, iproute2-minimal: the VPN container (vpn-run.ts).
+RUN apk add --no-cache age rclone tar attr git curl findutils unzip wireguard-tools-wg nftables iproute2-minimal
 WORKDIR /app
 RUN npm install -g pnpm@10.33.2 >/dev/null
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./

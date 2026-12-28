@@ -24,6 +24,7 @@ import { log } from '../lib/log.ts';
 import { AgentError, HANGAR_HOME, projectDir } from '../supabase/projects.ts';
 import { archiveOf, joinArchive, shipAside, type Archive } from '../backups/pitr.ts';
 import { bucketOf } from '../supabase/storage-bucket.ts';
+import { withoutVpn } from '../vpn/networks.ts';
 
 export const projectDb = (slug: string) => `sb-${slug}`;
 const notHere = (id: string) => notHereIn(id, (g) => g.dbs.includes(id));
@@ -335,7 +336,9 @@ export async function removeProjectCopy(slug: string) {
     await run('docker', ['rm', '-f', pg.helperName(db.id)], { timeoutMs: 60_000 });
     if (existsSync(path.join(dir, 'docker-compose.yml'))) {
       await writeEnv(slug, { COMPOSE_FILE: COMPOSE_FILES }); // the layer may be missing or old
-      await composeOk(slug, ['--profile', '*', 'down', '-v', '--remove-orphans']);
+      await withoutVpn(`hangar-${slug}_default`, () =>
+        composeOk(slug, ['--profile', '*', 'down', '-v', '--remove-orphans']),
+      );
     }
     await fs.rm(dir, { recursive: true, force: true });
     store.removeDatabase(db.id);

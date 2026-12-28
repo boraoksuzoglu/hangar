@@ -15,6 +15,7 @@ import { composing, isProjectCopy } from '../failover/local.ts';
 import { log } from '../lib/log.ts';
 import { DOMAIN_RE } from '../lib/patterns.ts';
 import { receiptOf, requireReceipt } from '../lib/receipts.ts';
+import { withoutVpn } from '../vpn/networks.ts';
 
 export const HANGAR_HOME = agentConfig().home;
 const TEMPLATES = agentConfig().templates;
@@ -337,7 +338,9 @@ export async function destroyProject(slug: string, confirm: string, receipt?: un
   await readEnvFile(slug);
   return withLock(slug, async () => {
     await requireReceipt(projectDir(slug), own);
-    await composeOk(slug, ['--profile', '*', 'down', '-v', '--remove-orphans']);
+    await withoutVpn(`hangar-${slug}_default`, () =>
+      composeOk(slug, ['--profile', '*', 'down', '-v', '--remove-orphans']),
+    );
     await fs.rm(projectDir(slug), { recursive: true, force: true });
     return { slug, deleted: true };
   });

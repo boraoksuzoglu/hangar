@@ -98,12 +98,13 @@ const hex = (s) => Buffer.from(s, 'latin1').toString('hex');
 const probe = (name, host, port, say = 'x', atLeast = 1) =>
   on(name, `node -e '${PROBE.replaceAll("'", `'"'"'`)}' ${host} ${port} ${hex(say)} ${atLeast}`);
 const redis = (name, host) => probe(name, host, 6379, 'PING\r\n');
-const isRedis = (s) => s.includes('+PONG');
+// Hangar's own asks for its password: that is an answer too.
+const isRedis = (s) => /\+PONG|-NOAUTH/.test(s);
 // What a PostgreSQL client asks first: do you speak TLS? One letter comes back.
 const postgres = (name, host) => probe(name, host, 5432, '\x00\x00\x00\x08\x04\xd2\x16\x2f');
 const isPostgres = (s) => /answer "[NS]" 1 /.test(s);
-/** Refused at once, not left waiting. */
-const refused = (s) => /^E[A-Z]+ after \d{1,3} ms$/.test(s);
+/** Refused, not left waiting: at once, or at the second packet (Linux limits how often it says so). */
+const refused = (s) => /^E[A-Z]+ after \d{1,4} ms$/.test(s);
 const web = (name, url, more = '') =>
   on(name, `curl -s -o /dev/null -m 20 -w '%{http_code} %{errormsg}' ${more} ${url}`);
 const online = (name) => web(name, 'https://example.com/').startsWith('200');
@@ -197,9 +198,9 @@ async function main() {
   check('a database it was allowed', isPostgres(r), r);
   r = redis('phone', own.address);
   check('a container that is not Hangar’s', isRedis(r), r);
-  sh(`head -c 20000000 /dev/zero | tr '\\0' x | docker exec -i hangar-svc-cicache redis-cli -x set big`);
-  r = probe('laptop', cache.address, 6379, 'GET big\r\n', 20_000_000);
-  check('20 MB out of a database', r.startsWith('answer'), r);
+  sh(`head -c 20000000 /dev/zero | tr '\\0' x | docker exec -i own-redis redis-cli -x set big`);
+  r = probe('phone', own.address, 6379, 'GET big\r\n', 20_000_000);
+  check('20 MB out of a container', r.startsWith('answer'), r);
   r = postgres('laptop', shop.address);
   check('a project’s database', isPostgres(r), r);
 

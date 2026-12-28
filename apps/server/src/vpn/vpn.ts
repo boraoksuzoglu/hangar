@@ -492,6 +492,7 @@ export async function startVpn(user: User, id: number) {
 
 export async function stopVpn(user: User, id: number) {
   const v = getVpn(id);
+  await ask(v); // its counters end with it
   await nodes.agentOn(v.server_id, 'DELETE', '/vpn', {}, 120_000);
   sent.delete(id);
   db.prepare('UPDATE vpns SET active = 0 WHERE id = ?').run(id);
@@ -509,7 +510,8 @@ export async function updateVpn(user: User, id: number, input: Record<string, un
   if (next.port === next.extra) throw new HttpError(400, 'VPN_PORT_INVALID');
   const set = db.prepare('UPDATE vpns SET endpoint = ?, port = ?, extra_port = ?, dns = ? WHERE id = ?');
   set.run(next.endpoint, next.port, next.extra, next.dns, id);
-  if (v.active && (next.port !== v.port || next.extra !== v.extra_port))
+  if (v.active && (next.port !== v.port || next.extra !== v.extra_port)) {
+    await ask(v); // the counters start from zero with a new port
     try {
       await push(getVpn(id));
     } catch (e) {
@@ -518,6 +520,7 @@ export async function updateVpn(user: User, id: number, input: Record<string, un
       sent.delete(id);
       throw e;
     }
+  }
   audit(user.id, 'vpn.update', label(v));
 }
 

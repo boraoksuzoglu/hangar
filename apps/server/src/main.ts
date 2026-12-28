@@ -11,6 +11,7 @@ import * as uptime from './monitoring/uptime.ts';
 import * as stats from './monitoring/stats.ts';
 import * as jobs from './apps/jobs.ts';
 import * as failover from './servers/failover.ts';
+import { startVpnKeeper } from './vpn/vpn.ts';
 import { startChecks } from './apps/checks.ts';
 import * as appUpd from './apps/base-images.ts';
 import { startAlerts } from './monitoring/alerts.ts';
@@ -118,6 +119,8 @@ recoverDeployments();
 startChecks();
 
 failover.startFailover();
+
+startVpnKeeper();
 
 startMonitor();
 

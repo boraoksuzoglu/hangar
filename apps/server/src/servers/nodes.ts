@@ -100,7 +100,7 @@ export function removeServer(user: User, id: number) {
   if (!r) throw new HttpError(404, 'SERVER_NOT_FOUND');
   const n = (t: string) =>
     (db.prepare(`SELECT count(*) AS n FROM ${t} WHERE server_id = ?`).get(id) as { n: number }).n;
-  const used = n('apps') + n('services') + n('projects');
+  const used = n('apps') + n('services') + n('projects') + n('vpns');
   if (used) throw new HttpError(409, 'SERVER_IN_USE', { count: used });
   if (db.prepare('SELECT 1 FROM failover_pairs WHERE server_a = ?1 OR server_b = ?1').get(id))
     throw new HttpError(409, 'SERVER_IN_FAILOVER_PAIR');

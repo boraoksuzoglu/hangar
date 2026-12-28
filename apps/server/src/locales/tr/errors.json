@@ -550,5 +550,22 @@
   "STORAGE_WHERE": "Dosyaların nereye gideceğini seçin: \"bucket\" ya da \"disk\".",
   "FAILOVER_PITR_BUSY": "Bu Supabase projesinde belirli ana dönüş şu anda hazırlanıyor. Birkaç dakika sonra yeniden dene.",
   "FAILOVER_PORT_USED": "{{server}} üzerinde {{port}} portunu başka bir program kullanıyor; orada başlatılamaz. Portu boşaltıp yeniden dene.",
-  "FAILOVER_PANEL_AWAY": "Panel şu anda diğer sunucuda çalışıyor. Önce {{server}} sunucusuna geri taşı (Ayarlar → Sunucular)."
+  "FAILOVER_PANEL_AWAY": "Panel şu anda diğer sunucuda çalışıyor. Önce {{server}} sunucusuna geri taşı (Ayarlar → Sunucular).",
+  "VPN_ADDRESS_INVALID": "VPN'in aralığından bir adres gir ({{range}}).",
+  "VPN_ADDRESS_TAKEN": "{{address}} bu VPN'de zaten kullanılıyor.",
+  "VPN_CONF_INVALID": "Bu WireGuard dosyası devralınamıyor: {{detail}}.",
+  "VPN_DEVICE_NOT_FOUND": "Cihaz bulunamadı.",
+  "VPN_DNS_INVALID": "En fazla dört DNS sunucusunun IP adresini virgülle ayırarak gir.",
+  "VPN_ENDPOINT_INVALID": "Bir IP adresi ya da alan adı gir (vpn.example.com).",
+  "VPN_ENDPOINT_UNKNOWN": "Bu sunucunun dış adresi bilinmiyor. VPN'in ayarlarına gir.",
+  "VPN_EXISTS": "{{server}} sunucusunda WireGuard zaten var.",
+  "VPN_NAME_INVALID": "Cihaza en fazla 60 karakterlik bir ad ver.",
+  "VPN_NOT_FOUND": "VPN bulunamadı.",
+  "VPN_NO_WIREGUARD": "Bu sunucunun Linux çekirdeğinde WireGuard yok. Linux 5.6'dan beri çekirdeğin parçası; sunucunun sistemini güncelle.",
+  "VPN_PORT_INVALID": "1 ile 65535 arasında bir port gir. İki port farklı olmalı.",
+  "VPN_PORT_IN_USE": "UDP {{port}} portunu bu sunucuda başka bir program kullanıyor. Başka bir port seç ya da önce o programı durdur.",
+  "VPN_RANGE_FULL": "{{range}} aralığında boş adres kalmadı.",
+  "VPN_RANGE_INVALID": "/16 ile /29 arasında özel bir IPv4 aralığı gir, örneğin 10.70.1.0/24.",
+  "VPN_TARGET_INVALID": "Bu sunucudaki bir container'ı seç.",
+  "VPN_TARGET_NOT_FOUND": "Bu adres VPN'de yok."
 }

@@ -11,6 +11,8 @@
 #   ./hangar logs [core|agent]
 #   ./hangar setup-link    show the one-time link for the first admin
 #   ./hangar reset-2fa <email>   turn off 2-step login for a user (lost phone)
+#   ./hangar vpn import [wg0]    take over this server's own WireGuard: same
+#                          key, port and addresses, devices need no change
 #   ./hangar restore-all [--at <YYYY-MM-DD/HHMMSSZ>] [--force] [--rehearsal]
 #                          new server after a disaster: everything back from
 #                          the backup bucket (asks for the bucket and the key);
@@ -244,6 +246,50 @@ case "${1:-}" in
     [ -n "${2:-}" ] || { echo "usage: ./hangar reset-2fa <email>" >&2; exit 2; }
     docker exec hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts user reset-2fa "$2"
     ;;
+  vpn)
+    [ "${2:-}" = import ] || { echo "usage: ./hangar vpn import [wg0]" >&2; exit 2; }
+    [ "$ROLE" != node ] || { echo "On a joined server, import the file in the panel (New app -> WireGuard)." >&2; exit 1; }
+    wg="${3:-wg0}"
+    case "$wg" in *[!A-Za-z0-9_.-]*) echo "not an interface name: $wg" >&2; exit 2 ;; esac
+    conf="/etc/wireguard/$wg.conf"
+    [ -r "$conf" ] || { echo "cannot read $conf (run this as root)" >&2; exit 1; }
+    vpn_cli() { docker exec -i hangar-core-1 node --disable-warning=ExperimentalWarning apps/server/src/cli.ts vpn "$@"; }
+    # Containers published at the VPN's own address: devices know them by it.
+    addr="$(sed -n 's/^[[:space:]]*Address[[:space:]]*=[[:space:]]*\([0-9.]*\).*/\1/p' "$conf" | head -n 1)"
+    published="$(docker ps -q | xargs -r docker inspect -f '{{$n := .Name}}{{range $p, $b := .NetworkSettings.Ports}}{{range $b}}{{.HostIp}} {{$n}} {{$p}} {{.HostPort}}{{println}}{{end}}{{end}}' |
+      awk -v a="$addr" '$1 == a && $3 ~ /\/tcp$/ { sub(/^\//, "", $2); sub(/\/tcp$/, "", $3); print $2 ":" $3 ":" $4 }' | sort -u)"
+    echo "Hangar takes over $wg ($conf). Devices keep their settings; they are cut off for a few seconds."
+    if [ -n "$published" ]; then
+      echo
+      echo "These containers are published at $addr, the VPN's address. Devices still reach them there:"
+      echo "$published" | sed 's/^/  /'
+      echo "But Docker cannot start them again while they are published at an address this server"
+      echo "no longer has. Take \"$addr:...\" out of their ports, or give the server that address."
+    fi
+    echo
+    echo "Devices reached every port of this server until now. From now on only what you allow in the"
+    echo "panel: a port of the server itself (SSH, say) is added there."
+    if [ "${HANGAR_YES:-}" != 1 ]; then
+      printf 'Go on? [y/N] '; read -r yn
+      case "$yn" in y|Y|e|E) ;; *) echo "Stopped; nothing changed."; exit 1 ;; esac
+    fi
+    list="$(echo "$published" | paste -sd, -)"
+    if [ -n "$list" ]; then vpn_cli import admin --published "$list" < "$conf"; else vpn_cli import admin < "$conf"; fi
+    was=""
+    if command -v systemctl >/dev/null 2>&1 && systemctl is-enabled -q "wg-quick@$wg" 2>/dev/null; then was=enabled; fi
+    back() {
+      echo "Hangar's WireGuard did not start; $wg is put back." >&2
+      vpn_cli forget admin >/dev/null 2>&1 || true
+      if [ "$was" = enabled ]; then systemctl enable -q --now "wg-quick@$wg"; else wg-quick up "$wg"; fi
+      exit 1
+    }
+    if [ "$was" = enabled ]; then systemctl disable -q --now "wg-quick@$wg" || back; fi
+    if ip link show "$wg" >/dev/null 2>&1; then wg-quick down "$wg" || back; fi
+    vpn_cli start admin </dev/null || back
+    echo
+    echo "Done. Check a device now. To go back: stop it in the panel, then: systemctl enable --now wg-quick@$wg"
+    echo "$conf is kept: delete it when you no longer need it (the server's key is in it)."
+    ;;
   restore-all)
     shift
     [ -z "$GUARDED" ] || { echo "Failover protects this panel. Turn that off first (Settings -> Servers)." >&2; exit 1; }
@@ -413,5 +459,5 @@ case "${1:-}" in
     [ -d "$W/servers" ] && echo "Joined servers keep their projects, services and apps; the env files they are missing are put back when they connect (kept in $W/servers until then)."
     exit $rc
     ;;
-  *) sed -n '2,21p' "$0"; exit 2 ;;
+  *) sed -n '2,26p' "$0"; exit 2 ;;
 esac

@@ -62,6 +62,7 @@ import {
   folderVerifies,
   domainCalls,
   sqlCalls,
+  vpnAsked,
 } from './state.ts';
 export const fakeAgent = http.createServer(async (req, res) => {
   let raw = '';
@@ -91,6 +92,15 @@ export const fakeAgent = http.createServer(async (req, res) => {
       return send({ error: 'this copy is not the original that move kept', code: 'MOVE_ORIGIN_MISMATCH' }, 409);
     mainMarks.delete(`${m[1]}:${m[2]}`);
   }
+  if (url === '/vpn') {
+    if (req.method === 'GET')
+      return send({ installed: !!vpnAsked.now, running: !!vpnAsked.now, peers: vpnAsked.peers, targets: [] });
+    if (req.method === 'DELETE') vpnAsked.now = null;
+    else if (body.port === 5555) return send({ error: 'in use', code: 'VPN_PORT_IN_USE', params: { port: 5555 } }, 409);
+    else vpnAsked.now = body;
+    return send({ installed: true, running: true, peers: [], targets: [] });
+  }
+  if (url === '/vpn/containers') return send({ containers: [{ name: 'other-db', ports: [27017] }] });
   if (url === '/backups') return send({ slugs: [...bucketOnly.keys()] });
   if ((m = /^\/backups\/([^/]+)$/.exec(url)) && bucketOnly.has(m[1]))
     return send({

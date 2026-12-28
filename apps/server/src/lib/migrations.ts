@@ -613,4 +613,58 @@ export const migrations: string[] = [
   `,
   // 40: a bucket of its own for a pair's records (agent failover/place.ts).
   `ALTER TABLE failover_pairs ADD COLUMN bucket_enc TEXT;`,
+  // 41: WireGuard (vpn/vpn.ts, optional), at most one per server (server_id
+  // NULL = the main one). The server's key is encrypted; of a device only its
+  // public key is kept. vpn_targets: what devices can be let to, each with an
+  // address of its own in the VPN (auto = a database of this server, there by
+  // itself). reach: 'all' (every database) or a JSON list of target ids.
+  `
+  CREATE TABLE vpns (
+    id INTEGER PRIMARY KEY,
+    server_id INTEGER REFERENCES servers(id),
+    active INTEGER NOT NULL DEFAULT 1,
+    endpoint TEXT,
+    port INTEGER NOT NULL,
+    extra_port INTEGER,
+    address TEXT NOT NULL,
+    address6 TEXT,
+    dns TEXT NOT NULL DEFAULT '',
+    mtu INTEGER NOT NULL DEFAULT 1420,
+    key_enc TEXT NOT NULL,
+    public_key TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE UNIQUE INDEX vpns_server ON vpns (ifnull(server_id, 0));
+  CREATE TABLE vpn_devices (
+    id INTEGER PRIMARY KEY,
+    vpn_id INTEGER NOT NULL REFERENCES vpns(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    public_key TEXT NOT NULL,
+    psk_enc TEXT,
+    address TEXT NOT NULL,
+    address6 TEXT,
+    internet INTEGER NOT NULL DEFAULT 1,
+    reach TEXT NOT NULL DEFAULT '[]',
+    last_seen INTEGER NOT NULL DEFAULT 0,
+    down INTEGER NOT NULL DEFAULT 0,
+    up INTEGER NOT NULL DEFAULT 0,
+    counter_down INTEGER NOT NULL DEFAULT 0,
+    counter_up INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (vpn_id, public_key),
+    UNIQUE (vpn_id, address)
+  );
+  CREATE TABLE vpn_targets (
+    id INTEGER PRIMARY KEY,
+    vpn_id INTEGER NOT NULL REFERENCES vpns(id) ON DELETE CASCADE,
+    auto INTEGER NOT NULL DEFAULT 0,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    port INTEGER,
+    address TEXT NOT NULL,
+    vpn_port INTEGER NOT NULL,
+    UNIQUE (vpn_id, address, vpn_port)
+  );
+  `,
 ];

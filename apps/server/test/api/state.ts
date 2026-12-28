@@ -314,3 +314,9 @@ export const fake = {
   hangarTags: [] as { name: string; commit: { sha: string } }[],
   hangarReleases: [] as unknown[],
 };
+
+// WireGuard: what the core asked for last (PUT /vpn), and the counters the server answers with.
+export const vpnAsked = {
+  now: null as Record<string, any> | null,
+  peers: [] as { publicKey: string; handshake: number; down: number; up: number }[],
+};

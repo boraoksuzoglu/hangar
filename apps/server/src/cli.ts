@@ -27,6 +27,9 @@
 //   dr apply [--at <date/time>]    (used by ./hangar restore-all; age private key on stdin)
 //   dr pending                     (waiting | applying | no: whether a restore-all's dr apply is still to run)
 //   user reset-2fa <user-email>    (removes TOTP, passkeys, recovery codes; signs the user out)
+//   vpn import admin [--published name:port:vpn-port,…]   (used by ./hangar vpn import: this server's wg0.conf on
+//       stdin; keys are never printed. Not started yet)
+//   vpn start|forget admin         (starts what was imported; forget: takes the import back)
 //   status                         (every project, app and service: server and state; used by ./hangar status)
 
 import fs from 'node:fs';
@@ -49,7 +52,7 @@ import * as svc from './services/services.ts';
 
 const [group, cmd, who, ...rest] = process.argv.slice(2);
 // --name value options; bare --flags are booleans.
-const VALUE_OPTS = ['--project', '--scope', '--branch', '--root', '--supabase', '--services'];
+const VALUE_OPTS = ['--project', '--scope', '--branch', '--root', '--supabase', '--services', '--published'];
 const opts: Record<string, string> = {};
 const flags = new Set<string>();
 const args: string[] = [];
@@ -188,6 +191,31 @@ async function main() {
     else if (cmd === 'remove') await removeDomain(user, p, args[1] ?? '');
     else await setPrimaryDomain(user, p, args[1], !flags.has('--drop-old'));
     console.log(`domain ${cmd} ${args[1]}: ok`);
+  } else if (group === 'vpn') {
+    if (user.role !== 'admin') throw new Error('for admins only');
+    const vpn = await import('./vpn/vpn.ts');
+    if (cmd === 'import') {
+      let conf = '';
+      for await (const chunk of process.stdin) conf += chunk;
+      const published = (opts['--published'] ?? '')
+        .split(',')
+        .filter(Boolean)
+        .map((x) => x.split(':'))
+        .map(([name, port, vpnPort]) => ({ name, port: Number(port), vpnPort: Number(vpnPort) }));
+      const r = vpn.importVpn(user, { conf, published });
+      console.log(
+        `${r.devices} device(s), internet through this server: ${r.internet ? 'yes' : 'no'}` +
+          (r.extraPort ? `, also on UDP port ${r.extraPort}` : ''),
+      );
+      if (r.left.length) console.log(`not taken over (Hangar has rules of its own): ${r.left.join(', ')}`);
+    } else {
+      const mine = vpn.listVpns().find((v) => v.server === null && !v.active);
+      if (!mine) throw new Error('no imported WireGuard is waiting on this server');
+      if (cmd === 'start') await vpn.startVpn(user, mine.id);
+      else if (cmd === 'forget') await vpn.deleteVpn(user, mine.id);
+      else throw new Error('usage: vpn import|start|forget admin');
+      console.log(`vpn ${cmd}: ok`);
+    }
   } else if (group === 'user' && cmd === 'reset-2fa') {
     resetTwoFactor(null, user);
     console.log(`2-step login reset for ${user.email}; they can sign in with their password and set it up again.`);

@@ -28,6 +28,7 @@ import { uptimeRoutes } from './uptime.ts';
 import { migrateRoutes } from './migrate.ts';
 import { smtpRoutes } from './smtp.ts';
 import { mcpTokensRoutes } from './mcp-tokens.ts';
+import { vpnRoutes } from './vpn.ts';
 
 // ---------------- API ----------------
 
@@ -83,6 +84,7 @@ api.route('/', uptimeRoutes);
 api.route('/', migrateRoutes);
 api.route('/', smtpRoutes);
 api.route('/', mcpTokensRoutes);
+api.route('/', vpnRoutes);
 
 // Unknown API paths answer 404 in JSON (not the panel page).
 api.all('*', (c) => fail(c, 404, 'NOT_FOUND'));

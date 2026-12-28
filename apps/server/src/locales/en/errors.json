@@ -550,5 +550,22 @@
   "STORAGE_WHERE": "Choose where the files go: \"bucket\" or \"disk\".",
   "FAILOVER_PITR_BUSY": "Point-in-time recovery is just being set up for this Supabase project. Try again in a few minutes.",
   "FAILOVER_PORT_USED": "Port {{port}} is used by another program on {{server}}, so it could not start there. Free it, then try again.",
-  "FAILOVER_PANEL_AWAY": "The panel runs on the other server right now. Return it to {{server}} first (Settings → Servers)."
+  "FAILOVER_PANEL_AWAY": "The panel runs on the other server right now. Return it to {{server}} first (Settings → Servers).",
+  "VPN_ADDRESS_INVALID": "Enter an address inside the VPN's range ({{range}}).",
+  "VPN_ADDRESS_TAKEN": "{{address}} is already used in this VPN.",
+  "VPN_CONF_INVALID": "This WireGuard file cannot be taken over: {{detail}}.",
+  "VPN_DEVICE_NOT_FOUND": "Device not found.",
+  "VPN_DNS_INVALID": "Enter up to four IP addresses of name servers, separated by commas.",
+  "VPN_ENDPOINT_INVALID": "Enter an IP address or a host name (vpn.example.com).",
+  "VPN_ENDPOINT_UNKNOWN": "The public address of this server is not known. Enter it in the VPN's settings.",
+  "VPN_EXISTS": "{{server}} already has WireGuard.",
+  "VPN_NAME_INVALID": "Give the device a name of up to 60 characters.",
+  "VPN_NOT_FOUND": "VPN not found.",
+  "VPN_NO_WIREGUARD": "The Linux kernel of this server has no WireGuard. It is part of Linux since version 5.6; update the server's system.",
+  "VPN_PORT_INVALID": "Enter a port between 1 and 65535. The two ports must be different.",
+  "VPN_PORT_IN_USE": "UDP port {{port}} is used by another program on this server. Choose another one, or stop that program first.",
+  "VPN_RANGE_FULL": "There is no free address left in {{range}}.",
+  "VPN_RANGE_INVALID": "Enter a private IPv4 range between /16 and /29, for example 10.70.1.0/24.",
+  "VPN_TARGET_INVALID": "Choose a container of this server.",
+  "VPN_TARGET_NOT_FOUND": "This address is not part of the VPN."
 }

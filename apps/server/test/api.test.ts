@@ -25,4 +25,5 @@ import './api/audit.ts';
 import './api/moves.ts';
 import './api/mcp-scopes.ts';
 import './api/failover.ts';
+import './api/vpn.ts';
 import './api/sign-out.ts';

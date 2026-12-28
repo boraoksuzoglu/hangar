@@ -9,6 +9,10 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+### Fixed
+
+- Taking over a WireGuard: a note elsewhere in the old file no longer becomes a device's name.
+
 ## [0.8.7] - 2026-12-28
 
 ### Added

@@ -107,6 +107,8 @@ test("reading a server's file", () => {
     { name: 'Laptop at home', publicKey: Q.publicKey, presharedKey: null, address: '10.8.0.3' },
   ]);
   assert.equal(parseServerConf(conf.replace(/^Post.*$/gm, '')).internet, false);
+  // A note about something else is not a name.
+  assert.equal(parseServerConf(conf.replace('# Phone\n', '# DNS is optional\n\n')).devices[0].name, 'Device 1');
 });
 
 test('a file that cannot be taken over: says why, never a key', () => {

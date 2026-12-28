@@ -79,7 +79,10 @@ export function parseServerConf(text: string): Imported {
   let redirects: [from: number, to: number][] = [];
   for (const line of text.split(/\r?\n/)) {
     const l = line.trim();
-    if (!l) continue;
+    if (!l) {
+      comment = ''; // a device's name is right above its [Peer]
+      continue;
+    }
     if (l.startsWith('#') || l.startsWith(';')) {
       // Usually the device's name; a setting that is switched off is not.
       const c = l.replace(/^[#;\s]+/, '');

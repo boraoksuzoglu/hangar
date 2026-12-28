@@ -286,8 +286,8 @@ export class Runner {
   }
 
   /** Why this group could not be started on this server. */
-  private missing(g: FailoverGroup): string[] {
-    const out = [...this.data.missing(g), ...this.files.missing(g)];
+  private missing(g: FailoverGroup, planned = false): string[] {
+    const out = [...this.data.missing(g), ...this.files.missing(g, planned)];
     for (const a of g.apps) {
       const d = this.d.store.desired(a.slug);
       if (!d) out.push(`${a.slug}: no copy here yet`);
@@ -590,7 +590,7 @@ export class Runner {
     const g = this.group(String(body.group));
     if (name === 'can-take') {
       if (Number(body.needs ?? 1) > PROTOCOL) return { ok: false, why: TOO_OLD };
-      const missing = this.missing(g);
+      const missing = this.missing(g, true);
       if (missing.length) return { ok: false, why: missing.join('; ') };
       // A switch on purpose must not bring back an older version.
       const [here, there] = [this.versions(g), body.versions as Record<string, number | null>];

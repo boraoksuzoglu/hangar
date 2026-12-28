@@ -151,11 +151,14 @@ export class Files {
     );
   }
 
-  missing(g: FailoverGroup) {
+  /** `planned`: a switch on purpose waits for files that are on their way (last), so they are no reason against it. */
+  missing(g: FailoverGroup, planned = false) {
     if (!this.d.theirs(g.id)) return [];
     const late = this.behind(g);
     // A database that is being written into right now is neither the old nor the new one.
-    const now = this.of(g).filter((s) => s.live && this.placing.get(s.key) && !late.some((x) => x.key === s.key));
+    const now = planned
+      ? []
+      : this.of(g).filter((s) => s.live && this.placing.get(s.key) && !late.some((x) => x.key === s.key));
     return [...late, ...now].map(({ key }) => `${key.split('@')[0]}: not all of its files are here yet`);
   }
 

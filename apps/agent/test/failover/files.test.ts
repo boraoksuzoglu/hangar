@@ -534,9 +534,16 @@ test('folders: after a planned switch nothing is kept, and nothing is missing', 
   write(a, 'one', '1');
   await use(a, shop);
   await mirror(b);
+  // A file is on its way there: not good for a sudden switch, no reason against a planned one, which waits for it.
+  const placing = (b.files as unknown as { placing: Map<string, number> }).placing;
+  placing.set('shop@data', 1);
+  assert.match(b.files.missing(shop)[0], /not all of its files/);
+  assert.deepEqual(b.files.missing(shop, true), []);
+  setTimeout(() => placing.set('shop@data', 0), 300);
   await pause();
   write(a, 'one', '1, just before');
   await b.files.last(shop);
+  assert.equal(placing.get('shop@data'), 0);
   Object.assign(owner, { server: 'b', epoch: 2 });
   a.files.handed(shop, Date.now());
   assert.equal(read(b, 'one'), '1, just before');

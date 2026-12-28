@@ -9,6 +9,10 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+### Fixed
+
+- Failover: switching an app to the other server by hand is no longer refused when a file is just being copied there; it waits for it.
+
 ## [0.8.8] - 2026-12-28
 
 ### Added

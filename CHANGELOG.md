@@ -9,6 +9,8 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+## [0.8.8] - 2026-12-28
+
 ### Added
 
 - WireGuard is on the Overview map, with how many devices are connected.

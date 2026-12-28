@@ -102,7 +102,7 @@ test('the container: its own network and one right', () => {
   assert.deepEqual(after('-p'), ['51820:51820/udp', '443:51820/udp']);
   assert.deepEqual(after('--cap-drop'), ['ALL']);
   assert.deepEqual(after('--cap-add'), ['NET_ADMIN']);
-  assert.deepEqual(after('--network'), ['hangar-vpn']);
+  assert.deepEqual(after('--network'), ['0-hangar-vpn']);
   assert.ok(args.includes('--read-only') && !args.includes('--privileged'));
   assert.ok(!args.some((a) => a.includes('docker.sock')));
 });

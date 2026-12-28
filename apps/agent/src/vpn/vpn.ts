@@ -14,7 +14,7 @@ import { readManifest } from '../services/common.ts';
 import { AgentError } from '../supabase/projects.ts';
 import { hangarImage } from '../system/maintenance.ts';
 import { parseVpn } from './config.ts';
-import { leaving, NAME, vpnDir, vpnFile } from './networks.ts';
+import { leaving, NAME, NETWORK, vpnDir, vpnFile } from './networks.ts';
 import { parseDump, type Peer } from './rules.ts';
 import { INNER_PORT, type RunConfig, type VpnConfig, type VpnTarget } from './types.ts';
 
@@ -24,7 +24,7 @@ const EVERY_MS = 30_000;
 
 type TargetRun = VpnTarget & { host: string; network: string | null };
 /** On disk: the core's wish, with the container and network each target is. */
-type Stored = Omit<RunConfig, 'targets'> & { targets: TargetRun[] };
+type Stored = Omit<RunConfig, 'targets'> & { gateway: string; targets: TargetRun[] };
 
 const docker = (args: string[], timeoutMs = 30_000) => run('docker', args, { timeoutMs });
 
@@ -42,7 +42,7 @@ async function write(c: Stored) {
 
 // ---------------- what a target is ----------------
 
-const HIDDEN_NETWORKS = ['bridge', 'host', 'none', NAME];
+const HIDDEN_NETWORKS = ['bridge', 'host', 'none', NETWORK];
 
 /** The networks of a container whose names Docker answers for. */
 async function networksOf(container: string): Promise<string[] | null> {
@@ -107,12 +107,12 @@ export async function vpnContainers() {
 
 // ---------------- the container ----------------
 
-/** Its own network, and the address of the way out of it. */
+/** Its own network, and the server's address there. */
 async function gatewayOf(): Promise<string> {
-  const ask = () => docker(['network', 'inspect', '-f', '{{range .IPAM.Config}}{{.Gateway}} {{end}}', NAME]);
+  const ask = () => docker(['network', 'inspect', '-f', '{{range .IPAM.Config}}{{.Gateway}} {{end}}', NETWORK]);
   let r = await ask();
   if (r.code !== 0) {
-    const made = await docker(['network', 'create', '--label', 'hangar.vpn=1', NAME]);
+    const made = await docker(['network', 'create', '--label', 'hangar.vpn=1', NETWORK]);
     if (made.code !== 0) throw new AgentError(500, `could not make the VPN's network: ${tail(made.stderr)}`);
     r = await ask();
   }
@@ -133,7 +133,7 @@ export function vpnArgs(c: Pick<VpnConfig, 'port' | 'extraPort'>, image: string,
     '--restart',
     'unless-stopped',
     '--network',
-    NAME,
+    NETWORK,
     // The VPN is the one thing here that is meant for the internet. It answers
     // nobody whose key it does not know.
     ...ports.flatMap((p) => ['-p', `${p}:${INNER_PORT}/udp`]),
@@ -249,7 +249,7 @@ export function putVpn(input: unknown) {
 export function removeVpn() {
   return withLock('vpn', async () => {
     await docker(['rm', '-f', NAME], 60_000);
-    await docker(['network', 'rm', NAME]);
+    await docker(['network', 'rm', NETWORK]);
     await fs.rm(DIR, { recursive: true, force: true });
     return { ok: true };
   });

@@ -8,6 +8,12 @@ import { agentConfig } from '../lib/config.ts';
 import { run, withLock } from '../lib/exec.ts';
 
 export const NAME = 'hangar-vpn';
+/**
+ * The VPN's own network. Of all networks a container is in, Docker leads its
+ * published ports and its way out through the first by name: that has to stay
+ * this one, whatever else the VPN joins.
+ */
+export const NETWORK = '0-hangar-vpn';
 export const vpnDir = () => path.join(agentConfig().home, 'vpn');
 export const vpnFile = () => path.join(vpnDir(), 'vpn.json');
 

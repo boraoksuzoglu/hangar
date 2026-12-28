@@ -73,8 +73,6 @@ async function apply() {
     await runOk('ip', ['link', 'set', 'dev', 'wg0', 'mtu', String(c.mtu), 'up']);
     lastWg = wg;
   }
-  // Joining a database's network can change the way out to that network's.
-  await runOk('ip', ['route', 'replace', 'default', 'via', c.gateway]);
   const rules = nftRules(c, await hostsOf(c));
   if (rules !== lastRules) {
     await runOk('nft', ['-f', '-'], { input: rules });

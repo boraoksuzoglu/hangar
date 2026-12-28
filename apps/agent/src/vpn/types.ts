@@ -43,9 +43,8 @@ export type VpnConfig = {
   targets: VpnTarget[];
 };
 
-/** What the container needs on top: which container a target is, and the way out. */
+/** What the container needs on top: which container a target is. */
 export type RunConfig = Omit<VpnConfig, 'targets'> & {
-  gateway: string;
   targets: { id: number; host: string; port: number; address: string; vpnPort: number }[];
 };
 

@@ -94,7 +94,7 @@ const s = net.connect({ host, port: Number(port) }, () => s.write(Buffer.from(sa
 s.on('data', (d) => { first ||= d.toString('latin1').slice(0, 20); got += d.length; if (got >= Number(atLeast)) end('answer ' + JSON.stringify(first) + ' ' + got); });
 s.on('error', (e) => end(e.code));
 setTimeout(() => end('silence'), 20000);`;
-const hex = (s) => Buffer.from(s).toString('hex');
+const hex = (s) => Buffer.from(s, 'latin1').toString('hex');
 /** Opens a connection from a device, says something and tells what came back. */
 const probe = (name, host, port, say = 'x', atLeast = 1) =>
   on(name, `node -e '${PROBE.replaceAll("'", `'"'"'`)}' ${host} ${port} ${hex(say)} ${atLeast}`);
@@ -109,9 +109,26 @@ const web = (name, url, more = '') =>
   on(name, `curl -s -o /dev/null -m 20 -w '%{http_code} %{errormsg}' ${more} ${url}`);
 const online = (name) => web(name, 'https://example.com/').startsWith('200');
 
+/** What there is to see when something does not work. */
+const look = () =>
+  [
+    'docker ps -a --format "{{.Names}} {{.Status}}"',
+    'docker logs --tail 60 hangar-core-1 2>&1',
+    'docker logs --tail 60 hangar-agent-1 2>&1',
+    'docker logs --tail 60 hangar-vpn 2>&1',
+    'docker exec hangar-vpn nft list ruleset',
+    'docker exec hangar-vpn sh -c "ip addr; ip rule; ip route show table all"',
+    'docker exec hangar-vpn wg show wg0 latest-handshakes',
+    'conntrack -L -p udp 2>/dev/null | grep 51820',
+    'ip netns exec phone wg show all latest-handshakes; ip netns exec phone ip route show table all',
+    'journalctl -u wg-quick@wg0 --no-pager | tail -n 40',
+  ]
+    .map((cmd) => `---- ${cmd}\n${trySh(cmd)}`)
+    .join('\n');
+
 async function main() {
   step('a server: ./install.sh, two databases, another container, a project');
-  loud('apt-get install -yq wireguard-tools >/dev/null');
+  loud('apt-get install -yq wireguard-tools conntrack >/dev/null');
   sh('modprobe -r wireguard 2>/dev/null || true');
   const key = sh(`node ${SRC}/tools/age-keygen.mjs /run/backup.agekey`);
   const installed = loud(`${SRC}/install.sh`, {
@@ -192,7 +209,7 @@ async function main() {
     ['a port of the server nobody allowed', 'phone', self.address, 8099],
     ['the other device', 'phone', `${range}3`, 22],
     ['the container’s real address', 'phone', sh(`docker inspect -f '{{.NetworkSettings.Networks.own.IPAddress}}' own-redis`), 6379], // prettier-ignore
-    ['the way out of its network', 'phone', sh(`docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' hangar-vpn`), 8099], // prettier-ignore
+    ['the way out of its network', 'phone', sh(`docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' 0-hangar-vpn`), 8099], // prettier-ignore
     ['the cloud’s credentials', 'phone', '169.254.169.254', 80],
     ['the cloud’s other address', 'phone', '168.63.129.16', 80],
   ]) {
@@ -241,7 +258,7 @@ async function main() {
 
   step('Docker starts anew, without the panel');
   sh('docker stop hangar-core-1 hangar-agent-1; systemctl restart docker; docker start own-redis');
-  check('the phone is back by itself', !!(await until('the phone', 90, () => online('phone'))));
+  check('the phone is back by itself', !!(await until('the phone', 90, () => online('phone'))), look());
   check('and its container', !!(await until('own-redis', 30, () => isRedis(redis('phone', own.address)))));
   sh('docker start hangar-agent-1 hangar-core-1');
   await until('the panel', 60, async () => (await api('GET', '/vpns').catch(() => ({}))).status === 200);
@@ -249,7 +266,7 @@ async function main() {
   step('removed');
   await freshCode();
   await must('DELETE', `/vpns/${id}`);
-  check('its container and network are gone', trySh('docker inspect hangar-vpn').startsWith('error'));
+  check('its container and network are gone', !sh('docker ps -a; docker network ls').includes('hangar-vpn'));
   check('its key is not left on the disk', !fs.existsSync('/opt/hangar/vpn/vpn.json'));
   for (const d of ['phone', 'laptop']) on(d, `wg-quick down /run/${d}.conf`);
 
@@ -354,16 +371,6 @@ try {
   error = e;
   console.log(`\nFAIL ${e.message}\n${e.stderr ?? ''}`);
 }
-if (error || failed)
-  for (const cmd of [
-    'docker logs --tail 60 hangar-core-1 2>&1',
-    'docker logs --tail 60 hangar-agent-1 2>&1',
-    'docker logs --tail 60 hangar-vpn 2>&1',
-    'docker exec hangar-vpn nft list ruleset',
-    'docker exec hangar-vpn ip route',
-    'ip netns exec phone ip addr; ip netns exec phone ip route show table all',
-    'journalctl -u wg-quick@wg0 --no-pager | tail -n 40',
-  ])
-    console.log(`---- ${cmd}\n${trySh(cmd)}`);
+if (error || failed) console.log(look());
 console.log(`\nPASSED ${passed}, FAILED ${failed + (error ? 1 : 0)}`);
 process.exit(error || failed ? 1 : 0);

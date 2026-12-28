@@ -107,7 +107,7 @@ const isPostgres = (s) => /answer "[NS]" 1 /.test(s);
 const refused = (s) => /^E[A-Z]+ after \d{1,3} ms$/.test(s);
 const web = (name, url, more = '') =>
   on(name, `curl -s -o /dev/null -m 20 -w '%{http_code} %{errormsg}' ${more} ${url}`);
-const online = (name) => web(name, 'https://hangar.borao.dev/').startsWith('200');
+const online = (name) => web(name, 'https://example.com/').startsWith('200');
 
 async function main() {
   step('a server: ./install.sh, two databases, another container, a project');
@@ -169,7 +169,7 @@ async function main() {
   connect('laptop', laptop.conf);
 
   step('what a device may reach');
-  check('the internet, with names', online('phone'), web('phone', 'https://hangar.borao.dev/'));
+  check('the internet, with names', online('phone'), web('phone', 'https://example.com/'));
   const big = 'https://nodejs.org/dist/v24.0.0/node-v24.0.0-linux-x64.tar.xz';
   const sum = 'curl -sfL -m 120 ' + big + ' | sha256sum';
   check('a large download, whole', on('phone', `bash -c '${sum}'`) === sh(sum));

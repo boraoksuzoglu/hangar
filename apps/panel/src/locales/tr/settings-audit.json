@@ -203,6 +203,18 @@
     "serviceMoveStartOriginal": "Taşımadan sonra servisin asıl kopyasını yeniden başlattı",
     "serviceSize": "Servisin boyutunu değiştirdi",
     "uptimeAuto": "Otomatik uptime izlemelerini değiştirdi",
-    "hangarRehearsalEnd": "Tatbikat modunu bitirdi"
+    "hangarRehearsalEnd": "Tatbikat modunu bitirdi",
+    "vpnCreate": "WireGuard ekledi",
+    "vpnImport": "Bir WireGuard'ı devraldı",
+    "vpnStart": "WireGuard'ı başlattı",
+    "vpnStop": "WireGuard'ı durdurdu",
+    "vpnUpdate": "WireGuard ayarlarını değiştirdi",
+    "vpnDelete": "WireGuard'ı sildi",
+    "vpnDeviceAdd": "VPN cihazı ekledi",
+    "vpnDeviceUpdate": "VPN cihazını değiştirdi",
+    "vpnDeviceRenew": "VPN cihazına yeni dosya oluşturdu",
+    "vpnDeviceRemove": "VPN cihazını kaldırdı",
+    "vpnTargetAdd": "VPN'e adres ekledi",
+    "vpnTargetRemove": "VPN'den adres kaldırdı"
   }
 }

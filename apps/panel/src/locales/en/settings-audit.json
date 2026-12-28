@@ -203,6 +203,18 @@
     "serviceMoveStartOriginal": "Started a service's original again after a move",
     "serviceSize": "Changed a service's size",
     "uptimeAuto": "Changed automatic uptime monitors",
-    "hangarRehearsalEnd": "Ended rehearsal mode"
+    "hangarRehearsalEnd": "Ended rehearsal mode",
+    "vpnCreate": "Added WireGuard",
+    "vpnImport": "Took over a WireGuard",
+    "vpnStart": "Started WireGuard",
+    "vpnStop": "Stopped WireGuard",
+    "vpnUpdate": "Changed WireGuard's settings",
+    "vpnDelete": "Deleted WireGuard",
+    "vpnDeviceAdd": "Added a VPN device",
+    "vpnDeviceUpdate": "Changed a VPN device",
+    "vpnDeviceRenew": "Made a new file for a VPN device",
+    "vpnDeviceRemove": "Removed a VPN device",
+    "vpnTargetAdd": "Added an address to the VPN",
+    "vpnTargetRemove": "Removed an address from the VPN"
   }
 }

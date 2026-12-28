@@ -4,7 +4,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { Trans, useTranslation } from 'react-i18next';
 import { api, errorText, type Project } from '../../lib/api.ts';
-import { formatDate, formatPercent } from '../../i18n/format.ts';
+import { formatDate, formatNumber, formatPercent } from '../../i18n/format.ts';
 import { useAppState } from '../../lib/app-state.ts';
 import { DomainCheck, fullDomain } from '../../components/DomainCheck.tsx';
 import { type Picked, SourcePicker, sendPicked } from './AppSource.tsx';
@@ -34,6 +34,8 @@ import {
 } from '../../components/ui/index.ts';
 import { NewServiceForm, TemplateCard, useServiceTemplates } from '../services/NewService.tsx';
 import { type ServiceItem, type Template } from '../services/shared.tsx';
+import { NewVpnForm } from '../vpn/NewVpn.tsx';
+import { vpnPath, type VpnItem } from '../vpn/shared.ts';
 
 export type AppItem = {
   server?: number | null;
@@ -213,9 +215,8 @@ function GithubCard() {
 export const repoLabel = (url: string) => url.replace(/^https:\/\/(www\.)?github\.com\//, '').replace(/\.git$/, '');
 
 export function AppsPage() {
-  const { t } = useTranslation(['apps', 'common']);
-  // Re-renders the page when the app state changes (the value itself is not used here).
-  useAppState();
+  const { t } = useTranslation(['apps', 'common', 'vpn']);
+  const admin = useAppState().state.user?.role === 'admin';
   const [newParams, setNewParams] = useSearchParams();
   // ?new=1: the chooser; ?new=own: own code; ?new=<template>: that ready-made app.
   const [open, setOpen] = useState<string | null>(null);
@@ -229,6 +230,9 @@ export function AppsPage() {
   // Ready-made web apps (Umami, Plausible, Uptime Kuma…) are template services.
   const svc = usePoll(() => api<{ services: ServiceItem[] }>('/services'), 5000);
   const upd = usePoll(() => api<{ apps: Record<string, { image: string }[]> }>('/app-updates'), 0);
+  // WireGuard is for admins, and in no group.
+  const vpn = usePoll(async () => (admin ? (await api<{ vpns: VpnItem[] }>('/vpns')).vpns : []), 5000, [admin]);
+  const vpns = vpn.data ?? [];
   const [group, setGroup] = useState('');
   const own = data?.apps ?? [];
   const ready = (svc.data?.services ?? []).filter(isReadyApp);
@@ -255,7 +259,7 @@ export function AppsPage() {
       ) : (
         <LoadGate error={error ?? svc.error} onRetry={() => (reload(), svc.reload())} variant="cards" />
       )}
-      {data && svc.data && all.length === 0 && (
+      {data && svc.data && vpn.data && all.length + vpns.length === 0 && (
         <EmptyState
           icon={<KindIcon kind="app" size={20} />}
           title={t('list.empty')}
@@ -263,7 +267,7 @@ export function AppsPage() {
           action={{ label: t('list.new'), onClick: () => setOpen('1') }}
         />
       )}
-      {all.length > 0 && apps.length + readyShown.length === 0 && (
+      {group && all.length > 0 && apps.length + readyShown.length === 0 && (
         <EmptyState
           size="compact"
           icon="search"
@@ -336,6 +340,27 @@ export function AppsPage() {
             />
           </Link>
         ))}
+        {!group &&
+          vpns.map((v) => (
+            <Link key={v.id} to={vpnPath(v.id)}>
+              <TelemetryCard
+                color={brandGlow('wireguard', KIND_COLOR.app)}
+                icon={<BrandLogo id="wireguard" size={18} />}
+                title="WireGuard"
+                subtitle="VPN"
+                status={<StatusBadge status={v.active ? 'running' : 'stopped'} />}
+                badge={<ReadyBadge />}
+                value={formatNumber(v.online)}
+                label={t('vpn:card.online')}
+                meta={
+                  <>
+                    <div>{t('vpn:card.devices', { count: v.devices })}</div>
+                    {v.serverName && <div>{t('card.server', { name: v.serverName })}</div>}
+                  </>
+                }
+              />
+            </Link>
+          ))}
       </div>
       <NewAppModal open={open} onClose={() => setOpen(null)} />
     </div>
@@ -359,17 +384,19 @@ const slugify = (s: string) =>
 /**
  * "New app": first own code (Git repo or upload) or a ready-made app
  * (a web-app template: Umami, Plausible, Uptime Kuma…), then that form.
- * open: '1' the chooser, 'own' own code, a template id that template.
+ * open: '1' the chooser, 'own' own code, 'wireguard' the VPN, a template id that template.
  */
 function NewAppModal({ open, onClose }: { open: string | null; onClose: () => void }) {
-  const { t } = useTranslation('apps');
+  const { t } = useTranslation(['apps', 'vpn']);
+  const admin = useAppState().state.user?.role === 'admin';
   const tpls = useServiceTemplates();
   const readyTemplates = (tpls.data?.templates ?? []).filter(isReadyApp);
-  const [step, setStep] = useState<'choose' | 'own' | Template>('choose');
+  const [step, setStep] = useState<'choose' | 'own' | 'vpn' | Template>('choose');
   useEffect(() => {
     if (!open) return;
     if (open === 'own' || open === 'git' || open === 'upload') setStep('own');
     else if (open === '1') setStep('choose');
+    else if (open === 'wireguard' && admin) setStep('vpn');
     else if (tpls.data) setStep(readyTemplates.find((tpl) => tpl.id === open) ?? 'choose');
   }, [open, tpls.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const close = () => {
@@ -382,11 +409,13 @@ function NewAppModal({ open, onClose }: { open: string | null; onClose: () => vo
       ? t('newApp.title')
       : step === 'own'
         ? t('newApp.ownTitle')
-        : t('newApp.templateTitle', { name: step.name });
+        : t('newApp.templateTitle', { name: step === 'vpn' ? 'WireGuard' : step.name });
   return (
     <Modal open={!!open} onClose={close} title={title}>
       {step === 'own' ? (
         <OwnCodeForm initialMode={open === 'upload' ? 'upload' : 'git'} onClose={close} onBack={back} />
+      ) : step === 'vpn' ? (
+        <NewVpnForm onBack={back} onClose={close} />
       ) : step !== 'choose' ? (
         <NewServiceForm key={step.id} tpl={step} onBack={back} onCreated={close} />
       ) : (
@@ -417,6 +446,12 @@ function NewAppModal({ open, onClose }: { open: string | null; onClose: () => vo
                 {readyTemplates.map((tpl) => (
                   <TemplateCard key={tpl.id} t={tpl} onPick={setStep} />
                 ))}
+                {admin && (
+                  <TemplateCard
+                    t={{ id: 'wireguard', name: 'WireGuard', description: t('vpn:description') }}
+                    onPick={() => setStep('vpn')}
+                  />
+                )}
               </div>
             )}
           </div>

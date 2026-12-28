@@ -25,6 +25,7 @@ import {
   siUmami,
   siUptimekuma,
   siVite,
+  siWireguard,
   siWordpress,
   type SimpleIcon,
 } from 'simple-icons';
@@ -39,6 +40,7 @@ const BRANDS: Record<string, SimpleIcon> = {
   umami: siUmami,
   'uptime-kuma': siUptimekuma,
   plausible: siPlausibleanalytics,
+  wireguard: siWireguard,
   nextjs: siNextdotjs,
   node: siNodedotjs,
   laravel: siLaravel,

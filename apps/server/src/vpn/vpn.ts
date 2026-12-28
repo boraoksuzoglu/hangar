@@ -276,6 +276,8 @@ export const startVpnKeeper = () => every('vpn', 60_000, keep, { firstAfter: 15_
 // ---------------- for the panel ----------------
 
 const label = (v: Pick<Vpn, 'server_id'>) => nodes.serverName(v.server_id) ?? nodes.mainLabel();
+/** null: the main server, which has no name of its own. */
+const shownName = (v: Vpn) => nodes.serverName(v.server_id) ?? (nodes.mainName() || null);
 const range = (v: Vpn) => networkOf(v.address);
 
 async function endpointOf(v: Vpn): Promise<string | null> {
@@ -291,7 +293,7 @@ export function listVpns() {
     return {
       id: v.id,
       server: v.server_id,
-      serverName: label(v),
+      serverName: shownName(v),
       active: v.active === 1,
       devices: d.length,
       online: d.filter((x) => x.enabled && now - x.last_seen < ONLINE_S + 60).length,
@@ -319,7 +321,7 @@ export async function vpnView(id: number) {
   return {
     id: v.id,
     server: v.server_id,
-    serverName: label(v),
+    serverName: shownName(v),
     state: !v.active ? 'ready' : !s ? 'offline' : s.running ? 'running' : 'stopped',
     // The server has not got the newest settings yet.
     pending: v.active === 1 && sent.get(v.id) !== JSON.stringify(wish(v)),

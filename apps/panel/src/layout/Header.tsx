@@ -19,7 +19,7 @@ type NavItem = { to: string; key: NavKey; end?: boolean; adminOnly?: boolean; al
 export const NAV: NavItem[] = [
   { to: '/', key: 'overview', end: true, adminOnly: true, also: ['/groups/'] },
   { to: '/supabase', key: 'supabase', also: ['/projects/', '/migrate'] },
-  { to: '/apps', key: 'apps' },
+  { to: '/apps', key: 'apps', also: ['/vpn/'] },
   { to: '/services', key: 'services' },
   { to: '/domains', key: 'domains' },
   { to: '/settings', key: 'settings' },

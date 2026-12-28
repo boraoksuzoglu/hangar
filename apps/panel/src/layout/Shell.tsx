@@ -16,6 +16,7 @@ import { MigratePage } from '../pages/supabase/Migrate.tsx';
 import { DomainsPage } from '../pages/domains/Addresses.tsx';
 import { ServiceDetailPage } from '../pages/services/ServiceDetail.tsx';
 import { ServicesPage } from '../pages/services/Services.tsx';
+import { VpnPage } from '../pages/vpn/VpnPage.tsx';
 import { useAppState } from '../lib/app-state.ts';
 import { RehearsalBanner } from './Banners.tsx';
 import { SettingsLayout } from './SettingsLayout.tsx';
@@ -74,6 +75,10 @@ export function Shell() {
                 <Route path="/apps/:slug/*" element={<AppDetailPage />} />
                 {/* Ready-made web apps (template services such as Umami) open as apps. */}
                 <Route path="/apps/ready/:slug" element={<ServiceDetailPage />} />
+                <Route
+                  path="/vpn/:id"
+                  element={user.role === 'admin' ? <VpnPage /> : <Navigate to="/apps" replace />}
+                />
                 <Route path="/services" element={<ServicesPage />} />
                 <Route path="/services/:slug" element={<ServiceDetailPage />} />
                 <Route

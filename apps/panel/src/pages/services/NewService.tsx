@@ -27,7 +27,13 @@ export function useServiceTemplates() {
 }
 
 /** A template to pick: brand logo, name, one line. */
-export function TemplateCard({ t, onPick }: { t: Template; onPick: (t: Template) => void }) {
+export function TemplateCard<T extends Pick<Template, 'id' | 'name' | 'description'>>({
+  t,
+  onPick,
+}: {
+  t: T;
+  onPick: (t: T) => void;
+}) {
   const texts = useServiceTexts();
   return (
     <button

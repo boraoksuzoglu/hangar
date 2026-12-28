@@ -45,6 +45,8 @@ const svc = (studio) =>
     health: 'healthy',
     status: 'Up 5 minutes (healthy)',
   }));
+// What the core asked WireGuard to be (PUT /vpn).
+let vpn = null;
 http
   .createServer(async (req, res) => {
     let raw = '';
@@ -303,6 +305,26 @@ http
       return send({
         text: '2026-12-09T10:00:00Z {"msg":"main function started"}\n2026-12-09T10:00:05Z POST /hello 200\n',
       });
+    // WireGuard: every device after the first was here a minute ago.
+    if (url === '/vpn/containers')
+      return send({
+        containers: [
+          { name: 'shop-mongodb', ports: [27017] },
+          { name: 'metrics', ports: [9090] },
+        ],
+      });
+    if (url === '/vpn') {
+      if (req.method === 'PUT') vpn = body;
+      if (req.method === 'DELETE') vpn = null;
+      const now = Math.floor(Date.now() / 1000);
+      const peers = (vpn?.devices ?? []).slice(1).map((d) => ({
+        publicKey: d.publicKey,
+        handshake: now - 60,
+        down: 734_003_200,
+        up: 52_428_800,
+      }));
+      return send({ installed: !!vpn, running: !!vpn, peers, targets: (vpn?.targets ?? []).map((t) => t.id) });
+    }
     if (url === '/service-templates') return send({ templates });
     if (url === '/services') return send({ services: [...services.keys()] });
     if (url === '/upgrades')

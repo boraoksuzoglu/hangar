@@ -44,6 +44,7 @@ import settingsSystem from '../locales/en/settings-system.json';
 import settingsUptime from '../locales/en/settings-uptime.json';
 import settingsUsers from '../locales/en/settings-users.json';
 import status from '../locales/en/status.json';
+import vpn from '../locales/en/vpn.json';
 
 /** The English resources: the runtime fallback and the source of the typed keys (i18next.d.ts). */
 const errors = { ...serverErrors, ...panelErrors };
@@ -79,6 +80,7 @@ export const en = {
   sizes: serverSizes,
   status,
   templates: serverTemplates,
+  vpn,
 };
 
 export type Namespace = keyof typeof en;

@@ -6,6 +6,7 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { api, type Project } from '../lib/api.ts';
 import { foldSearch } from '../i18n/format.ts';
+import { vpnPath, type VpnItem } from '../pages/vpn/shared.ts';
 import { useAppState } from '../lib/app-state.ts';
 import { Dot, EmptyState, isReadyApp, servicePath, statusColor } from '../components/ui/index.ts';
 import { BrandLogo, hasBrand } from '../components/brands.tsx';
@@ -157,7 +158,7 @@ function pageItems(t: TFunction<['nav', 'common']>): Item[] {
       label: t('palette.new.app.label'),
       hint: t('palette.new.app.hint'),
       to: '/apps?new=1',
-      keywords: `${t('palette.new.app.keywords')} git wordpress umami plausible uptime kuma`,
+      keywords: `${t('palette.new.app.keywords')} git wordpress umami plausible uptime kuma wireguard vpn`,
     },
     {
       id: 'a:new-service',
@@ -202,7 +203,8 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
           domain: string | null;
         }[];
       }>('/services').catch(() => ({ services: [] })),
-    ]).then(([p, a, s]) =>
+      admin ? api<{ vpns: VpnItem[] }>('/vpns').catch(() => ({ vpns: [] })) : { vpns: [] },
+    ]).then(([p, a, s, v]) =>
       setItems([
         ...p.projects.map((x) => ({
           id: `sp:${x.slug}`,
@@ -241,6 +243,16 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
           status: x.status,
           keywords: `${x.slug} ${x.domain ?? ''} ${t('palette.readyHint')}`,
           brand: x.template,
+        })),
+        ...v.vpns.map((x) => ({
+          id: `vpn:${x.id}`,
+          group: t('palette.groups.apps'),
+          label: 'WireGuard',
+          hint: x.serverName ?? t('common:serverPicker.main'),
+          to: vpnPath(x.id),
+          status: x.active ? 'running' : 'stopped',
+          keywords: 'vpn',
+          brand: 'wireguard',
         })),
         ...s.services
           .filter((x) => !isReadyApp(x))

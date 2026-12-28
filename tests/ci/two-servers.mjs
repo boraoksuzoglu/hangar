@@ -6,9 +6,9 @@
 import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { panelClient } from './panel-client.mjs';
 
 const SRC = path.resolve(import.meta.dirname, '../..');
 
@@ -76,53 +76,8 @@ export function twoServers(name) {
     } catch {}
   };
 
-  // ---- the panel's API, as an admin ----
   let port = 0;
-  const jar = new Map();
-  function api(method, url, body, raw) {
-    const data = raw ?? (body === undefined ? '' : JSON.stringify(body));
-    return new Promise((resolve, reject) => {
-      const req = http.request(
-        {
-          host: '127.0.0.1',
-          port,
-          method,
-          path: `/api${url}`,
-          headers: {
-            host: PANEL,
-            'x-hangar': '1',
-            cookie: [...jar].map(([k, v]) => `${k}=${v}`).join('; '),
-            'content-length': Buffer.byteLength(data),
-            ...(raw ? {} : { 'content-type': 'application/json' }),
-          },
-        },
-        (res) => {
-          for (const c of res.headers['set-cookie'] ?? []) {
-            const [, k, v] = /^([^=]+)=([^;]*)/.exec(c);
-            jar.set(k, v);
-          }
-          let s = '';
-          res.on('data', (d) => (s += d));
-          res.on('end', () => {
-            let json;
-            try {
-              json = JSON.parse(s);
-            } catch {
-              json = { text: s };
-            }
-            resolve({ status: res.statusCode, ...json });
-          });
-        },
-      );
-      req.on('error', reject);
-      req.end(data);
-    });
-  }
-  async function must(method, url, body, raw) {
-    const r = await api(method, url, body, raw);
-    if (r.status >= 400) throw new Error(`${method} ${url}: ${r.status} ${JSON.stringify(r)}`);
-    return r;
-  }
+  const { api, must, freshCode, firstAdmin } = panelClient(PANEL, () => port);
   const s3 = { user: 'hangare2e', pass: crypto.randomBytes(16).toString('hex') };
   /** Makes a bucket in the backup store. */
   const makeBucket = (bucket) =>
@@ -133,34 +88,6 @@ export function twoServers(name) {
       ...['-e', `RCLONE_CONFIG_S_ACCESS_KEY_ID=${s3.user}`, '-e', `RCLONE_CONFIG_S_SECRET_ACCESS_KEY=${s3.pass}`],
       ...['hangar-agent-1', 'rclone', 'mkdir', `s:${bucket}`],
     );
-  let totpSecret = '';
-  function totp() {
-    const bits = [...totpSecret].map((c) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0'));
-    const key = Buffer.from(
-      bits
-        .join('')
-        .match(/.{8}/g)
-        .map((b) => parseInt(b, 2)),
-    );
-    const msg = Buffer.alloc(8);
-    msg.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
-    const h = crypto.createHmac('sha1', key).update(msg).digest();
-    return String((h.readUInt32BE(h[19] & 15) & 0x7fffffff) % 1_000_000).padStart(6, '0');
-  }
-  // Moves ask for a code that is at most 10 minutes old. A code works once
-  // (wrong ones are counted), so wait for the next one.
-  const slot = () => Math.floor(Date.now() / 30_000);
-  let used = 0;
-  async function freshCode() {
-    if (slot() - used < 10) return;
-    await sendCode((code) => must('POST', '/me/reauth', { method: 'totp', code }));
-  }
-  async function sendCode(send) {
-    await until('a new code', 40, () => slot() > used);
-    used = slot();
-    await send(totp());
-  }
-
   /** The panel is reached through this; again after its server was restarted, and where failover has moved it. */
   const openPanel = (server = MAIN) => {
     // Over plain http inside this private network: no public certificate exists
@@ -256,14 +183,7 @@ export function twoServers(name) {
     );
     makeBucket('hangar-e2e');
     const token = on(MAIN, 'cat', '/opt/hangar/data/setup-url.txt').split('#token=')[1].trim();
-    await must('POST', '/setup', {
-      token,
-      email: `admin@${name}.test`,
-      password: crypto.randomBytes(16).toString('hex'),
-    });
-    totpSecret = (await must('POST', '/me/2fa/totp/start', {})).secret;
-    await sendCode((code) => must('POST', '/me/2fa/totp/confirm', { code }));
-    await sendCode((code) => must('POST', '/me/reauth', { method: 'totp', code }));
+    await firstAdmin(token, `admin@${name}.test`);
     check('the panel runs', (await api('GET', '/apps')).status === 200);
 
     step('second server: the join command');

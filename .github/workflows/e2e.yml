@@ -11,7 +11,9 @@ name: E2E
 # for a Supabase project, e2e-failover-update.mjs for an update from the last
 # release meanwhile, e2e-failover-faults.mjs for a slow line, a full disk, a
 # frozen server and failures in any order).
-# Another job lets a database with a live copy fail (tests/ci/failover-pg.mjs).
+# Another job lets a database with a live copy fail (tests/ci/failover-pg.mjs),
+# and one connects devices to WireGuard and takes over an existing one
+# (tests/ci/e2e-vpn.mjs).
 #
 # The script is destructive, so it only ever runs on a GitHub-hosted runner:
 # a fresh VM that is thrown away after the job. It needs no secrets (the
@@ -114,6 +116,25 @@ jobs:
         env:
           SCRIPT: ${{ matrix.script }}
           ARGS: ${{ matrix.args }}
+
+  vpn:
+    name: WireGuard
+    if: github.event_name != 'schedule' || github.repository == 'boraoksuzoglu/hangar'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Guard - GitHub-hosted (ephemeral) runner only
+        env:
+          RUNNER_ENV: ${{ runner.environment }}
+        run: '[ "$RUNNER_ENV" = github-hosted ]'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Connect devices, take over an existing WireGuard
+        run: sudo env "PATH=$PATH" node tests/ci/e2e-vpn.mjs --throwaway-machine
 
   failover-pg:
     name: Live copy of a database (${{ matrix.image }})

@@ -19,15 +19,18 @@ export function wgConf(c: Pick<RunConfig, 'privateKey' | 'devices'>): string {
 }
 
 // Never the internet: private networks (Docker's are among them), this
-// machine, link-local (where clouds answer with a server's credentials),
-// multicast and reserved ranges.
+// machine, the addresses where clouds answer with a server's credentials
+// (link-local; Azure and some others have one elsewhere), multicast and
+// reserved ranges.
 const NOT_INTERNET = [
   '0.0.0.0/8',
   '10.0.0.0/8',
   '100.64.0.0/10',
   '127.0.0.0/8',
+  '168.63.129.16/32',
   '169.254.0.0/16',
   '172.16.0.0/12',
+  '192.0.0.0/24',
   '192.168.0.0/16',
   '224.0.0.0/3',
 ];

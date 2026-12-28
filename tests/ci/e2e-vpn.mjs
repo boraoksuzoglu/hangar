@@ -12,7 +12,6 @@
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import http from 'node:http';
 import path from 'node:path';
 import { panelClient } from './panel-client.mjs';
 
@@ -151,7 +150,9 @@ async function main() {
     return ['running', 'error'].includes(s) && s;
   });
   check('the project runs', project === 'running', String(project));
-  http.createServer((_, res) => res.end('the server itself')).listen(8099);
+  // A process of its own: this one stands still while it waits for a command.
+  const program = "require('node:http').createServer((_, res) => res.end('the server itself')).listen(8099)";
+  spawn('node', ['-e', program], { stdio: 'ignore' }).unref();
 
   step('WireGuard from the panel');
   for (const d of ['phone', 'laptop']) plugIn(d);
@@ -183,7 +184,9 @@ async function main() {
   const laptop = await must('POST', `/vpns/${id}/devices`, { name: 'Laptop', internet: false, reach: 'all' });
   const reach = (device, list) => must('PATCH', `/vpns/${id}/devices/${device.id}`, { reach: list });
   connect('phone', phone.conf);
-  connect('laptop', laptop.conf);
+  // Its cable leads to another address of the server.
+  const laptopConf = laptop.conf.replace(cable.phone, cable.laptop);
+  connect('laptop', laptopConf);
 
   step('what a device may reach');
   check('the internet, with names', online('phone'), web('phone', 'https://example.com/'));
@@ -208,7 +211,7 @@ async function main() {
     ['the server itself', 'phone', v.address, 8099],
     ['a port of the server nobody allowed', 'phone', self.address, 8099],
     ['the other device', 'phone', `${range}3`, 22],
-    ['the container’s real address', 'phone', sh(`docker inspect -f '{{.NetworkSettings.Networks.own.IPAddress}}' own-redis`), 6379], // prettier-ignore
+    ['that database’s real address', 'phone', sh(`docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' hangar-svc-cicache`), 6379], // prettier-ignore
     ['the way out of its network', 'phone', sh(`docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' 0-hangar-vpn`), 8099], // prettier-ignore
     ['the cloud’s credentials', 'phone', '169.254.169.254', 80],
     ['the cloud’s other address', 'phone', '168.63.129.16', 80],
@@ -233,7 +236,7 @@ async function main() {
   await reach(phone, [db.id, own.id]);
   check('a container made anew is found', !!(await until('own-redis', 30, () => isRedis(redis('phone', own.address)))));
   await must('PATCH', `/vpns/${id}`, { extraPort: 443 });
-  const over443 = laptop.conf.replace(/^(Endpoint = .*):\d+$/m, '$1:443');
+  const over443 = laptopConf.replace(/^(Endpoint = .*):\d+$/m, '$1:443');
   connect('laptop', over443);
   r = redis('laptop', cache.address);
   check('through UDP 443', isRedis(r), r);

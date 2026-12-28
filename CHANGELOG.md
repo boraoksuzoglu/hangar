@@ -9,6 +9,8 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+## [0.8.7] - 2026-12-28
+
 ### Added
 
 - **WireGuard** (New app → Ready-made): connect your phone and computers to a server with a QR code, use the internet through it, and reach its databases without opening them to the internet. You choose for each device what it may use; everything else is refused. For admins. [How it works](https://hangar.borao.dev/docs/wireguard/)

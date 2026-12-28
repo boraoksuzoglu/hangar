@@ -97,6 +97,13 @@
     "auto": "Automatic",
     "addNote": "No device reaches it until you allow it in the device's settings."
   },
+  "uses": {
+    "title": "Recent use",
+    "desc": "Which device used which database, and when. Kept for 90 days. Websites and what was done in a database are not recorded.",
+    "empty": "Nothing used yet",
+    "emptyHint": "When a device connects to a database over the VPN, it shows up here within a minute.",
+    "now": "In use"
+  },
   "settings": {
     "title": "Settings",
     "desc": "Where devices connect to.",

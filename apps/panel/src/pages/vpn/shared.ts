@@ -34,6 +34,16 @@ export type VpnTarget = {
   vpnPort: number;
   up: boolean | null;
 };
+export type VpnUse = {
+  id: number;
+  device: string;
+  kind: VpnTarget['kind'];
+  title: string;
+  port: number | null;
+  from: string;
+  to: string;
+  now: boolean;
+};
 export type Vpn = {
   id: number;
   server: number | null;

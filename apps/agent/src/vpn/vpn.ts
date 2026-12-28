@@ -15,7 +15,7 @@ import { AgentError } from '../supabase/projects.ts';
 import { hangarImage } from '../system/maintenance.ts';
 import { parseVpn } from './config.ts';
 import { leaving, NAME, NETWORK, vpnDir, vpnFile } from './networks.ts';
-import { parseDump, type Peer } from './rules.ts';
+import { LIST_USES, parseDump, parseUses, type Peer, type Use } from './rules.ts';
 import { INNER_PORT, type RunConfig, type VpnConfig, type VpnTarget } from './types.ts';
 
 const DIR = vpnDir();
@@ -256,13 +256,20 @@ export function removeVpn() {
 }
 
 /** Never a key but the devices' public ones. targets: the ids that can be reached now. */
-export async function vpnStatus(): Promise<{ installed: boolean; running: boolean; peers: Peer[]; targets: number[] }> {
+export async function vpnStatus(): Promise<{
+  installed: boolean;
+  running: boolean;
+  peers: Peer[];
+  targets: number[];
+  uses: Use[];
+}> {
   const c = await stored();
-  if (!c) return { installed: false, running: false, peers: [], targets: [] };
+  if (!c) return { installed: false, running: false, peers: [], targets: [], uses: [] };
   const boxes = [...new Set(c.targets.filter((t) => t.kind !== 'server').map((t) => t.host))];
-  const [dump, ps] = await Promise.all([
+  const [dump, ps, uses] = await Promise.all([
     docker(['exec', NAME, 'wg', 'show', 'wg0', 'dump']),
     boxes.length ? docker(['ps', '--format', '{{.Names}}']) : null,
+    docker(['exec', NAME, 'nft', ...LIST_USES]),
   ]);
   const up = new Set(ps?.stdout.split('\n') ?? []);
   return {
@@ -270,6 +277,7 @@ export async function vpnStatus(): Promise<{ installed: boolean; running: boolea
     running: dump.code === 0,
     peers: dump.code === 0 ? parseDump(dump.stdout) : [],
     targets: c.targets.filter((t) => t.kind === 'server' || (t.network && t.port && up.has(t.host))).map((t) => t.id),
+    uses: uses.code === 0 ? parseUses(uses.stdout) : [],
   };
 }
 

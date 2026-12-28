@@ -667,4 +667,21 @@ export const migrations: string[] = [
     UNIQUE (vpn_id, address, vpn_port)
   );
   `,
+  // 42: which device used which address of a VPN, from when to when (unix
+  // seconds; vpn/uses.ts). The names stay when the device or database goes.
+  `
+  CREATE TABLE vpn_uses (
+    id INTEGER PRIMARY KEY,
+    vpn_id INTEGER NOT NULL REFERENCES vpns(id) ON DELETE CASCADE,
+    device_id INTEGER REFERENCES vpn_devices(id) ON DELETE SET NULL,
+    device TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    port INTEGER,
+    started_at INTEGER NOT NULL,
+    last_at INTEGER NOT NULL
+  );
+  CREATE INDEX vpn_uses_last ON vpn_uses (vpn_id, last_at);
+  CREATE INDEX vpn_uses_device ON vpn_uses (device_id, last_at);
+  `,
 ];

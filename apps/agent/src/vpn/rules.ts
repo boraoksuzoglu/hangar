@@ -93,6 +93,61 @@ ${dnat.join('\n')}
 `;
 }
 
+const USES = 'hangar_use';
+/** How long a use is remembered here; the core asks every minute. */
+const REMEMBER_S = 600;
+
+/**
+ * Which device used which address, and when last: a table of its own, so it
+ * outlives new rules. It comes after `through` and only looks at what was led
+ * to a target there: nothing refused, no website, nothing of the content.
+ * It never decides about a packet.
+ */
+export const useRules = () => `table inet ${USES} {
+  set used {
+    type ipv4_addr . ipv4_addr . inet_service
+    size 20000
+    flags dynamic,timeout
+    timeout ${REMEMBER_S}s
+  }
+  chain seen {
+    type filter hook forward priority filter + 10; policy accept;
+  }
+}
+flush chain inet ${USES} seen
+add rule inet ${USES} seen iifname "wg0" ct status dnat update @used { ip saddr . ct original ip daddr . ct original proto-dst }
+`;
+/** When an address has a new owner, its past is not the new one's. */
+export const forgetUses = `flush set inet ${USES} used\n`;
+/** For `nft`: the uses as JSON. */
+export const LIST_USES = ['-j', 'list', 'set', 'inet', USES, 'used'];
+
+export type Use = {
+  /** The device's address, and the target's address and port in the VPN. */
+  device: string;
+  address: string;
+  port: number;
+  /** Seconds since its last packet. */
+  ago: number;
+};
+
+export function parseUses(json: string): Use[] {
+  type Elem = { elem?: { val?: { concat?: [string, string, number] }; expires?: number } };
+  let list: { set?: { elem?: Elem[] } }[];
+  try {
+    list = (JSON.parse(json) as { nftables?: typeof list }).nftables ?? [];
+  } catch {
+    return [];
+  }
+  return list
+    .flatMap((x) => x.set?.elem ?? [])
+    .flatMap(({ elem }) => {
+      const [device, address, port] = elem?.val?.concat ?? [];
+      if (!device || !address || !port) return [];
+      return [{ device, address, port, ago: Math.max(0, REMEMBER_S - (elem?.expires ?? REMEMBER_S)) }];
+    });
+}
+
 export type Peer = {
   publicKey: string;
   /** Unix seconds of the last handshake; 0 = none since the VPN started. */

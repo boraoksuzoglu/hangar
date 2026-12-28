@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseVpn } from '../../src/vpn/config.ts';
-import { nftRules, parseDump, wgConf } from '../../src/vpn/rules.ts';
+import { forgetUses, nftRules, parseDump, parseUses, useRules, wgConf } from '../../src/vpn/rules.ts';
 import { inRange, networkOf } from '../../src/vpn/types.ts';
 import { vpnArgs } from '../../src/vpn/vpn.ts';
 
@@ -94,6 +94,22 @@ test('what the kernel says: no keys but the public ones', () => {
   const dump = `${key('a')}\t${key('z')}\t51820\toff\n${key('b')}\t${key('c')}\t192.0.2.9:4000\t10.70.1.2/32\t1700000000\t10\t20\toff\n`;
   assert.deepEqual(parseDump(dump), [{ publicKey: key('b'), handshake: 1700000000, down: 20, up: 10 }]);
   assert.deepEqual(parseDump(''), []);
+});
+
+test('who used what: only what was led to a target, never a decision about a packet', () => {
+  assert.match(useRules(), /iifname "wg0" ct status dnat update @used/);
+  assert.match(useRules(), /policy accept/);
+  assert.doesNotMatch(useRules(), /drop|reject|delete table/);
+  // The rules are replaced often; the record is in another table and stays.
+  assert.doesNotMatch(nftRules({ ...parseVpn(wish), targets: [] }, new Map()), /hangar_use/);
+  assert.match(forgetUses, /^flush set inet hangar_use used$/m);
+  const elem = { elem: { val: { concat: ['10.70.1.2', '10.70.1.254', 5432] }, expires: 570 } };
+  const said = { nftables: [{ metainfo: {} }, { set: { name: 'used', elem: [elem, { elem: {} }] } }] };
+  assert.deepEqual(parseUses(JSON.stringify(said)), [
+    { device: '10.70.1.2', address: '10.70.1.254', port: 5432, ago: 30 },
+  ]);
+  assert.deepEqual(parseUses(JSON.stringify({ nftables: [{ set: { name: 'used' } }] })), []);
+  assert.deepEqual(parseUses('no table'), []);
 });
 
 test('the container: its own network and one right', () => {

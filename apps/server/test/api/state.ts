@@ -320,4 +320,5 @@ export const vpnAsked = {
   now: null as Record<string, any> | null,
   peers: [] as { publicKey: string; handshake: number; down: number; up: number }[],
   broken: false,
+  uses: [] as { device: string; address: string; port: number; ago: number }[],
 };

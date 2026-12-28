@@ -250,6 +250,10 @@ async function main() {
   v = await vpn();
   const seen = v.devices.find((d) => d.name === 'Phone');
   check('the panel shows it online, with its traffic', seen.online && seen.down > 20_000_000, JSON.stringify(seen));
+  const { uses } = await must('GET', `/vpns/${id}/uses`);
+  const has = (device, title) => uses.some((u) => u.device === device && u.title === title);
+  check('who used what: the phone its database and container', has('Phone', db.title) && has('Phone', own.title), JSON.stringify(uses)); // prettier-ignore
+  check('and nothing that was refused', !has('Phone', cache.title) && !has('Laptop', own.title), JSON.stringify(uses));
   const { status } = await api('POST', '/vpns', {});
   check('a second one on the same server: refused', status === 409, String(status));
 

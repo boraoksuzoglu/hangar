@@ -97,6 +97,13 @@
     "auto": "Otomatik",
     "addNote": "Cihazın ayarlarından izin verene kadar hiçbir cihaz buna ulaşamaz."
   },
+  "uses": {
+    "title": "Son kullanım",
+    "desc": "Hangi cihazın hangi veritabanını ne zaman kullandığı. 90 gün saklanır. Girilen siteler ve veritabanında yapılanlar kaydedilmez.",
+    "empty": "Henüz kullanılmadı",
+    "emptyHint": "Bir cihaz VPN'den bir veritabanına bağlanınca en geç bir dakika içinde burada görünür.",
+    "now": "Kullanılıyor"
+  },
   "settings": {
     "title": "Ayarlar",
     "desc": "Cihazların bağlandığı yer.",

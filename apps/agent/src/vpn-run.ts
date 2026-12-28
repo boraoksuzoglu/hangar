@@ -16,7 +16,7 @@ import os from 'node:os';
 import { run, runOk } from './lib/exec.ts';
 import { log } from './lib/log.ts';
 import { type RunConfig } from './vpn/types.ts';
-import { nftRules, wgConf } from './vpn/rules.ts';
+import { forgetUses, nftRules, useRules, wgConf } from './vpn/rules.ts';
 
 const FILE = '/vpn/vpn.json';
 const EVERY_MS = 5_000;
@@ -50,6 +50,20 @@ async function hostsOf(c: RunConfig): Promise<Map<number, string>> {
 
 let lastWg = '';
 let lastRules = '';
+/** Whose each address was: of a device its key, of a target its container and port. */
+let owners: Map<string, string> | null = null;
+
+/** The record of who used what (rules.ts). Without it the VPN works all the same. */
+async function watchUses(c: RunConfig) {
+  const now = new Map([
+    ...c.devices.map((d) => [d.address, d.publicKey] as const),
+    ...c.targets.map((t) => [`${t.address}:${t.vpnPort}`, `${t.host}:${t.port}`] as const),
+  ]);
+  if (!owners) await runOk('nft', ['-f', '-'], { input: useRules() });
+  else if ([...owners].some(([at, whose]) => now.get(at) !== whose))
+    await runOk('nft', ['-f', '-'], { input: forgetUses });
+  owners = now;
+}
 
 async function apply() {
   const c = JSON.parse(await fs.readFile(FILE, 'utf8')) as RunConfig;
@@ -78,6 +92,7 @@ async function apply() {
     await runOk('nft', ['-f', '-'], { input: rules });
     lastRules = rules;
   }
+  return c;
 }
 
 if (process.argv[2] === 'apply') {
@@ -89,11 +104,19 @@ if (process.argv[2] === 'apply') {
 } else {
   for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, () => process.exit(0));
   let failing = '';
+  let blind = false;
   for (;;) {
     await apply().then(
-      () => {
+      async (c) => {
         if (failing) log.info('vpn', 'works again');
         failing = '';
+        await watchUses(c).then(
+          () => void (blind = false),
+          (e) => {
+            if (!blind) log.error('vpn', `cannot see which databases are used: ${(e as Error).message}`);
+            blind = true;
+          },
+        );
       },
       (e) => {
         const why = (e as Error).message;

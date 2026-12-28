@@ -18,6 +18,7 @@ import { decrypt, encrypt } from '../users/security.ts';
 import { deviceConf, parseServerConf } from './conf.ts';
 import { newKey, newPresharedKey, publicKeyOf } from './keys.ts';
 import { address6For, freeAddress, parseRange, randomRange, randomRange6 } from './ranges.ts';
+import { databaseNames, listUses, recordUses, type Use } from './uses.ts';
 
 type Vpn = {
   id: number;
@@ -67,6 +68,8 @@ type AgentStatus = {
   running: boolean;
   peers: { publicKey: string; handshake: number; down: number; up: number }[];
   targets: number[];
+  /** Not there: an agent from before 0.8.9. */
+  uses?: Use[];
 };
 
 /** A device keeps its connection fresh every two minutes. */
@@ -258,6 +261,7 @@ async function ask(v: Vpn): Promise<AgentStatus | null> {
   const s = await nodes.agentOn<AgentStatus>(v.server_id, 'GET', '/vpn', undefined, 20_000).catch(() => null);
   if (s) {
     countTraffic(v, s);
+    recordUses(v.id, s.uses ?? []);
     runs.set(v.id, s.running);
   } else runs.delete(v.id);
   return s;
@@ -321,15 +325,7 @@ export async function vpnView(id: number) {
   const s = v.active ? await ask(v) : null;
   const targets = targetsOf(v);
   const now = Date.now() / 1000;
-  const projects = new Map(
-    all<{ slug: string; name: string }>('SELECT slug, name FROM projects').map((p) => [p.slug, p.name]),
-  );
-  const services = new Map(
-    all<{ slug: string; name: string; template: string }>('SELECT slug, name, template FROM services').map((x) => [
-      x.slug,
-      x,
-    ]),
-  );
+  const names = databaseNames();
   const up = new Set(s?.targets ?? []);
   const used = new Set(devicesOf(v).flatMap((d) => (d.enabled ? reached(d, targets) : [])));
   return {
@@ -366,10 +362,8 @@ export async function vpnView(id: number) {
       auto: t.auto === 1,
       kind: t.kind,
       name: t.name,
-      title:
-        (t.kind === 'project' ? projects.get(t.name) : t.kind === 'service' ? services.get(t.name)?.name : null) ??
-        t.name,
-      template: t.kind === 'project' ? 'supabase' : (services.get(t.name)?.template ?? null),
+      title: names.title(t),
+      template: names.template(t),
       port: t.port,
       address: t.address,
       vpnPort: t.vpn_port,
@@ -378,6 +372,9 @@ export async function vpnView(id: number) {
     })),
   };
 }
+
+/** Which device used what, and when. */
+export const vpnUses = (id: number) => ({ uses: listUses(getVpn(id).id) });
 
 export async function containersFor(id: number) {
   return nodes.agentOn<{ containers: { name: string; ports: number[] }[] }>(

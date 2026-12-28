@@ -9,6 +9,10 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+### Added
+
+- WireGuard: "Recent use" shows which device used which database, and when. Websites are never recorded.
+
 ### Fixed
 
 - Failover: switching an app to the other server by hand is no longer refused when a file is just being copied there; it waits for it.

@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { newKey } from '../../src/vpn/keys.ts';
 import { call, cli } from './harness.ts';
 import { admin, member } from './sign-in.ts';
@@ -101,6 +102,39 @@ test('vpn: create, devices, databases, other addresses, remove', async () => {
   assert.equal(v.devices[0].online, true);
   assert.equal(v.devices[1].online, false);
 
+  // Who used what: one line while it goes on, a new one after a pause; never an unknown address.
+  const uses = async () => (await api('GET', `${V}/uses`)).json.uses;
+  assert.deepEqual(await uses(), []);
+  assert.equal((await api('GET', `${V}/uses`, undefined, member)).status, 403);
+  const use = { device: '10.70.1.2', address: db.address, port: 5432 };
+  // From before this device was there: another one had its address then.
+  vpnAsked.uses = [
+    { ...use, ago: 500 },
+    { ...use, ago: 0, address: '10.70.1.77' },
+  ];
+  await api('GET', V);
+  assert.deepEqual(await uses(), []);
+  vpnAsked.uses = [{ ...use, ago: 0 }];
+  await api('GET', V);
+  await api('GET', V);
+  let used = await uses();
+  assert.equal(used.length, 1);
+  assert.deepEqual([used[0].device, used[0].kind, used[0].now], ['Phone', 'project', true]);
+  assert.equal(used[0].title, db.title);
+  const reg = new DatabaseSync(path.join(dir, 'hangar.db'));
+  reg.exec('PRAGMA busy_timeout = 5000; UPDATE vpn_uses SET started_at = started_at - 4000, last_at = last_at - 3600');
+  await api('GET', V);
+  used = await uses();
+  assert.deepEqual(
+    used.map((u: { now: boolean }) => u.now),
+    [true, false],
+  );
+  reg.exec('UPDATE vpn_uses SET last_at = last_at - 91 * 86400 WHERE id = (SELECT min(id) FROM vpn_uses)');
+  reg.close();
+  await api('GET', V);
+  assert.equal((await uses()).length, 1, 'older than 90 days: gone');
+  vpnAsked.uses = [];
+
   // For the map: how it is, how many are connected; and that it does not run.
   const listed = async () => (await api('GET', '')).json.vpns[0];
   assert.deepEqual([(await listed()).state, (await listed()).online], ['running', 1]);
@@ -126,6 +160,7 @@ test('vpn: create, devices, databases, other addresses, remove', async () => {
   assert.equal((await api('PATCH', V, { endpoint: 'not a host' })).status, 400);
 
   assert.equal((await api('DELETE', `${V}/devices/${phone.json.id}`)).status, 200);
+  assert.equal((await uses())[0].device, 'Phone', 'a removed device keeps its past');
   assert.equal((await api('DELETE', V)).status, 200);
   assert.equal(vpnAsked.now, null);
   assert.equal((await api('GET', V)).status, 404);

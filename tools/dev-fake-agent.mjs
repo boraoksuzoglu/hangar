@@ -324,7 +324,13 @@ http
         down: 734_003_200,
         up: 52_428_800,
       }));
-      return send({ installed: !!vpn, running: !!vpn, peers, targets: (vpn?.targets ?? []).map((t) => t.id) });
+      const uses = (vpn?.devices ?? []).flatMap((d, i) =>
+        (vpn.targets ?? [])
+          .filter((t) => d.targets.includes(t.id))
+          .slice(0, 2)
+          .map((t) => ({ device: d.address, address: t.address, port: t.vpnPort, ago: i * 240 })),
+      );
+      return send({ installed: !!vpn, running: !!vpn, peers, targets: (vpn?.targets ?? []).map((t) => t.id), uses });
     }
     if (url === '/service-templates') return send({ templates });
     if (url === '/services') return send({ services: [...services.keys()] });

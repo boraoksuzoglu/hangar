@@ -21,6 +21,7 @@ import {
 } from '../../components/ui/index.ts';
 import { AccessSection } from './Access.tsx';
 import { DevicesSection } from './Devices.tsx';
+import { UsesSection } from './Uses.tsx';
 import { VpnSettings } from './VpnSettings.tsx';
 import { type Vpn } from './shared.ts';
 
@@ -37,6 +38,7 @@ export function VpnPage() {
       items: [
         { label: t('devices.title'), anchor: 'vpn-devices' },
         { label: t('access.title'), anchor: 'vpn-access' },
+        { label: t('uses.title'), anchor: 'vpn-uses' },
         { label: t('settings.title'), anchor: 'vpn-settings' },
         { label: t('common:actions.delete'), anchor: 'vpn-delete' },
       ],
@@ -82,6 +84,7 @@ export function VpnPage() {
         <SettingsStack>
           <DevicesSection v={v} reload={reload} />
           <AccessSection v={v} reload={reload} />
+          <UsesSection v={v} />
           <VpnSettings key={v.id} v={v} reload={reload} />
           <DeleteSection v={v} />
         </SettingsStack>

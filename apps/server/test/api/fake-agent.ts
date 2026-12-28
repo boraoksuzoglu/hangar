@@ -99,6 +99,7 @@ export const fakeAgent = http.createServer(async (req, res) => {
         running: !!vpnAsked.now && !vpnAsked.broken,
         peers: vpnAsked.peers,
         targets: [],
+        uses: vpnAsked.uses,
       });
     if (req.method === 'DELETE') vpnAsked.now = null;
     else if (body.port === 5555) return send({ error: 'in use', code: 'VPN_PORT_IN_USE', params: { port: 5555 } }, 409);

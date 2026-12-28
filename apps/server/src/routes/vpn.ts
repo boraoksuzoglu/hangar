@@ -17,6 +17,7 @@ vpnRoutes.post('/vpns/import', adminOnly, async (c) => {
   return c.json(vpn.importVpn(c.get('user'), { server, conf }), 201);
 });
 vpnRoutes.get('/vpns/:id', adminOnly, async (c) => c.json(await vpn.vpnView(Number(c.req.param('id')))));
+vpnRoutes.get('/vpns/:id/uses', adminOnly, (c) => c.json(vpn.vpnUses(Number(c.req.param('id')))));
 vpnRoutes.get('/vpns/:id/containers', adminOnly, async (c) =>
   c.json(await vpn.containersFor(Number(c.req.param('id')))),
 );

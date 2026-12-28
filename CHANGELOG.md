@@ -9,6 +9,8 @@ How to cut a release: [Releasing](https://hangar.borao.dev/docs/contributing/rel
 
 ## [Unreleased]
 
+## [0.8.9] - 2026-12-28
+
 ### Added
 
 - WireGuard: "Recent use" shows which device used which database, and when. Websites are never recorded.
